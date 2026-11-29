@@ -3,7 +3,8 @@
 <img src="media/icon.png" alt="" width="96" align="right" />
 
 Design Ansible automation as a diagram in VS Code. Draw the steps and decide what happens when each
-one fails; the extension writes the playbook and runs it.
+one fails; the extension writes the playbook, runs it, and debugs it step by step with VS Code's own
+debugger.
 
 ![A step inserted from a port, a rollback for its failure in one click, the play it makes, and a skeleton run that shows where each host went](media/readme/hero.gif)
 
@@ -15,6 +16,8 @@ one fails; the extension writes the playbook and runs it.
   flow is not done until each one is handled or kept open with a reason.
 - **It runs before the code exists.** A new flow runs as a skeleton in check mode. You then bind
   each step to a module, a role or a playbook, one at a time.
+- **You debug a flow like code.** Pause before a step, look at every host's variables, evaluate
+  Jinja, and run a failed step again, instead of adding `debug` tasks and running it all again.
 
 ## Main features
 
@@ -30,6 +33,12 @@ one fails; the extension writes the playbook and runs it.
 - **Run** locally (check mode, or for real and audited), in AWX, or on
   [Ansible Flow Server](https://github.com/ChistokhinSV/ansible-flow-server), with approvals. Run
   mode shows where every host went.
+- **Debug** in VS Code's debugger (F5): step through a flow one step at a time, with pause points
+  on the canvas that can wait for a condition, a number of arrivals, or only log a message, and
+  pauses where a host fails or cannot be reached. At a pause, Call Stack lists every host, Variables
+  shows its step inputs, host variables, flow data and facts, Watch and the Debug Console evaluate
+  Jinja for that host, and **Retry** runs a failed step again. Secrets stay masked. Check mode by
+  default; locally, in a container, WSL or over SSH.
 - **Scenario tests:** make chosen steps fail for chosen hosts and say where each must end. A
   simulation checks them as you edit; they also run in Ansible and in CI.
 - **Lenses** over the whole flow: inventory, data, code, access, timing, and changes since a
@@ -49,6 +58,11 @@ which hosts, and each host's result at the step that failed it.
 
 ![A skeleton run of three hosts: host-03 fails its ping and ends at Stopped](media/readme/run.gif)
 
+**Debug where it failed.** Set a pause point on a step, or let the run pause where a host fails.
+Pick a host in Call Stack, read its variables, try an expression in the Debug Console, then
+**Retry** the step or go on. See
+[Debug a flow](docs/guide/how-to/debug-a-flow.md).
+
 **Test where hosts end, without a run.** Show a scenario on the canvas, make a step fail for a
 host, and the simulation says at once where that host now ends.
 
@@ -67,8 +81,9 @@ When a flow should run for more people than you, there is
 server (docker compose, or a Linux service) that runs the same flows, read and run by this
 extension's own code. It adds shared projects from git, who may run, change or approve what,
 approval steps that wait for a person, schedules, execution environments, notifications, an audit
-log, a REST API and an MCP endpoint. Its pages show each run on the same canvas, and from VS Code
-**Run on Server** launches a flow there and follows it here.
+log, a REST API and an MCP endpoint. Its pages show each run on the same canvas and debug it in the
+browser, with the same pause points, variables and console, and from VS Code **Run on Server**
+launches a flow there and follows it here.
 
 It is free and MIT licensed, like the extension; you can try it in a few minutes with its
 [quick start](https://github.com/ChistokhinSV/ansible-flow-server#quick-start).
@@ -82,7 +97,7 @@ It is free and MIT licensed, like the extension; you can try it in a few minutes
 2. Click the **Ansible Flows** icon in the Activity Bar, then **New Flow** (or **Open Sample
    Flow…** for a flow that already runs).
 3. Add steps with **Add a Step** and **N**, answer the banner about failures, then **Run as
-   Skeleton** on `localhost`.
+   Skeleton** on `localhost`. Press **F5** to debug it instead.
 
 The **[first tutorial](docs/guide/tutorials/01-first-flow.md)** takes 10 minutes. Then:
 
