@@ -1,6 +1,7 @@
 // AFD-381: hooks for a page that holds the canvas and has its own debug toolbar (Ansible Flow
 // Server's debug workbench, config.hostToolbar): the page is told which node is selected, and the
 // canvas marks the steps of the host the page picked.
+import { pausable } from '../core/flow/canvasMenu';
 import { modelOf } from '../core/flow/model';
 import type { Ulid } from '../core/flow/types';
 import { type HostMark, hostMarks, hostTrail } from '../core/run/hostTrail';
@@ -28,6 +29,19 @@ export function reportSelection(): () => void {
   return useUi.subscribe((s, before) => {
     if (s.selection !== before.selection || s.hostToolbar !== before.hostToolbar) report(s);
   });
+}
+
+/**
+ * AFD-387: `editPausePoint` from the page (its Pause points list): the canvas's own Edit Pause
+ * Point… dialog for that step. Only with the host's toolbar and where the step's menu would offer it
+ * (debug runs); a node that is not there or cannot pause is ignored.
+ */
+export function editPausePointFromHost(node: unknown): void {
+  const s = useUi.getState();
+  if (!s.hostToolbar || !s.stepRuns || !s.debugRuns || typeof node !== 'string') return;
+  const doc = s.snapshot?.doc;
+  if (!doc || !pausable(modelOf(doc), node)) return;
+  s.setPointEdit(node);
 }
 
 let marks: {

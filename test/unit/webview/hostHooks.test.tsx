@@ -83,6 +83,7 @@ beforeEach(() => {
     hostToolbar: false,
     hostMark: null,
     pausePoints: [],
+    pointEdit: null,
     launch: null,
   });
   act(() => {
@@ -241,6 +242,33 @@ describe('AFD-381: revealNode', () => {
     expect(useUi.getState().selection.node).toBe(id('normalize'));
     // The canvas scrolled to it: it took the node to centre on.
     expect(useUi.getState().centerOn).toBeNull();
+    await settle();
+  });
+});
+
+describe('AFD-387: editPausePoint', () => {
+  const dialog = () => document.querySelector('[role="dialog"][aria-labelledby="afd-point-title"]');
+
+  it("opens the canvas's Edit Pause Point dialog for a step, with the host's toolbar", async () => {
+    render(<App />);
+    act(() => useUi.getState().setHostToolbar(true));
+    fromHost({ type: 'editPausePoint', node: id('normalize') });
+    expect(useUi.getState().pointEdit).toBe(id('normalize'));
+    expect(dialog()).not.toBeNull();
+    await settle();
+  });
+
+  it('is ignored in VS Code (no host toolbar), without debug runs, and for a node that cannot pause', async () => {
+    render(<App />);
+    fromHost({ type: 'editPausePoint', node: id('normalize') });
+    expect(useUi.getState().pointEdit).toBeNull();
+    act(() => useUi.setState({ hostToolbar: true, debugRuns: false }));
+    fromHost({ type: 'editPausePoint', node: id('normalize') });
+    expect(useUi.getState().pointEdit).toBeNull();
+    act(() => useUi.setState({ debugRuns: true }));
+    for (const node of [id('precheck'), id('start'), 'no-such-node', 42])
+      fromHost({ type: 'editPausePoint', node });
+    expect(useUi.getState().pointEdit).toBeNull();
     await settle();
   });
 });

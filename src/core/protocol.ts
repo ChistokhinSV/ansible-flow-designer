@@ -323,6 +323,12 @@ export type HostMessage =
    * marks the steps that host ran and the one it is paused at.
    */
   | { type: 'highlightHost'; host: string | null }
+  /**
+   * AFD-387: a page that holds the canvas (config.hostToolbar) opens the canvas's Edit Pause Point…
+   * dialog for a step (its id), as the step's menu does. Ignored where pause point settings cannot
+   * be set, and for a node that cannot hold a pause point.
+   */
+  | { type: 'editPausePoint'; node: Ulid }
   /** Opens a level on the canvas: `root` or a subflow node id (M4; tests and commands). */
   | { type: 'openLevel'; level: string }
   /** Switches the canvas mode (tests and commands, M7). */
