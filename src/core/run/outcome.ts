@@ -4,11 +4,13 @@
 // subflow, which is one play); the first error in plain words, masked and cut; and whether a
 // rollback put it back as it was.
 //
-// "Put back as it was" is said only when the host passed a step whose purpose is rollback
-// (`purpose: rollback`, format 1 `handler: rollback`) and left it by a port that is not a failure,
-// and the run did not fail it after: the flow says what a rollback is, nothing is guessed. Such a
-// host had a failure the flow handled, so it counts as going well (`ok`), as Ansible Flow Server's
-// host sets count it (its ADR-0038). Ansible Flow Server's run page and the run view say these.
+// "Put back as it was" is said when the host passed a step whose purpose is rollback
+// (`purpose: rollback`, format 1 `handler: rollback`) and left it by a port that is not a failure:
+// the flow says what a rollback is, nothing is guessed. The product owner chose (2026-11-29) to say
+// it whatever end the host reaches, because the standard Rollback pattern goes on to a Failed end:
+// such a host stays failed (`ok` false) and the run still fails, but it reads "put back". Only a
+// host a rollback took to an end that did not fail counts as going well (`ok`), as Ansible Flow
+// Server's host sets count it (its ADR-0038). Its run page and the run view say these.
 import { purposeOf } from '../flow/format';
 import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
@@ -35,7 +37,10 @@ export interface HostOutcome {
   ok: boolean;
   /** Where it went wrong (or, for a stopped host, the step it stopped at). */
   step?: { id: Ulid; key: string; title: string };
-  /** A rollback step put it back as it was (`outcome` is then `failed`, and `ok` true). */
+  /**
+   * A rollback step put it back as it was (`outcome` is then `failed`; `ok` is true only when the
+   * rollback led to an end that did not fail).
+   */
   putBack: boolean;
   /** It had a failure a wired fail port took on to an end that did not fail. */
   handled?: true;
@@ -133,6 +138,13 @@ export function hostOutcomes(
         (ports.rejected?.includes(host) || ports.timeout?.includes(host)),
     )?.[0];
 
+  const rollbacks = [...steps.values()]
+    .filter((i) => purposeOf(i.node) === 'rollback')
+    .map((i) => i.node.id);
+  /** A rollback step let it go by a port that is not a failure. */
+  const rolledBack = (host: string) =>
+    rollbacks.some((r) => left(r, host, (port) => !isFailPort(port)));
+
   const out = new Map<string, HostOutcome>();
   const wrong = (host: string, p: Found | undefined, fallback: { node?: Ulid; msg?: string }) => {
     if (out.has(host)) return;
@@ -145,7 +157,7 @@ export function hostOutcomes(
       outcome: unreachable ? 'unreachable' : 'failed',
       ok: false,
       ...(step ? { step } : {}),
-      putBack: false,
+      putBack: !unreachable && rolledBack(host),
       ...(error ? { error } : {}),
     });
   };
@@ -161,9 +173,6 @@ export function hostOutcomes(
 
   const ended = s.stoppedEarly || !!options.stopped;
   const ends = ended ? atEnds(doc, s, s.hosts) : undefined;
-  const rollbacks = [...steps.values()]
-    .filter((i) => purposeOf(i.node) === 'rollback')
-    .map((i) => i.node.id);
   const changed = s.changed ? new Set(Object.values(s.changed).flat()) : undefined;
   for (const host of s.hosts) {
     if (out.has(host)) continue;
@@ -191,7 +200,7 @@ export function hostOutcomes(
       }
     }
     const p = first(host);
-    const putBack = !!p && rollbacks.some((r) => left(r, host, (port) => !isFailPort(port)));
+    const putBack = !!p && rolledBack(host);
     const step = p ? stepOf(p.node) : undefined;
     const error = words(p?.problem.msg);
     out.set(host, {

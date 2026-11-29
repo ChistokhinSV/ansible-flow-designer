@@ -1,7 +1,7 @@
 // AFD-397: one word per host of a run (changed, not changed, failed, unreachable, stopped, not
-// reached), where it went wrong and the first error masked and cut, and "put back as it was" only
-// for a host a rollback step took to an end that did not fail. The summarizer records what each
-// step's tasks changed, routing left out.
+// reached), where it went wrong and the first error masked and cut, and "put back as it was" for a
+// host whose rollback step succeeded (going well only at an end that did not fail). The summarizer
+// records what each step's tasks changed, routing left out.
 import { describe, expect, it } from 'vitest';
 import type { Route } from '../../../src/core/engine/types';
 import type { FlowDocument } from '../../../src/core/flow/types';
@@ -110,15 +110,16 @@ describe('hostOutcomes', () => {
     ]);
   });
 
-  it('put back only when the rollback took it to an end that did not fail', () => {
+  it('put back whenever its rollback succeeded; it goes well only at an end that did not fail', () => {
+    // The standard Rollback pattern: Undo config's ok_hosts go on to a Failed end.
     const failedEnd = hostOutcomes(doc, {
       ...summary,
-      outcome: { ...summary.outcome, 'sw-edge-04': 'Failed at [undo] Undo config' },
+      outcome: { ...summary.outcome, 'sw-edge-04': 'Failed at [failed] Failed' },
     });
     expect(failedEnd.find((h) => h.name === 'sw-edge-04')).toMatchObject({
       outcome: 'failed',
       ok: false,
-      putBack: false,
+      putBack: true,
     });
   });
 
