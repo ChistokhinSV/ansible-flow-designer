@@ -2,7 +2,7 @@
 
 All notable changes to Ansible Flow Designer.
 
-## Unreleased
+## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 
 ### Added
 
