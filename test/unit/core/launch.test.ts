@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import {
   checkInputs,
+  inventoryLine,
   type LaunchFacts,
   launchFields,
   parsedPreview,
@@ -203,5 +204,22 @@ describe('the real-run confirmation', () => {
     expect(sameFacts(facts, { ...facts, count: 11 })).toBe(false);
     expect(sameFacts(facts, { ...facts, prod: [] })).toBe(false);
     expect(sameFacts(facts, { ...facts, environment: 'local' })).toBe(false);
+  });
+});
+
+describe("the dialog's Inventory line (AFD-385)", () => {
+  const cfg = ['[defaults]', 'inventory = inventory.ini', 'host_key_checking = False'].join('\n');
+  it('names the inventory ansible.cfg names before the dialog knows any hosts', () => {
+    expect(inventoryLine('', undefined, cfg)).toBe('inventory.ini (from ansible.cfg)');
+  });
+  it('the setting and the sources the inventory answered with come first', () => {
+    expect(inventoryLine('hosts.yml', ['other.ini'], cfg)).toBe('hosts.yml');
+    expect(inventoryLine('', ['/repo/inventory.ini'], cfg)).toBe('/repo/inventory.ini');
+  });
+  it("says Ansible's default without an ansible.cfg that names one", () => {
+    expect(inventoryLine('', [], undefined)).toMatch(/^Ansible's default/);
+    expect(inventoryLine('', [], ['[defaults]', 'forks = 5'].join('\n'))).toMatch(
+      /^Ansible's default/,
+    );
   });
 });

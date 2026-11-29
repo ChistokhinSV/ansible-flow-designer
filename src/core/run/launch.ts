@@ -5,6 +5,7 @@
 import { parse as parseYaml } from 'yaml';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { SECRET } from '../import/secrets';
+import { defaultInventory } from '../inventory/origins';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
 
@@ -218,6 +219,24 @@ export interface LaunchPlan {
     /** ADR-0040: Run ▾ › Debug: the run is a debug run (Run says Debug). */
     debug?: boolean;
   };
+}
+
+/**
+ * The dialog's Inventory line: the setting, else the sources the inventory answered with, else
+ * what the folder's ansible.cfg names (AFD-385: a dialog that opens before it has hosts knows no
+ * sources yet, and said Ansible's default while the run read the ansible.cfg one), else Ansible's
+ * own default.
+ */
+export function inventoryLine(
+  setting: string | undefined,
+  sources: readonly string[] | undefined,
+  ansibleCfg: string | undefined,
+): string {
+  if (setting) return setting;
+  if (sources?.length) return sources.join(', ');
+  const named = ansibleCfg ? defaultInventory(ansibleCfg) : [];
+  if (named.length) return `${named.join(', ')} (from ansible.cfg)`;
+  return "Ansible's default (/etc/ansible/hosts, unless an ansible.cfg names one)";
 }
 
 /** A target the run touches beyond the flow targets: nodes with an inventory_target (AFD-14). */

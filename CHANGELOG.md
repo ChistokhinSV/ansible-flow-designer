@@ -8,6 +8,12 @@ All notable changes to Ansible Flow Designer.
 
 - A debug run paused by **Step** before a step whose only point is **Log only, never pause** no longer says "at a pause point", and the Run panel's line on what Continue does no longer counts log points as pause points: they never pause.
 - On the canvas, a step stopped after hosts could not be reached reads "4 hosts unreachable · stopped" (or "1 host failed, 2 unreachable · stopped"), no longer "4 hosts failed · stopped"; a running step counts unreachable hosts apart from failed ones too.
+- The Run and Debug dialogs name the inventory the folder's `ansible.cfg` names ("Inventory: inventory.ini (from ansible.cfg)"), no longer Ansible's default `/etc/ansible/hosts`, which the run did not read.
+- **Run shown** in Run mode lists a debug run as a debug run, not as a skeleton run, and with no run shown yet it reads "Pick a run to show" instead of "The run shown is not among the kept runs".
+- An AWX job or workflow that ended is kept like a local run: after a reload, **Run shown** in Run mode lists it ("AWX job #161", "AWX workflow #162") and shows its view again, with the job, commit and **Open in AWX**. Before, Run mode said "No run of this flow yet".
+- The notification at the end of an AWX workflow says "AWX workflow #162", no longer "AWX job #162".
+- A parameter's **@** list opens under the field and moves the parameter's help line down, instead of covering it.
+- After you pan or zoom the canvas, a selected step no longer ends up under the zoom controls when the canvas narrows (the side panel opening, the window getting smaller).
 
 ## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 

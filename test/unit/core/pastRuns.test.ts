@@ -56,6 +56,14 @@ describe('kept runs (AFD-245)', () => {
     expect(stopped && pastRunLabel(stopped, 'en-GB')).toMatch(/did not finish$/);
   });
 
+  it('a debug run is listed as a debug run, not a skeleton (AFD-385)', () => {
+    const debug = pastRunOf(
+      run({ state: 'error', step: { debug: true } as unknown as RunView['step'] }),
+    );
+    expect(debug?.debug).toBe(true);
+    expect(debug && pastRunLabel(debug, 'en-GB')).toMatch(/· debug run · 3 hosts, did not finish$/);
+  });
+
   it('a run of the server still going says so, not "did not finish" (AFS-139)', () => {
     const going = { id: 'r5', mode: 'check' as const, startedAt: '2026-11-12T14:02:00.000Z' };
     expect(

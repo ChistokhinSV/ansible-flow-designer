@@ -25,6 +25,13 @@ describe('webview styles', () => {
     expect(base).toContain('--afd-right-width: 320px;');
   });
 
+  it("puts a field's @ menu in a row under the field, not over the help below it (AFD-360)", () => {
+    const css = readFileSync(join(DIR, '14-node-properties-page.css'), 'utf8');
+    const rule = /\.afd-chipfield > \.afd-ref-menu \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/position:\s*static/);
+    expect(rule).toMatch(/flex:\s*1 0 100%/);
+  });
+
   it('keeps every annotation rule on annotations (AFD-67: a bare .afd-section hid the panel dividers)', () => {
     const css = readFileSync(join(DIR, '21-annotations.css'), 'utf8').replace(
       /\/\*[\s\S]*?\*\//g,

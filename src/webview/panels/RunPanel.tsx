@@ -18,7 +18,13 @@ import {
   stepTime,
   testedCandidates,
 } from '../../core/run/view';
-import { decidedAgainst, hostsWord, outcomeWords, type RunWords } from '../../core/run/words';
+import {
+  awxRunWord,
+  decidedAgainst,
+  hostsWord,
+  outcomeWords,
+  type RunWords,
+} from '../../core/run/words';
 import {
   endRows,
   endWords,
@@ -69,9 +75,12 @@ function PastRuns({ run }: { run: RunView | null }) {
         {/* AFD-379: a run still going is kept when it ends: it is the run in progress. */}
         {shown ? null : (
           <option value="">
-            {run?.state === 'running' && !run.past
-              ? 'This run, in progress'
-              : 'The run shown is not among the kept runs'}
+            {/* AFD-385: with no run shown yet, the list asks for one. */}
+            {!run
+              ? 'Pick a run to show'
+              : run.state === 'running' && !run.past
+                ? 'This run, in progress'
+                : 'The run shown is not among the kept runs'}
           </option>
         )}
         {runs.map((r) => (
@@ -95,8 +104,7 @@ function describe(run: RunView, words: RunWords): string {
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;
   // AFD-244: what a partial run ran, and what it left out.
   if (run.partial) return `Local skeleton run of part of the flow. ${run.partial.line}`;
-  if (run.source === 'awx' && run.awx)
-    return `AWX ${run.awx.workflow ? 'workflow' : 'job'} #${run.awx.jobId} · ${run.awx.template}`;
+  if (run.source === 'awx' && run.awx) return `${awxRunWord(run.awx)} · ${run.awx.template}`;
   // AFS-139: a run on Ansible Flow Server is not a local run.
   if (run.source === 'runner') {
     const check = words === 'server' ? 'Check run' : 'Skeleton run';

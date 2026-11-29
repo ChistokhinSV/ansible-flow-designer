@@ -133,7 +133,8 @@ The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts f
   "stopped after <step>" or "failed <step>, then stopped".
 
 In the Run panel a debug run reads **Local debug run (check mode)** and its status **paused,
-debugging**; the run in progress is the **Run shown** until it ends and joins the kept runs. A
+debugging**; the run in progress is the **Run shown** until it ends and joins the kept runs,
+listed there as a **debug run**. A
 designer opened at a pause (from a launch.json debug session) opens in Run mode, with the ring on
 the paused step. The Debug dialog shows the **Vault password** field as soon as the hosts typed
 reach an inventory with vaulted values, also the first time it opens.

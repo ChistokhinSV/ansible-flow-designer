@@ -7,6 +7,13 @@ export type RunWords = 'designer' | 'server';
 /** "1 host", "4 hosts". */
 export const hostsWord = (n: number): string => `${n} ${n === 1 ? 'host' : 'hosts'}`;
 
+/**
+ * AFD-386: an AWX run by what it is: "AWX job #161" or "AWX workflow #162" (a workflow split at
+ * approvals has a workflow job id, not a job id).
+ */
+export const awxRunWord = (awx: { jobId: number; workflow?: boolean }): string =>
+  `AWX ${awx.workflow ? 'workflow' : 'job'} #${awx.jobId}`;
+
 /** The run button for a check-mode run. */
 export const checkButton = (words: RunWords): string =>
   words === 'server' ? 'Run a Check' : 'Run as Skeleton';

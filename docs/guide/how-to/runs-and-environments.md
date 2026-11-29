@@ -253,7 +253,9 @@ change them:
   the repository. The pick is this workspace's `afd.run.inventory`: runs, the launch dialog and the
   Inventory lens use it from then on.
 
-The launch dialog shows both too ("Runs in: … · Inventory: …"), each with **Change**.
+The launch dialog shows both too ("Runs in: … · Inventory: …"), each with **Change**. With no
+inventory picked, it names the one the folder's `ansible.cfg` names ("Inventory: inventory.ini
+(from ansible.cfg)"), else Ansible's own default.
 
 ## Run for real
 

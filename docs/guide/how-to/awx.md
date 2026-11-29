@@ -62,6 +62,11 @@ there.
 - with nothing selected, the run panel shows the job, status, commit, flow version, failed hosts
   and **Open in AWX**.
 
+An AWX job or workflow that ended is kept with the local runs (`afd.runs.keep`), so it is still
+there after a reload: **Run shown** lists it as "AWX job #161" or "AWX workflow #162", and picking
+it shows its view again, with the job, commit and **Open in AWX**. A run that is still going, or
+waits at an approval, is not kept until it ends: after a reload, follow it in AWX.
+
 ![Run mode following an AWX job](../images/awx-run-light.png)
 
 ## Mark tested

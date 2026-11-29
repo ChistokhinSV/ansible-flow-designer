@@ -1,10 +1,11 @@
 // AFD-245: reads and writes the runs kept of a flow (a storage folder, runs/<flow id>/<run id>):
 // run.json beside the run's events. Retention is the run folders' own (afd.runs.keep).
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { flowFileId, isFileId } from '../../core/flow/ids';
 import type { RunView } from '../../core/protocol';
 import { type PastRun, pastRunOf } from '../../core/run/pastRuns';
+import { pruneRuns } from './storage';
 
 const FILE = 'run.json';
 
@@ -20,6 +21,28 @@ export async function keepRun(runDir: string, run: RunView): Promise<void> {
   } catch {
     // The run is shown now all the same; it is only missing from the list later.
   }
+}
+
+/**
+ * AFD-386: keeps a finished run that has no run folder of its own (an AWX job or workflow): its
+ * folder is made for it, then the oldest beyond `keep` go, as for a local run.
+ */
+export async function keepFinishedRun(
+  storage: string,
+  flowId: string,
+  run: RunView,
+  keep: number,
+): Promise<void> {
+  // The ids name folders: only a flow's ULID and a run's time stamp do.
+  if (!isFileId(flowId) || !/^[0-9A-Za-z]+$/.test(run.id)) return;
+  const dir = join(runsDir(storage, flowId), run.id);
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch {
+    return;
+  }
+  await keepRun(dir, run);
+  await pruneRuns(storage, flowId, keep).catch(() => undefined);
 }
 
 async function readRun(dir: string, id: string): Promise<RunView | undefined> {

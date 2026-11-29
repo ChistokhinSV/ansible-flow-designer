@@ -196,3 +196,32 @@ export function panInto(
   const y = axis(box.y, box.height, viewport.y, pane.height);
   return x === viewport.x && y === viewport.y ? undefined : { x, y, zoom: viewport.zoom };
 }
+
+/**
+ * AFD-360 (b8.15): the pane changed size (the side panel opened, the window narrowed) under a view
+ * the user had moved, which is not fitted again. A step that was in view before and now lies under
+ * the zoom controls, or past the pane's edge, comes back clear of them, moving as little as it
+ * can; undefined when it stays clear, or was not in view before (the user had panned it away).
+ */
+export function clearAfterResize(
+  box: Rect,
+  viewport: Viewport,
+  before: { width: number; height: number },
+  after: { width: number; height: number },
+): Viewport | undefined {
+  const left = box.x * viewport.zoom + viewport.x;
+  const top = box.y * viewport.zoom + viewport.y;
+  const right = left + box.width * viewport.zoom;
+  const bottom = top + box.height * viewport.zoom;
+  if (left < 0 || top < 0 || right > before.width || bottom > before.height) return undefined;
+  const inPane = right <= after.width && bottom <= after.height;
+  const underControls =
+    right > after.width - CONTROLS_ROOM && bottom > after.height - CONTROLS_HEIGHT;
+  if (inPane && !underControls) return undefined;
+  return panInto(
+    box,
+    viewport,
+    { width: Math.max(1, after.width - CONTROLS_ROOM), height: after.height },
+    WHOLE_MARGIN,
+  );
+}

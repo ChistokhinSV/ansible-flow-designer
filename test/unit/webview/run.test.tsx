@@ -374,6 +374,35 @@ describe('Run mode', () => {
     });
   });
 
+  it('AFD-385: with no run shown, Run shown asks for one; a debug run is listed as one', () => {
+    act(() => {
+      useUi.getState().setRun(null);
+      useUi.setState({
+        pastRuns: [
+          {
+            id: 'r9',
+            mode: 'check',
+            startedAt: '2026-11-27T23:17:00Z',
+            ok: false,
+            hosts: 2,
+            failed: 0,
+            debug: true,
+          },
+        ],
+        pastRunsKnown: true,
+      });
+    });
+    const { unmount } = render(<RunPanel />);
+    const options = [...document.querySelectorAll('#afd-past-run option')].map(
+      (o) => o.textContent,
+    );
+    expect(options[0]).toBe('Pick a run to show');
+    expect(options[1]).toMatch(/· debug run · 2 hosts, did not finish$/);
+    expect(document.body.textContent).not.toContain('not among the kept runs');
+    unmount();
+    act(() => useUi.setState({ pastRuns: [], pastRunsKnown: false }));
+  });
+
   it('a passing run proposes the implemented nodes it ran as tested, in one command', () => {
     act(() =>
       useUi.getState().setRun({
