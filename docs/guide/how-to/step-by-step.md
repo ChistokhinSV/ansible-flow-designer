@@ -51,6 +51,8 @@ the keys are **F10** (Step) and **F8** (Continue, or Pause while a step runs), w
 has the focus; Stop has no key. Where the page has a debug toolbar of its own, the canvas names
 that toolbar's keys instead: **F10** (Step), **F5** (Continue or Pause) and **Shift+F5** (Stop). A run stopped while it waits ends as **stopped**, not failed: its hosts
 read "stopped before <step>" in the Run panel and the step reads "stopped before · 3 hosts".
+The run counts those hosts (in the Run panel and in **Run shown**) even when it was stopped
+before its first step.
 
 A step runs on all its hosts together. Steps no host reaches are not paused at. A subflow pauses at
 each step inside it, not at the subflow itself.

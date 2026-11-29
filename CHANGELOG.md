@@ -28,6 +28,7 @@ All notable changes to Ansible Flow Designer.
 - The notification at the end of an AWX workflow says "AWX workflow #162", no longer "AWX job #162".
 - A parameter's **@** list opens under the field and moves the parameter's help line down, instead of covering it.
 - After you pan or zoom the canvas, a selected step no longer ends up under the zoom controls when the canvas narrows (the side panel opening, the window getting smaller).
+- A debug run stopped before its first step counts its hosts in the Run panel and in **Run shown** ("4 hosts"), no longer "0 hosts".
 
 ## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 

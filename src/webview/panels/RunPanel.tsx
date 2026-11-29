@@ -7,7 +7,7 @@ import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
-import { pastRunLabel } from '../../core/run/pastRuns';
+import { pastRunLabel, runHosts } from '../../core/run/pastRuns';
 import {
   arrivals,
   edgeHosts,
@@ -177,7 +177,7 @@ function statusOf(
     const against = run.summary ? decidedAgainst(run.summary) : undefined;
     if (against)
       return { label: against === 'rejected' ? 'rejected' : 'not decided in time', tone: 'warn' };
-    const of = hostsWord(run.summary?.hosts.length ?? 0);
+    const of = hostsWord(runHosts(run).length);
     return { label: failed ? `failed · ${failed} of ${of}` : 'failed', tone: 'warn' };
   }
   if (runPassed(run)) return { label: `passed · exit ${run.rc}`, tone: 'ok' };
@@ -417,16 +417,8 @@ export function RunPanel() {
   const st = statusOf(run, words);
   const s = run.summary;
   const outcome = Object.entries(s?.outcome ?? {});
-  // AFD-378: the summary learns its hosts at the end of a play; a run paused before its first
-  // step's play ended said "0 hosts" while hosts waited. The hosts held at the pause count too.
-  const paused = run.state === 'running' ? run.step?.paused : undefined;
-  const hostList = [
-    ...new Set([
-      ...(s?.hosts ?? []),
-      ...(paused?.hosts ?? []),
-      ...(paused?.failed ?? []).map((f) => f.host),
-    ]),
-  ];
+  // AFD-378, AFD-393: the hosts held at a pause or a stop count before the summary learns them.
+  const hostList = runHosts(run);
   return (
     <div className="afd-panel-body" data-run-panel={run.state}>
       <h2 className="afd-panel-title">
