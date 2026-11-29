@@ -24,7 +24,7 @@ import {
   targetsOf,
 } from '../../core/run/launch';
 import { revealAfterRun } from '../../core/run/redact';
-import { STEP_TIMEOUT_S } from '../../core/run/step';
+import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/run/step';
 import type { DebugRunHooks } from '../../node/debug/adapter';
 import type { Execution } from '../../node/run/exec';
 import {
@@ -33,7 +33,13 @@ import {
   repositoryCallbacks,
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
-import { LIVE_MS, runFlow as runGenerated, STALL_MS } from '../../node/run/runFlow';
+import { takeLock } from '../../node/run/lock';
+import {
+  LIVE_MS,
+  runFlow as runGenerated,
+  STALL_MS,
+  type StepDriver,
+} from '../../node/run/runFlow';
 import { KEEP_RUNS } from '../../node/run/storage';
 import { rootFromGenerated } from '../codegen';
 import { environmentFor, type ProbeManager } from '../env/environment';
@@ -73,6 +79,22 @@ export interface RunOptions {
    * filters and whether it pauses before the first step come from the debug session.
    */
   debug?: DebugRunHooks;
+  /**
+   * AFD-398 (ADR-0041): a check-mode run an agent started through Copilot's run tools. Its id,
+   * reports and driver go to the run registry too; it asks nothing (inputs and the vault password
+   * come with it); its points join the debug session's; a pause waits `pauseTimeoutS`. Set by the
+   * run tools only, never from a command argument.
+   */
+  agent?: {
+    id: string;
+    report(run: RunView): void;
+    started(stop: () => Promise<void>, driver?: StepDriver): void;
+    points?: PointSpec[];
+    failures?: FailureFilters;
+    pauseTimeoutS: number;
+    /** What the audit log says of the agent (source, client, debug). */
+    audit: Record<string, unknown>;
+  };
 }
 
 export interface RunDeps {
@@ -127,7 +149,8 @@ export async function runFlow(
   options: RunOptions,
 ): Promise<RunView> {
   const startedAt = new Date().toISOString();
-  const id = stamp();
+  const agent = options.agent;
+  const id = agent?.id ?? stamp();
   const fail = (error: string, errorCode?: RunErrorCode): RunView => {
     const run: RunView = {
       id,
@@ -137,9 +160,12 @@ export async function runFlow(
       error,
       ...(errorCode ? { errorCode } : {}),
     };
+    agent?.report(run);
     deps.report(run);
     return run;
   };
+  // ADR-0041: an agent's run is check mode, always.
+  if (agent && options.mode !== 'check') return fail('Runs from tools are check-mode runs');
 
   const prepared = await prepareRun(document, deps.schema, { refuseKept: true });
   if (!prepared.ok) return fail(prepared.error);
@@ -174,7 +200,7 @@ export async function runFlow(
 
   const env = environmentFor(folder.uri);
   if (!env.ok) {
-    showEnvironmentError(env.error, () => runFlow(document, deps, options));
+    if (!agent) showEnvironmentError(env.error, () => runFlow(document, deps, options));
     return fail(env.error, 'environment');
   }
   const inputs = await collectInputs(doc, options.inputs, deps.state, options.mode === 'check');
@@ -204,7 +230,11 @@ export async function runFlow(
 
   const ask = config.get<'auto' | 'always' | 'never'>('run.askVaultPassword', 'auto');
   let vaultPassword: string | undefined = options.vaultPassword;
-  if (vaultPassword === undefined && (ask === 'always' || (ask === 'auto' && facts.vault))) {
+  if (
+    !agent &&
+    vaultPassword === undefined &&
+    (ask === 'always' || (ask === 'auto' && facts.vault))
+  ) {
     vaultPassword = await vscode.window.showInputBox({
       title: 'Vault password',
       prompt: 'Used for this run only; never stored or logged',
@@ -298,6 +328,23 @@ export async function runFlow(
     });
   };
 
+  // AFD-398: one debugger per flow across processes (an MCP server may debug it); an agent's run
+  // took the lock in the run registry already.
+  let release: (() => void) | undefined;
+  if ((options.step || options.debug) && !agent) {
+    const lock = await takeLock(deps.storage.fsPath, doc.flow.id, {
+      what: options.debug ? 'a debug run' : 'a step-by-step run',
+    });
+    if ('held' in lock) {
+      if (partial)
+        await vscode.workspace.fs
+          .delete(codeDir, { recursive: true })
+          .then(undefined, () => undefined);
+      return fail(lock.held);
+    }
+    release = lock.release;
+  }
+
   return runGenerated(
     {
       id,
@@ -324,10 +371,11 @@ export async function runFlow(
         ? {
             step: {
               every: options.debug.every,
-              points: options.debug.points,
-              timeoutS: config.get<number>('run.stepTimeout', STEP_TIMEOUT_S),
+              points: [...options.debug.points, ...(agent?.points ?? [])],
+              timeoutS:
+                agent?.pauseTimeoutS ?? config.get<number>('run.stepTimeout', STEP_TIMEOUT_S),
               debug: true,
-              failures: options.debug.failures,
+              failures: agent?.failures ?? options.debug.failures,
             },
           }
         : options.step
@@ -351,12 +399,14 @@ export async function runFlow(
         vault: vaultPassword !== undefined,
         ...(options.step || options.debug ? { stepByStep: true } : {}),
         ...(options.debug ? { debug: true } : {}),
+        ...(agent?.audit ?? {}),
       },
     },
     {
       report: (run) => {
         stepReported(document.uri, run);
         options.debug?.report(run);
+        agent?.report(run);
         deps.report(run);
       },
       execute: inTerminal,
@@ -369,6 +419,7 @@ export async function runFlow(
         });
         const stepping = step ? stepStarted(document.uri, step, !!options.debug) : undefined;
         if (step) options.debug?.started(step);
+        agent?.started(stop, step);
         return () => {
           registration.dispose();
           stepping?.dispose();
@@ -394,5 +445,5 @@ export async function runFlow(
         if (revealAfterRun({ designerOpen, ...end })) void showRunTerminal(document.uri);
       },
     },
-  );
+  ).finally(() => release?.());
 }

@@ -240,6 +240,25 @@ function scenariosReference(): string {
   ].join('\n');
 }
 
+/** AFD-398 (ADR-0041): check-mode runs and debugging with the flow_run_* tools. */
+function runsReference(): string {
+  return [
+    '## Runs from the tools',
+    '',
+    "Only when the user asked to run or debug a flow. Runs are check mode only, in the user's Ansible environment: they connect to the hosts, and bound modules report what they would change.",
+    '',
+    '1. `flow_run_check` (path, inputs, partial) says what a run would do and what is in the way. Nothing runs.',
+    '2. `flow_run_launch` runs it. `debug: true` pauses where a host fails a step (`failures: {failed, unreachable}`), before `points` (a step key, `sub/step` inside a subflow, or `{node, condition, hits, log}`) and, with `stop_on_entry`, before the first step. `partial: {node, only}` starts at a top-level step or runs it alone. It answers when the run pauses or ends, or after `wait_s` (default 30, at most 120).',
+    '3. At a pause, `flow_run_inspect`: `scopes` for a host (names, types, sizes), `vars` with `scope` (inputs, host, flow, facts) and `path`, `eval` with `expr` for one host, `watch` with `exprs` across hosts. Lookups are refused; secrets come back as `masked: <why>`.',
+    "4. `flow_run_step` with `step`, `continue`, `retry` (at a failure pause: the step runs again on the failed hosts; changes are not undone) or `stop` (at any time). `flow_run_status` says where the run is; `output_tail` adds the end of Ansible's output.",
+    '',
+    'Refused, with words to pass on to the user: a step with `check_mode: false` (it would run for real), production-looking hosts (unless the user allows them with afd.ai.allowProductionHosts), a flow that needs a secret input, or the vault password without afd.ai.vaultPasswordFile, and a flow debugged elsewhere. Never pass a secret as an input. One run per flow; a run stops after 15 minutes, a pause nobody answers after 10.',
+    '',
+    'To fix a failure: launch with debug, read the failed hosts at the pause, inspect their inputs and variables, change the flow with flow_edit, then stop the run and launch again (Retry runs the code the run started with).',
+    '',
+  ].join('\n');
+}
+
 export type ReferenceTopic =
   | 'all'
   | 'format'
@@ -247,7 +266,8 @@ export type ReferenceTopic =
   | 'patterns'
   | 'ops'
   | 'problems'
-  | 'scenarios';
+  | 'scenarios'
+  | 'runs';
 
 export function reference(topic: ReferenceTopic = 'all'): string {
   const parts: Record<Exclude<ReferenceTopic, 'all'>, () => string> = {
@@ -257,6 +277,7 @@ export function reference(topic: ReferenceTopic = 'all'): string {
     ops: opsReference,
     problems: problemsReference,
     scenarios: scenariosReference,
+    runs: runsReference,
   };
   if (topic !== 'all') return parts[topic]();
   return Object.values(parts)
@@ -293,6 +314,13 @@ export function referenceFiles(): Record<string, string> {
       '# Scenario tests',
       '',
       scenariosReference().replace(/^## Scenario tests\n\n/, ''),
+    ].join('\n'),
+    'runs.md': [
+      GENERATED,
+      '',
+      '# Runs from the tools',
+      '',
+      runsReference().replace(/^## Runs from the tools\n\n/, ''),
     ].join('\n'),
   };
 }

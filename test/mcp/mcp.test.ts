@@ -72,6 +72,11 @@ describe('MCP server', () => {
         'flow_new',
         'flow_import',
         'flow_reference',
+        'flow_run_check',
+        'flow_run_inspect',
+        'flow_run_launch',
+        'flow_run_status',
+        'flow_run_step',
         'flow_scenarios',
         'flow_validate',
         'inventory',
@@ -82,6 +87,26 @@ describe('MCP server', () => {
     expect(tools.find((t) => t.name === 'flow_edit')?.annotations?.readOnlyHint).toBe(false);
     expect(client.getInstructions()).toContain('flow_describe before changing it');
     expect((await call('flow_list', {})).text).toContain(`${FLOW}: "Edge baseline"`);
+  });
+
+  it('AFD-398: the run tools run in check mode only; a run call does not hold up edits', async () => {
+    const launch = (await client.listTools()).tools.find((t) => t.name === 'flow_run_launch');
+    expect(launch?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: true,
+    });
+    expect(client.getInstructions()).toContain('only when the user asked you to run or debug it');
+    const real = await call('flow_run_launch', { mode: 'real' });
+    expect(real).toMatchObject({ isError: true, text: expect.stringMatching(/check mode only/) });
+    expect((await call('flow_run_status', {})).text).toMatch(/No runs here yet/);
+    // A check (which may wait for a probe) and a read side by side: both answer.
+    const [check, list] = await Promise.all([
+      call('flow_run_check', { path: FLOW }),
+      call('flow_list', {}),
+    ]);
+    expect(check.text).toContain(`${FLOW} ("Edge baseline"), check mode`);
+    expect(list.text).toContain(FLOW);
   });
 
   it('an edit is written like a save: version bumped once against HEAD, generated/ refreshed', async () => {

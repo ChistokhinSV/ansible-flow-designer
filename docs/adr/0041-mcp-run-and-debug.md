@@ -188,3 +188,36 @@ half of it.
 - The tool list grows from 12 to 17; agents that limit tool counts (Cursor) feel it.
 - The MCP process holds runs: tool calls of the run tools must not wait in the one-at-a-time edit
   queue of `main.ts`, or a 30 s wait would block every edit.
+
+## As built (AFD-398)
+
+- `src/core/ai/runTools.ts`: the arguments, the refusals before a run (`blockers`), key to node id
+  for points, the answers (`statusText`, `checkText`, `inspectText`) and the confirmation texts
+  (`runConfirmation`). The specs are in `TOOL_SPECS`; the handlers send `flow_run_*` to
+  `FlowIO.runs`, so a server's read-only flow tools do not offer them.
+- `src/node/ai/agentRuns.ts`: the registry (limits, waits, time limit, stop on close, audit
+  fields, the vault file read). `runPrepare.ts` reads the flow, fills inputs, trims a partial run,
+  generates its code and finds `check_mode` that is not true on bindings and, through
+  `checkModeScan.ts`, in the repository's roles and playbooks the steps call (a collection's role
+  is listed as not read). `src/node/run/lock.ts`: `runs/<flow id>/debug.lock`, taken by every
+  agent run and by VS Code's step-by-step and debug runs; a lock whose process is gone is taken
+  over.
+- Standalone: `src/mcp/runBackend.ts` generates into `<flow folder>/.afd-agent-<run>/` (removed at
+  the end), probes the inventory with `ProbeClient`, runs through `runFlow` with a child process
+  and keeps the output (colours stripped, the vault password replaced). Storage: the folder above
+  `mcp/` (the extension's), or `AFD_MCP_STORAGE`. Run tools skip the edit queue; stdin closing
+  stops every run.
+- VS Code: `src/extension/ai/chatRuns.ts` runs through the extension's runner with
+  `RunOptions.agent` (id, reports, driver, points, the 10-minute pause, audit fields; it asks
+  nothing). A debug run goes through `debugFlow`, so it is a visible session. The agent's points
+  join the session's breakpoints when the run starts; a later Breakpoints change replaces them.
+- Bundles: the run tools' code is loaded on the first run tool call, from `dist/chat-runs.js`
+  (VS Code; the runner, debugger, probes and workspace lookups are handed to it, so no state is
+  copied) and `dist/mcp-runs.js` (copied beside `mcp.js` by the setup). `extension.js` and
+  `mcp.js` stay within their budgets (1,330 and 1,263 KB). The lock's in-process map is on
+  `globalThis`, shared by both copies of `lock.ts`. `runToolNames.ts` is what the start bundles
+  need of the run tools.
+- Settings (machine scope, read from user settings only by the MCP server too):
+  `afd.ai.allowProductionHosts`, `afd.ai.vaultPasswordFile`, `afd.ai.runTimeout`.
+- Decision 7: the tools never mention real runs; a `mode` other than check (or `real`,
+  `check: false`) is refused with "check mode only", nothing else.

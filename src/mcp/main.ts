@@ -3,11 +3,13 @@
 // tools; files are read and written on disk. stdout carries the protocol: log to stderr only.
 
 import { appendFileSync, statSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { runTool } from '../core/ai/handlers';
+import { isRunTool } from '../core/ai/runToolNames';
 import { TOOL_SPECS } from '../core/ai/specs';
 import { createIdFactory } from '../core/flow/ids';
 import { createSchemaValidator } from '../core/flow/schema';
@@ -26,6 +28,7 @@ A draw.io file or an image of a flow: flow_export (draw.io with a page per level
 Existing playbooks, roles or AWX templates: read them with source_outline (each task's impl to copy), then design the flow by intent with flow_new and flow_edit; flow_import only for an exact copy.
 Scenario tests (<key>.scenarios.yaml: which hosts fail where, and where each must end): flow_scenarios lists and checks them in a simulation, adds or updates them (expectations default to where the simulation sends each host) and verifies them in Ansible; after changing a flow's wiring, check its scenarios.
 The inventory the runs use (hosts, groups, variables): the inventory tool lists what is written in its files and changes it with ops (add_host, move_host, add_group, set_var and others), keeping comments; hosts of a dynamic source or of a range are read-only, vaulted values and values of secret-looking names are not shown.
+Running a flow (only when the user asked you to run or debug it): flow_run_check says what a run would do and what is in the way; flow_run_launch runs it in check mode, with debug: true pausing on failures and at points; flow_run_step (step, continue, retry, stop) and flow_run_inspect (variables, eval, watch at a pause) drive it; flow_run_status says where it is. Check mode only; secrets never pass through the tools.
 flow_reference explains the format, ports, patterns, ops and scenarios. The ansible-flow skill has the full rules and examples.`;
 
 /**
@@ -78,7 +81,8 @@ const isDir = (path: string) => {
   }
 };
 const START_ROOTS = startRoots(process.env.AFD_MCP_ROOTS, process.cwd(), homedir(), isDir);
-const io = new FsFlowIO(START_ROOTS, createSchemaValidator(), createIdFactory());
+const schema = createSchemaValidator();
+const io = new FsFlowIO(START_ROOTS, schema, createIdFactory());
 trace('start', {
   version: __AFD_VERSION__,
   cwd: process.cwd(),
@@ -91,6 +95,30 @@ const server = new Server(
   { name: 'ansible-flow', version: __AFD_VERSION__ },
   { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
 );
+
+/**
+ * AFD-398 (ADR-0041): check-mode runs for the run tools, loaded on their first call (mcp-runs.js
+ * beside mcp.js: the server that only edits flows starts without it). Runs are kept in the
+ * extension's storage the server was installed in (AFD_MCP_STORAGE names another); the probe ships
+ * beside mcp.js.
+ */
+let runs: ReturnType<typeof import('./runBackend').createHeadlessRuns> | undefined;
+const loadRuns = async () => {
+  runs ??= (await import('./runBackend')).createHeadlessRuns(io, {
+    serverDir: __dirname,
+    env: process.env,
+    tmp: tmpdir(),
+    probeDir: join(__dirname, 'probe'),
+    schema,
+    client: () => {
+      const c = server.getClientVersion();
+      return c ? { name: c.name, version: c.version } : undefined;
+    },
+    log: (line) => trace('probe', { line }),
+  });
+  return runs;
+};
+io.runs = { call: async (name, input) => (await loadRuns()).call(name, input) };
 
 async function useClientRoots(): Promise<void> {
   if (!server.getClientCapabilities()?.roots) {
@@ -141,13 +169,19 @@ server.setRequestHandler('tools/list', async () => {
 let queue: Promise<unknown> = Promise.resolve();
 server.setRequestHandler('tools/call', (request) => {
   const started = Date.now();
-  const call = queue.then(async () => {
+  // AFD-398: a run tool waits up to two minutes for a pause; it only reads flows, so it does not
+  // wait in the edit queue, and edits do not wait for it.
+  const run = isRunTool(request.params.name);
+  const work = async () => {
     try {
       const r = await runTool(io, request.params.name, request.params.arguments ?? {});
       trace('call', { tool: request.params.name, ms: Date.now() - started, ok: !r.isError });
-      // AFD-165: an error names files relative to the roots, never by absolute path.
+      // AFD-165: an error names files relative to the roots, never by absolute path. A run's
+      // answer carries Ansible's output and messages: always.
       return {
-        content: [{ type: 'text' as const, text: r.isError ? io.hidePaths(r.text) : r.text }],
+        content: [
+          { type: 'text' as const, text: r.isError || run ? io.hidePaths(r.text) : r.text },
+        ],
         ...(r.isError ? { isError: true } : {}),
       };
     } catch (e) {
@@ -158,10 +192,27 @@ server.setRequestHandler('tools/call', (request) => {
         isError: true,
       };
     }
-  });
+  };
+  if (run) return work();
+  const call = queue.then(work);
   queue = call.catch(() => undefined);
   return call;
 });
+
+/**
+ * AFD-398: the client closed the connection (stdin ended): every live run is stopped, so no
+ * container, ssh relay or paused run outlives the agent's session; then the probes.
+ */
+let closed = false;
+const close = async () => {
+  if (closed) return;
+  closed = true;
+  if (!runs) return;
+  trace('close', { runs: runs.live() });
+  await runs.stopAll().catch(() => undefined);
+};
+process.stdin.on('end', () => void close());
+process.stdin.on('close', () => void close());
 
 // AFD-195: protocol errors (a message that does not parse, a failed send) go to the trace.
 server.onerror = (e) => trace('error', { where: 'protocol', message: e.message });

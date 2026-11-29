@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Agents run and debug a flow in check mode:** five new AI tools let Copilot, Claude Code and the other agents check what a run would do, run the flow in check mode on your machine, pause where a host fails or before chosen steps, read a host's variables and evaluate expressions at a pause, and send Step, Continue, Retry or Stop. In VS Code a debug run an agent starts is a debug session you see and can drive. Real runs stay with you: steps with `check_mode: false`, production-looking hosts (unless `afd.ai.allowProductionHosts` is on) and flows that need a secret are refused; the vault password comes only from a file named in `afd.ai.vaultPasswordFile`. A run stops after 15 minutes (`afd.ai.runTimeout`), and VS Code and an agent never debug the same flow at once.
 - For pages that embed the designer: an inventory as data (its sources and which can be changed, groups as a tree, hosts, variables with where each is written, read-only places with the reason, problems), and a batch of inventory changes planned on the files with the inventory tool's rules, so a page can show and change an inventory as the tool does. Vaulted values and values whose name looks like a secret are masked the same way.
 
 - **Import AWX Workflow or Job Template** works with Ansible Automation Platform 2.5 and later: with `afd.awx.url` set to the platform's address, it finds the controller's API under `/api/controller/v2/`.

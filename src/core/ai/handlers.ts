@@ -39,6 +39,7 @@ import { type InventoryInput, type InventoryIO, inventoryTool } from './inventor
 import { applyOps, type Op, OpError, type OpsContext } from './ops';
 import { type ReferenceTopic, reference } from './reference';
 import { keyPath, RefError, resolveNode, withoutIds } from './refs';
+import { isRunTool, NOT_HERE, type RunTools } from './runToolNames';
 import {
   type ScenariosInput,
   scenarioProblemLines,
@@ -98,6 +99,11 @@ export interface FlowIO {
   generate?(path: string): Promise<string[]>;
   /** AFD-191: whether generated/ matches the flow ("current", "out of date: …"); undefined if unknown. */
   codeState?(path: string): Promise<string | undefined>;
+  /**
+   * AFD-398 (ADR-0041): check-mode runs and debugging for the flow_run_* tools. Absent where the
+   * host does not run flows for agents (a server's read-only flow tools).
+   */
+  runs?: RunTools;
 }
 
 export interface ToolResult {
@@ -297,7 +303,7 @@ export async function flowValidate(
 }
 
 export function flowReference(input: { topic?: ReferenceTopic }): ToolResult {
-  const topics = ['all', 'format', 'ports', 'patterns', 'ops', 'problems', 'scenarios'];
+  const topics = ['all', 'format', 'ports', 'patterns', 'ops', 'problems', 'scenarios', 'runs'];
   const topic = input.topic ?? 'all';
   if (!topics.includes(topic)) return fail(`topic is one of ${topics.join(', ')}`);
   return { text: reference(topic) };
@@ -786,6 +792,8 @@ export async function runTool(io: FlowIO, name: string, input: unknown): Promise
     flow_describe: 'level <subflow>, nodes, detail: brief, only_problems or page',
     flow_validate: 'summary: true, code, node or page',
     source_outline: 'page or focus',
+    flow_run_status: 'a smaller output_tail',
+    flow_run_inspect: 'a path deeper in, or count',
   };
   return {
     ...r,
@@ -800,6 +808,8 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
   const named = args as Record<string, unknown>;
   if (name !== 'source_outline' && named.path === undefined && typeof named.flow === 'string')
     args = { ...named, path: named.flow } as unknown as Record<string, never>;
+  // AFD-398: the run tools read the flow themselves and answer with their own words.
+  if (isRunTool(name)) return io.runs ? io.runs.call(name, args) : fail(NOT_HERE);
   switch (name) {
     case 'flow_list':
       return flowList(io);

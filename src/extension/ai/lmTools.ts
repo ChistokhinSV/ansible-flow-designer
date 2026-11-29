@@ -7,6 +7,7 @@ import { COPILOT_PREFIX } from '../../core/ai/contributions';
 import { type FlowIO, runTool } from '../../core/ai/handlers';
 import type { InventoryIO } from '../../core/ai/inventory';
 import { type Op, opLabel } from '../../core/ai/ops';
+import { isRunTool, type RunToolName } from '../../core/ai/runToolNames';
 import { isSourceFile, SKIP_GLOB, SOURCE_MAX_BYTES } from '../../core/ai/sourceRules';
 import { TOOL_SPECS, type ToolSpec } from '../../core/ai/specs';
 import { parseFlow } from '../../core/flow/document';
@@ -90,7 +91,11 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
 }
 
 /** A tool's path as a URI inside the workspace; anything else is refused. */
-async function resolve(path: string, mustExist = true, exportFile = false): Promise<vscode.Uri> {
+export async function resolve(
+  path: string,
+  mustExist = true,
+  exportFile = false,
+): Promise<vscode.Uri> {
   if (exportFile && !/\.(drawio|svg)$/i.test(path))
     throw new Error(`${path}: exports are .drawio or .svg files`);
   if (!exportFile && !path.endsWith('.flow.yaml'))
@@ -456,6 +461,25 @@ export function inventoryConfirmation(input: Record<string, unknown>): PreparedT
   };
 }
 
+/**
+ * AFD-398 (ADR-0041): the confirmation of flow_run_launch (the flow, the environment, the host
+ * count, check mode, whether it pauses) and flow_run_step (the command). The launch reads the
+ * inventory first, as flow_run_check does.
+ */
+export async function runPrepared(
+  spec: ToolSpec,
+  input: Input,
+  io: FlowIO,
+): Promise<PreparedToolInvocation> {
+  const c = await io.runs?.confirmation?.(spec.name as RunToolName, input).catch(() => undefined);
+  const invocationMessage = `${spec.title}: ${typeof input.path === 'string' ? input.path : 'the open flow'}`;
+  if (!c) return { invocationMessage };
+  return {
+    invocationMessage,
+    confirmationMessages: { title: c.title, message: new vscode.MarkdownString(c.message) },
+  };
+}
+
 class FlowTool implements LanguageModelTool<Input> {
   constructor(
     private readonly spec: ToolSpec,
@@ -463,8 +487,13 @@ class FlowTool implements LanguageModelTool<Input> {
     private readonly lm: LmTools,
   ) {}
 
-  prepareInvocation(options: ToolPrepareOptions<Input>): PreparedToolInvocation {
+  prepareInvocation(
+    options: ToolPrepareOptions<Input>,
+  ): PreparedToolInvocation | Promise<PreparedToolInvocation> {
     const input = options.input ?? {};
+    // AFD-398: a launch or a step asks first, naming what runs; check, status and inspect only read.
+    if (isRunTool(this.spec.name) && !this.spec.readOnly)
+      return runPrepared(this.spec, input, this.io);
     const where =
       typeof input.path === 'string'
         ? input.path

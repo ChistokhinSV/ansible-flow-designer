@@ -95,6 +95,11 @@ Good to know:
 | `flow_import`       | imports a playbook or an AWX template one to one, one step per task ([import](import.md))                                                     |
 | `flow_scenarios`    | lists, checks, adds, updates and deletes [scenario tests](scenario-tests.md), and verifies them in Ansible                                    |
 | `inventory`         | lists the inventory the runs use (its files, groups, hosts and variables as written) and changes it: hosts, groups and variables, all or none |
+| `flow_run_check`    | says what a check-mode run would do and what is in the way, without running ([run and debug](#run-and-debug-a-flow))                          |
+| `flow_run_launch`   | runs the flow in check mode; with `debug`, it pauses on failures and at points                                                                |
+| `flow_run_status`   | where a run is: each step's hosts by port, the pause, the first errors, the end of the output                                                 |
+| `flow_run_step`     | at a pause: step, continue, retry or stop                                                                                                     |
+| `flow_run_inspect`  | at a pause: a host's variables, an expression, or expressions across hosts                                                                    |
 - **Large flows:** every answer stays under about 40,000 characters; a longer one comes in pages
   (`page`) or says how to ask for less. `flow_validate` takes `summary: true` (problems by code,
   the fix once), `code`, `node` and `severity`; `flow_describe` takes `nodes`, `detail: brief`
@@ -151,6 +156,56 @@ the same rules as the [Inventory view](runs-and-environments.md#edit-the-invento
   and where. Other values go to the agent's model as they are written: keep secrets vaulted, or
   under such a name.
 - In Copilot, a change asks first and lists each op; a variable's value is not repeated there.
+
+### Run and debug a flow
+
+Ask "run the change flow on fw-01 and tell me where it fails" or "why does sw-edge-01 take the
+other branch?", and the agent can run the flow in check mode on your machine and look inside it,
+as you would in the [debugger](debug-a-flow.md). It works in Copilot and in every agent the setup
+registers.
+
+1. `flow_run_check` says what a run would do: the Ansible environment, the inventory, the hosts the
+   targets match, what looks like production, missing inputs, whether the vault password is
+   needed, and anything in the way. Nothing runs.
+2. `flow_run_launch` runs it with `ansible-playbook` in check mode. With `debug: true` it pauses
+   where a host fails a step, before the steps given as `points` (a key, or a condition, a hit
+   count or a log message, as in **Edit Pause Point…**) and, with `stop_on_entry`, before the
+   first step. `partial` runs from a top-level step, or that step alone.
+3. The answer comes when the run pauses or ends (or after `wait_s`, 30 seconds by default): the
+   pause in the debugger's words ("Paused after Apply config: 1 of 4 hosts failed (attempt 1)"),
+   each failed host's task and message, each step's hosts by port, the first errors.
+4. At a pause, `flow_run_inspect` reads a host's variables by scope (step inputs, host variables,
+   flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
+   `flow_run_step` sends step, continue, retry or stop. `flow_run_status` with `output_tail` shows
+   the end of Ansible's output.
+
+In VS Code, a debug run the agent starts is a debug session you see: Call Stack, Variables and the
+canvas follow it, and you can press Continue or Stop yourself. Its output is in the run's terminal.
+Runs from the MCP server show in **Run shown** in Run mode once they end.
+
+**What the agent cannot do:**
+
+- **Run for real.** The tools run check mode only. Check mode still connects to the hosts with your
+  credentials, and a task marked `check_mode: false` runs for real even then, so a flow with such
+  a step (in a binding, or in a role or playbook of the repository it calls) is refused; the check
+  lists them. Run it yourself from VS Code.
+- **See a secret.** A secret-looking input is never taken as an argument, and a flow that needs
+  one is refused. The vault password comes from a file you name in `afd.ai.vaultPasswordFile`: the
+  run reads it, the agent never sees it; without the setting, a flow that needs it is refused.
+  Variables come back masked with the reason ("masked: vault"), lookups are refused, and the
+  output has the password replaced.
+- **Run on production-looking hosts or groups**, unless you turn on
+  `afd.ai.allowProductionHosts`.
+- **Run long.** A run stops after 15 minutes (`afd.ai.runTimeout`, at most 60); a pause nobody
+  answers stops it after 10 minutes. One run per flow, two at a time.
+- **Debug a flow you debug.** VS Code and an MCP server never debug the same flow at once: the
+  second one is refused and says who has it.
+
+The three settings are read from your user settings only, by VS Code and by the MCP server: a
+repository cannot set them. Every run goes to the audit log, with `source: mcp` or `chat`, the
+agent's name and whether it was a debug run, never input values. In Copilot, a launch and each
+step ask first and say what runs; check, status and inspect only read. Terminal agents ask by
+their own rules. When the agent's session ends, its runs are stopped.
 
 ## See what an agent changed
 

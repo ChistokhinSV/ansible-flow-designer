@@ -1,18 +1,20 @@
 // Activation composes the extension (AFD-37): the shared services (Host), the flow documents'
 // lifecycle, the designer, and each area's commands. Commands live in their area's module.
 import * as vscode from 'vscode';
+import type { RunTools } from '../core/ai/runToolNames';
 import { parseFlow } from '../core/flow/document';
 import { KEEP_RUNS, sweepRuns } from '../node/run/storage';
 import { hostSummary, showAiDiagnostics } from './ai/diagnostics';
 import { HostIntegration } from './ai/hostIntegration';
-import { hostFlowIO, registerFlowTools } from './ai/lmTools';
+import { hostFlowIO, registerFlowTools, resolve as resolveFlow } from './ai/lmTools';
 import { AiSetup } from './ai/setup';
 import { registerFlowCommands } from './commands/flowCommands';
 import { CMD } from './commands/ids';
 import { registerImportCommands } from './commands/importCommands';
 import { registerRunCommands } from './commands/runCommands';
-import { registerDebugger } from './debug/flowDebugger';
+import { debugFlow, registerDebugger } from './debug/flowDebugger';
 import { registerDocuments } from './documents';
+import { environmentFor } from './env/environment';
 import { registerExport } from './export';
 import { Feedback, registerFeedback } from './feedback';
 import { registerFlowCopies } from './flowCopies';
@@ -24,6 +26,7 @@ import { Host, isFlow, VIEW_TYPE } from './host';
 import { registerInventoryView } from './inventoryView';
 import { logChannel } from './log';
 import { registerOutline } from './outline';
+import { launchFacts, runFlow } from './run/runner';
 import { ScenarioLive } from './run/scenarioLive';
 import { ScenarioTests } from './run/testController';
 import { watchSharedSources } from './sharedSubflows';
@@ -56,6 +59,30 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     activeFlow: () => host.targetUri(),
     open: (uri) => host.openDesigner(uri),
     resolveModule: host.playbookDeps.resolveModule,
+  });
+  // AFD-398 (ADR-0041): check-mode runs and debugging for the chat's run tools, loaded on their
+  // first call (dist/chat-runs.js); a run still going when the window closes is stopped.
+  let agentRuns: ReturnType<typeof import('./ai/chatRuns').createChatRuns> | undefined;
+  const loadRuns = async () => {
+    agentRuns ??= (await import('./ai/chatRuns')).createChatRuns({
+      io: flowIO,
+      schema: host.deps.schema,
+      storage: host.storage,
+      resolve: resolveFlow,
+      environmentFor,
+      launchFacts: (doc, inputs, folder) => launchFacts(doc, inputs, folder, host.probes),
+      run: (document, options) => runFlow(document, host.runDeps(document.uri), options),
+      debugFlow,
+    });
+    return agentRuns;
+  };
+  const runs: RunTools = {
+    call: async (name, input) => (await loadRuns()).call(name, input),
+    confirmation: async (name, input) => (await loadRuns()).confirmation(name, input),
+  };
+  flowIO.runs = runs;
+  context.subscriptions.push({
+    dispose: () => void agentRuns?.stopAll('VS Code closed: the run was stopped.'),
   });
   context.subscriptions.push(...registerFlowTools(flowIO, (line) => logChannel().warn(line)));
   // AFD-22: the user guide, the walkthroughs and the sample flows.

@@ -9,8 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { parse } from 'yaml';
+import type { FlowIO } from '../../src/core/ai/handlers';
+import { TOOL_SPECS, type ToolSpec } from '../../src/core/ai/specs';
 import type { FlowDocument } from '../../src/core/flow/types';
-import { scenariosConfirmation } from '../../src/extension/ai/lmTools';
+import { runPrepared, scenariosConfirmation } from '../../src/extension/ai/lmTools';
 import { lmTools } from '../../src/extension/compat';
 import { closeAll, flowUri, openDesigner, testApi, withTimeout } from './helpers';
 
@@ -191,6 +193,41 @@ describe('AFD-19 acceptance: AI assistants', () => {
     await until(() => out.includes('"id":2'), 'flow_list');
     child.kill();
     assert.match(out, /flows\/edge-baseline\/edge-baseline\.flow\.yaml/);
+  });
+
+  it('AFD-398: the run tools are registered; launch and step ask first, naming what runs', async function () {
+    const lm = lmTools(vscode);
+    if (!lm) this.skip();
+    const names = lm.tools.map((t) => t.name);
+    for (const t of ['check', 'launch', 'status', 'step', 'inspect'])
+      assert.ok(names.includes(`afd_flow_run_${t}`), `afd_flow_run_${t} registered`);
+    const spec = (name: string) => TOOL_SPECS.find((s) => s.name === name) as ToolSpec;
+    const io = {
+      runs: {
+        call: async () => ({ text: '' }),
+        preview: async () => ({ path: 'flows/x/x.flow.yaml', environment: 'local', hosts: 2 }),
+        runMinutes: async () => 20,
+      },
+    } as unknown as FlowIO;
+    const launch = await runPrepared(spec('flow_run_launch'), { debug: true }, io);
+    const text = (m: unknown) =>
+      typeof m === 'string' ? m : ((m as vscode.MarkdownString | undefined)?.value ?? '');
+    assert.equal(launch.confirmationMessages?.title, 'Run in Check Mode?');
+    assert.match(text(launch.confirmationMessages?.message), /\*\*flows\/x\/x\.flow\.yaml\*\*/);
+    assert.match(text(launch.confirmationMessages?.message), /Hosts: 2\./);
+    assert.match(text(launch.confirmationMessages?.message), /stops after 20 minutes/);
+    const retry = await runPrepared(spec('flow_run_step'), { command: 'retry' }, io);
+    assert.match(text(retry.confirmationMessages?.message), /not undone/);
+    // A real run is refused through the chat's tools too; nothing starts.
+    const api = await testApi();
+    const real = await api.aiTool('flow_run_launch', {
+      path: 'flows/edge-baseline/edge-baseline.flow.yaml',
+      mode: 'real',
+    });
+    assert.ok(real.isError);
+    assert.match(real.text, /check mode only/);
+    const none = await api.aiTool('flow_run_status', {});
+    assert.match(none.text, /No runs here yet/);
   });
 
   it('AFD-165: flow_scenarios says what each action does; list and check ask nothing', () => {
