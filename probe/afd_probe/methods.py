@@ -52,6 +52,8 @@ def run_config(root: str) -> dict[str, Any]:
             "strategy_plugins": paths("DEFAULT_STRATEGY_PLUGIN_PATH"),
             # AFS-210: a run adds the repository's top roles/ to roles_path, after these.
             "roles": paths("DEFAULT_ROLES_PATH"),
+            # AFD-397: and its top collections/ to collections_path, after these.
+            "collections": paths("COLLECTIONS_PATHS"),
         },
         "vars_enabled": [str(v) for v in (getattr(C, "VARIABLE_PLUGINS_ENABLED", None) or [])],
     }

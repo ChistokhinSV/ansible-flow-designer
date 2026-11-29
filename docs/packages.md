@@ -438,6 +438,43 @@ const schedules = await schedulesFromApi(awx, 'job', page.templates[0].id);
   as secret-looking (`secretVars`), the execution environment and its image when the steps agree
   on one, and `notes` for what could not be said one to one.
 
+### How each host of a run ended
+
+`run/outcome` says how each host of a finished run ended, from the flow and the run's summary,
+in the words a run page lists: one line per host.
+
+| Module        | Main exports                                                           |
+| ------------- | ---------------------------------------------------------------------- |
+| `run/outcome` | `hostOutcomes`, `HostOutcome`, `HostOutcomeKind`, `HostOutcomeOptions` |
+| `run/events`  | `RunSummary.changed`: per step, the hosts its tasks changed            |
+
+```ts
+import { hostOutcomes } from '@ansible-flow/core/run/outcome';
+import { secretValues } from '@ansible-flow/core/run/redact';
+
+const lines = hostOutcomes(doc, view.summary, {
+  hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-03'], // the run's hosts: one it never got to is "not reached"
+  stopped: run.state === 'cancelled',
+  secrets: secretValues(secretInputs),
+});
+// [{ name: 'sw-edge-04', outcome: 'failed', ok: true, putBack: true, handled: true,
+//    step: { id, key: 'apply', title: 'Apply config' }, error: 'Commit failed' }, ...]
+```
+
+- **`outcome`** is `changed`, `not changed`, `failed`, `unreachable`, `stopped` (the run ended
+  before the host reached an end) or `not reached`. A run whose events do not say what changed
+  (kept from before 1.3, or read from AWX) has `went well` instead of changed or not changed.
+- **`step`** is where the host went wrong: its earliest failing step, the inner step of a
+  subflow, except in a rolling subflow, which is one play (the subflow).
+- **`error`** is the first failed task's message for the host, on one line, with `secrets`
+  masked and cut at 300 characters (`errorLength`).
+- **`putBack`** is true only when the host passed a step whose purpose is rollback, left it by
+  a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
+  (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
+  `handled` marks every host whose failure a wired fail port took on.
+- Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
+  changed (in a check run, would change), routing left out; `{}` when nothing changed.
+
 ## Publishing
 
 The `npm` job of `.github/workflows/publish.yml` publishes the tarballs the build job made, a

@@ -11,8 +11,11 @@ All notable changes to Ansible Flow Designer.
 - **Import AWX Workflow or Job Template** works with Ansible Automation Platform 2.5 and later: with `afd.awx.url` set to the platform's address, it finds the controller's API under `/api/controller/v2/`.
 - For pages that embed the designer: the job and workflow templates of AWX or Ansible Automation Platform a page at a time (search, survey, schedule and step counts), each template's schedules as a cron line in its time zone or one run (a rule cron cannot say exactly, such as every second week or the second Tuesday, is reported, never guessed), and what a template runs with (inventory and credentials by name, limit, extra variables without the secret-looking ones, the execution environment's image), from AWX and from an export file alike.
 
+- For pages that embed the designer: how each host of a run ended, in one word (changed, not changed, failed, unreachable, stopped, not reached), with the step where it went wrong, its first error (secrets masked, cut at 300 characters) and whether a rollback put it back as it was. Runs now record which hosts each step changed.
+
 ### Changed
 
+- A run finds the collections in the repository's top `collections/` folder, after the paths `collections_path` in `ansible.cfg` gives, as it finds roles in `roles/`.
 - The inventory tool's details of a host also list the variables written on its range's line, marked as such.
 
 ### Fixed

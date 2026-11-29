@@ -376,6 +376,10 @@ function runEnv(
     // probe that says the config's roles_path (an older one says nothing: the path is left alone).
     if (theirs.plugins.roles)
       env.ANSIBLE_ROLES_PATH = list(theirs.plugins.roles, join(root, 'roles'));
+    // AFD-397: the same for collections: the repository's top collections/ (which holds
+    // ansible_collections/), after the config's collections_path; only from a probe that says it.
+    if (theirs.plugins.collections)
+      env.ANSIBLE_COLLECTIONS_PATH = list(theirs.plugins.collections, join(root, 'collections'));
     env.ANSIBLE_VARS_PLUGINS = list(theirs.plugins.vars_plugins, join(probeDir, 'vars_plugins'));
     const enabled = (theirs.varsEnabled ?? []).filter((n) => CALLBACK_NAME.test(n));
     env.ANSIBLE_VARS_ENABLED = [
