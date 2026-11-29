@@ -4,6 +4,7 @@
 // Job templates whose playbook is in the repository become subflows of the playbook's steps; a
 // workflow is laid out top-down with ELK at every level. A one-time copy: AWX is only read.
 import * as vscode from 'vscode';
+import { allTemplates, findApiBase, onApiBase } from '../../core/awx/api';
 import { type ImportResult, importWorkflow } from '../../core/awx/import';
 import { sanitizedExport } from '../../core/awx/sanitize';
 import {
@@ -95,10 +96,17 @@ async function fromAwx(
 ): Promise<Picked | string> {
   const client = await awxClient(folder.uri, secrets);
   if ('error' in client) return client.error;
-  type Row = { id: number; name: string; description?: string };
-  const workflows = from.template === 'job' ? [] : await client.list<Row>('workflow_job_templates');
-  const jobs = from.template === 'workflow' ? [] : await client.list<Row>('job_templates');
-  if (!workflows.length && !jobs.length) return `AWX at ${client.base} has no templates`;
+  // AFD-396: the API where it is (AAP 2.5 and later: /api/controller/v2/), and the templates of
+  // both kinds in one list, as Ansible Flow Server's import reads them.
+  const reader = onApiBase(client, (await findApiBase(client)).base);
+  const rows = await allTemplates(reader, {
+    steps: false,
+    ...(from.name ? { name: from.name } : {}),
+  });
+  const workflows = from.template === 'job' ? [] : rows.filter((t) => t.kind === 'workflow');
+  const jobs = from.template === 'workflow' ? [] : rows.filter((t) => t.kind === 'job');
+  if (!workflows.length && !jobs.length && !from.name)
+    return `AWX at ${client.base} has no templates`;
   let chosen: Choice | undefined;
   if (from.name) {
     const w = workflows.find((t) => t.name === from.name);
@@ -118,8 +126,8 @@ async function fromAwx(
   }
   const id = chosen.id as number;
   return chosen.template === 'job'
-    ? { src: await jobTemplateFromApi(client, id), template: 'job', id }
-    : { src: await workflowFromApi(client, id), template: 'workflow', id };
+    ? { src: await jobTemplateFromApi(reader, id), template: 'job', id }
+    : { src: await workflowFromApi(reader, id), template: 'workflow', id };
 }
 
 async function fromFile(from: Extract<ImportSource, { kind: 'file' }>): Promise<Picked | string> {

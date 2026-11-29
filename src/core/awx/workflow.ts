@@ -23,6 +23,8 @@ export interface JobTemplateInfo {
   timeout?: number;
   become?: boolean;
   executionEnvironment?: string;
+  /** AFD-396: the execution environment's image, when the source says it. */
+  executionEnvironmentImage?: string;
   credentials: { name: string; kind?: string }[];
 }
 
@@ -66,6 +68,8 @@ export interface WorkflowSource {
   description?: string;
   extraVars?: Record<string, unknown>;
   limit?: string;
+  /** AFD-396: the AWX inventory the template runs on, by name. */
+  inventory?: string;
   survey?: SurveyQuestion[];
   nodes: WorkflowNodeSource[];
 }
@@ -91,6 +95,18 @@ export function varsOf(value: unknown): Record<string, unknown> | undefined {
 const text = (s: unknown): string | undefined =>
   typeof s === 'string' && s.trim() ? s : undefined;
 
+// AFD-396: present only when the source says them, so sources that do not stay as they were.
+const imageOf = (image: unknown) => {
+  const t = text(image);
+  return t ? { executionEnvironmentImage: t } : {};
+};
+const inventoryOf = (name: unknown) => {
+  const t = text(name);
+  return t ? { inventory: t } : {};
+};
+const exportImage = (data: AwxExport, name: string | undefined) =>
+  name ? data.execution_environments?.find((e) => e?.name === name)?.image : undefined;
+
 // ---- AWX API -----------------------------------------------------------------------------------
 
 export interface AwxReader {
@@ -105,6 +121,7 @@ interface ApiWorkflow {
   extra_vars?: unknown;
   limit?: string | null;
   survey_enabled?: boolean;
+  summary_fields?: { inventory?: { name: string } };
 }
 
 interface ApiNode {
@@ -142,8 +159,9 @@ interface ApiJobTemplate {
   ask_credential_on_launch?: boolean;
   summary_fields?: {
     project?: { name: string };
-    execution_environment?: { name: string };
+    execution_environment?: { name: string; image?: string };
     credentials?: { name: string; kind?: string }[];
+    inventory?: { name: string };
   };
 }
 
@@ -211,6 +229,7 @@ export async function workflowFromApi(
         timeout: t.timeout,
         become: t.become_enabled,
         executionEnvironment: t.summary_fields?.execution_environment?.name,
+        ...imageOf(t.summary_fields?.execution_environment?.image),
         credentials: (t.summary_fields?.credentials ?? []).map((c) => ({
           name: c.name,
           kind: c.kind,
@@ -237,6 +256,7 @@ export async function workflowFromApi(
     description: text(wf.description),
     extraVars: varsOf(wf.extra_vars),
     limit: text(wf.limit),
+    ...inventoryOf(wf.summary_fields?.inventory?.name),
     survey,
     nodes,
   };
@@ -271,6 +291,7 @@ interface ExportWorkflow {
   extra_vars?: unknown;
   limit?: string | null;
   survey_enabled?: boolean;
+  inventory?: ExportRef | null;
   related?: {
     workflow_nodes?: ExportNode[];
     survey_spec?: { spec?: SurveyQuestion[] };
@@ -288,6 +309,7 @@ interface ExportJobTemplate {
   become_enabled?: boolean;
   project?: ExportRef | null;
   execution_environment?: ExportRef | null;
+  inventory?: ExportRef | null;
   related?: {
     credentials?: { name: string; credential_type?: { kind?: string } }[];
     survey_spec?: { spec?: SurveyQuestion[] };
@@ -299,6 +321,8 @@ export interface AwxExport {
   workflow_job_templates?: ExportWorkflow[];
   job_templates?: ExportJobTemplate[];
   projects?: { name: string; scm_url?: string }[];
+  /** AFD-396: with `--execution_environments`: their images. */
+  execution_environments?: { name: string; image?: string }[];
 }
 
 const EXPORT_KIND: Record<string, WorkflowNodeKind> = {
@@ -364,6 +388,7 @@ export function workflowFromExport(
         timeout: t.timeout,
         become: t.become_enabled,
         executionEnvironment: t.execution_environment?.name,
+        ...imageOf(exportImage(data, t.execution_environment?.name)),
         credentials: (t.related?.credentials ?? []).map((c) => ({
           name: c.name,
           kind: c.credential_type?.kind,
@@ -387,6 +412,7 @@ export function workflowFromExport(
     description: text(wf.description),
     extraVars: varsOf(wf.extra_vars),
     limit: text(wf.limit),
+    ...inventoryOf(wf.inventory?.name),
     survey: wf.survey_enabled ? wf.related?.survey_spec?.spec : undefined,
     nodes,
   };
@@ -424,6 +450,7 @@ function jobSource(
   job: JobTemplateInfo,
   extraVars: Record<string, unknown> | undefined,
   survey: SurveyQuestion[] | undefined,
+  inventory?: string,
 ): WorkflowSource {
   const { limit, ...rest } = job;
   return {
@@ -432,6 +459,7 @@ function jobSource(
     description,
     extraVars,
     limit,
+    ...inventoryOf(inventory),
     survey,
     nodes: [
       {
@@ -475,6 +503,7 @@ export async function jobTemplateFromApi(reader: AwxReader, id: number): Promise
       timeout: t.timeout,
       become: t.become_enabled,
       executionEnvironment: t.summary_fields?.execution_environment?.name,
+      ...imageOf(t.summary_fields?.execution_environment?.image),
       credentials: (t.summary_fields?.credentials ?? []).map((c) => ({
         name: c.name,
         kind: c.kind,
@@ -482,6 +511,7 @@ export async function jobTemplateFromApi(reader: AwxReader, id: number): Promise
     },
     varsOf(t.extra_vars),
     survey,
+    t.summary_fields?.inventory?.name,
   );
 }
 
@@ -503,6 +533,7 @@ export function jobTemplateFromExport(data: AwxExport, name: string): WorkflowSo
       timeout: t.timeout,
       become: t.become_enabled,
       executionEnvironment: t.execution_environment?.name,
+      ...imageOf(exportImage(data, t.execution_environment?.name)),
       credentials: (t.related?.credentials ?? []).map((c) => ({
         name: c.name,
         kind: c.credential_type?.kind,
@@ -510,6 +541,7 @@ export function jobTemplateFromExport(data: AwxExport, name: string): WorkflowSo
     },
     varsOf(t.extra_vars),
     t.survey_enabled ? t.related?.survey_spec?.spec : undefined,
+    t.inventory?.name,
   );
 }
 

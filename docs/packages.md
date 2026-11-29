@@ -394,6 +394,50 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   `choose` lists the files a new group could go to. Comments, order and layout of the files stay.
   It writes nothing.
 
+### Import from AWX or Ansible Automation Platform
+
+`awx/api`, `awx/schedules` and `awx/launch` give a host what it needs to import AWX templates
+the way the designer reads them. AWX is read through an `AwxReader` (`get` and `all`), which
+`AwxClient` of `@ansible-flow/node` is; the readers ask for `/api/v2/` paths.
+
+| Module          | Main exports                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `awx/api`       | `findApiBase`, `onApiBase`, `API_BASES`; `listTemplates`, `allTemplates`, `TemplateRow`          |
+| `awx/schedules` | `scheduleFromRrule`, `schedulesFromApi`, `schedulesFromExport`, `ScheduleSource`, `ScheduleWhen` |
+| `awx/launch`    | `launchSettingsOf`, `LaunchSettings`, `splitVars`                                                |
+
+```ts
+import { findApiBase, listTemplates, onApiBase } from '@ansible-flow/core/awx/api';
+import { launchSettingsOf } from '@ansible-flow/core/awx/launch';
+import { schedulesFromApi } from '@ansible-flow/core/awx/schedules';
+import { jobTemplateFromApi } from '@ansible-flow/core/awx/workflow';
+
+const found = await findApiBase(client); // { base: '/api/controller/v2/', version: '4.6.7' } on AAP 2.5
+const awx = onApiBase(client, found.base);
+const page = await listTemplates(awx, { search: 'edge', page: 1 }); // 25 a page, with schedule counts
+const source = await jobTemplateFromApi(awx, page.templates[0].id);
+const settings = launchSettingsOf(source); // inventory, credentials, limit, start values, image
+const schedules = await schedulesFromApi(awx, 'job', page.templates[0].id);
+```
+
+- **The API base:** `/api/v2/` is tried first, then `/api/controller/v2/` (AAP 2.5 and later). A
+  base counts only when its `ping/` answers with a version, so a gateway's web page is not taken
+  for the API.
+- **Templates:** `listTemplates` reads one page of job and workflow templates by name
+  (`search` asks AWX; `name` is one exact name), each with its survey, its schedule count and, for
+  a workflow, its step count (`steps: false` leaves that request out). `allTemplates` reads every
+  page.
+- **Schedules:** each has `when`: `{cron, timezone, start}` (five fields, in AWX's time zone),
+  `{once, at, timezone}` (AWX writes one run as `COUNT=1`), or `{unsupported}` with the reason.
+  Every N days, weeks, months or years past 1, the nth weekday, `BYSETPOS`, `COUNT` past 1,
+  `UNTIL` and extra dates are never guessed. A schedule's own variables come without the
+  secret-looking ones (`secretVars` names them).
+- **Launch settings** of a template from the API or from an export file (with
+  `--execution_environments` for the image): the inventory and the credentials by name (AWX
+  gives no secret), the limit, the extra variables split into `extraVars` and the names left out
+  as secret-looking (`secretVars`), the execution environment and its image when the steps agree
+  on one, and `notes` for what could not be said one to one.
+
 ## Publishing
 
 The `npm` job of `.github/workflows/publish.yml` publishes the tarballs the build job made, a

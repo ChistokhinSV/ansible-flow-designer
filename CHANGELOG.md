@@ -8,6 +8,9 @@ All notable changes to Ansible Flow Designer.
 
 - For pages that embed the designer: an inventory as data (its sources and which can be changed, groups as a tree, hosts, variables with where each is written, read-only places with the reason, problems), and a batch of inventory changes planned on the files with the inventory tool's rules, so a page can show and change an inventory as the tool does. Vaulted values and values whose name looks like a secret are masked the same way.
 
+- **Import AWX Workflow or Job Template** works with Ansible Automation Platform 2.5 and later: with `afd.awx.url` set to the platform's address, it finds the controller's API under `/api/controller/v2/`.
+- For pages that embed the designer: the job and workflow templates of AWX or Ansible Automation Platform a page at a time (search, survey, schedule and step counts), each template's schedules as a cron line in its time zone or one run (a rule cron cannot say exactly, such as every second week or the second Tuesday, is reported, never guessed), and what a template runs with (inventory and credentials by name, limit, extra variables without the secret-looking ones, the execution environment's image), from AWX and from an export file alike.
+
 ### Changed
 
 - The inventory tool's details of a host also list the variables written on its range's line, marked as such.

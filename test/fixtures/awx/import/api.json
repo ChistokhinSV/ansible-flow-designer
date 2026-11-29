@@ -2,7 +2,7 @@
   "/api/v2/workflow_job_templates/21/": {
     "id": 21,
     "type": "workflow_job_template",
-    "summary_fields": {},
+    "summary_fields": { "inventory": { "id": 2, "name": "AFD lab" } },
     "name": "AFD fixture · edge upgrade",
     "description": "Upgrade the edge switches in one maintenance window",
     "extra_vars": "site: edge-lab",
