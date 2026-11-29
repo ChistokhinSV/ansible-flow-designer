@@ -1,7 +1,7 @@
 {
   "name": "ansible-flow-designer",
   "displayName": "Ansible Flow Designer",
-  "description": "Design Ansible automation as a diagram: draw the steps, handle every failure, and get the playbook generated, run locally, in AWX or on Ansible Flow Server for your team.",
+  "description": "Design Ansible automation as a diagram: draw the steps, handle every failure, and get the playbook generated. Run it locally, in AWX or on Ansible Flow Server, and debug it step by step in VS Code's debugger: pause points, every host's variables, Jinja evaluation and retry of a failed step.",
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#14B8A6",
@@ -56,7 +56,8 @@
     "designer",
     "awx",
     "playbook",
-    "ansible-flow-server"
+    "ansible-flow-server",
+    "debugger"
   ],
   "extensionKind": [
     "workspace"
