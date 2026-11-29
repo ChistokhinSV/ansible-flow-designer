@@ -4,6 +4,14 @@ All notable changes to Ansible Flow Designer.
 
 ## Unreleased
 
+### Added
+
+- For pages that embed the designer: an inventory as data (its sources and which can be changed, groups as a tree, hosts, variables with where each is written, read-only places with the reason, problems), and a batch of inventory changes planned on the files with the inventory tool's rules, so a page can show and change an inventory as the tool does. Vaulted values and values whose name looks like a secret are masked the same way.
+
+### Changed
+
+- The inventory tool's details of a host also list the variables written on its range's line, marked as such.
+
 ### Fixed
 
 - A debug run paused by **Step** before a step whose only point is **Log only, never pause** no longer says "at a pause point", and the Run panel's line on what Continue does no longer counts log points as pause points: they never pause.

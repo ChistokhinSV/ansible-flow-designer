@@ -1048,3 +1048,25 @@ export function showValue(v: VarEntry): string {
   if (typeof v.value === 'string') return v.value;
   return JSON.stringify(v.value ?? null);
 }
+
+// ---------------------------------------------------------------- masking
+
+/**
+ * AFD-394: names whose values are never shown outside the files (the product owner's list), to a
+ * model or to a page of a server.
+ */
+export const SECRET_NAME = /(password|passwd|secret|token|key)/i;
+
+/** Whether a variable's name looks like a secret, by the product owner's list. */
+export const secretName = (name: string): boolean => SECRET_NAME.test(name);
+
+/**
+ * AFD-394: what is shown instead of a variable's value, or undefined when the value may be shown:
+ * "(vaulted)" for a vault-encrypted value, "(hidden: the name looks like a secret)" for a name on
+ * the secret list. The inventory tool and Ansible Flow Server's Inventory tab mask by this one rule.
+ */
+export function maskedValue(v: Pick<VarEntry, 'key' | 'vaulted'>): string | undefined {
+  if (v.vaulted) return '(vaulted)';
+  if (secretName(v.key)) return '(hidden: the name looks like a secret)';
+  return undefined;
+}

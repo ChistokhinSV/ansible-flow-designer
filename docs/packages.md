@@ -351,6 +351,49 @@ can be imported and is internal: it changes without notice.
 | `inventory/files`, `inventory/edit`                      | `readInventory`, `InventoryFs`; `editInventory`, `InventoryOp`                                  |
 | `export/drawio`, `export/svg`                            | `toDrawio`; `toSvg`                                                                             |
 
+### An inventory on a host's own pages
+
+`inventory/model`, `inventory/plan` and `maskedValue` of `inventory/edit` let a host show and
+change an inventory as the designer's `inventory` tool does, with the same rules. Static YAML and
+INI files only: a dynamic source, a host of a range and a vaulted file are read-only, with the
+reason said.
+
+| Module            | Main exports                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `inventory/model` | `inventoryModel`, `InventoryModel`, `ModelGroup`, `ModelHost`, `ModelVar`          |
+| `inventory/plan`  | `planInventoryChanges`, `InventoryChangeOp`, `InventoryPlan`, `InventoryPlanError` |
+| `inventory/edit`  | `maskedValue`, `secretName`, `SECRET_NAME`                                         |
+
+```ts
+import { maskedValue } from '@ansible-flow/core/inventory/edit';
+import { readInventory } from '@ansible-flow/core/inventory/files';
+import { inventoryModel } from '@ansible-flow/core/inventory/model';
+import { planInventoryChanges } from '@ansible-flow/core/inventory/plan';
+
+const data = await readInventory(fs, ''); // what ansible.cfg names; fs reads the repository
+const model = inventoryModel(data, { hostVars: false }); // the overview of a large inventory
+const plan = planInventoryChanges(data, [
+  { op: 'add_host', host: 'sw-edge-03', group: 'edge' },
+  { op: 'set_var', group: 'edge', key: 'ntp_server', value: '192.0.2.123' },
+]);
+if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an add_group
+// Write plan.renames first, then plan.writes; plan.lines say each change in words.
+```
+
+- **The model** lists the sources (`changeable`, and the `reason` when not), the groups in the
+  order written with `all` and `ungrouped` as Ansible has them (`parents`, `children`, the hosts
+  right under it, `hostLines` as written, `hostCount` with the groups under it), the hosts with
+  the groups they are written under, the variables of each with the file and zero-based line
+  (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
+  `hostVars: false` or a list of names leaves other hosts' variables out.
+- **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
+  one whose name matches `password|passwd|secret|token|key` reads "(hidden: the name looks like a
+  secret)", with no `value`. `maskedValue(v)` is that rule, for a host that masks other values.
+- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`)
+  and applies them all on the files in memory, or none: `{error}` names the op and why, and
+  `choose` lists the files a new group could go to. Comments, order and layout of the files stay.
+  It writes nothing.
+
 ## Publishing
 
 The `npm` job of `.github/workflows/publish.yml` publishes the tarballs the build job made, a
