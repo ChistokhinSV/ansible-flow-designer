@@ -1,6 +1,6 @@
 # ADR-0041: Run and debug a flow from the MCP server and the chat tools
 
-- Status: proposed (2026-11-29, AFD-392). Needs a go/no-go and the decisions at the end.
+- Status: accepted (2026-11-29, AFD-392; build AFD-398). The product owner took every proposal: go for 1.3 with both slices, check mode only, `check_mode: false` steps refused, production-looking hosts refused unless a user setting allows them, the vault password from a file named in user settings, a lock file across processes, a visible debug session in VS Code, no real runs from tools.
 - Context: the designer's tools (`TOOL_SPECS`, served by the stdio MCP server `src/mcp/main.ts`
   and by Copilot's language-model tools `src/extension/ai/lmTools.ts`) write and check flows,
   but the only Ansible they start is `flow_scenarios verify`: every step as its stub, on
