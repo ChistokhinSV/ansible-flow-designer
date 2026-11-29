@@ -124,6 +124,11 @@
 }
 
 .afd-props-tabs {
+  /* AFD-388: the tabs stay in view while a long tab (a module's docs) scrolls the panel. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--afd-panel);
   display: flex;
   /* AFS-188: one row of tabs; a panel too narrow for them scrolls it rather than wrapping one. */
   flex-wrap: nowrap;
@@ -340,6 +345,13 @@
   vertical-align: top;
   padding: 4px 6px;
   border-bottom: 1px solid var(--afd-border);
+  overflow-wrap: break-word;
+}
+
+/* AFD-388: a long token in a description (a backticked variable name, a default) breaks inside
+   the panel instead of pushing the table past its edge. Only there: names and types keep whole. */
+.afd-params td:nth-child(3) {
+  overflow-wrap: anywhere;
 }
 
 .afd-params th {

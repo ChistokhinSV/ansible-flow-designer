@@ -32,6 +32,7 @@ import { Implementation } from '../properties/Implementation';
 import { OriginScope } from '../properties/OriginView';
 import { keysOf } from '../shortcuts';
 import { type Mode, type PropTab, useUi } from '../store';
+import { inVsCode } from '../transport';
 import { DetailsReadOnly } from './readOnly';
 import { BehaviorSection, GeneralSection, IoSection } from './sections';
 
@@ -206,7 +207,8 @@ export function Details({ id, context }: { id: string; context?: boolean }) {
             {TYPE_LABEL[node.type]} · {shown}
           </span>
           <div className="afd-details-actions">
-            {play ? (
+            {/* AFD-388: only VS Code opens a play beside the canvas. */}
+            {play && inVsCode() ? (
               <button
                 type="button"
                 className="icon"

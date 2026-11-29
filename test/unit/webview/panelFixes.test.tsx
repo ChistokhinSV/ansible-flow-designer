@@ -343,3 +343,35 @@ describe('Details content (AFD-44)', () => {
     expect(commands()).toEqual([{ kind: 'markTested', id: task.id, reason: 'Ran by hand' }]);
   });
 });
+
+describe('the canvas in a web page (AFD-388)', () => {
+  it("a subflow's Binding tab, read-only, says it is a subflow and opens it", () => {
+    const unbound = [...model.nodes.values()].find(
+      (e) => e.level === ROOT && e.node.type === 'subflow' && !e.node.impl,
+    )?.node as FlowNode;
+    act(() => useUi.setState({ mode: 'run', detailsTab: 'binding' }));
+    render(<Details id={unbound.id} />);
+    expect(screen.queryByText(/Not bound to a module/)).toBeNull();
+    expect(document.querySelector('[data-subflow-binding]')?.textContent).toMatch(/A subflow/);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Subflow' }));
+    expect(useUi.getState().level).toBe(unbound.id);
+  });
+
+  it('Peek Code shows where the host can peek (VS Code), not in a web page', () => {
+    act(() =>
+      useUi.getState().setSnapshot(snapshotOf({ plays: { [task.id]: '- name: boot variable' } })),
+    );
+    const { unmount } = render(<Details id={task.id} />);
+    expect(screen.getByRole('button', { name: 'Peek Code' })).toBeTruthy();
+    unmount();
+    const g = globalThis as { acquireVsCodeApi?: unknown };
+    const vscode = g.acquireVsCodeApi;
+    delete g.acquireVsCodeApi;
+    try {
+      render(<Details id={task.id} />);
+      expect(screen.queryByRole('button', { name: 'Peek Code' })).toBeNull();
+    } finally {
+      g.acquireVsCodeApi = vscode;
+    }
+  });
+});

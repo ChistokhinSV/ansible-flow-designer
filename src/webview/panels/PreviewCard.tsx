@@ -8,6 +8,8 @@ import { useUi } from '../store';
 const MARGIN = 8;
 /** Room right of a node for its fail ports' labels (`failed_hosts`, `unreachable`). */
 const PORT_LABELS = 100;
+/** The card's width in 13-hover-preview-card.css. */
+const CARD_WIDTH = 340;
 
 type Area = { left: number; top: number; right: number; bottom: number };
 
@@ -16,13 +18,18 @@ type Area = { left: number; top: number; right: number; bottom: number };
  * under it; inside the canvas, so it covers neither the side panel nor the page around the frame.
  * AFD-343: of the places that fit, the first that covers no other node wins (right, left, under,
  * over); when every place covers one, the one that covers least.
+ * AFD-388: a canvas narrower than the card gets a narrower card (`width`), not one over the side
+ * panel.
  */
 export function cardPlace(
   node: { right: number; left: number; top: number; bottom?: number },
-  card: { width: number; height: number },
+  wanted: { width: number; height: number },
   area: Area,
   others: readonly Area[] = [],
-): { left: number; top: number } {
+): { left: number; top: number; width?: number } {
+  const room = Math.max(0, area.right - area.left - 2 * MARGIN);
+  const card = wanted.width > room ? { ...wanted, width: room } : wanted;
+  const narrowed = card.width < wanted.width ? { width: card.width } : {};
   const clamp = (at: { left: number; top: number }) => ({
     left: Math.max(area.left + MARGIN, Math.min(at.left, area.right - card.width - MARGIN)),
     top: Math.max(area.top + MARGIN, Math.min(at.top, area.bottom - card.height - MARGIN)),
@@ -42,7 +49,7 @@ export function cardPlace(
     ...(fitsY(under.top) ? [under] : []),
     ...(fitsY(over.top) ? [over] : []),
   ].map(clamp);
-  if (candidates.length === 0) return clamp(under);
+  if (candidates.length === 0) return { ...clamp(under), ...narrowed };
   const covered = (at: { left: number; top: number }) =>
     others.reduce((sum, o) => {
       const w = Math.min(at.left + card.width, o.right) - Math.max(at.left, o.left);
@@ -59,7 +66,7 @@ export function cardPlace(
       least = c;
     }
   }
-  return best;
+  return { ...best, ...narrowed };
 }
 
 export function PreviewCard() {
@@ -69,7 +76,12 @@ export function PreviewCard() {
   const setPreview = useUi((s) => s.setPreview);
   const setLevel = useUi((s) => s.setLevel);
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    width?: number;
+    maxHeight?: number;
+  } | null>(null);
   const content = useMemo(
     () => (preview && snapshot?.doc ? previewOf(snapshot.doc, preview.node, run) : undefined),
     [preview, snapshot, run],
@@ -80,7 +92,8 @@ export function PreviewCard() {
       setPos(null);
       return;
     }
-    const { width, height } = box.current.getBoundingClientRect();
+    // The height as drawn; the width is the stylesheet's, since a card narrowed once measures less.
+    const { height } = box.current.getBoundingClientRect();
     const pane = document.querySelector('.afd-center .react-flow')?.getBoundingClientRect();
     const area =
       pane && pane.width > 0
@@ -90,13 +103,17 @@ export function PreviewCard() {
       .filter((el) => el.dataset.id !== preview.node)
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.width > 0);
+    const at = cardPlace(
+      { right: preview.x - 12, left: preview.left, top: preview.y, bottom: preview.bottom },
+      { width: CARD_WIDTH, height },
+      area,
+      others,
+    );
+    // A narrowed card grows taller: it scrolls inside the canvas instead of running past it.
     setPos(
-      cardPlace(
-        { right: preview.x - 12, left: preview.left, top: preview.y, bottom: preview.bottom },
-        { width, height },
-        area,
-        others,
-      ),
+      at.width === undefined
+        ? at
+        : { ...at, maxHeight: Math.max(80, area.bottom - at.top - MARGIN) },
     );
   }, [preview]);
 
@@ -109,7 +126,7 @@ export function PreviewCard() {
       role="dialog"
       aria-label={`Preview of ${node.title}`}
       data-preview={node.id}
-      style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}
+      style={pos ? { ...pos } : { visibility: 'hidden' }}
       onMouseEnter={() => useUi.getState().holdPreview(true)}
       onMouseLeave={() => useUi.getState().holdPreview(false)}
     >

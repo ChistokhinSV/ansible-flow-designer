@@ -10,12 +10,16 @@ All notable changes to Ansible Flow Designer.
 - **Pause where a host fails:** a debug run pauses where a host fails a step (the **Host failed** filter, on by default) or, if asked, where a host is unreachable. The canvas shows "Paused after Apply config: 1 of 4 hosts failed (attempt 1)" with each host's task and message, and **Retry**, **Continue** and **Stop**. Retry runs the step again on the failed hosts and says that changes on hosts are not undone; where it is not offered, the bar says why.
 - **Edit Pause Point…** in a step's menu: always pause, pause when a condition holds (all hosts wait when any host matches), only after the step is reached N times, or log only (a message per host, in the Debug Console and the Run panel). Such points have a dot of their own. Pause points are also VS Code breakpoints, named `<flow>:<step>`, both ways; a breakpoint on a step's `key:` line in the flow file works too.
 - For pages that hold the canvas with a debug toolbar of their own (Ansible Flow Server's debugger): the canvas leaves the Step, Continue, Retry and Stop buttons to the page, and the pause reason and waiting hosts too (no failure bar, no pause line in the bar, no step section in the Run panel while the run goes, and a pause opens nothing by itself), keeping its step badges; it tells the page which step is selected, shows a step the page asks for (opening its subflow), and marks the steps a host picked on the page went through and the one it is paused at.
+- A page with a debug toolbar of its own can open the canvas's **Edit Pause Point…** dialog for a step, so its own list of pause points can offer Edit beside each one. Ansible Flow Server's pages can use it.
 - A web page that shows the canvas can give it the page's own colours (light and dark themes; high contrast keeps its own), so the canvas looks part of the page instead of like VS Code. Ansible Flow Server's pages use it.
 - On Ansible Flow Server's pages, an approval whose **Approvers** is empty says who will be asked ("Asks: change-board, Sam Reyes"), under the field and as its tooltip.
 
 ### Changed
 
 - Quick Add lists a module or role by how well its name matches what is typed: a role typed in full (`push_baseline`) comes first, words match in any order (`baseline push`), and modules the catalog finds only by a part of a word come last.
+- **Insert Shared Subflow…** is in the palette too, under **More node types** (it was only in the empty canvas's menu).
+- In a web page, **Peek Code** is not offered: only VS Code can open the generated play beside the canvas, and in a page it did nothing.
+- Read-only, a subflow's **Binding** tab says it is a subflow, with **Open Subflow**, instead of "Not bound to a module, role or playbook yet".
 - The palette starts folded to its icons in a designer narrower than 1200 px (a server page at 1024 px), and folds when the window gets that narrow; it unfolds as before.
 - With a step selected, the labels of its wires step back: the step names its ports beside them, and the wire labels lay over those names.
 - Read-only, a step's **Data** rows show the type and **Required** or **Optional** as words, not as a select and a checkbox that did nothing; **Comes from** starts with where the value comes from, not with the step itself.
@@ -25,6 +29,12 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- In a web page, the first right-click on a step opens its menu (with **Add Pause Point**). It only selected the step and opened the side panel, and the menu came on the second right-click.
+- A module's parameter table in **Binding › About** stays inside the side panel: a long name in a description wraps. It ran past the panel's edge.
+- The **Step**, **Binding**, **Data** and **Behavior** tabs stay at the top of the side panel while a long tab (a module's docs) scrolls.
+- The hover card of a step fits a canvas narrower than the card. It covered the side panel.
+- In a run's side panel, a host that left a step through a fail port reads **failed** (or **unreachable**) when the run has no failure message for it. It read "ok".
+- On a page with a debug toolbar of its own, the canvas names that toolbar's keys (F5 to continue, Shift+F5 to stop), not F8.
 - In a web page, a canvas that the page makes narrower later (a debugger opening beside it) folds the run's side panel, as it does when it opens narrow. The panel had taken half the canvas's room.
 - A step added between the last step and **Done** (or on any wire going down) is placed between them, and **Done** and the steps below move down to make room. It was put under **Done**, with its wires looping round it, and kept there when saved.
 - A wire label no longer sits on the edge of a step, cut by it ("iled_hosts").

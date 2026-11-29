@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ReactFlowProvider } from '@xyflow/react';
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import type { FlowCommand } from '../../../src/core/flow/commands';
@@ -29,9 +29,16 @@ const items = () =>
     (b) => b.getAttribute('aria-label') ?? b.textContent,
   );
 
+let flow: ReturnType<typeof useReactFlow> | undefined;
+function Grab() {
+  flow = useReactFlow();
+  return null;
+}
+
 function mount() {
   render(
     <ReactFlowProvider>
+      <Grab />
       <div style={{ width: 3000, height: 800 }}>
         <FlowCanvas cull={false} />
       </div>
@@ -109,6 +116,22 @@ describe('canvas context menu', () => {
     const del = screen.getByRole('menuitem', { name: 'Delete' });
     expect(del.getAttribute('aria-keyshortcuts')).toBe('Delete');
     expect(del.textContent).toContain('Delete');
+  });
+
+  // AFD-387: in a web page the first right-click on a step unfolds the side panel, and the view is
+  // fitted to the narrower pane; that move of the view's own closed the menu just opened.
+  it.each([false, true])('a fit of the view keeps the menu open (hostToolbar %s)', async (on) => {
+    useUi.setState({ hostToolbar: on });
+    mount();
+    act(() => {
+      fireEvent.contextMenu(node('precheck'), { clientX: 200, clientY: 150 });
+    });
+    await act(async () => {
+      await flow?.setViewport({ x: -40, y: 10, zoom: 0.8 });
+    });
+    expect(document.querySelector('[data-canvas-menu]')).not.toBeNull();
+    expect(useUi.getState().selection).toEqual({ node: id('precheck') });
+    useUi.setState({ hostToolbar: false });
   });
 
   it('a right-click on a port opens the port menu instead', () => {

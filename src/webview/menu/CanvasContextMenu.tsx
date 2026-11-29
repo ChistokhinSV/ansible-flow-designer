@@ -38,6 +38,7 @@ import { addNextNode, runPortItem } from '../portActions';
 import { startPartialRun, togglePausePoint } from '../runActions';
 import { keysOf } from '../shortcuts';
 import { type ContextMenuState, useUi } from '../store';
+import { inVsCode } from '../transport';
 import { Menu, type UiMenuEntry } from './Menu';
 
 function titleOf(model: FlowModel, target: CanvasTarget): string {
@@ -264,7 +265,8 @@ export function CanvasContextMenu() {
     stale: snapshot.stale || !!snapshot.idGaps,
     ...(snapshot.idGaps ? { why: 'Complete IDs first (the banner above the canvas)' } : {}),
     openPorts: snapshot.openPorts,
-    hasPlay: (id) => !!snapshot.plays?.[id],
+    // AFD-388: only VS Code opens a play beside the canvas; a web page has nowhere to peek.
+    hasPlay: (id) => inVsCode() && !!snapshot.plays?.[id],
     ...(scenario ? { scenario } : {}),
     ...(stepRuns ? { pausePoints } : {}),
     ...(stepRuns && debugRuns ? { pointSettings: true } : {}),

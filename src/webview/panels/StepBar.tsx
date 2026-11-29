@@ -39,16 +39,25 @@ export function useStepping(): RunView | undefined {
  * AFS-205: the keys of Step, Continue, Pause and Stop. VS Code's are its debugger's (its own key
  * bindings run them). A web page cannot take F5 (it reloads the page): there F10 steps and F8
  * goes on or pauses, as a browser's developer tools do; Stop has no key there.
+ * AFD-387: a page with its own debug toolbar (config.hostToolbar) takes F5 and Shift+F5 from the
+ * canvas and names those keys on its toolbar, so the canvas says the page's keys.
  */
-export function stepKeys(web = !inVsCode()): Partial<Record<StepCommand, string>> {
+export function stepKeys(
+  web = !inVsCode(),
+  hostToolbar = useUi.getState().hostToolbar,
+): Partial<Record<StepCommand, string>> {
+  if (web && hostToolbar) return { step: 'F10', continue: 'F5', pause: 'F5', stop: 'Shift+F5' };
   return web
     ? { step: 'F10', continue: 'F8', pause: 'F8' }
     : { step: 'F10', continue: 'F5', pause: 'F6', stop: 'Shift+F5' };
 }
 
 /** "Step (F10), Continue (F5), Stop (Shift+F5)": what goes on from a pause, with the keys. */
-export function stepKeysLine(web = !inVsCode()): string {
-  const keys = stepKeys(web);
+export function stepKeysLine(
+  web = !inVsCode(),
+  hostToolbar = useUi.getState().hostToolbar,
+): string {
+  const keys = stepKeys(web, hostToolbar);
   const named = (label: string, key: string | undefined) => (key ? `${label} (${key})` : label);
   return `${named('Step', keys.step)}, ${named('Continue', keys.continue)}, ${named('Stop', keys.stop)}`;
 }

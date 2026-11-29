@@ -36,7 +36,8 @@ The flow is the source of truth; the playbooks are generated from it.
 
 Generated code shows in two places: the Details' **Binding** tab shows the task as the playbook
 will run it, and **Peek Code** (the node menu, or `</>` in the Details) opens the node's play in
-the generated file.
+the generated file. Peek Code is in VS Code only: a web page that shows the canvas has no file to
+open beside it.
 
 ![A node selected, with its Details](../images/details-light.png)
 

@@ -296,6 +296,11 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
 - The host may send `highlightHost` (`host`, or null to clear): in Run mode the canvas marks the
   steps that host went through and the step it is paused at (a subflow holding them is marked on
   its parent's level), and dims the rest.
+- The host may send `editPausePoint` (`node`: a step's id): the canvas opens its own Edit Pause
+  Point… dialog for that step, as the step's menu does, and saves through `setPausePoint` and
+  `setFailureFilters` as usual. It needs `hostToolbar`, `stepRuns` and `debugRuns` in `config`;
+  otherwise, and for a node that is not in the flow or cannot hold a pause point (start, end, a
+  subflow, a disabled step), it is ignored. An older designer ignores it too.
 
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it

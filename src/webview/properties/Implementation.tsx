@@ -107,7 +107,17 @@ export function Implementation(props: DraftProps) {
     return (
       <div className="afd-impl afd-impl-unbound">
         {/* AFS-188: read-only, a search that could not bind anything is not shown. */}
-        {readOnly ? (
+        {readOnly && props.node.type === 'subflow' ? (
+          // AFD-388: a subflow runs its own steps; "not bound yet" read as something missing.
+          <>
+            <p className="muted afd-impl-none" data-subflow-binding>
+              A subflow: its steps run in its place, so it needs no module, role or playbook.
+            </p>
+            <button type="button" onClick={() => useUi.getState().setLevel(props.node.id)}>
+              <span className="codicon codicon-arrow-right" aria-hidden="true" /> Open Subflow
+            </button>
+          </>
+        ) : readOnly ? (
           <p className="muted afd-impl-none">Not bound to a module, role or playbook yet.</p>
         ) : (
           <section className="afd-impl-find" aria-label="Find">

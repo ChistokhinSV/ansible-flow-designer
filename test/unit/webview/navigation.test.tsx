@@ -270,6 +270,23 @@ describe('a level with only Start and End', () => {
     expect(screen.getByText(/What a run asks for/)).toBeTruthy();
   });
 
+  // AFD-388: it was only in the empty canvas's right-click menu.
+  it('the palette inserts a shared subflow on the open level, as the canvas menu does', () => {
+    show(empty);
+    render(<App />);
+    const palette = screen.getByRole('complementary', { name: 'Palette' });
+    const more = palette.querySelector('details[data-fold="palette-more"]') as HTMLDetailsElement;
+    expect(more.textContent).toMatch(/End.*Shared Subflow…/);
+    posted.length = 0;
+    fireEvent.click(within(palette).getByRole('button', { name: 'Shared Subflow…' }));
+    expect(posted.filter((m) => (m as { type: string }).type === 'insertShared')).toEqual([
+      expect.objectContaining({ type: 'insertShared', level: 'root' }),
+    ]);
+    act(() => useUi.getState().setPaletteCollapsed(true));
+    expect(within(palette).getByRole('button', { name: 'Shared Subflow…' })).toBeTruthy();
+    act(() => useUi.getState().setPaletteCollapsed(false));
+  });
+
   it('is not there in Code mode, nor once the level has a step', () => {
     show(empty);
     render(<App />);
