@@ -2,7 +2,7 @@
 // whole beside its events (run.json: the summary the canvas showed, no input values), so an
 // earlier run can be shown again on the canvas as it was.
 import type { RunView } from '../protocol';
-import { checkWord, hostsWord, type RunWords } from './words';
+import { awxRunWord, checkWord, hostsWord, type RunWords } from './words';
 
 export interface PastRun {
   /** The run id: its start time, sortable. */
@@ -26,6 +26,8 @@ export interface PastRun {
   ended?: string;
   /** AFD-385: a debug run (ADR-0040), listed as one, not as a skeleton or real run. */
   debug?: boolean;
+  /** AFD-386: a run of an AWX job or workflow, listed by its AWX id. */
+  awx?: { jobId: number; workflow?: boolean };
 }
 
 /** What the list shows of a stored run; undefined for one that never got going. */
@@ -45,6 +47,9 @@ export function pastRunOf(run: RunView): PastRun | undefined {
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
     ...(run.step?.debug ? { debug: true } : {}),
+    ...(run.awx
+      ? { awx: { jobId: run.awx.jobId, ...(run.awx.workflow ? { workflow: true } : {}) } }
+      : {}),
   };
 }
 
@@ -64,13 +69,15 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
         minute: '2-digit',
         ...(server ? { timeZoneName: 'short' as const } : {}),
       });
-  const kind = run.partial
-    ? 'part of the flow'
-    : run.debug
-      ? 'debug run'
-      : run.mode === 'check'
-        ? checkWord(words)
-        : 'real run';
+  const kind = run.awx
+    ? awxRunWord(run.awx)
+    : run.partial
+      ? 'part of the flow'
+      : run.debug
+        ? 'debug run'
+        : run.mode === 'check'
+          ? checkWord(words)
+          : 'real run';
   const hosts = hostsWord(run.hosts);
   // AFS-139: a run still going has no result yet, and its hosts are not counted until it goes.
   if (run.running) return `${at} · ${kind} · running`;

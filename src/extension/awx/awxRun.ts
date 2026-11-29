@@ -27,6 +27,8 @@ import type { RunErrorCode, RunView } from '../../core/protocol';
 import { summarizeRun } from '../../core/run/events';
 import { runWorkflow, setupWorkflow } from '../../node/awx/awxWorkflow';
 import { AwxClient, cleartextTo, followLimit, StoppedFollowing } from '../../node/awx/client';
+import { keepFinishedRun } from '../../node/run/pastRuns';
+import { KEEP_RUNS } from '../../node/run/storage';
 import { TIMEOUTS } from '../../node/timeouts';
 import { generatedDir } from '../codegen';
 import { CANCELLED } from '../errors';
@@ -458,6 +460,22 @@ export async function setupTemplate(
   }
 }
 
+/**
+ * AFD-386: an AWX run that ended is kept like a local one (run.json in the flow's runs folder), so
+ * Run mode lists it after a reload. Kept before it is reported: the report reads the list again.
+ */
+async function keepAwxRun(
+  deps: AwxDeps,
+  document: vscode.TextDocument,
+  doc: FlowDocument,
+  run: RunView,
+) {
+  const keep = vscode.workspace
+    .getConfiguration('afd', document.uri)
+    .get<number>('runs.keep', KEEP_RUNS);
+  await keepFinishedRun(deps.storage.fsPath, doc.flow.id, run, keep);
+}
+
 /** Launch in AWX: inputs, a confirmation, the job, then its events until it ends. */
 export async function launchInAwx(
   document: vscode.TextDocument,
@@ -621,6 +639,7 @@ export async function launchInAwx(
       status: end.workflow.status,
       hosts: final.summary?.hosts.length ?? 0,
     });
+    await keepAwxRun(deps, document, doc, final);
     deps.report(final);
     if (final.awx?.revisionMismatch)
       void vscode.window.showWarningMessage(
@@ -726,6 +745,7 @@ export async function launchInAwx(
     status: job.status,
     hosts: final.summary?.hosts.length ?? 0,
   });
+  await keepAwxRun(deps, document, doc, final);
   deps.report(final);
   if (final.awx?.revisionMismatch)
     void vscode.window.showWarningMessage(

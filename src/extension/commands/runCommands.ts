@@ -6,7 +6,7 @@ import type { Notice, NoticeLevel, RunView } from '../../core/protocol';
 import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stepRefusal } from '../../core/run/step';
 import { runVerdict } from '../../core/run/view';
-import { hostsWord } from '../../core/run/words';
+import { awxRunWord, hostsWord } from '../../core/run/words';
 import { clearToken, launchInAwx, setToken, setupTemplate } from '../awx/awxRun';
 import { debugFlow } from '../debug/flowDebugger';
 import { copyFileToHost, setUpEnvironment } from '../env/setupEnvironment';
@@ -438,7 +438,7 @@ async function announceRun(run: RunView): Promise<void> {
   const s = run.summary;
   const { ok, failed } = runVerdict(run);
   const what = run.awx
-    ? `AWX job #${run.awx.jobId} (${run.awx.status})`
+    ? `${awxRunWord(run.awx)} (${run.awx.status})`
     : run.runner
       ? `${run.runner.dev ? 'Dev run' : 'Run'} ${run.runner.number} on the server (${run.runner.state})`
       : run.mode === 'check'
