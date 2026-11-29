@@ -42,6 +42,24 @@ export function pointHow(p: PointSpec | undefined): PointHow {
   return 'always';
 }
 
+/** AFD-390: whether a point pauses a run: a log point writes its message and never pauses. */
+export const pausesAt = (p: PointSpec | undefined): boolean => !!p && pointHow(p) !== 'log';
+
+/**
+ * AFD-390: the points that pause a run, by node id: log points left out (`settings` holds the
+ * points with settings, as a list or by node).
+ */
+export function pausingPoints(
+  points: readonly Ulid[],
+  settings: readonly PausePoint[] | Readonly<Record<Ulid, PausePoint>> | undefined,
+): Ulid[] {
+  const of = (id: Ulid): PausePoint | undefined =>
+    Array.isArray(settings)
+      ? settings.find((p) => p.node === id)
+      : (settings as Readonly<Record<Ulid, PausePoint>> | undefined)?.[id];
+  return points.filter((id) => pausesAt(of(id) ?? id));
+}
+
 /** How a point's dot looks: plain, with a condition or a count, or log only. */
 export function pointDot(p: PointSpec | undefined): 'on' | 'condition' | 'log' {
   if (!p || typeof p === 'string') return 'on';
@@ -84,7 +102,8 @@ export function shortReason(pause: StepPause, title: string): string {
 /**
  * The reason line of a pause: the step, the count of hosts and why (a step, a pause point, a
  * condition, a hit count, a failure or unreachable hosts): "Paused after Apply config: 1 of 4
- * hosts failed (attempt 1)".
+ * hosts failed (attempt 1)". `pointHere`: a point that pauses is on the step (not a log point:
+ * a Step's pause there is the Step's, AFD-390).
  */
 export function reasonLine(pause: StepPause, title: string, pointHere = false): string {
   switch (pause.kind) {

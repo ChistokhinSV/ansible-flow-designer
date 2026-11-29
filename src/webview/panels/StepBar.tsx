@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import type { Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
-import { failedLines, reasonLine, retryWarning } from '../../core/run/debug';
+import { failedLines, pausingPoints, reasonLine, retryWarning } from '../../core/run/debug';
 import {
   pausedLine,
   runningLine,
@@ -297,7 +297,10 @@ export function FailureBar() {
   );
 }
 
-/** What Continue does, by the pause points: at the only one, it runs to the end. */
+/**
+ * What Continue does, by the pause points: at the only one, it runs to the end. AFD-390: `points`
+ * are the ones that pause (log points left out, see `pausingPoints`).
+ */
 export function continueLine(points: readonly Ulid[], pausedAt: Ulid | undefined): string {
   const ahead = points.filter((p) => p !== pausedAt).length;
   if (points.length === 0)
@@ -312,7 +315,10 @@ export function continueLine(points: readonly Ulid[], pausedAt: Ulid | undefined
 export function StepSection({ run }: { run: RunView }) {
   const step = run.step;
   const stepRuns = useUi((s) => s.stepRuns);
-  const points = useUi((s) => s.pausePoints);
+  const allPoints = useUi((s) => s.pausePoints);
+  const settings = useUi((s) => s.pointSettings);
+  // AFD-390: a log point never pauses, so Continue does not count it.
+  const points = pausingPoints(allPoints, settings);
   const going = run.state === 'running';
   const now = useNow(going && !!step?.paused);
   const pausedTitle = useTitle(step?.paused?.node);
@@ -322,7 +328,9 @@ export function StepSection({ run }: { run: RunView }) {
   const hostToolbar = useUi((s) => s.hostToolbar);
   if (!step || (hostToolbar && going)) return null;
   const reveal = (id: Ulid) => useUi.getState().reveal(id);
-  const pausePoint = !!step.paused && step.points.includes(step.paused.node);
+  // AFD-390: a log point on the step does not make its pause a pause point's (it is the Step's).
+  const pausePoint =
+    !!step.paused && pausingPoints(step.points, step.settings).includes(step.paused.node);
   return (
     <section className="afd-section afd-step-section" data-step-run={going ? 'going' : 'ended'}>
       {/* AFD-379: a debug run is named as one. */}
