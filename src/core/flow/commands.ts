@@ -66,6 +66,7 @@ import {
   type PortRef,
   type Position,
   type SubflowBody,
+  type SubflowRef,
   TEXT_SIZES,
   type TestedRecord,
   type TextSize,
@@ -261,6 +262,13 @@ export type FlowCommand =
   | { kind: 'updateReference'; id: Ulid; version: number; source: FlowNode; commit?: string }
   /** AFD-60: the copy becomes this flow's own subflow, to edit here. */
   | { kind: 'unlinkReference'; id: Ulid }
+  /**
+   * AFD-395 (server ADR-0040 D5): this flow's own subflow becomes a copy of the library flow it
+   * was saved as. Only `ref` is written: its id, key, wires, inner steps (and so their pause
+   * points) stay. `ref.design` is the fingerprint `libraryFlowFromSubflow` gave: a subflow
+   * changed since is refused. `source`, the library flow's subflow, must have the same key.
+   */
+  | { kind: 'adoptReference'; node: Ulid; ref: SubflowRef; source?: FlowNode }
   /**
    * AFD-293: a step bound to a role becomes the subflow the host read from the role (or an expanded
    * subflow takes the role as it is now: Update Expanded Role).
@@ -2874,6 +2882,43 @@ function updateReference(
   writeCopy(tx, ctx, cmd.id, node.ref.from, cmd.version, cmd.source, cmd.commit);
 }
 
+function adoptReference(
+  tx: YamlTransaction,
+  cmd: Extract<FlowCommand, { kind: 'adoptReference' }>,
+): void {
+  requireFormat(state(tx).doc, 2, 'A shared subflow');
+  const { node, path } = nodeAt(state(tx), cmd.node);
+  if (node.type !== 'subflow' || !node.subflow?.nodes?.length)
+    throw new CommandError('bad-type', `${node.title} is not a subflow with steps`);
+  if (node.ref)
+    throw new CommandError('shared', `${node.title} is already a copy of ${node.ref.from}`);
+  const { from, version, design, commit } = cmd.ref;
+  if (typeof from !== 'string' || !parseRefFrom(from))
+    throw new CommandError('bad-ref', `"${from}" is not <flow file>#<subflow key>`);
+  if (!Number.isInteger(version) || version < 1)
+    throw new CommandError('bad-ref', `${version} is not a flow version`);
+  if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit))
+    throw new CommandError('bad-ref', `"${commit}" is not a commit`);
+  if (cmd.source && (cmd.source.type !== 'subflow' || cmd.source.key !== node.key))
+    throw new CommandError(
+      'bad-ref',
+      `The library's subflow is ${cmd.source.key}, not ${node.key}: save it to the library again`,
+    );
+  // Saved as it was then: a change made since would make the copy differ from the library's.
+  if (design !== refDesign(node))
+    throw new CommandError(
+      'changed',
+      `${node.title} changed since it was saved to the library: save it again`,
+    );
+  setField(
+    tx,
+    path,
+    'ref',
+    { from, version, design, ...(commit ? { commit } : {}) } as unknown as YamlValue,
+    NODE_ORDER,
+  );
+}
+
 // ---- roles expanded into subflows (AFD-293) ---------------------------------------------------
 
 function expandRole(
@@ -3705,6 +3750,11 @@ export function planCommand(
       break;
     case 'collapseRole':
       collapseRole(tx, cmd);
+      break;
+    case 'adoptReference':
+      adoptReference(tx, cmd);
+      // The steps are the same steps: a tested status stays.
+      rereferenced.push(cmd.node);
       break;
     case 'unlinkReference': {
       const { node, path } = nodeAt(state(tx), cmd.id);

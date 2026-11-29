@@ -9,6 +9,7 @@ import { acceptedAll } from '../../core/flow/decisions';
 import { formatOf, purposeOf } from '../../core/flow/format';
 import { SLUG } from '../../core/flow/ids';
 import { BARE_KEYWORDS, keywordProblem } from '../../core/flow/keywords';
+import { errorNodes, saveToLibraryRefusal } from '../../core/flow/library';
 import type { FlowModel } from '../../core/flow/model';
 import { modelOf } from '../../core/flow/model';
 import { portMenu } from '../../core/flow/portMenu';
@@ -39,6 +40,7 @@ import {
 } from '../../core/view/settings';
 import { gapWords, hasGap, shownStatus } from '../../core/view/statusGap';
 import { run } from '../actions';
+import { send } from '../bus';
 import { useCatalog } from '../catalog';
 import { STATE_LABEL, TYPE_LABEL } from '../constants';
 import { ContractEditor } from '../panels/ContractEditor';
@@ -168,6 +170,7 @@ export function GeneralSection({
           </button>
         </section>
       ) : null}
+      <SaveToLibrary node={node} />
       {/* AFD-72: the ID matters to tools and hand-written YAML, not to a first flow; AFD-297: the
         key joins it (code reads it; a person names the step by its title). */}
       <Fold
@@ -191,6 +194,37 @@ export function GeneralSection({
       </Fold>
       <LastRun id={node.id} />
     </div>
+  );
+}
+
+/**
+ * AFD-395: Save to Library… for a subflow, where the host saves subflows to a library
+ * (config.saveToLibrary); the host opens its own dialog. Disabled with the reason on a library
+ * copy and on a subflow with an error.
+ */
+function SaveToLibrary({ node }: { node: FlowNode }) {
+  const on = useUi((s) => s.saveToLibrary && !s.viewer && s.mode === 'design');
+  const snapshot = useUi((s) => s.snapshot);
+  if (!on || !snapshot?.doc || node.type !== 'subflow') return null;
+  const why =
+    snapshot.stale || snapshot.idGaps
+      ? 'Fix the flow file first'
+      : saveToLibraryRefusal(modelOf(snapshot.doc), node.id, errorNodes(snapshot.findings));
+  return (
+    <section className="afd-section" data-save-to-library={node.id}>
+      <h3>Library</h3>
+      <p className="muted">
+        {why ?? 'Save this subflow as a flow of a library project, for other flows to copy.'}
+      </p>
+      <button
+        type="button"
+        disabled={!!why}
+        title={why ?? 'Save this subflow to a library project'}
+        onClick={() => send({ type: 'saveToLibrary', node: node.id })}
+      >
+        <span className="codicon codicon-library" aria-hidden="true" /> Save to Library…
+      </button>
+    </section>
   );
 }
 

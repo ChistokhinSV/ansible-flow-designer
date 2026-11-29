@@ -64,8 +64,14 @@ there.
 
 An AWX job or workflow that ended is kept with the local runs (`afd.runs.keep`), so it is still
 there after a reload: **Run shown** lists it as "AWX job #161" or "AWX workflow #162", and picking
-it shows its view again, with the job, commit and **Open in AWX**. A run that is still going, or
-waits at an approval, is not kept until it ends: after a reload, follow it in AWX.
+it shows its view again, with the job, commit and **Open in AWX**.
+
+A run still going when VS Code reloads (one waiting at an approval, say) is followed again when
+you open its flow in the designer: the canvas shows it as it is in AWX, the approval still waiting
+or decided since, and keeps it once it ends, like any other. When AWX cannot be reached then, Run
+mode says so ("Could not reach AWX to follow workflow #162 again: …") with **Open in AWX**, and
+opening the flow again tries once more. **Cancel** on the notification lets the
+run go: it keeps running in AWX, and a reload does not follow it again.
 
 ![Run mode following an AWX job](../images/awx-run-light.png)
 

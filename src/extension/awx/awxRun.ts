@@ -3,15 +3,8 @@
 // activity stream are the audit of record (decision 18); the local audit log records the launch.
 // The token lives in SecretStorage only.
 import * as vscode from 'vscode';
-import { awxEventsToLines, playNodes } from '../../core/awx/events';
 import { launchVars, surveyAction, surveyFor } from '../../core/awx/survey';
-import {
-  type AwxJob,
-  type AwxJobEvent,
-  type AwxJobTemplate,
-  type AwxNamed,
-  FINISHED,
-} from '../../core/awx/types';
+import type { AwxJob, AwxJobTemplate, AwxNamed } from '../../core/awx/types';
 import { engineFor } from '../../core/engine/engines';
 import { resolvePattern, targetUses } from '../../core/engine/targets';
 import type { FlowCommand } from '../../core/flow/commands';
@@ -24,10 +17,19 @@ import { nodeDesigns } from '../../core/flow/semantic';
 import { runtimeKind } from '../../core/flow/status';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RunErrorCode, RunView } from '../../core/protocol';
-import { summarizeRun } from '../../core/run/events';
+import {
+  type AwxRunBase,
+  followAgain,
+  isUnfinishedAwx,
+  jobView,
+  unfinishedView,
+  unreachableWords,
+  workflowEnd,
+} from '../../node/awx/awxFollow';
 import { runWorkflow, setupWorkflow } from '../../node/awx/awxWorkflow';
 import { AwxClient, cleartextTo, followLimit, StoppedFollowing } from '../../node/awx/client';
-import { keepFinishedRun } from '../../node/run/pastRuns';
+import { type FollowedJob, followJob } from '../../node/awx/followJob';
+import { forgetRun, keepFinishedRun, unfinishedRuns } from '../../node/run/pastRuns';
 import { KEEP_RUNS } from '../../node/run/storage';
 import { TIMEOUTS } from '../../node/timeouts';
 import { generatedDir } from '../codegen';
@@ -577,11 +579,11 @@ export async function launchInAwx(
       targets: uses,
     };
     await appendAudit(deps.storage, { event: 'launch', ...audited });
-    const base = {
+    const base: AwxRunBase = {
       id,
-      mode: 'real' as const,
+      mode: 'real',
       startedAt,
-      source: 'awx' as const,
+      source: 'awx',
       flowVersion: doc.flow.version,
       design: nodeDesigns(doc),
       environment: `AWX workflow: ${name}`,
@@ -591,6 +593,7 @@ export async function launchInAwx(
     // Stop Run (AFD-39) cancels the workflow in AWX; following then ends with it.
     let stopping: vscode.Disposable | undefined;
     let end: Awaited<ReturnType<typeof runWorkflow>>;
+    followed.add(id);
     try {
       end = await following(`Following AWX workflow ${name}`, (stop) =>
         runWorkflow(
@@ -603,6 +606,19 @@ export async function launchInAwx(
             stop,
             launched: (workflowJob) => {
               stopping = runStarted(document.uri, () => awx.cancelWorkflow(workflowJob));
+              // AFD-399: kept as unfinished, so a reload follows it again.
+              void keepAwxRun(
+                deps,
+                document,
+                doc,
+                unfinishedView(base, {
+                  jobId: workflowJob,
+                  url: `${awx.base}/#/jobs/workflow/${workflowJob}/output`,
+                  template: name,
+                  status: 'pending',
+                  workflow: true,
+                }),
+              );
             },
             update: (s) =>
               deps.report({ ...base, state: 'running', awx: s.info, summary: s.summary }),
@@ -613,39 +629,20 @@ export async function launchInAwx(
       );
     } catch (e) {
       stopping?.dispose();
-      if (e instanceof StoppedFollowing) offerCancel(awx, e);
+      followed.delete(id);
+      // Stopped following: the person let it go, so a reload does not pick it up again. AWX
+      // dropping out leaves it unfinished, followed again on the next open.
+      if (e instanceof StoppedFollowing) {
+        offerCancel(awx, e);
+        await forgetRun(deps.storage.fsPath, doc.flow.id, id);
+      }
       const run: RunView = { ...base, state: 'error', error: (e as Error).message };
       deps.report(run);
       return run;
     }
     stopping?.dispose();
-    const failedRun = end.workflow.status === 'error' || end.workflow.status === 'canceled';
-    const final: RunView = {
-      ...base,
-      state: failedRun ? 'error' : 'done',
-      awx: end.info,
-      summary: end.summary,
-      finishedAt: end.workflow.finished ?? new Date().toISOString(),
-      rc: end.workflow.status === 'successful' ? 0 : 2,
-      ...(failedRun
-        ? { error: end.workflow.job_explanation || `AWX workflow ${end.workflow.status}` }
-        : {}),
-    };
-    await appendAudit(deps.storage, {
-      event: 'finish',
-      run: id,
-      source: 'awx',
-      job: end.workflow.id,
-      status: end.workflow.status,
-      hosts: final.summary?.hosts.length ?? 0,
-    });
-    await keepAwxRun(deps, document, doc, final);
-    deps.report(final);
-    if (final.awx?.revisionMismatch)
-      void vscode.window.showWarningMessage(
-        `AWX ran commit ${final.awx.revision?.slice(0, 7)}, not your HEAD ${git?.commit}: push your changes to the AWX project's remote.`,
-      );
-    return final;
+    followed.delete(id);
+    return finishAwxRun(deps, document, doc, workflowEnd(base, end), git?.commit);
   }
 
   let job: AwxJob;
@@ -668,88 +665,131 @@ export async function launchInAwx(
   };
   await appendAudit(deps.storage, { event: 'launch', ...audit });
 
-  const plays = playNodes(doc);
-  const design = nodeDesigns(doc);
-  const routes = generated.result.routes;
-  const info = () => ({
-    jobId: job.id,
-    url: awx.jobUrl(job.id),
-    template: name,
-    status: job.status,
-    revision: job.scm_revision || undefined,
-    revisionMismatch: !!(job.scm_revision && git?.sha && job.scm_revision !== git.sha),
-  });
-  const events: AwxJobEvent[] = [];
-  const view = (state: RunView['state']): RunView => ({
+  const base: AwxRunBase = {
     id,
     mode: 'real',
-    state,
     startedAt,
     source: 'awx',
     flowVersion: doc.flow.version,
-    design,
+    design: nodeDesigns(doc),
     environment: `AWX: ${name}`,
-    awx: info(),
-    summary: summarizeRun(awxEventsToLines(events, plays), routes),
-    ...(state === 'done'
-      ? {
-          finishedAt: job.finished ?? new Date().toISOString(),
-          rc: job.status === 'successful' ? 0 : 2,
-        }
-      : {}),
-    ...(state === 'error' ? { error: job.job_explanation || `AWX job ${job.status}` } : {}),
-  });
-  deps.report(view('running'));
-  const stopped = await following(`Following AWX job ${job.id}`, async (stop) => {
-    let ended: number | undefined;
-    for (;;) {
-      await new Promise((r) => setTimeout(r, TIMEOUTS.awxPoll));
-      const why = stop();
-      if (why) return new StoppedFollowing('job', job.id, awx.jobUrl(job.id), why === 'timeout');
-      try {
-        job = await awx.job(job.id);
-        const fresh = await awx.events(job.id, events.at(-1)?.counter ?? 0);
-        events.push(...fresh);
-        const finished = FINISHED.has(job.status);
-        if (finished) ended ??= Date.now();
-        const complete = (job as AwxJob & { event_processing_finished?: boolean })
-          .event_processing_finished;
-        if (finished && (complete || Date.now() - (ended ?? 0) > TIMEOUTS.awxEventsGrace)) return;
-        if (fresh.length > 0) deps.report(view('running'));
-      } catch (e) {
-        // A dropped tunnel or a restarting AWX: keep the last state and say why.
-        return e as Error;
-      }
-    }
-  });
+  };
+  const routes = generated.result.routes;
+  const tracked: FollowedJob = { job, events: [] };
+  const view = (state: RunView['state']): RunView =>
+    jobView(base, awx, tracked, { doc, routes, template: name, sha: git?.sha }, state);
+  const first = view('running');
+  deps.report(first);
+  followed.add(id);
+  // AFD-399: kept as unfinished, so a reload follows it again.
+  if (first.awx) await keepAwxRun(deps, document, doc, unfinishedView(base, first.awx));
+  const stopped = await following(`Following AWX job ${job.id}`, (stop) =>
+    followJob(awx, tracked, { stop, changed: () => deps.report(view('running')) }),
+  );
   stopping.dispose();
+  followed.delete(id);
   if (stopped) {
-    if (stopped instanceof StoppedFollowing) offerCancel(awx, stopped);
+    if (stopped instanceof StoppedFollowing) {
+      offerCancel(awx, stopped);
+      await forgetRun(deps.storage.fsPath, doc.flow.id, id);
+    }
     const run = { ...view('error'), error: stopped.message };
     deps.report(run);
     return run;
   }
-  // AWX stores a running job's events out of counter order, so polling `counter__gt` can skip
-  // one that lands late: read them all once more now that the job ended.
-  try {
-    events.splice(0, events.length, ...(await awx.events(job.id, 0)));
-  } catch {
-    // Keep what was polled; the summary may then miss a late event.
-  }
-  const final = view(job.status === 'error' || job.status === 'canceled' ? 'error' : 'done');
+  const status = tracked.job.status;
+  return finishAwxRun(
+    deps,
+    document,
+    doc,
+    view(status === 'error' || status === 'canceled' ? 'error' : 'done'),
+    git?.commit,
+  );
+}
+
+/** AFD-399: the runs this window follows now, so opening their flow again does not follow twice. */
+const followed = new Set<string>();
+
+/** The end of an AWX run: audited, kept in place of its unfinished record, then shown. */
+async function finishAwxRun(
+  deps: AwxDeps,
+  document: vscode.TextDocument,
+  doc: FlowDocument,
+  final: RunView,
+  head?: string,
+): Promise<RunView> {
   await appendAudit(deps.storage, {
     event: 'finish',
-    run: id,
+    run: final.id,
     source: 'awx',
-    job: job.id,
-    status: job.status,
+    job: final.awx?.jobId,
+    status: final.awx?.status,
     hosts: final.summary?.hosts.length ?? 0,
   });
   await keepAwxRun(deps, document, doc, final);
   deps.report(final);
   if (final.awx?.revisionMismatch)
     void vscode.window.showWarningMessage(
-      `AWX ran commit ${final.awx.revision?.slice(0, 7)}, not your HEAD ${git?.commit}: push your changes to the AWX project's remote.`,
+      `AWX ran commit ${final.awx.revision?.slice(0, 7)}, not your HEAD ${head ?? 'unknown'}: push your changes to the AWX project's remote.`,
     );
   return final;
+}
+
+/**
+ * AFD-399: when a flow opens, an AWX run of it still going when VS Code reloaded (waiting at an
+ * approval, say) is followed again from AWX until it ends. Where AWX cannot be reached, the run
+ * says so and stays unfinished, so the next open tries again.
+ */
+export async function followUnfinishedAwx(
+  document: vscode.TextDocument,
+  deps: AwxDeps,
+): Promise<RunView | undefined> {
+  const doc = parseFlow(document.getText()).doc;
+  if (!doc) return undefined;
+  const runs = await unfinishedRuns(deps.storage.fsPath, doc.flow.id, isUnfinishedAwx);
+  const run = runs.find((r) => !followed.has(r.id));
+  if (!run) return undefined;
+  followed.add(run.id);
+  try {
+    const awx = await awxClient(document.uri, deps.secrets);
+    if ('error' in awx) {
+      const view: RunView = { ...run, state: 'error', error: unreachableWords(run, awx.error) };
+      deps.report(view);
+      return view;
+    }
+    deps.report(run);
+    const plan = engineFor(doc).generate(doc, {
+      source: document.uri.path.split('/').pop() ?? '',
+    });
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const flowDir = folder
+      ? relativeTo(folder.uri, vscode.Uri.joinPath(document.uri, '..'))
+      : undefined;
+    const git =
+      folder && flowDir
+        ? await gitState(folder.uri, (p) => p.startsWith(`${flowDir}/`))
+        : undefined;
+    const kind = run.awx?.workflow ? 'workflow' : 'job';
+    const outcome = await following(`Following AWX ${kind} ${run.awx?.jobId} again`, (stop) =>
+      followAgain({
+        awx,
+        doc,
+        run,
+        routes: plan.routes,
+        segments: plan.segments,
+        sha: git?.sha,
+        stop,
+        report: deps.report,
+      }),
+    );
+    if (outcome.ended) return await finishAwxRun(deps, document, doc, outcome.run, git?.commit);
+    if ('stopped' in outcome) {
+      offerCancel(awx, outcome.stopped);
+      await forgetRun(deps.storage.fsPath, doc.flow.id, run.id);
+    }
+    deps.report(outcome.run);
+    return outcome.run;
+  } finally {
+    followed.delete(run.id);
+  }
 }

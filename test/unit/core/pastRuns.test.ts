@@ -1,7 +1,7 @@
 // AFD-245: what the Run panel lists of a kept run.
 import { describe, expect, it } from 'vitest';
 import type { RunView } from '../../../src/core/protocol';
-import { pastRunLabel, pastRunOf } from '../../../src/core/run/pastRuns';
+import { pastRunLabel, pastRunOf, runHosts } from '../../../src/core/run/pastRuns';
 
 const run = (more: Partial<RunView> = {}): RunView =>
   ({
@@ -62,6 +62,27 @@ describe('kept runs (AFD-245)', () => {
     );
     expect(debug?.debug).toBe(true);
     expect(debug && pastRunLabel(debug, 'en-GB')).toMatch(/· debug run · 3 hosts, did not finish$/);
+  });
+
+  it('a debug run stopped before its first step counts the hosts stopped there (AFD-393)', () => {
+    const step = {
+      debug: true,
+      every: false,
+      points: [],
+      pauses: 1,
+      stopped: { node: 'n1', hosts: ['fw-01', 'sw-edge-01'], reason: 'driver', failed: ['fw-02'] },
+    } as unknown as RunView['step'];
+    const empty = { hosts: [], nodes: {}, outcome: {}, failures: [] } as never;
+    const withEmpty = pastRunOf(run({ state: 'error', summary: empty, step }));
+    expect(withEmpty?.hosts).toBe(3);
+    expect(withEmpty && pastRunLabel(withEmpty, 'en-GB')).toMatch(/· debug run · 3 hosts,/);
+    // Stopped before any event made a summary: still listed, with its hosts.
+    expect(pastRunOf(run({ state: 'error', summary: undefined, step }))?.hosts).toBe(3);
+    expect(runHosts(run({ state: 'error', summary: empty, step }))).toEqual([
+      'fw-01',
+      'sw-edge-01',
+      'fw-02',
+    ]);
   });
 
   it('a run of the server still going says so, not "did not finish" (AFS-139)', () => {

@@ -6,6 +6,7 @@ import type { Forced } from '../scenario/scenarios';
 import { ALIGN_LABEL, type AlignHow, DISTRIBUTE_LABEL, type DistributeHow } from './arrange';
 import { canDisable } from './disabled';
 import { formatOf } from './format';
+import { saveToLibraryRefusal } from './library';
 import { type FlowModel, ROOT } from './model';
 import type { OpenPort } from './openPorts';
 import { nextFrom, type PortMenuItem, portMenu } from './portMenu';
@@ -88,6 +89,8 @@ export type CanvasAction =
   | { do: 'extract'; nodes: Ulid[] }
   /** AFD-241: the subflow's steps move up to its level; the subflow goes. */
   | { do: 'dissolve'; node: Ulid }
+  /** AFD-395: the host's Save to Library dialog for the subflow (config.saveToLibrary). */
+  | { do: 'saveToLibrary'; node: Ulid }
   /** AFD-293: a role step into a subflow of the role's work (the host reads the role), and back. */
   | { do: 'expandRole'; node: Ulid }
   | { do: 'collapseRole'; node: Ulid }
@@ -167,6 +170,11 @@ export interface CanvasMenuContext {
    * its pause points.
    */
   viewer?: boolean;
+  /**
+   * AFD-395: the host saves subflows to a library (config.saveToLibrary): a subflow's menu offers
+   * Save to Library…. The set names the nodes with an error, where it is disabled.
+   */
+  saveToLibrary?: ReadonlySet<Ulid>;
 }
 
 /** What a step's menu needs of the scenario being edited (AFD-116). */
@@ -505,6 +513,16 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
         { icon: 'ungroup-by-ref-type', ...(why ? { disabled: why } : lock) },
       ),
     );
+    if (ctx.saveToLibrary) {
+      const refusal = saveToLibraryRefusal(model, id, ctx.saveToLibrary);
+      design.push(
+        item(
+          'Save to Library…',
+          { do: 'saveToLibrary', node: id },
+          { icon: 'library', ...(refusal ? { disabled: refusal } : lock) },
+        ),
+      );
+    }
   }
   if (edit && model.doc.layout?.[id])
     design.push(

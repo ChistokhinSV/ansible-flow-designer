@@ -96,6 +96,7 @@ function useHost() {
         ui.setStepRuns(m.stepRuns === true);
         ui.setDebugRuns(m.debugRuns === true);
         ui.setHostToolbar(m.hostToolbar === true);
+        ui.setSaveToLibrary(m.saveToLibrary === true);
         useUi.setState({
           impliedApprovers: Array.isArray(m.impliedApprovers)
             ? m.impliedApprovers.map(String)

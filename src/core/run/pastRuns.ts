@@ -30,19 +30,41 @@ export interface PastRun {
   awx?: { jobId: number; workflow?: boolean };
 }
 
+/**
+ * The hosts of a run, as the Run panel and the kept runs count them. The summary learns its hosts
+ * at the end of a play, so a step-by-step run counts the hosts held at its pause (AFD-378, while
+ * running) and those it was stopped with (AFD-393): a debug run stopped before its first step
+ * said "0 hosts" while its hosts waited there.
+ */
+export function runHosts(run: RunView): string[] {
+  const paused = run.state === 'running' ? run.step?.paused : undefined;
+  const stopped = run.step?.stopped;
+  return [
+    ...new Set([
+      ...(run.summary?.hosts ?? []),
+      ...(paused?.hosts ?? []),
+      ...(paused?.failed ?? []).map((f) => f.host),
+      ...(stopped?.hosts ?? []),
+      ...(stopped?.failed ?? []),
+    ]),
+  ];
+}
+
 /** What the list shows of a stored run; undefined for one that never got going. */
 export function pastRunOf(run: RunView): PastRun | undefined {
-  if (!run.summary || run.state === 'running') return undefined;
+  if (run.state === 'running') return undefined;
+  // AFD-393: a run stopped before its first play ended may have no summary, yet it held hosts.
+  if (!run.summary && !run.step?.stopped?.hosts.length) return undefined;
   const failed = new Set([
-    ...Object.keys(run.summary.outcome ?? {}),
-    ...(run.summary.failures ?? []).map((f) => f.host),
+    ...Object.keys(run.summary?.outcome ?? {}),
+    ...(run.summary?.failures ?? []).map((f) => f.host),
   ]).size;
   return {
     id: run.id,
     mode: run.mode,
     startedAt: run.startedAt,
     ok: run.state === 'done',
-    hosts: run.summary.hosts.length,
+    hosts: runHosts(run).length,
     failed,
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),

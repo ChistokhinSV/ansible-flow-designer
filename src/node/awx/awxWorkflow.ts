@@ -152,12 +152,24 @@ export async function runWorkflow(
   templateId: number,
   inputs: Record<string, unknown>,
 ): Promise<{ info: AwxRunInfo; summary: RunSummary; workflow: AwxWorkflowJob }> {
-  const { awx, doc } = watch;
+  const { awx } = watch;
   const launched = await awx.post<{ workflow_job: number }>(
     `/api/v2/workflow_job_templates/${templateId}/launch/`,
     { extra_vars: inputs },
   );
   watch.launched?.(launched.workflow_job);
+  return followWorkflow(watch, launched.workflow_job);
+}
+
+/**
+ * Follows a workflow job until it and its jobs' events are done. AFD-399: also a workflow launched
+ * before a reload, read again from the start (its jobs, events and approvals are all in AWX).
+ */
+export async function followWorkflow(
+  watch: WorkflowWatch,
+  workflowJobId: number,
+): Promise<{ info: AwxRunInfo; summary: RunSummary; workflow: AwxWorkflowJob }> {
+  const { awx, doc } = watch;
   const plays = playNodes(doc);
   const gates = new Map(
     watch.segments.filter((s) => s.gate).map((s) => [gateId(s.name), s.gate as Ulid]),
@@ -174,7 +186,7 @@ export async function runWorkflow(
   const settledJob = (j: Tracked) =>
     !!j.complete || (j.ended !== undefined && Date.now() - j.ended > TIMEOUTS.awxEventsGrace);
   const approvals: Record<Ulid, AwxApproval> = {};
-  let workflow = await awx.get<AwxWorkflowJob>(`/api/v2/workflow_jobs/${launched.workflow_job}/`);
+  let workflow = await awx.get<AwxWorkflowJob>(`/api/v2/workflow_jobs/${workflowJobId}/`);
   let ended: number | undefined;
 
   const state = () => {

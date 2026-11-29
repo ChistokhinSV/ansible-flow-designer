@@ -361,6 +361,16 @@ describe('Run panel and top bar', () => {
     expect(hosts.textContent).toContain('2 hosts: web-01, web-02');
   });
 
+  it('AFD-393: stopped before its first step, Hosts counts the hosts stopped there, not 0', () => {
+    act(() =>
+      useUi.getState().setRun({ ...stopped, step: { ...stopped.step, debug: true } as never }),
+    );
+    render(<RunPanel />);
+    const hosts = document.querySelector('[data-run-hosts-count]') as HTMLElement;
+    expect(hosts.dataset.runHostsCount).toBe('2');
+    expect(hosts.textContent).toContain('2 hosts: web-01, web-02');
+  });
+
   it('the top bar says where the run waits and has the step buttons beside Stop', () => {
     act(() => useUi.getState().setRun(paused));
     render(<TopBar />);

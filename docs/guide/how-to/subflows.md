@@ -175,6 +175,20 @@ problem with **Update Shared Subflow**, which reads the subflow from the server.
 library no longer offers (or that you may no longer read) is a warning, and the copy runs as it is.
 Without a server, or while it does not answer, library copies are not checked.
 
+### Save a subflow to the library
+
+On the server's pages, while you edit a flow, a subflow's menu and its Details offer **Save to
+Library…**. The server's dialog picks the library project, the new flow's name and key, and shows
+what the subflow takes and gives. The library gets a flow of its own: Start, the subflow and End,
+with the subflow's inputs and outputs as the flow's, version 1. Steps that run a playbook, a role
+or a file of this repository stay drafts in the library until it has them, and the dialog lists
+them, with what the steps read from the flow without going through the subflow's inputs.
+
+With **Use the library's copy here** ticked, the subflow here becomes the library's copy: it keeps
+its key, wires, steps and pause points, and gains the `afs://` source. Ctrl+Z takes that back. The
+item is disabled on a copy ("Already from the library") and on a subflow with an error. VS Code
+does not offer it.
+
 ## Generated code
 
 Each subflow level is its own playbook, `generated/<flow key>.<subflow key>.yml`, imported where

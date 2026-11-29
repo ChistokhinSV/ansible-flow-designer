@@ -1,0 +1,185 @@
+# AFD-395: a flow with a subflow to save to a library (fictional sample ULIDs). Its steps run a
+# playbook, a role and a template of this repository; one reads a flow input the subflow's
+# contract does not pass, one an output of a step before the subflow.
+schema_version: 2
+flow:
+  id: 01JDKB00000000000000000000
+  key: edge-baseline
+  name: Edge baseline
+  version: 4
+  owner: netops
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+    site:
+      type: string
+      required: true
+    backup_path:
+      type: string
+      default: /var/backups
+nodes:
+- id: 01JDKBN0000000000000000001
+  key: start
+  type: start
+  title: Start
+- id: 01JDKBN0000000000000000002
+  key: pre-checks
+  type: task
+  title: Pre-checks
+  status: implemented
+  outputs:
+    facts:
+      type: dict
+      from: impl.register
+  impl:
+    kind: module
+    ref: ansible.builtin.setup
+    register: facts
+- id: 01JDKBN0000000000000000003
+  key: backup-and-verify
+  type: subflow
+  title: Backup and verify
+  status: implemented
+  intent: Save the running config and check the copy
+  inputs:
+    site:
+      type: string
+      required: true
+      from: flow.site
+  outputs:
+    archive:
+      type: string
+      from: save-config.archive
+  subflow:
+    nodes:
+    - id: 01JDKBN0000000000000000004
+      key: save-config
+      type: task
+      title: Save config
+      status: implemented
+      outputs:
+        archive:
+          type: string
+          from: impl.register
+      impl:
+        kind: playbook
+        ref: playbooks/backup.yml
+        register: archive
+    - id: 01JDKBN0000000000000000005
+      key: write-banner
+      type: task
+      title: Write banner
+      status: implemented
+      inputs:
+        model:
+          type: dict
+          from: pre-checks.facts
+      impl:
+        kind: module
+        ref: ansible.builtin.template
+        params:
+          src: templates/banner.j2
+          dest: '{{ backup_path }}/banner.txt'
+    - id: 01JDKBN0000000000000000006
+      key: verify-copy
+      type: task
+      title: Verify copy
+      status: implemented
+      impl:
+        kind: role
+        ref: verify_backup
+    - id: 01JDKBN0000000000000000007
+      key: report
+      type: task
+      title: Report
+      status: implemented
+      impl:
+        kind: module
+        ref: ansible.builtin.debug
+        params:
+          msg: 'Backed up {{ site }}'
+    edges:
+    - id: 01JDKBE0000000000000000001
+      from:
+        node: 01JDKBN0000000000000000004
+        port: ok_hosts
+      to:
+        node: 01JDKBN0000000000000000005
+        port: in
+    - id: 01JDKBE0000000000000000002
+      from:
+        node: 01JDKBN0000000000000000005
+        port: ok_hosts
+      to:
+        node: 01JDKBN0000000000000000006
+        port: in
+    - id: 01JDKBE0000000000000000003
+      from:
+        node: 01JDKBN0000000000000000006
+        port: ok_hosts
+      to:
+        node: 01JDKBN0000000000000000007
+        port: in
+    boundary:
+      in: 01JDKBN0000000000000000004
+      outputs:
+        ok_hosts:
+        - node: 01JDKBN0000000000000000007
+          port: ok_hosts
+        failed_hosts:
+        - node: 01JDKBN0000000000000000004
+          port: failed_hosts
+        - node: 01JDKBN0000000000000000005
+          port: failed_hosts
+        - node: 01JDKBN0000000000000000006
+          port: failed_hosts
+        - node: 01JDKBN0000000000000000007
+          port: failed_hosts
+- id: 01JDKBN0000000000000000008
+  key: done
+  type: end
+  title: Done
+  outcome: success
+- id: 01JDKBN0000000000000000009
+  key: failed
+  type: end
+  title: Failed
+  outcome: failed
+edges:
+- id: 01JDKBE0000000000000000004
+  from:
+    node: 01JDKBN0000000000000000001
+    port: ok_hosts
+  to:
+    node: 01JDKBN0000000000000000002
+    port: in
+- id: 01JDKBE0000000000000000005
+  from:
+    node: 01JDKBN0000000000000000002
+    port: ok_hosts
+  to:
+    node: 01JDKBN0000000000000000003
+    port: in
+- id: 01JDKBE0000000000000000006
+  from:
+    node: 01JDKBN0000000000000000002
+    port: failed_hosts
+  to:
+    node: 01JDKBN0000000000000000009
+    port: in
+- id: 01JDKBE0000000000000000007
+  from:
+    node: 01JDKBN0000000000000000003
+    port: ok_hosts
+  to:
+    node: 01JDKBN0000000000000000008
+    port: in
+- id: 01JDKBE0000000000000000008
+  from:
+    node: 01JDKBN0000000000000000003
+    port: failed_hosts
+  to:
+    node: 01JDKBN0000000000000000009
+    port: in

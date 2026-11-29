@@ -8,6 +8,7 @@ import {
   type CanvasTarget,
   canvasMenu,
 } from '../../core/flow/canvasMenu';
+import { errorNodes } from '../../core/flow/library';
 import { type FlowModel, modelOf } from '../../core/flow/model';
 import { scenarioMenu } from '../../core/scenario/authoring';
 import { FULL_FIT } from '../../core/view/fit';
@@ -162,6 +163,9 @@ export function runCanvasAction(
     case 'dissolve':
       void run({ kind: 'dissolveSubflow', id: action.node, place: true });
       return;
+    case 'saveToLibrary':
+      send({ type: 'saveToLibrary', node: action.node });
+      return;
     case 'expandRole':
       send({ type: 'expandRole', node: action.node });
       return;
@@ -256,6 +260,7 @@ export function CanvasContextMenu() {
   const stepRuns = useUi((s) => s.stepRuns);
   const pausePoints = useUi((s) => s.pausePoints);
   const debugRuns = useUi((s) => s.debugRuns);
+  const saveToLibrary = useUi((s) => s.saveToLibrary);
   if (!menu || !snapshot?.doc || (viewer && !stepRuns)) return null;
   const model = modelOf(snapshot.doc);
   const scenario = editing && check ? scenarioMenu(snapshot.doc, check, editing) : undefined;
@@ -271,6 +276,7 @@ export function CanvasContextMenu() {
     ...(stepRuns ? { pausePoints } : {}),
     ...(stepRuns && debugRuns ? { pointSettings: true } : {}),
     ...(viewer ? { viewer: true } : {}),
+    ...(saveToLibrary && !viewer ? { saveToLibrary: errorNodes(snapshot.findings) } : {}),
   });
   if (entries.length === 0) return null;
   const fitView = () => void flow.fitView(FULL_FIT);

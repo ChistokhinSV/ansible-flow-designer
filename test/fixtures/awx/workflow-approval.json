@@ -1,0 +1,71 @@
+{
+  "note": "AFD-399: AWX's answers while the awx-gate workflow job 162 waits at its approval, then is approved and ends; one entry per poll of the workflow job. Shaped like AWX 24.6.1 answers and trimmed to the fields the follow reads; the start segment runs job 31, the recorded job of job-events.json, here with the status successful that reaches the gate.",
+  "polls": [
+    {
+      "workflow": { "id": 162, "status": "running", "job_explanation": "" },
+      "nodes": [
+        { "identifier": "start", "summary_fields": { "job": { "id": 31, "type": "job", "status": "successful" } } },
+        {
+          "identifier": "start.gate",
+          "summary_fields": { "job": { "id": 40, "type": "workflow_approval", "status": "pending" } }
+        }
+      ]
+    },
+    {
+      "workflow": { "id": 162, "status": "running", "job_explanation": "" },
+      "nodes": [
+        { "identifier": "start", "summary_fields": { "job": { "id": 31, "type": "job", "status": "successful" } } },
+        {
+          "identifier": "start.gate",
+          "summary_fields": { "job": { "id": 40, "type": "workflow_approval", "status": "pending" } }
+        }
+      ]
+    },
+    {
+      "workflow": { "id": 162, "status": "running", "job_explanation": "" },
+      "nodes": [
+        { "identifier": "start", "summary_fields": { "job": { "id": 31, "type": "job", "status": "successful" } } },
+        {
+          "identifier": "start.gate",
+          "summary_fields": { "job": { "id": 40, "type": "workflow_approval", "status": "successful" } }
+        },
+        {
+          "identifier": "gate-approved",
+          "summary_fields": { "job": { "id": 41, "type": "job", "status": "running" } }
+        }
+      ]
+    },
+    {
+      "workflow": {
+        "id": 162,
+        "status": "successful",
+        "finished": "2026-10-29T12:14:02.000000Z",
+        "job_explanation": ""
+      },
+      "nodes": [
+        { "identifier": "start", "summary_fields": { "job": { "id": 31, "type": "job", "status": "successful" } } },
+        {
+          "identifier": "start.gate",
+          "summary_fields": { "job": { "id": 40, "type": "workflow_approval", "status": "successful" } }
+        },
+        {
+          "identifier": "gate-approved",
+          "summary_fields": { "job": { "id": 41, "type": "job", "status": "successful" } }
+        }
+      ]
+    }
+  ],
+  "jobs": {
+    "31": { "status": "successful", "event_processing_finished": true },
+    "41": {
+      "id": 41,
+      "name": "AFD · awx-gate · gate-approved",
+      "status": "successful",
+      "failed": false,
+      "finished": "2026-10-29T12:13:58.000000Z",
+      "scm_revision": "53e044829409021abe545668c395f3805e6d5434",
+      "job_explanation": "",
+      "event_processing_finished": true
+    }
+  }
+}
