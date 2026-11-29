@@ -5,7 +5,13 @@
 import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
 import { parseFlow } from '../../core/flow/document';
-import { type LaunchFacts, type LaunchPlan, launchFields, readFields } from '../../core/run/launch';
+import {
+  inventoryLine,
+  type LaunchFacts,
+  type LaunchPlan,
+  launchFields,
+  readFields,
+} from '../../core/run/launch';
 import { environmentFor } from '../env/environment';
 import { inputsKey } from './inputs';
 import { inventoryGroups, launchFacts, type RunDeps } from './runner';
@@ -88,15 +94,25 @@ export async function planLaunch(
       ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
       environment: env.env.label,
-      inventory:
-        vscode.workspace.getConfiguration('afd', folder.uri).get<string>('run.inventory', '') ||
-        // AFD-379: with none set, Ansible's own default ("the default of ansible.cfg" read as a
-        // file the workspace did not have, and the confirmation then said /etc/ansible/hosts).
-        (facts?.sources.length
-          ? facts.sources.join(', ')
-          : "Ansible's default (/etc/ansible/hosts, unless an ansible.cfg names one)"),
+      // AFD-379: with none set, Ansible's own default. AFD-385: or what ansible.cfg names.
+      inventory: inventoryLine(
+        vscode.workspace.getConfiguration('afd', folder.uri).get<string>('run.inventory', ''),
+        facts?.sources,
+        await readCfg(folder.uri),
+      ),
     },
   };
+}
+
+/** The folder's ansible.cfg, the one a run in that folder reads; undefined without one. */
+async function readCfg(folder: vscode.Uri): Promise<string | undefined> {
+  try {
+    return new TextDecoder().decode(
+      await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder, 'ansible.cfg')),
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the dialog asks for the vault password (`afd.run.askVaultPassword`, the inventory). */

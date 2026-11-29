@@ -69,9 +69,12 @@ function PastRuns({ run }: { run: RunView | null }) {
         {/* AFD-379: a run still going is kept when it ends: it is the run in progress. */}
         {shown ? null : (
           <option value="">
-            {run?.state === 'running' && !run.past
-              ? 'This run, in progress'
-              : 'The run shown is not among the kept runs'}
+            {/* AFD-385: with no run shown yet, the list asks for one. */}
+            {!run
+              ? 'Pick a run to show'
+              : run.state === 'running' && !run.past
+                ? 'This run, in progress'
+                : 'The run shown is not among the kept runs'}
           </option>
         )}
         {runs.map((r) => (

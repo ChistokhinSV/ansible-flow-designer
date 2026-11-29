@@ -24,6 +24,8 @@ export interface PastRun {
    * failed, lost); without it the list says "did not finish".
    */
   ended?: string;
+  /** AFD-385: a debug run (ADR-0040), listed as one, not as a skeleton or real run. */
+  debug?: boolean;
 }
 
 /** What the list shows of a stored run; undefined for one that never got going. */
@@ -42,6 +44,7 @@ export function pastRunOf(run: RunView): PastRun | undefined {
     failed,
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
+    ...(run.step?.debug ? { debug: true } : {}),
   };
 }
 
@@ -63,9 +66,11 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
       });
   const kind = run.partial
     ? 'part of the flow'
-    : run.mode === 'check'
-      ? checkWord(words)
-      : 'real run';
+    : run.debug
+      ? 'debug run'
+      : run.mode === 'check'
+        ? checkWord(words)
+        : 'real run';
   const hosts = hostsWord(run.hosts);
   // AFS-139: a run still going has no result yet, and its hosts are not counted until it goes.
   if (run.running) return `${at} · ${kind} · running`;
