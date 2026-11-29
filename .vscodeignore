@@ -3,6 +3,8 @@
 !dist/catalogWorker.js
 !dist/elk.js
 !dist/mcp.js
+!dist/mcp-runs.js
+!dist/chat-runs.js
 !dist/afd-scenarios.js
 !dist/afd-merge.js
 !dist/afd-ssh-run.js

@@ -50,6 +50,8 @@ beforeEach(() => {
   mkdirSync(dist('probe', 'afd_probe'), { recursive: true });
   writeFileSync(dist('mcp.js'), 'require("./elk.js"); // v1\n');
   writeFileSync(dist('elk.js'), 'module.exports = 1;\n');
+  // AFD-398: the run tools, which mcp.js loads on their first call.
+  writeFileSync(dist('mcp-runs.js'), 'module.exports = {};\n');
   writeFileSync(dist('probe', 'callback_plugins', 'afd_events.py'), '# events\n');
   writeFileSync(dist('probe', 'afd_probe', '__init__.py'), '# probe\n');
 });
@@ -77,25 +79,26 @@ describe('installServer', () => {
 
     // Nothing is ever copied straight onto a name an agent starts or Ansible loads.
     const copies = events.filter((e) => e.startsWith('copy '));
-    expect(copies.length).toBe(4);
+    expect(copies.length).toBe(5);
     for (const c of copies) expect(c).toMatch(/^copy (\S+\.tmp|probe\.\S+\.new\/\S+)$/);
     // In place by rename, in this order.
     const landed = events
       .filter((e) => e.startsWith('rename '))
       .map((e) => e.split(' -> ')[1])
       .filter((to) => !/\.old$/.test(to ?? ''));
-    expect(landed).toEqual(['elk.js', 'probe', 'mcp.js', 'installed.json']);
+    expect(landed).toEqual(['elk.js', 'probe', 'mcp-runs.js', 'mcp.js', 'installed.json']);
     // Nothing left over; the probe is where the installed mcp.js looks for it.
     expect(files(copy())).toEqual([
       'elk.js',
       'installed.json',
+      'mcp-runs.js',
       'mcp.js',
       'probe/afd_probe/__init__.py',
       'probe/callback_plugins/afd_events.py',
     ]);
     expect(text(copy('mcp.js'))).toBe(text(dist('mcp.js')));
     const stamp = JSON.parse(text(copy('installed.json'))) as Record<string, { size: number }>;
-    expect(Object.keys(stamp).sort()).toEqual(['elk.js', 'mcp.js', 'probe']);
+    expect(Object.keys(stamp).sort()).toEqual(['elk.js', 'mcp-runs.js', 'mcp.js', 'probe']);
   });
 
   it('copies nothing when the source did not change; a changed or damaged copy is copied again', async () => {
@@ -144,7 +147,7 @@ describe('installServer', () => {
     const copyFile = vi.spyOn(promises, 'copyFile');
     const [a, b] = await Promise.all([installServer(context()), installServer(context())]);
     expect(a).toBe(b);
-    expect(copyFile).toHaveBeenCalledTimes(4);
+    expect(copyFile).toHaveBeenCalledTimes(5);
   });
 
   it('a failed rename keeps the old copy, leaves no temporary file and no stamp for it', async () => {

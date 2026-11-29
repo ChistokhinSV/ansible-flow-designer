@@ -8,6 +8,7 @@ import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getNodeValue, parseTree } from 'jsonc-parser';
+import { runMinutes } from '../../core/ai/runToolNames';
 
 /** VS Code and the forks the setup registers the server for, in the order they are tried. */
 const PRODUCTS = ['Code', 'Code - Insiders', 'VSCodium', 'Cursor', 'Windsurf'];
@@ -149,4 +150,29 @@ export async function runInventory(root: string, host: SettingsHost = thisHost()
       break;
     }
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * AFD-398 (ADR-0041): the settings of runs from the run tools, from the first user settings.json
+ * found only. They decide what an agent may run (production-looking hosts, the vault password
+ * file), so a repository's .vscode/settings.json never sets them, as VS Code's machine scope does.
+ */
+export async function agentRunSettings(host: SettingsHost = thisHost()): Promise<{
+  allowProduction: boolean;
+  vaultFile?: string;
+  runMinutes: number;
+}> {
+  let user: Record<string, unknown> = {};
+  for (const path of userSettingsCandidates(host)) {
+    const found = await readSettings(path);
+    if (!found) continue;
+    user = found;
+    break;
+  }
+  const vault = user['afd.ai.vaultPasswordFile'];
+  return {
+    allowProduction: user['afd.ai.allowProductionHosts'] === true,
+    ...(typeof vault === 'string' && vault.trim() ? { vaultFile: vault.trim() } : {}),
+    runMinutes: runMinutes(user['afd.ai.runTimeout']),
+  };
 }

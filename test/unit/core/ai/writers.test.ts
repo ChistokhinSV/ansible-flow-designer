@@ -338,7 +338,8 @@ describe('AFD-173: agents built into VS Code forks', { timeout: 20_000 }, () => 
         args: LAUNCH.args,
         env: LAUNCH.env,
       });
-      // Kiro: the read-only tools approved from the start; edits still ask.
+      // Kiro: the read-only tools approved from the start; edits still ask. AFD-398: not
+      // flow_run_check and flow_run_inspect, which start Ansible or ask a run.
       if (file.includes('.kiro'))
         expect(entry.autoApprove).toEqual([
           'flow_list',
@@ -346,6 +347,7 @@ describe('AFD-173: agents built into VS Code forks', { timeout: 20_000 }, () => 
           'flow_validate',
           'flow_reference',
           'source_outline',
+          'flow_run_status',
         ]);
       expect(existsSync(join(skill, 'ansible-flow', 'SKILL.md')), skill).toBe(true);
     }

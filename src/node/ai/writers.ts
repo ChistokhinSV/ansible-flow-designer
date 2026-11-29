@@ -405,8 +405,11 @@ interface JsonSpec {
 
 const STDIO_KEYS = ['command', 'args', 'env'];
 
-/** The flow tools that only read (flow_list, flow_describe, …). */
-const READ_ONLY_TOOLS = TOOL_SPECS.filter((s) => s.readOnly).map((s) => s.name);
+/**
+ * The flow tools that only read (flow_list, flow_describe, …). AFD-398: not the ones that start
+ * Ansible (flow_run_check, flow_run_inspect): the agent asks for those as the user set it to.
+ */
+const READ_ONLY_TOOLS = TOOL_SPECS.filter((s) => s.readOnly && !s.openWorld).map((s) => s.name);
 
 /** Cursor's variable for the open folder, resolved by Cursor when it starts the server. */
 // biome-ignore lint/suspicious/noTemplateCurlyInString: a Cursor config variable, not a template

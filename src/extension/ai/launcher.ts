@@ -9,13 +9,15 @@ import type * as vscode from 'vscode';
 import type { Launch } from '../../node/ai/writers';
 
 /**
- * What goes to global storage, in this order: what mcp.js loads (elk.js, and probe/ for
- * flow_scenarios' Ansible runs, which looks for it beside the running mcp.js) before mcp.js, so
- * an agent that starts the new mcp.js finds them. The stamp is written last.
+ * What goes to global storage, in this order: what mcp.js loads (elk.js, probe/ for
+ * flow_scenarios' and the run tools' Ansible runs, which look for it beside the running mcp.js,
+ * and mcp-runs.js, the run tools, AFD-398) before mcp.js, so an agent that starts the new mcp.js
+ * finds them. The stamp is written last.
  */
 const PARTS = [
   { name: 'elk.js', tree: false },
   { name: 'probe', tree: true },
+  { name: 'mcp-runs.js', tree: false },
   { name: 'mcp.js', tree: false },
 ] as const;
 

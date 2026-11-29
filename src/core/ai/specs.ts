@@ -712,6 +712,187 @@ export interface ToolSpec {
   inputSchema: Json;
 }
 
+/** AFD-398 (ADR-0041): which run, as the launch answer named it. */
+const RUN_ID = {
+  type: 'string',
+  description: 'The run, as flow_run_launch named it. Default: the only run of this session.',
+};
+const WAIT = {
+  type: 'number',
+  minimum: 0,
+  maximum: 120,
+  description:
+    'Seconds to wait for the next pause or the end before answering (default 30, at most 120).',
+};
+const RUN_INPUTS = {
+  type: 'object',
+  description:
+    'Flow inputs by name (a host list as a list or "a, b"). Others take their defaults. Secret-looking inputs are refused: secrets never pass through the tools.',
+};
+const PARTIAL = {
+  type: 'object',
+  additionalProperties: false,
+  description: 'Run part of the flow: start at a top-level step, or run it alone.',
+  properties: {
+    node: { type: 'string', description: 'A top-level step by key.' },
+    only: {
+      type: 'boolean',
+      description: 'true: that step alone; false (default): it and the rest.',
+    },
+  },
+  required: ['node'],
+};
+
+/**
+ * AFD-398 (ADR-0041): run and debug a flow in check mode in the user's Ansible environment. Not
+ * in a server's MCP, which has run tools of its own.
+ */
+const RUN_TOOL_SPECS: ToolSpec[] = [
+  {
+    name: 'flow_run_check',
+    title: 'Check a run',
+    description:
+      'What a check-mode run of the flow would do, without running it: the Ansible environment, the inventory, the hosts the targets match, what looks like production, missing inputs, whether the vault password is needed, steps with check_mode: false, and anything in the way of flow_run_launch. Only when the user asked to run or debug the flow.',
+    readOnly: true,
+    openWorld: true,
+    inputSchema: {
+      type: 'object',
+      properties: { path: PATH, inputs: RUN_INPUTS, partial: PARTIAL },
+    },
+  },
+  {
+    name: 'flow_run_launch',
+    title: 'Run in check mode',
+    description:
+      'Runs the flow with ansible-playbook in check mode in the user’s Ansible environment (it connects to the hosts; bound modules only report what they would change). debug: true makes it a debug run: it pauses when a host fails a step, before points (step keys, or {node, condition, hits, log}) and, with stop_on_entry, before the first step; then flow_run_step and flow_run_inspect drive it. Answers with the run id and its status once it pauses, ends or wait_s passes. One run per flow; stopped after 15 minutes. Only when the user asked to run or debug the flow; flow_run_check first.',
+    readOnly: false,
+    openWorld: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: PATH,
+        inputs: RUN_INPUTS,
+        partial: PARTIAL,
+        debug: {
+          type: 'boolean',
+          description:
+            'A debug run: pauses on failures and at points; variables can be read at a pause.',
+        },
+        points: {
+          type: 'array',
+          description:
+            'Pause before these steps (debug run): a step key (sub/step inside a subflow), or {node, condition (a Jinja test: pauses when it holds for a host), hits (pause at the Nth arrival), log (write this message instead of pausing)}.',
+          items: {
+            anyOf: [
+              { type: 'string' },
+              {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  node: { type: 'string' },
+                  condition: { type: 'string' },
+                  hits: { type: 'integer', minimum: 1 },
+                  log: { type: 'string' },
+                },
+                required: ['node'],
+              },
+            ],
+          },
+        },
+        failures: {
+          type: 'object',
+          additionalProperties: false,
+          description:
+            'Which failures pause a debug run: failed (default true), unreachable (default false).',
+          properties: { failed: { type: 'boolean' }, unreachable: { type: 'boolean' } },
+        },
+        stop_on_entry: {
+          type: 'boolean',
+          description: 'Debug run: pause before the first step.',
+        },
+        wait_s: WAIT,
+      },
+    },
+  },
+  {
+    name: 'flow_run_status',
+    title: 'Run status',
+    description:
+      'How a run started with flow_run_launch stands: its state, each step’s hosts by port, the pause it waits at (why, the failed hosts with task and message, the attempt, whether Retry is offered), the first errors, the flow’s outputs; with output_tail, the end of the Ansible output, secrets hidden.',
+    readOnly: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run: RUN_ID,
+        output_tail: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 20000,
+          description: 'Characters from the end of the output (at most 20000).',
+        },
+      },
+    },
+  },
+  {
+    name: 'flow_run_step',
+    title: 'Drive a debug run',
+    description:
+      'At a pause of a debug run: step (run the next step, pause again), continue (run on to the next pause point or failure), retry (at a failure pause: run the step again on the failed hosts; changes are not undone), or stop (end the run, at any time). pause pauses a debug run before its next step. Answers with the status after the next pause or the end, or after wait_s.',
+    readOnly: false,
+    openWorld: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run: RUN_ID,
+        command: { enum: ['step', 'continue', 'pause', 'stop', 'retry'] },
+        wait_s: WAIT,
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'flow_run_inspect',
+    title: 'Look into a paused run',
+    description:
+      'Ask a debug run paused at a step: op scopes (a host’s variables by scope: names, types and sizes), vars (the values under scope and path, at most 200 rows a page), facts, eval (a Jinja expression for one host, without {{ }}; lookups are refused) or watch (expressions for hosts, to compare them). Secrets come back as "masked: <why>".',
+    readOnly: true,
+    openWorld: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run: RUN_ID,
+        op: { enum: ['scopes', 'vars', 'facts', 'eval', 'watch'] },
+        host: { type: 'string', description: 'The host (scopes, vars, facts, eval).' },
+        hosts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'watch: the hosts (default: every host waiting).',
+        },
+        scope: { enum: ['inputs', 'host', 'flow', 'facts'], description: 'vars: the scope.' },
+        path: {
+          type: 'array',
+          items: { type: ['string', 'integer'] },
+          description: 'vars: names and indexes under the scope.',
+        },
+        start: { type: 'integer', minimum: 0, description: 'vars: the first row.' },
+        count: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 200,
+          description: 'vars: rows (default 100).',
+        },
+        expr: { type: 'string', description: 'eval: the expression.' },
+        exprs: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'watch: the expressions.',
+        },
+      },
+      required: ['op'],
+    },
+  },
+];
+
 export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'flow_list',
@@ -794,13 +975,13 @@ export const TOOL_SPECS: ToolSpec[] = [
     name: 'flow_reference',
     title: 'Flow reference',
     description:
-      'The flow format, the ports of each node type, the failure patterns, the edit ops, the problem codes and scenario tests.',
+      'The flow format, the ports of each node type, the failure patterns, the edit ops, the problem codes, scenario tests and check-mode runs from the tools.',
     readOnly: true,
     inputSchema: {
       type: 'object',
       properties: {
         topic: {
-          enum: ['all', 'format', 'ports', 'patterns', 'ops', 'problems', 'scenarios'],
+          enum: ['all', 'format', 'ports', 'patterns', 'ops', 'problems', 'scenarios', 'runs'],
           description: 'Part to return (default all).',
         },
       },
@@ -1097,6 +1278,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       },
     },
   },
+  ...RUN_TOOL_SPECS,
 ];
 
 const takesNull = (s: Json | undefined) =>

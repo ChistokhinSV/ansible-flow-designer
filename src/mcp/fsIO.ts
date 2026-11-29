@@ -246,6 +246,27 @@ export class FsFlowIO implements FlowIO {
     );
   }
 
+  /**
+   * AFD-398: the flow a run tool means (the only flow when none is named): its file, the root it
+   * is in and its path as the tools show it.
+   */
+  async runTarget(path?: string): Promise<{ file: string; root: string; shown: string }> {
+    let named = path?.trim();
+    if (!named) {
+      const all = await this.list();
+      if (all.length !== 1)
+        throw new Error(
+          all.length === 0
+            ? 'No flow files (*.flow.yaml) here'
+            : `Name the flow with path: ${all.slice(0, 20).join(', ')}`,
+        );
+      named = all[0] as string;
+    }
+    const file = await this.locate(named);
+    const root = this.roots.find((r) => inside(r, file)) ?? dirname(file);
+    return { file, root, shown: this.show(file) };
+  }
+
   async list(): Promise<string[]> {
     this.need();
     const found: string[] = [];

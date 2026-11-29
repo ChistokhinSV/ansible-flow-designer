@@ -62,6 +62,22 @@ const elkApart = {
 };
 
 /**
+ * AFD-398: the run tools' code (registry, words, runner glue) is a bundle of its own, loaded on the
+ * first run tool call: VS Code's (dist/chat-runs.js) and the MCP server's (dist/mcp-runs.js, copied
+ * beside mcp.js). The dynamic import of the source module becomes a require of that file.
+ * @type {import('esbuild').Plugin}
+ */
+const runsApart = {
+  name: 'runs-apart',
+  setup(build) {
+    const parts = { './ai/chatRuns': './chat-runs.js', './runBackend': './mcp-runs.js' };
+    build.onResolve({ filter: /^\.\/(ai\/chatRuns|runBackend)$/ }, (args) =>
+      args.kind === 'dynamic-import' ? { path: parts[args.path], external: true } : undefined,
+    );
+  },
+};
+
+/**
  * Exports route wires with React Flow's getSmoothStepPath from @xyflow/system (AFD-25). That
  * package also imports d3's zoom and drag, which declare side effects and so stay in a bundle
  * unused (about 40 KB). The host and the MCP server never pan or drag: d3 is an empty module there.
@@ -86,6 +102,8 @@ const hostOptions = {
     catalogWorker: 'src/node/catalog/catalogWorker.ts',
     elk: 'elkjs/lib/elk.bundled.js',
     mcp: 'src/mcp/main.ts',
+    'chat-runs': 'src/extension/ai/chatRuns.ts',
+    'mcp-runs': 'src/mcp/runBackend.ts',
     // Scenario tests for CI (AFD-58): one file, the routing callback inside.
     'afd-scenarios': 'src/cli/scenarios.ts',
     // AFD-283: the git merge driver for flow files, copied into a repository.
@@ -94,7 +112,7 @@ const hostOptions = {
     'afd-ssh-run': 'src/node/ssh/sshRun.ts',
   },
   loader: { '.py': 'text' },
-  plugins: [elkApart, noD3],
+  plugins: [elkApart, runsApart, noD3],
   // jsonc-parser's default (UMD) build requires its parts at run time; the ESM build bundles.
   alias: { 'jsonc-parser': './node_modules/jsonc-parser/lib/esm/main.js' },
   outdir: 'dist',
