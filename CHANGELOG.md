@@ -13,6 +13,8 @@ All notable changes to Ansible Flow Designer.
 
 - For pages that embed the designer: how each host of a run ended, in one word (changed, not changed, failed, unreachable, stopped, not reached), with the step where it went wrong, its first error (secrets masked, cut at 300 characters) and whether a rollback put it back as it was. Runs now record which hosts each step changed.
 
+- An AWX job or workflow still going when VS Code reloads (one waiting at an approval, say) is followed again when its flow opens in the designer, until it ends, and is then kept like any other run. When AWX cannot be reached, Run mode says so, with **Open in AWX**, and opening the flow again tries once more.
+
 ### Changed
 
 - A run finds the collections in the repository's top `collections/` folder, after the paths `collections_path` in `ansible.cfg` gives, as it finds roles in `roles/`.

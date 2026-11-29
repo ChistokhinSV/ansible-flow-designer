@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import { createIdFactory } from '../core/flow/ids';
 import { createSchemaValidator } from '../core/flow/schema';
-import type { AwxDeps } from './awx/awxRun';
+import { type AwxDeps, followUnfinishedAwx } from './awx/awxRun';
 import { CatalogService, ensureCacheDir } from './catalog/catalogService';
 import type { CodegenOutcome } from './codegen';
 import { CMD } from './commands/ids';
@@ -106,6 +106,8 @@ export class Host {
       },
       run: (uri) => this.runDeps(uri),
       versionBase: (uri) => knownBase(uri, this.lastSaved.get(uri.toString())),
+      followUnfinished: (document) =>
+        void followUnfinishedAwx(document, this.awxDeps(document.uri)).catch(() => undefined),
       shown: this.shown,
       repo: () => this.index.state(),
       // AFD-284: the server's branch for flows in a clone of a server project.

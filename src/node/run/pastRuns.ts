@@ -1,6 +1,6 @@
 // AFD-245: reads and writes the runs kept of a flow (a storage folder, runs/<flow id>/<run id>):
 // run.json beside the run's events. Retention is the run folders' own (afd.runs.keep).
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { flowFileId, isFileId } from '../../core/flow/ids';
 import type { RunView } from '../../core/protocol';
@@ -52,6 +52,41 @@ async function readRun(dir: string, id: string): Promise<RunView | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * AFD-399: the kept runs of a flow still going when they were last followed (an AWX job or
+ * workflow before a reload), the newest first. The list of kept runs leaves them out.
+ */
+export async function unfinishedRuns(
+  storage: string,
+  flowId: string,
+  unfinished: (run: RunView) => boolean,
+): Promise<RunView[]> {
+  if (!isFileId(flowId)) return [];
+  const dir = runsDir(storage, flowId);
+  let ids: string[] = [];
+  try {
+    ids = (await readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const out: RunView[] = [];
+  for (const id of ids.sort().reverse()) {
+    const run = await readRun(dir, id);
+    if (run && unfinished(run)) out.push(run);
+  }
+  return out;
+}
+
+/** AFD-399: forgets a kept run that has no events of its own (an AWX run no longer followed). */
+export async function forgetRun(storage: string, flowId: string, id: string): Promise<void> {
+  if (!isFileId(flowId) || !/^[0-9A-Za-z]+$/.test(id)) return;
+  await rm(join(runsDir(storage, flowId), id), { recursive: true, force: true }).catch(
+    () => undefined,
+  );
 }
 
 /** The kept runs of a flow, the newest first. */

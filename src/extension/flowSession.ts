@@ -154,6 +154,8 @@ export interface SessionDeps {
   vars?: VarIndexService;
   /** AFD-377: what flow.version moves against (ADR-0006), so a designer edit carries its bump. */
   versionBase?: (uri: vscode.Uri) => string | undefined;
+  /** AFD-399: follows again an AWX run of the flow that was still going when VS Code reloaded. */
+  followUnfinished?: (document: vscode.TextDocument) => void;
 }
 
 export interface PerfEvent {
@@ -802,6 +804,8 @@ export class FlowSession implements vscode.Disposable {
         this.post(panel, { type: 'snapshot', snapshot: await this.snapshot() });
         this.post(panel, { type: 'run', run: this.lastRun });
         void this.sendRuns(panel).catch(() => undefined);
+        // AFD-399: nothing shown yet, so an AWX run still going before a reload is followed again.
+        if (!past && !this.lastRun) this.deps.followUnfinished?.(this.document);
         if (!past) void this.sendPausePoints(panel).catch(() => undefined);
         if (this.marks) this.post(panel, { type: 'outsideMarks', marks: this.marks });
         // AFD-283: a merge waiting for choices (not awaited: git answers when it answers).
