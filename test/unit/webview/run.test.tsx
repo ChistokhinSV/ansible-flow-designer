@@ -181,6 +181,28 @@ describe('Run mode', () => {
     expect(stopped?.textContent).toBe('stopped here (failed, no route)');
   });
 
+  // AFD-388: a run a server shows may carry where each host went but not why it failed.
+  it('a host that went to failed_hosts with no failure recorded reads failed, not ok', () => {
+    const work = id('work');
+    const problems = { ...summary.problems };
+    delete problems[work];
+    act(() =>
+      useUi.getState().setRun({
+        ...job,
+        summary: {
+          ...summary,
+          problems,
+          failures: summary.failures.filter((f) => f.node !== work),
+        },
+      }),
+    );
+    render(<NodeRunPanel id={work} />);
+    const failed = document.querySelector('[data-host="h02"] [data-failed-port]');
+    expect(failed?.textContent).toBe('failed');
+    expect(failed?.className).toBe('tone-warn');
+    expect(document.querySelector('[data-host="h01"]')?.textContent).toContain('ok');
+  });
+
   it('a wire lists the hosts that took it', () => {
     const edge = doc.edges.find(
       (e) => e.from.node === id('probe') && e.from.port === 'unreachable',

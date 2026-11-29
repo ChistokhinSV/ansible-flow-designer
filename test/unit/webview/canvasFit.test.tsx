@@ -133,6 +133,19 @@ describe('the hover card (AFS-137 a2.11, a3.11)', () => {
     expect(under.top + card.height).toBeLessThanOrEqual(area.bottom);
   });
 
+  // AFD-388: a canvas of 241 px (a 1024 px page with the palette open) had the 340 px card over
+  // the side panel.
+  it('a canvas narrower than the card: a narrower card, inside the canvas', () => {
+    const narrow = { left: 200, top: 50, right: 441, bottom: 700 };
+    const at = cardPlace({ left: 220, right: 356, top: 100, bottom: 160 }, card, narrow);
+    expect(at.width).toBe(241 - 16);
+    expect(at.left).toBe(narrow.left + 8);
+    expect(at.left + (at.width ?? card.width)).toBeLessThanOrEqual(narrow.right - 8);
+    expect(cardPlace({ left: 300, right: 436, top: 100, bottom: 160 }, card, area).width).toBe(
+      undefined,
+    );
+  });
+
   it('does not cover the next node when another place is free', () => {
     const next = { left: 520, top: 90, right: 656, bottom: 150 };
     const at = cardPlace({ left: 300, right: 436, top: 100, bottom: 160 }, card, area, [next]);

@@ -12,6 +12,7 @@ import { isFailPort, portsFor } from '../../core/flow/ports';
 import type { AnnotationKind, NodeType } from '../../core/flow/types';
 import { LEGEND_PORTS, portHint } from '../../core/view/portHints';
 import { addAnnotation } from '../annotationActions';
+import { send } from '../bus';
 import { ANNOTATION_MIME, DRAG_MIME, PATTERN_MIME, TYPE_LABEL } from '../constants';
 import { useLevelView } from '../hooks';
 import { addFromPalette, dropPattern } from '../portActions';
@@ -65,16 +66,17 @@ export function Palette() {
   const canFail = view.nodes.some((n) => portsFor(n.node).some((p) => isFailPort(p.name)));
   const branching = view.nodes.some((n) => n.node.type === 'parallel' || n.node.type === 'join');
   const { screenToFlowPosition } = useReactFlow();
-  const addCentered = (type: NodeType) => {
+  const stale = useUi((s) => !!s.snapshot?.stale);
+  const centre = () => {
     const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
-    const position = canvas
+    return canvas
       ? screenToFlowPosition({
           x: canvas.left + canvas.width / 2,
           y: canvas.top + canvas.height / 3,
         })
       : undefined;
-    openQuickAdd({ type, position });
   };
+  const addCentered = (type: NodeType) => openQuickAdd({ type, position: centre() });
   // Folded, a button is its icon: the name is its label and tooltip.
   const named = (label: string, hint: string) =>
     collapsed ? { 'aria-label': label, title: `${label}: ${hint}` } : { title: hint };
@@ -93,6 +95,28 @@ export function Palette() {
       >
         <span className={`codicon codicon-${item.icon}`} aria-hidden="true" />
         {collapsed ? null : TYPE_LABEL[item.type]}
+      </button>
+    </li>
+  );
+  // AFD-388: a subflow of another flow, as the empty canvas's menu inserts one; the host asks which.
+  const shared = (
+    <li key="shared">
+      <button
+        type="button"
+        disabled={locked || stale}
+        data-insert-shared
+        onClick={() => {
+          const at = centre();
+          send({
+            type: 'insertShared',
+            level: useUi.getState().level,
+            ...(at ? { at: { x: Math.round(at.x), y: Math.round(at.y) } } : {}),
+          });
+        }}
+        {...named('Shared Subflow…', 'Copy a subflow of another flow here, pinned to its version')}
+      >
+        <span className="codicon codicon-references" aria-hidden="true" />
+        {collapsed ? null : 'Shared Subflow…'}
       </button>
     </li>
   );
@@ -166,10 +190,14 @@ export function Palette() {
       {/* Folded to icons, every type shows: there is no room for a fold's summary. */}
       <ul className="afd-palette">
         {ITEMS.filter((i) => collapsed || BASIC.has(i.type)).map(nodeItem)}
+        {collapsed ? shared : null}
       </ul>
       {collapsed ? null : (
         <Fold id="palette-more" open={branching} summary="More node types">
-          <ul className="afd-palette">{ITEMS.filter((i) => !BASIC.has(i.type)).map(nodeItem)}</ul>
+          <ul className="afd-palette">
+            {ITEMS.filter((i) => !BASIC.has(i.type)).map(nodeItem)}
+            {shared}
+          </ul>
         </Fold>
       )}
       {canFail ? patterns : null}

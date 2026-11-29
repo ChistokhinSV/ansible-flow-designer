@@ -149,6 +149,7 @@ export interface CanvasMenuContext {
   /** Why edits are refused, when not for YAML errors. */
   why?: string;
   openPorts: readonly OpenPort[];
+  /** The node has a play the host can show beside the canvas (Peek Code). */
   hasPlay: (node: Ulid) => boolean;
   /** The file's format (default: the model's): annotations need 2 (AFD-65). */
   format?: number;

@@ -16,6 +16,9 @@ All notable changes to Ansible Flow Designer.
 ### Changed
 
 - Quick Add lists a module or role by how well its name matches what is typed: a role typed in full (`push_baseline`) comes first, words match in any order (`baseline push`), and modules the catalog finds only by a part of a word come last.
+- **Insert Shared Subflow…** is in the palette too, under **More node types** (it was only in the empty canvas's menu).
+- In a web page, **Peek Code** is not offered: only VS Code can open the generated play beside the canvas, and in a page it did nothing.
+- Read-only, a subflow's **Binding** tab says it is a subflow, with **Open Subflow**, instead of "Not bound to a module, role or playbook yet".
 - The palette starts folded to its icons in a designer narrower than 1200 px (a server page at 1024 px), and folds when the window gets that narrow; it unfolds as before.
 - With a step selected, the labels of its wires step back: the step names its ports beside them, and the wire labels lay over those names.
 - Read-only, a step's **Data** rows show the type and **Required** or **Optional** as words, not as a select and a checkbox that did nothing; **Comes from** starts with where the value comes from, not with the step itself.
@@ -26,6 +29,10 @@ All notable changes to Ansible Flow Designer.
 ### Fixed
 
 - In a web page, the first right-click on a step opens its menu (with **Add Pause Point**). It only selected the step and opened the side panel, and the menu came on the second right-click.
+- A module's parameter table in **Binding › About** stays inside the side panel: a long name in a description wraps. It ran past the panel's edge.
+- The **Step**, **Binding**, **Data** and **Behavior** tabs stay at the top of the side panel while a long tab (a module's docs) scrolls.
+- The hover card of a step fits a canvas narrower than the card. It covered the side panel.
+- In a run's side panel, a host that left a step through a fail port reads **failed** (or **unreachable**) when the run has no failure message for it. It read "ok".
 - On a page with a debug toolbar of its own, the canvas names that toolbar's keys (F5 to continue, Shift+F5 to stop), not F8.
 - In a web page, a canvas that the page makes narrower later (a debugger opening beside it) folds the run's side panel, as it does when it opens narrow. The panel had taken half the canvas's room.
 - A step added between the last step and **Done** (or on any wire going down) is placed between them, and **Done** and the steps below move down to make room. It was put under **Done**, with its wires looping round it, and kept there when saved.

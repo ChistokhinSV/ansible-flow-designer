@@ -3,6 +3,7 @@
 // hosts that took a wire.
 import { Fragment, useEffect, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
+import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
@@ -738,6 +739,14 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
                           // AFD-379: the task and message take the row below, across the table:
                           // in this column of a 340 px panel they wrapped every 10 characters.
                           <span title={h.problem.msg}>{h.problem.status}</span>
+                        ) : h.ports.some(isFailPort) ? (
+                          // AFD-388: a host that left through a fail port with no failure recorded
+                          // (a run the server shows) failed here all the same; it is not "ok".
+                          <span className="tone-warn" data-failed-port>
+                            {h.ports.filter(isFailPort).every((p) => p === 'unreachable')
+                              ? 'unreachable'
+                              : 'failed'}
+                          </span>
                         ) : (
                           <span className="tone-ok">ok</span>
                         )}

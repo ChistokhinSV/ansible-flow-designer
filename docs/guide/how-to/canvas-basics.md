@@ -18,7 +18,7 @@ time: the top of the flow, or the inside of one subflow.
     _Export as draw.io Diagram…_, _Export as Image…_, the panel switches, _Keyboard Shortcuts_ and
     _User Guide_. What cannot run now is greyed out; its tooltip says why.
 - **Palette** (left, Design mode): the node types a first flow needs (Task, Subflow, Decision,
-  Approval; Parallel, Join, Start and End under **More node types**), the failure patterns once
+  Approval; Parallel, Join, Start, End and **Shared Subflow…** under **More node types**), the failure patterns once
   the level has a step that can fail, and annotations. **? Legend** shows what the port and wire
   styles mean and what each port is for. The arrow at its top folds it to icons for a wider canvas;
   in a designer narrower than 1200 px (a laptop's web page) it starts folded, and it folds when the

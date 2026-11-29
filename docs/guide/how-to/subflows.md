@@ -119,7 +119,7 @@ validator reports `rolling-unsupported` on that step, and the code runs the step
 
 ## Shared subflows
 
-A subflow written once can be used in other flows: **Insert Shared Subflow…** (the canvas menu, or the
+A subflow written once can be used in other flows: **Insert Shared Subflow…** (the canvas menu, the palette's **More node types**, or the
 Command Palette) lists the subflows of every other flow in the workspace and copies the one you pick
 here, pinned to that flow's version (format 2):
 
