@@ -104,6 +104,9 @@ Right-click a step and choose **Edit Pause Point…** (or edit the breakpoint in
   Each `{{ }}` of the message that reads a masked value shows `********`, the rest as written. In
   VS Code it is a log point; set on the canvas, it shows in Breakpoints as a function breakpoint
   and keeps its message.
+  A log point is not a pause point: when Step pauses before its step, the pause reads "Paused
+  before Check the host · 2 hosts" (no "at a pause point"), and the Run panel's line on what
+  Continue does ("1 pause point: Continue runs on to the next one.") does not count log points.
 
 A point with a condition or a count has a dot with a bar; a log point a diamond. Hover over it to
 read its settings. These settings work in debug runs; a step-by-step run pauses at the point

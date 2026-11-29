@@ -13,6 +13,8 @@ import type { RunView } from '../../../src/core/protocol';
 import {
   entryText,
   keyLines,
+  pausesAt,
+  pausingPoints,
   pointDot,
   pointFromBreakpoint,
   readBreakpointName,
@@ -504,6 +506,32 @@ describe('AFD-369: the debug adapter', () => {
     expect(vars[0]?.value).toMatch(/No facts for this host yet/);
   });
 
+  it('AFD-390: a Step pausing before a log point says the Step, not a pause point', async () => {
+    const lines = keyLines(text, model);
+    await t.req('setBreakpoints', {
+      source: { path: FLOW },
+      breakpoints: [
+        { line: lines.get(id('fix')), logMessage: 'at {{ inventory_hostname }}' },
+        { line: lines.get(id('apply')) },
+      ],
+    });
+    await t.req('configurationDone');
+    const step = (node: string): StepPause => ({
+      ...failure,
+      id: `p-${node}`,
+      node,
+      kind: 'step',
+      failed: undefined,
+    });
+    const said = () =>
+      String((t.events('stopped').at(-1)?.body as { text?: string } | undefined)?.text ?? '');
+    t.hooks().report(view(step(id('fix'))));
+    expect(said()).toMatch(/^Paused before .+ · 3 hosts$/);
+    expect(said()).not.toContain('pause point');
+    t.hooks().report(view(step(id('apply'))));
+    expect(said()).toMatch(/ at a pause point · 3 hosts$/);
+  });
+
   it('stopOnEntry: the first pause is an entry', async () => {
     const u = await launched(true);
     await u.req('configurationDone');
@@ -538,6 +566,20 @@ describe('ADR-0040: the debugger words and mappings', () => {
     expect(retryWarning(failure, 'Apply config')).toBe(
       'Retry runs Apply config again on h02. Changes on hosts are not undone.',
     );
+  });
+
+  it('AFD-390: log points do not pause, so they are not counted as pause points', () => {
+    expect(pausesAt({ node: 'N', log: 'x' })).toBe(false);
+    expect(pausesAt({ node: 'N', condition: 'a' })).toBe(true);
+    expect(pausesAt('N')).toBe(true);
+    expect(pausesAt(undefined)).toBe(false);
+    const settings = [
+      { node: 'B', log: 'x' },
+      { node: 'C', hits: 2 },
+    ];
+    expect(pausingPoints(['A', 'B', 'C'], settings)).toEqual(['A', 'C']);
+    expect(pausingPoints(['A', 'B'], { B: { node: 'B', log: 'x' } })).toEqual(['A']);
+    expect(pausingPoints(['A'], undefined)).toEqual(['A']);
   });
 
   it('breakpoint names, hit conditions and points', () => {

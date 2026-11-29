@@ -23,6 +23,7 @@ import {
   failedLines,
   keyLines,
   maskedText,
+  pausesAt,
   pointFromBreakpoint,
   readBreakpointName,
   reasonLine,
@@ -464,7 +465,8 @@ export class FlowDebugAdapter {
             ? 'entry'
             : 'step';
     const point = this.fnPoints.get(pause.node) ?? this.srcPoints.get(pause.node);
-    const lines = [reasonLine(pause, title, !!point), ...failedLines(pause)];
+    // AFD-390: a log point never pauses: a pause on its step is the Step's.
+    const lines = [reasonLine(pause, title, pausesAt(point?.spec)), ...failedLines(pause)];
     if (pause.kind === 'failure') lines.push(this.retryText(pause, title));
     if (pause.debug === false && pause.why) lines.push(`Variables are not shown: ${pause.why}`);
     if (!again) this.output(lines.join('\n'), pause.kind === 'failure' ? 'important' : 'console');

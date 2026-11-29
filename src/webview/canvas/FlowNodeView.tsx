@@ -457,9 +457,10 @@ function RunLine({ node }: { node: FlowNode }) {
   if (shown && shown.state !== 'running' && (shown.stoppedAt === node.id || stoppedInside))
     return (
       <div className="afd-node-run tone-warn" data-run-state="stopped">
-        {/* AFD-378: stopped at a failure pause, the hosts ran the step and failed it. */}
+        {/* AFD-378: stopped at a failure pause, the hosts ran the step and failed it. AFD-391:
+            those that could not be reached read unreachable, as at the pause. */}
         {r && r.failed > 0
-          ? `${r.failed} host${r.failed === 1 ? '' : 's'} failed · stopped`
+          ? `${failureWords(`${r.failed - (r.unreachable ?? 0)}/${r.unreachable ?? 0}`)} · stopped`
           : before
             ? `stopped ${shown?.step?.stopped?.after ? 'after' : 'before'} · ${before} host${before === 1 ? '' : 's'}`
             : r && r.hosts > 0
@@ -493,7 +494,10 @@ function RunLine({ node }: { node: FlowNode }) {
   // AFD-81: the step a live run is in (a subflow: a step inside it), with what has happened so far.
   if (r.state === 'running') {
     const so = [r.hosts > 0 ? `${r.hosts} host${r.hosts === 1 ? '' : 's'}` : ''];
-    if (r.failed > 0) so.push(`${r.failed} failed`);
+    // AFD-391: of the failed hosts, those that could not be reached are counted apart.
+    const out = r.unreachable ?? 0;
+    if (r.failed - out > 0) so.push(`${r.failed - out} failed`);
+    if (out > 0) so.push(`${out} unreachable`);
     return (
       <div className="afd-node-run tone-running" data-run-state="running">
         {['running…', ...so.filter(Boolean)].join(' · ')}

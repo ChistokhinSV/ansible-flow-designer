@@ -310,6 +310,63 @@ describe('AFD-372: a failure pause', () => {
   });
 });
 
+describe('AFD-390: a log point never pauses', () => {
+  it("a Step's pause before a log point is not a pause point's, and Continue does not count it", () => {
+    const log = { node: second.id, log: '{{ inventory_hostname }} reached the check' };
+    const stepPause: StepPause = {
+      ...failurePause,
+      node: second.id,
+      kind: 'step',
+      failed: undefined,
+    };
+    act(() => {
+      useUi.getState().setPausePoints([second.id], [log], {});
+      useUi.getState().setRun({
+        ...failed(stepPause),
+        step: {
+          every: false,
+          points: [second.id],
+          settings: [log],
+          pauses: 2,
+          debug: true,
+          paused: stepPause,
+        },
+      });
+    });
+    render(<RunPanel />);
+    const panel = document.querySelector('.afd-step-section') as HTMLElement;
+    const line = panel.querySelector('[data-step-paused]')?.textContent ?? '';
+    expect(line).toContain(`Paused before ${second.title} · 3 hosts`);
+    expect(line).not.toContain('pause point');
+    expect(panel.querySelector('[data-pause-points]')?.textContent).toBe(
+      'No pause point: Continue runs to the end. Right-click a step to add one.',
+    );
+    cleanup();
+    // A point that pauses is still named and counted.
+    act(() => {
+      useUi.getState().setPausePoints([first.id, second.id], [log], {});
+      useUi.getState().setRun({
+        ...failed(stepPause),
+        step: {
+          every: false,
+          points: [second.id],
+          pauses: 2,
+          debug: true,
+          paused: stepPause,
+        },
+      });
+    });
+    render(<RunPanel />);
+    const again = document.querySelector('.afd-step-section') as HTMLElement;
+    expect(again.querySelector('[data-step-paused]')?.textContent).toContain(
+      `Paused before ${second.title} at a pause point · 3 hosts`,
+    );
+    expect(again.querySelector('[data-pause-points]')?.textContent).toBe(
+      '1 pause point: Continue runs on to the next one.',
+    );
+  });
+});
+
 describe('ADR-0040: Debug in the launch dialog', () => {
   const debugPlan = (over: Partial<LaunchPlan> = {}): LaunchPlan => ({
     token: 't-1',
