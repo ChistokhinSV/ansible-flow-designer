@@ -250,6 +250,45 @@ describe('Run panel and top bar', () => {
     );
   });
 
+  it('AFD-391: unreachable hosts read unreachable on a stopped step and a running one', () => {
+    const summary = (nodes: Record<string, string[]>, running?: string) =>
+      ({
+        hosts: ['web-01', 'web-02', 'web-03'],
+        nodes: { [first.id]: nodes },
+        failures: [],
+        outcome: {},
+        unreachable: [],
+        ...(running ? { running } : {}),
+      }) as never;
+    const text = () => node(first.id)?.querySelector('.afd-node-run')?.textContent;
+    act(() =>
+      useUi
+        .getState()
+        .setRun({ ...stopped, summary: summary({ unreachable: ['web-01', 'web-02', 'web-03'] }) }),
+    );
+    canvas();
+    expect(text()).toBe('3 hosts unreachable · stopped');
+    cleanup();
+    act(() =>
+      useUi.getState().setRun({
+        ...stopped,
+        summary: summary({ failed_hosts: ['web-01'], unreachable: ['web-02', 'web-03'] }),
+      }),
+    );
+    canvas();
+    expect(text()).toBe('1 host failed, 2 unreachable · stopped');
+    cleanup();
+    act(() =>
+      useUi.getState().setRun({
+        ...paused,
+        step: { every: false, points: [], pauses: 0 },
+        summary: summary({ failed_hosts: ['web-01'], unreachable: ['web-02', 'web-03'] }, first.id),
+      }),
+    );
+    canvas();
+    expect(text()).toBe('running… · 3 hosts · 1 failed · 2 unreachable');
+  });
+
   it('AFD-379: Stop at a failure pause of a debug run: stopped after the step, as the engine says', () => {
     // The engine's `stopped` event at a failure pause (afd_step.py): the hosts that ran the step,
     // the failed ones apart, and `after`.

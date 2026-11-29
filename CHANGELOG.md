@@ -7,6 +7,7 @@ All notable changes to Ansible Flow Designer.
 ### Fixed
 
 - A debug run paused by **Step** before a step whose only point is **Log only, never pause** no longer says "at a pause point", and the Run panel's line on what Continue does no longer counts log points as pause points: they never pause.
+- On the canvas, a step stopped after hosts could not be reached reads "4 hosts unreachable · stopped" (or "1 host failed, 2 unreachable · stopped"), no longer "4 hosts failed · stopped"; a running step counts unreachable hosts apart from failed ones too.
 
 ## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 
