@@ -290,7 +290,8 @@ left shows where you are (or the top left, where the bottom left would cover a s
 where it is while that corner is clear). **Fit View** (right-click the canvas, or the zoom controls) shows the
 whole level as large as the canvas allows, keeping the zoom controls' corner clear when the level
 would reach it; a level that fills the width starts at the top; until you pan or zoom, the view fits again when the canvas
-changes size (the side panel). Closing a message above the canvas leaves the steps where they are. In a web page (Ansible Flow Server)
+changes size (the side panel). After you pan or zoom, a selected step that was in view stays
+clear of the zoom controls when the canvas narrows. Closing a message above the canvas leaves the steps where they are. In a web page (Ansible Flow Server)
 each page opens with the whole level in view, notes included, down to 30% (a larger level opens
 readable, as above); a narrow page opens with the side panel folded until you select a step. A
 page that only shows the flow lets the mouse wheel scroll the page until you click the empty

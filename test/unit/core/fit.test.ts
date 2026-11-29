@@ -2,7 +2,9 @@
 // at the top, never below the zoom where titles are 11 px.
 import { describe, expect, it } from 'vitest';
 import {
+  CONTROLS_HEIGHT,
   CONTROLS_ROOM,
+  clearAfterResize,
   FIT_MARGIN,
   minimapCorner,
   PAGE_FIT_ZOOM,
@@ -105,6 +107,32 @@ describe('panInto (AFD-328)', () => {
   it('brings a node off the left or top in, at the zoom it is at', () => {
     const to = panInto({ x: -50, y: -20, width: 100, height: 40 }, { x: 0, y: 0, zoom: 0.5 }, PANE);
     expect(to).toEqual({ x: FIT_MARGIN + 25, y: FIT_MARGIN + 10, zoom: 0.5 });
+  });
+});
+
+describe('clearAfterResize (AFD-360 b8.15)', () => {
+  const vp = { x: 0, y: 0, zoom: 1 };
+  const wide = { width: 1000, height: 700 };
+  const narrow = { width: 700, height: 700 };
+  it('a step in view that the narrower pane puts under the zoom controls comes clear of them', () => {
+    const card = { x: 600, y: 600, width: 136, height: 60 };
+    const to = clearAfterResize(card, vp, wide, narrow);
+    expect(to).toBeDefined();
+    const right = card.x + card.width + (to?.x ?? 0);
+    const bottom = card.y + card.height + (to?.y ?? 0);
+    expect(right <= narrow.width - CONTROLS_ROOM || bottom <= narrow.height - CONTROLS_HEIGHT).toBe(
+      true,
+    );
+    expect(right).toBeLessThanOrEqual(narrow.width);
+  });
+
+  it('leaves a step that stays clear, and one the user had panned out of view', () => {
+    expect(clearAfterResize({ x: 100, y: 100, width: 136, height: 60 }, vp, wide, narrow)).toBe(
+      undefined,
+    );
+    expect(clearAfterResize({ x: 1200, y: 600, width: 136, height: 60 }, vp, wide, narrow)).toBe(
+      undefined,
+    );
   });
 });
 

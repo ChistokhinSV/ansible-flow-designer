@@ -49,6 +49,7 @@ parameter: it offers node inputs, flow inputs, the enclosing subflows' inputs, o
 steps, and outputs of steps inside earlier subflows. An upstream module step's result that is not
 an output yet is offered too ("result of Read the software version · makes it an output there"):
 picking it makes the result an output of that step and an input of this one, with its `from`.
+The list opens under the field and moves the parameter's help down, so the help stays readable.
 
 A result is a map. To read one field of it, such as the standard output, pick the field: once you
 pick a result, the list offers the fields its module documents (`read_version_result.stdout`,

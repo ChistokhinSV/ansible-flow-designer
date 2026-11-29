@@ -450,6 +450,13 @@
   overflow: auto;
 }
 
+/* AFD-360 (b2.9): the @ menu of a field takes a row of its own under the field, so the parameter's
+   help line below it moves down instead of being covered. */
+.afd-chipfield > .afd-ref-menu {
+  position: static;
+  flex: 1 0 100%;
+}
+
 /* AFD-226: the Jinja completion list, placed under the caret's line (left and top set inline). */
 .afd-jinja-popup {
   /* Fixed: placeMenu sets left and top in the window. */

@@ -55,6 +55,7 @@ import { type Expansion, expandLevel } from '../../core/view/expandView';
 import {
   belowNodes,
   CONTROLS_ROOM,
+  clearAfterResize,
   FULL_FIT,
   minimapCorner,
   PAGE_FIT_ZOOM,
@@ -1214,6 +1215,27 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       void setViewport(to, { duration: 200 });
     }
   }, [shown, view.nodes, view.annotations, paneWidth, paneHeight, getViewport, setViewport]);
+
+  // AFD-360 (b8.15): a moved view is not fitted again when the pane changes size; the selected
+  // step, in view before, is kept clear of the zoom controls (the side panel opening narrows the
+  // pane under it).
+  const paneSize = useRef<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    const before = paneSize.current;
+    if (paneWidth <= 0 || paneHeight <= 0) return;
+    paneSize.current = { width: paneWidth, height: paneHeight };
+    if (!before || (before.width === paneWidth && before.height === paneHeight)) return;
+    if (!touched.current || !selection.node) return;
+    const v = view.nodes.find((n) => n.node.id === selection.node);
+    if (!v) return;
+    const to = clearAfterResize(
+      { x: v.position.x, y: v.position.y, width: v.width, height: v.height },
+      getViewport(),
+      before,
+      { width: paneWidth, height: paneHeight },
+    );
+    if (to) void setViewport(to, { duration: 200 });
+  }, [paneWidth, paneHeight, selection.node, view.nodes, getViewport, setViewport]);
 
   // A node shown from elsewhere (find, the failed steps, the banner's Show; AFD-48) comes to the
   // middle once its level is drawn, after the opening fit, at 100% or closer.
