@@ -13,6 +13,7 @@ All notable changes to Ansible Flow Designer.
 
 - For pages that embed the designer: how each host of a run ended, in one word (changed, not changed, failed, unreachable, stopped, not reached), with the step where it went wrong, its first error (secrets masked, cut at 300 characters) and whether a rollback put it back as it was. Runs now record which hosts each step changed.
 
+- For Ansible Flow Server's pages: a subflow's menu and its Details can offer **Save to Library…**, which asks the page to save the subflow as a flow of a library project; the subflow here can then become the library's copy, keeping its key, wires, steps and pause points (Ctrl+Z takes it back). It is disabled on a library copy and on a subflow with an error. VS Code does not show it.
 - An AWX job or workflow still going when VS Code reloads (one waiting at an approval, say) is followed again when its flow opens in the designer, until it ends, and is then kept like any other run. When AWX cannot be reached, Run mode says so, with **Open in AWX**, and opening the flow again tries once more.
 
 ### Changed

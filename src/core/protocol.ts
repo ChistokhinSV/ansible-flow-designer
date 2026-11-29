@@ -375,6 +375,11 @@ export type HostMessage =
        * (VS Code).
        */
       hostToolbar?: boolean;
+      /**
+       * AFD-395 (server ADR-0040 D6): the host saves subflows to a library: a subflow's menu and
+       * Details offer Save to Library…, which sends `saveToLibrary`. Off by default (VS Code).
+       */
+      saveToLibrary?: boolean;
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`
@@ -478,6 +483,11 @@ export type WebviewMessage =
   | { type: 'nodeSelected'; node: Ulid | null }
   /** AFD-346: a pause point on a step, set or taken away. */
   | { type: 'togglePausePoint'; node: Ulid }
+  /**
+   * AFD-395: Save to Library… on a subflow (its id), where the host offers it
+   * (config.saveToLibrary). The host opens its own dialog; the canvas changes nothing.
+   */
+  | { type: 'saveToLibrary'; nodeId: Ulid }
   /**
    * ADR-0040 §6 (AFD-371): a pause point's settings from Edit Pause Point… (a bare id or no
    * settings: always pause); null takes the point away.

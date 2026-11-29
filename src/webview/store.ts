@@ -205,11 +205,14 @@ interface UiState {
    * Retry or Stop buttons, and tells the host which node is selected.
    */
   hostToolbar: boolean;
+  /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
+  saveToLibrary: boolean;
   /** AFD-381: the host picked on the host page; the canvas marks the steps it ran or waits at. */
   hostMark: string | null;
   setStepRuns(on: boolean): void;
   setDebugRuns(on: boolean): void;
   setHostToolbar(on: boolean): void;
+  setSaveToLibrary(on: boolean): void;
   setHostMark(host: string | null): void;
   setPausePoints(points: Ulid[], settings?: PausePoint[], failures?: FailureFilters): void;
   setPointEdit(node: Ulid | null): void;
@@ -472,6 +475,7 @@ export const useUi = create<UiState>((set, get) => ({
   pausePoints: [],
   debugRuns: false,
   hostToolbar: false,
+  saveToLibrary: false,
   hostMark: null,
   pointSettings: {},
   failureFilters: {},
@@ -610,6 +614,7 @@ export const useUi = create<UiState>((set, get) => ({
   setStepRuns: (stepRuns) => set({ stepRuns }),
   setDebugRuns: (debugRuns) => set({ debugRuns }),
   setHostToolbar: (hostToolbar) => set({ hostToolbar }),
+  setSaveToLibrary: (saveToLibrary) => set({ saveToLibrary }),
   setHostMark: (hostMark) => set({ hostMark }),
   setPausePoints: (pausePoints, settings, failures) =>
     set((s) => ({

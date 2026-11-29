@@ -302,6 +302,28 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
   otherwise, and for a node that is not in the flow or cannot hold a pause point (start, end, a
   subflow, a disabled step), it is ignored. An older designer ignores it too.
 
+A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrary: true` in
+`config`. Off by default, as in VS Code; an older designer ignores it.
+
+- In Design mode, a subflow's menu and its Details offer **Save to Library…**. It sends
+  `saveToLibrary` (`nodeId`: the subflow's id) and changes nothing: the host opens its own dialog.
+  It is disabled, with the reason, on a library copy, on a subflow without steps and on one holding
+  a node with an error finding. A viewer never shows it.
+- The host builds the library flow with `libraryFlowFromSubflow(doc, nodeId, {key, name, owner})`
+  from `@ansible-flow/core/flow/library`: `{doc, text, needs, reads, design}`. `doc` is format 2,
+  version 1: Start, the subflow (its id, key and inner ids kept) and End, a Failed end for its fail
+  ports, and the subflow's inputs and outputs as the flow's (with a `host_list` targets input
+  when the contract has none). `needs` lists the steps that run a playbook, a role or a file of
+  the repository (`{step, title, kind, path}`); those steps are `draft` in the library flow.
+  `reads` lists what steps read from the flow around the contract (`{step, title, name, from}`).
+  `saveToLibraryRefusal(model, id, errorNodes)` says why a subflow cannot be saved.
+- To make the subflow the library's copy, the host applies the command
+  `{kind: 'adoptReference', node, ref: {from, version, design, commit?}, source?}` with `planCommand`:
+  only `ref` is written, so its id, key, wires, inner steps and pause points stay, and undo takes
+  it back in one step. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
+  changed since is refused, as is one that is already a copy. `source`, when given, is the library
+  flow's subflow and must have the same key.
+
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
 only where the person looking may decide.
@@ -337,6 +359,7 @@ can be imported and is internal: it changes without notice.
 | `flow/collections`                                       | `flowCollections`, `mergeRequirements`, `requirementsYaml`: the collections a flow's steps need |
 | `flow/commands`, `yaml/edits`                            | `FlowCommand`, `planCommand`; `applyEdits`, `TextEdit`                                          |
 | `flow/save`                                              | `planSave`                                                                                      |
+| `flow/library`                                           | `libraryFlowFromSubflow`, `saveToLibraryRefusal`, `errorNodes`: Save to Library                 |
 | `flow/segments`                                          | `planSegments` (approval gates split a flow into segments)                                      |
 | `engine/engines`, `engine/types`                         | `engineFor`; `GenerateOptions`, `GenerateResult`, `Route`, `SegmentFile`                        |
 | `engine/writePlan`, `engine/partial`                     | `planGenerated`; `partialFlow`                                                                  |
