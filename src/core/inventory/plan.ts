@@ -1,0 +1,214 @@
+// AFD-394 (server ADR-0040 §1, D1): a batch of inventory changes planned on the files in memory,
+// for any host that writes them itself: the inventory tool for AI assistants, and Ansible Flow
+// Server's Inventory tab, which writes the result as one commit. Every op works on what the ones
+// before it left; nothing is planned unless all of them apply. Pure: the inventory's files in, the
+// files to write out.
+import {
+  editInventory,
+  type InventoryOp,
+  removeVarInFile,
+  setVarInFile,
+  varNameProblem,
+} from './edit';
+import { type InventoryData, targetVars, type VarPlace, varPlace, varRenames } from './files';
+import { isStatic, type SourceKind, sourceEntries } from './origins';
+
+/** An op of the inventory tool: the edit engine's ops, and `where` for a variable. */
+export type InventoryChangeOp =
+  | Exclude<InventoryOp, { op: 'set_var' }>
+  /** `where`: `file` (host_vars/, group_vars/) or `inventory`; default: where it is, else the rule. */
+  | {
+      op: 'set_var';
+      host?: string;
+      group?: string;
+      key: string;
+      value: unknown;
+      where?: 'file' | 'inventory';
+    };
+
+export interface InventoryPlan {
+  /** Whole files to write, new ones too, under their names after the renames. */
+  writes: { path: string; text: string }[];
+  /** Variables files or folders of a renamed host or group: done before the writes. */
+  renames: [from: string, to: string][];
+  /** One line per op, in order, saying what it did ("Added sw-edge-03 to edge."). */
+  lines: string[];
+}
+
+export interface InventoryPlanError {
+  /** Why nothing is planned, naming the op ("op 2 (add_host): … Nothing was changed."). */
+  error: string;
+  /** For an `add_group` several files could hold: pass one of these as its `file`. */
+  choose?: string[];
+}
+
+/** One line for the answer: what an op did. */
+function did(op: InventoryChangeOp, extra = ''): string {
+  switch (op.op) {
+    case 'add_host':
+      return `Added ${op.host} to ${op.group}.`;
+    case 'remove_host':
+      return `Removed ${op.host} from ${op.group ?? 'every group'}.`;
+    case 'rename_host':
+      return `Renamed ${op.host} to ${op.to}.${extra}`;
+    case 'move_host':
+      return `Moved ${op.host} from ${op.from} to ${op.to}.`;
+    case 'add_group':
+      return `Added the group ${op.group}${op.parent ? ` under ${op.parent}` : ''}.`;
+    case 'remove_group':
+      return `Deleted the group ${op.group}.`;
+    case 'rename_group':
+      return `Renamed the group ${op.group} to ${op.to}.${extra}`;
+    case 'move_group':
+      return `Moved the group ${op.group} ${op.to ? `under ${op.to}` : 'to the top level'}.`;
+    case 'set_var':
+      return `Set ${op.key} for ${op.host ?? op.group}${extra}.`;
+    case 'remove_var':
+      return `Removed ${op.key} from ${op.host ?? op.group}${extra}.`;
+  }
+}
+
+const BUILT_IN = new Set(['all', 'ungrouped']);
+
+function plan(
+  start: InventoryData,
+  ops: readonly InventoryChangeOp[],
+): InventoryPlan | InventoryPlanError {
+  let data = start;
+  const writes = new Map<string, string>();
+  const renames: [string, string][] = [];
+  const lines: string[] = [];
+  const put = (path: string, text: string, isVarFile?: { of: 'host' | 'group'; name: string }) => {
+    writes.set(path, text);
+    const texts = data.texts.map((f) => (f.path === path ? { ...f, text } : f));
+    data = {
+      ...data,
+      texts,
+      // Where things are written, as the texts are now: a host added by an earlier op of the
+      // batch is written in the file, so its variable goes on its line, not to a variables file.
+      entries: texts.flatMap((f) => sourceEntries(f.path, f.text, f.kind)),
+      varFiles: isVarFile
+        ? [...data.varFiles.filter((f) => f.path !== path), { ...isVarFile, path, text }]
+        : data.varFiles,
+      // A variables file made now makes its folder: the next variable goes there too.
+      varDirs:
+        isVarFile && !data.varDirs[isVarFile.of]
+          ? { ...data.varDirs, [isVarFile.of]: path.slice(0, path.lastIndexOf('/')) }
+          : data.varDirs,
+    };
+  };
+  for (const [i, op] of ops.entries()) {
+    const no = (why: string, choose?: string[]): InventoryPlanError => ({
+      error: `op ${i + 1} (${op?.op}): ${why} Nothing was changed.`,
+      ...(choose ? { choose } : {}),
+    });
+    if (!op || typeof op !== 'object' || typeof op.op !== 'string') return no('not an op.');
+    if (
+      (op.op === 'remove_group' || op.op === 'rename_group' || op.op === 'move_group') &&
+      BUILT_IN.has(op.group)
+    )
+      return no(`${op.group} is Ansible's own group.`);
+    if (op.op === 'set_var' || op.op === 'remove_var') {
+      const bad = varNameProblem(op.key);
+      if (bad) return no(`${bad}.`);
+      if (!op.host === !op.group) return no('name a host or a group.');
+      const target = op.host ? { host: op.host } : { group: op.group };
+      const of = op.host ? 'host' : 'group';
+      const name = (op.host ?? op.group) as string;
+      const now = targetVars(data, target).find((v) => v.key === op.key);
+      if (now?.vaulted)
+        return no(`${op.key} is vault-encrypted in ${now.file}: it is changed with ansible-vault.`);
+      let place: VarPlace;
+      if (op.op === 'remove_var') {
+        if (!now) return no(`${op.key} is not written for ${name}.`);
+        place = now.inline ? { inline: true } : { file: now.file };
+      } else if (now && !op.where) place = now.inline ? { inline: true } : { file: now.file };
+      else {
+        const rule = varPlace(data, target);
+        const file = 'ask' in rule ? rule.ask[0] : 'file' in rule ? rule : undefined;
+        if (op.where === 'inventory') place = { inline: true };
+        else if (op.where === 'file')
+          place = file ?? {
+            file: `${data.varDirs.base ? `${data.varDirs.base}/` : ''}${of}_vars/${name}.yml`,
+          };
+        // Both in use: the variables file, as the rule prefers a folder that is there.
+        else place = 'ask' in rule ? rule.ask[0] : rule;
+      }
+      if ('inline' in place) {
+        const { where: _where, ...plain } = op as InventoryChangeOp & { where?: string };
+        const r = editInventory(data.texts, plain as InventoryOp);
+        if (!r.ok) return no(`${r.error}.`);
+        for (const f of r.files) put(f.path, f.text);
+        lines.push(did(op, ` in ${r.files[0]?.path ?? 'the inventory file'}`));
+        continue;
+      }
+      const path = place.file;
+      const before = writes.get(path) ?? data.varFiles.find((f) => f.path === path)?.text;
+      const text =
+        op.op === 'set_var'
+          ? setVarInFile(before, op.key, op.value)
+          : removeVarInFile(before ?? '', op.key);
+      if (typeof text !== 'string') return no(`${text.error}.`);
+      put(path, text, { of, name });
+      lines.push(did(op, ` in ${path}`));
+      continue;
+    }
+    const r = editInventory(data.texts, op);
+    if (!r.ok)
+      return r.choose
+        ? no(
+            `several files could hold the new group: pass file, one of ${r.choose.join(', ')}.`,
+            r.choose,
+          )
+        : no(`${r.error}.`);
+    for (const f of r.files) put(f.path, f.text);
+    let extra = '';
+    if (op.op === 'rename_host' || op.op === 'rename_group') {
+      const of = op.op === 'rename_host' ? 'host' : 'group';
+      const from = op.op === 'rename_host' ? op.host : op.group;
+      const moved = varRenames(data, of, from, op.to);
+      renames.push(...moved);
+      if (moved.length)
+        extra = ` Its variables file is renamed too (${moved.map(([, to]) => to).join(', ')}).`;
+      data = {
+        ...data,
+        varFiles: data.varFiles.map((f) => {
+          const hit = moved.find(([old]) => f.path === old || f.path.startsWith(`${old}/`));
+          return hit && f.of === of && f.name === from
+            ? { ...f, name: op.to, path: `${hit[1]}${f.path.slice(hit[0].length)}` }
+            : f;
+        }),
+      };
+    }
+    lines.push(did(op, extra));
+  }
+  // A file renamed in this batch is written under its new name.
+  const out = [...writes].map(([path, text]) => {
+    const hit = renames.find(([old]) => path === old || path.startsWith(`${old}/`));
+    return { path: hit ? `${hit[1]}${path.slice(hit[0].length)}` : path, text };
+  });
+  return { writes: out, renames, lines };
+}
+
+/**
+ * The files a batch of ops writes (`data` as `readInventory` reads it), or why it cannot be done.
+ * Variables go where they are written, else by the product owner's rule (`varPlace`), or where
+ * `where` says. A host or group renamed takes its `host_vars/` or `group_vars/` file or folder
+ * with it (`renames`). Nothing is written here: the host writes `renames` first, then `writes`.
+ */
+export function planInventoryChanges(
+  data: InventoryData,
+  ops: readonly InventoryChangeOp[],
+): InventoryPlan | InventoryPlanError {
+  if (!Array.isArray(ops) || ops.length === 0)
+    return { error: 'edit needs ops: a list of at least one change' };
+  if (!data.texts.length && ops.some((o) => o?.op !== 'set_var' && o?.op !== 'remove_var'))
+    return {
+      error: `The inventory has no YAML or INI file to change${data.sources.some((s) => !isStatic(s.kind as SourceKind)) ? ' (its sources are dynamic or not found: read-only)' : ''}. Only variables in host_vars/ and group_vars/ can be set.`,
+    };
+  try {
+    return plan(data, ops);
+  } catch (e) {
+    return { error: `The inventory was not changed: ${(e as Error).message}` };
+  }
+}

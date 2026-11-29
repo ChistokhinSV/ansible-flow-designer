@@ -52,6 +52,12 @@ export interface RunSummary {
   inputs?: Record<Ulid, Record<string, Record<string, RecordedInput>>>;
   /** AFD-341: the run turned recording input values off (afd.run.recordInputs, AFS setting). */
   inputsOff?: boolean;
+  /**
+   * AFD-397: per node, the hosts a task of its plays changed (in a check run: would change),
+   * routing left out. Present when the run's events say what changed (every afd_events callback
+   * since 1.3), so a run where nothing changed has `{}`; absent from older runs.
+   */
+  changed?: Record<Ulid, string[]>;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -91,6 +97,8 @@ interface Event {
   /** AFD-341: an inputs event's values; the start event's switch. */
   inputs?: Record<string, RecordedInput>;
   record_inputs?: boolean;
+  /** A task's result changed the host (routing tasks never say). */
+  changed?: boolean;
 }
 
 /** AFD-341: an input as the run view keeps it; a name that looks secret never keeps a value. */
@@ -214,6 +222,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let outputsTooLarge = false;
   const inputs: NonNullable<RunSummary['inputs']> = {};
   let inputsOff = false;
+  /** AFD-397: undefined until a result says whether it changed its host. */
+  let changed: Record<Ulid, Set<string>> | undefined;
   const clock = (ts: number | undefined) => {
     if (!playNode || typeof ts !== 'number') return;
     const t = timings[playNode];
@@ -309,6 +319,13 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.status === 'unreachable') lost.add(e.host);
     const at = e.node ?? playNode;
+    if (typeof e.changed === 'boolean' && !outcomePlay) {
+      changed ??= {};
+      if (e.changed && at && e.status === 'ok') {
+        const hosts = changed[at] ?? new Set<string>();
+        changed[at] = hosts.add(e.host);
+      }
+    }
     if (
       at &&
       !outcomePlay &&
@@ -369,6 +386,13 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           }
         : {}),
       ...(inputsOff ? { inputsOff: true } : {}),
+      ...(changed
+        ? {
+            changed: Object.fromEntries(
+              Object.entries(changed).map(([k, hosts]) => [k, [...hosts].sort()]),
+            ),
+          }
+        : {}),
     };
   };
   return { push, summary };

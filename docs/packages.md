@@ -351,6 +351,130 @@ can be imported and is internal: it changes without notice.
 | `inventory/files`, `inventory/edit`                      | `readInventory`, `InventoryFs`; `editInventory`, `InventoryOp`                                  |
 | `export/drawio`, `export/svg`                            | `toDrawio`; `toSvg`                                                                             |
 
+### An inventory on a host's own pages
+
+`inventory/model`, `inventory/plan` and `maskedValue` of `inventory/edit` let a host show and
+change an inventory as the designer's `inventory` tool does, with the same rules. Static YAML and
+INI files only: a dynamic source, a host of a range and a vaulted file are read-only, with the
+reason said.
+
+| Module            | Main exports                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `inventory/model` | `inventoryModel`, `InventoryModel`, `ModelGroup`, `ModelHost`, `ModelVar`          |
+| `inventory/plan`  | `planInventoryChanges`, `InventoryChangeOp`, `InventoryPlan`, `InventoryPlanError` |
+| `inventory/edit`  | `maskedValue`, `secretName`, `SECRET_NAME`                                         |
+
+```ts
+import { maskedValue } from '@ansible-flow/core/inventory/edit';
+import { readInventory } from '@ansible-flow/core/inventory/files';
+import { inventoryModel } from '@ansible-flow/core/inventory/model';
+import { planInventoryChanges } from '@ansible-flow/core/inventory/plan';
+
+const data = await readInventory(fs, ''); // what ansible.cfg names; fs reads the repository
+const model = inventoryModel(data, { hostVars: false }); // the overview of a large inventory
+const plan = planInventoryChanges(data, [
+  { op: 'add_host', host: 'sw-edge-03', group: 'edge' },
+  { op: 'set_var', group: 'edge', key: 'ntp_server', value: '192.0.2.123' },
+]);
+if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an add_group
+// Write plan.renames first, then plan.writes; plan.lines say each change in words.
+```
+
+- **The model** lists the sources (`changeable`, and the `reason` when not), the groups in the
+  order written with `all` and `ungrouped` as Ansible has them (`parents`, `children`, the hosts
+  right under it, `hostLines` as written, `hostCount` with the groups under it), the hosts with
+  the groups they are written under, the variables of each with the file and zero-based line
+  (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
+  `hostVars: false` or a list of names leaves other hosts' variables out.
+- **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
+  one whose name matches `password|passwd|secret|token|key` reads "(hidden: the name looks like a
+  secret)", with no `value`. `maskedValue(v)` is that rule, for a host that masks other values.
+- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`)
+  and applies them all on the files in memory, or none: `{error}` names the op and why, and
+  `choose` lists the files a new group could go to. Comments, order and layout of the files stay.
+  It writes nothing.
+
+### Import from AWX or Ansible Automation Platform
+
+`awx/api`, `awx/schedules` and `awx/launch` give a host what it needs to import AWX templates
+the way the designer reads them. AWX is read through an `AwxReader` (`get` and `all`), which
+`AwxClient` of `@ansible-flow/node` is; the readers ask for `/api/v2/` paths.
+
+| Module          | Main exports                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `awx/api`       | `findApiBase`, `onApiBase`, `API_BASES`; `listTemplates`, `allTemplates`, `TemplateRow`          |
+| `awx/schedules` | `scheduleFromRrule`, `schedulesFromApi`, `schedulesFromExport`, `ScheduleSource`, `ScheduleWhen` |
+| `awx/launch`    | `launchSettingsOf`, `LaunchSettings`, `splitVars`                                                |
+
+```ts
+import { findApiBase, listTemplates, onApiBase } from '@ansible-flow/core/awx/api';
+import { launchSettingsOf } from '@ansible-flow/core/awx/launch';
+import { schedulesFromApi } from '@ansible-flow/core/awx/schedules';
+import { jobTemplateFromApi } from '@ansible-flow/core/awx/workflow';
+
+const found = await findApiBase(client); // { base: '/api/controller/v2/', version: '4.6.7' } on AAP 2.5
+const awx = onApiBase(client, found.base);
+const page = await listTemplates(awx, { search: 'edge', page: 1 }); // 25 a page, with schedule counts
+const source = await jobTemplateFromApi(awx, page.templates[0].id);
+const settings = launchSettingsOf(source); // inventory, credentials, limit, start values, image
+const schedules = await schedulesFromApi(awx, 'job', page.templates[0].id);
+```
+
+- **The API base:** `/api/v2/` is tried first, then `/api/controller/v2/` (AAP 2.5 and later). A
+  base counts only when its `ping/` answers with a version, so a gateway's web page is not taken
+  for the API.
+- **Templates:** `listTemplates` reads one page of job and workflow templates by name
+  (`search` asks AWX; `name` is one exact name), each with its survey, its schedule count and, for
+  a workflow, its step count (`steps: false` leaves that request out). `allTemplates` reads every
+  page.
+- **Schedules:** each has `when`: `{cron, timezone, start}` (five fields, in AWX's time zone),
+  `{once, at, timezone}` (AWX writes one run as `COUNT=1`), or `{unsupported}` with the reason.
+  Every N days, weeks, months or years past 1, the nth weekday, `BYSETPOS`, `COUNT` past 1,
+  `UNTIL` and extra dates are never guessed. A schedule's own variables come without the
+  secret-looking ones (`secretVars` names them).
+- **Launch settings** of a template from the API or from an export file (with
+  `--execution_environments` for the image): the inventory and the credentials by name (AWX
+  gives no secret), the limit, the extra variables split into `extraVars` and the names left out
+  as secret-looking (`secretVars`), the execution environment and its image when the steps agree
+  on one, and `notes` for what could not be said one to one.
+
+### How each host of a run ended
+
+`run/outcome` says how each host of a finished run ended, from the flow and the run's summary,
+in the words a run page lists: one line per host.
+
+| Module        | Main exports                                                           |
+| ------------- | ---------------------------------------------------------------------- |
+| `run/outcome` | `hostOutcomes`, `HostOutcome`, `HostOutcomeKind`, `HostOutcomeOptions` |
+| `run/events`  | `RunSummary.changed`: per step, the hosts its tasks changed            |
+
+```ts
+import { hostOutcomes } from '@ansible-flow/core/run/outcome';
+import { secretValues } from '@ansible-flow/core/run/redact';
+
+const lines = hostOutcomes(doc, view.summary, {
+  hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-03'], // the run's hosts: one it never got to is "not reached"
+  stopped: run.state === 'cancelled',
+  secrets: secretValues(secretInputs),
+});
+// [{ name: 'sw-edge-04', outcome: 'failed', ok: true, putBack: true, handled: true,
+//    step: { id, key: 'apply', title: 'Apply config' }, error: 'Commit failed' }, ...]
+```
+
+- **`outcome`** is `changed`, `not changed`, `failed`, `unreachable`, `stopped` (the run ended
+  before the host reached an end) or `not reached`. A run whose events do not say what changed
+  (kept from before 1.3, or read from AWX) has `went well` instead of changed or not changed.
+- **`step`** is where the host went wrong: its earliest failing step, the inner step of a
+  subflow, except in a rolling subflow, which is one play (the subflow).
+- **`error`** is the first failed task's message for the host, on one line, with `secrets`
+  masked and cut at 300 characters (`errorLength`).
+- **`putBack`** is true only when the host passed a step whose purpose is rollback, left it by
+  a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
+  (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
+  `handled` marks every host whose failure a wired fail port took on.
+- Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
+  changed (in a check run, would change), routing left out; `{}` when nothing changed.
+
 ## Publishing
 
 The `npm` job of `.github/workflows/publish.yml` publishes the tarballs the build job made, a

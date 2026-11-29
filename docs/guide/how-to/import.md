@@ -118,7 +118,9 @@ site.yml as is" (the assistant then uses `flow_import`). See [AI assistants](ai-
 ## Import an AWX workflow or job template
 
 Command Palette → **Ansible Flow: Import AWX Workflow or Job Template…**
-- **From AWX:** uses `afd.awx.url` and the stored token ([AWX](awx.md)).
+- **From AWX:** uses `afd.awx.url` and the stored token ([AWX](awx.md)). On Ansible Automation
+  Platform 2.5 and later, `afd.awx.url` can be the platform's address: the import finds the
+  controller's API under `/api/controller/v2/`.
 - **From an export file…:** a file made with
   `awx export --workflow_job_templates --job_templates > awx-export.json`.
 

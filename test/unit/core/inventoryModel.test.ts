@@ -1,0 +1,245 @@
+// AFD-394: the inventory core a server uses: the planner the tool used privately (a batch of ops
+// to the files to write, comments kept), the model of what the files write (masked values, where
+// each is written, read-only places with the reason), and the one masking rule.
+import { describe, expect, it } from 'vitest';
+import { maskedValue, secretName } from '../../../src/core/inventory/edit';
+import { type InventoryFs, readInventory } from '../../../src/core/inventory/files';
+import { inventoryModel } from '../../../src/core/inventory/model';
+import { planInventoryChanges } from '../../../src/core/inventory/plan';
+
+const INI = [
+  '# Fictional lab: edge switches and one firewall',
+  '[edge]',
+  'sw-edge-0[1:2] ansible_network_os=cisco.ios.ios',
+  '',
+  '[fw]',
+  'fw-01 ansible_host=192.0.2.1 ansible_password=hunter2  # the old one',
+  '',
+  '[site:children]',
+  'edge',
+  'fw',
+  '',
+  '[site:vars]',
+  'ntp_server=192.0.2.123',
+  '',
+].join('\n');
+
+function fsOf(files: Record<string, string>): InventoryFs {
+  return {
+    read: async (path) => files[path],
+    list: async (dir) => {
+      const names = new Map<string, boolean>();
+      for (const path of Object.keys(files)) {
+        if (!path.startsWith(`${dir}/`)) continue;
+        const rest = path.slice(dir.length + 1);
+        names.set(rest.split('/')[0] as string, rest.includes('/'));
+      }
+      return names.size
+        ? [...names]
+            .map(([name, dir]) => ({ name, dir }))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        : undefined;
+    },
+    kind: async (path) =>
+      path in files
+        ? 'file'
+        : Object.keys(files).some((p) => p.startsWith(`${path}/`))
+          ? 'dir'
+          : undefined,
+  };
+}
+
+const CFG = '[defaults]\ninventory = inventory\n';
+
+async function lab(extra: Record<string, string> = {}) {
+  return readInventory(
+    fsOf({
+      'ansible.cfg': CFG,
+      'inventory/hosts': INI,
+      'inventory/netbox.yml':
+        'plugin: netbox.netbox.nb_inventory\napi_endpoint: https://netbox.example.com\n',
+      'inventory/host_vars/fw-01.yml': '# kept by Dana Whitfield\nsite: Lab A\napi_token: abc123\n',
+      'inventory/group_vars/edge/vault.yml': '$ANSIBLE_VAULT;1.1;AES256\n6162\n',
+      ...extra,
+    }),
+    '',
+  );
+}
+
+describe('maskedValue', () => {
+  it('masks vaulted values and the secret names, by the product owner list', () => {
+    expect(maskedValue({ key: 'banner', vaulted: true })).toBe('(vaulted)');
+    for (const key of ['ansible_password', 'enable_secret', 'api_token', 'ssh_key_file', 'PASSWD'])
+      expect(maskedValue({ key })).toBe('(hidden: the name looks like a secret)');
+    expect(maskedValue({ key: 'snmp_community' })).toBeUndefined();
+    expect(secretName('vault_pass')).toBe(false);
+  });
+});
+
+describe('inventoryModel', () => {
+  it('sources: static ones can be changed; a dynamic one says why not', async () => {
+    const m = inventoryModel(await lab());
+    expect(m.sources).toEqual([
+      { path: 'inventory/hosts', kind: 'ini', changeable: true },
+      {
+        path: 'inventory/netbox.yml',
+        kind: 'plugin',
+        changeable: false,
+        reason:
+          'Dynamic source inventory/netbox.yml (an inventory plugin): its hosts are known when a run starts.',
+      },
+    ]);
+    expect(m.dynamic).toEqual(['inventory/netbox.yml']);
+  });
+
+  it('groups as a tree with all and ungrouped, host counts, and where each is written', async () => {
+    const m = inventoryModel(await lab());
+    const g = (name: string) => m.groups.find((x) => x.name === name);
+    expect(m.groups.filter((x) => x.written).map((x) => x.name)).toEqual(['edge', 'fw', 'site']);
+    expect(g('site')).toMatchObject({
+      parents: ['all'],
+      children: ['edge', 'fw'],
+      hostCount: 3,
+      at: { file: 'inventory/hosts', line: 7 },
+    });
+    expect(g('edge')).toMatchObject({
+      parents: ['site'],
+      hosts: ['sw-edge-01', 'sw-edge-02'],
+      hostLines: ['sw-edge-0[1:2]'],
+    });
+    expect(g('all')).toMatchObject({ written: false, parents: [], hostCount: 3 });
+    expect(g('all')?.children).toContain('site');
+    expect(g('ungrouped')).toMatchObject({ written: false, parents: ['all'], hosts: [] });
+    expect(g('site')?.vars).toEqual([
+      {
+        key: 'ntp_server',
+        text: '192.0.2.123',
+        value: '192.0.2.123',
+        file: 'inventory/hosts',
+        line: 12,
+        where: 'inventory',
+      },
+    ]);
+  });
+
+  it('hosts with their groups; variables masked, with where each is written', async () => {
+    const m = inventoryModel(await lab());
+    const fw = m.hosts.find((h) => h.name === 'fw-01');
+    expect(fw).toMatchObject({
+      written: true,
+      groups: ['fw'],
+      at: { file: 'inventory/hosts', line: 5 },
+    });
+    expect(fw?.vars?.map((v) => [v.key, v.text, v.where, v.line])).toEqual([
+      ['ansible_host', '192.0.2.1', 'inventory', 5],
+      ['ansible_password', '(hidden: the name looks like a secret)', 'inventory', 5],
+      ['site', 'Lab A', 'host_vars', 1],
+      ['api_token', '(hidden: the name looks like a secret)', 'host_vars', 2],
+    ]);
+    const password = fw?.vars?.find((v) => v.key === 'ansible_password');
+    expect(password && 'value' in password).toBe(false);
+    expect(JSON.stringify(m)).not.toMatch(/hunter2|abc123|6162/);
+  });
+
+  it('read-only places say why: a host of a range, its range line, a vaulted file', async () => {
+    const m = inventoryModel(await lab());
+    const sw = m.hosts.find((h) => h.name === 'sw-edge-02');
+    expect(sw?.range).toBe('sw-edge-0[1:2]');
+    expect(sw?.readOnly).toBe(
+      'From a range: sw-edge-0[1:2] in inventory/hosts. Its line is not edited; its variables go to host_vars/.',
+    );
+    expect(sw?.vars?.[0]).toMatchObject({ key: 'ansible_network_os', text: 'cisco.ios.ios' });
+    expect(sw?.vars?.[0]?.readOnly).toMatch(/range line of sw-edge-0\[1:2\]/);
+    expect(m.varFiles.find((f) => f.path.endsWith('vault.yml'))?.readOnly).toBe(
+      'Vaulted file: inventory/group_vars/edge/vault.yml',
+    );
+  });
+
+  it('a host with a host_vars file and a folder: its variables are read-only', async () => {
+    const m = inventoryModel(
+      await lab({ 'inventory/host_vars/fw-01/main.yml': 'syslog_server: 192.0.2.50\n' }),
+    );
+    const fw = m.hosts.find((h) => h.name === 'fw-01');
+    expect(fw?.varsReadOnly).toMatch(/a host_vars\/ file and a folder/);
+    expect(fw?.vars?.every((v) => v.readOnly)).toBe(true);
+  });
+
+  it('options: no values, no host variables for an overview, or a few hosts only', async () => {
+    const data = await lab();
+    const bare = inventoryModel(data, { values: false, hostVars: false });
+    expect(bare.hosts.every((h) => h.vars === undefined)).toBe(true);
+    expect(bare.groups.find((g) => g.name === 'site')?.vars[0]?.value).toBeUndefined();
+    const one = inventoryModel(data, { hostVars: ['fw-01'] });
+    expect(one.hosts.filter((h) => h.vars).map((h) => h.name)).toEqual(['fw-01']);
+  });
+});
+
+describe('planInventoryChanges', () => {
+  it('plans a batch on the files in memory, comments kept, one line per op', async () => {
+    const data = await lab();
+    const plan = planInventoryChanges(data, [
+      { op: 'add_host', host: 'fw-02', group: 'fw' },
+      { op: 'set_var', group: 'edge', key: 'ntp_server', value: '192.0.2.124', where: 'inventory' },
+      { op: 'set_var', host: 'fw-01', key: 'site', value: 'Lab B' },
+    ]);
+    if ('error' in plan) throw new Error(plan.error);
+    expect(plan.lines).toEqual([
+      'Added fw-02 to fw.',
+      'Set ntp_server for edge in inventory/hosts.',
+      'Set site for fw-01 in inventory/host_vars/fw-01.yml.',
+    ]);
+    const ini = plan.writes.find((w) => w.path === 'inventory/hosts')?.text ?? '';
+    expect(ini).toContain('# Fictional lab: edge switches and one firewall');
+    expect(ini).toContain('fw-01 ansible_host=192.0.2.1 ansible_password=hunter2  # the old one');
+    expect(ini).toMatch(/\[fw\]\nfw-01 .*\nfw-02\n/);
+    const vars = plan.writes.find((w) => w.path === 'inventory/host_vars/fw-01.yml')?.text;
+    expect(vars).toBe('# kept by Dana Whitfield\nsite: Lab B\napi_token: abc123\n');
+    // Nothing is written by the planner: the data it was given is as it was.
+    expect(data.texts[0]?.text).toBe(INI);
+  });
+
+  it('a rename takes the variables file with it', async () => {
+    const plan = planInventoryChanges(await lab(), [
+      { op: 'rename_host', host: 'fw-01', to: 'fw-11' },
+    ]);
+    if ('error' in plan) throw new Error(plan.error);
+    expect(plan.renames).toEqual([
+      ['inventory/host_vars/fw-01.yml', 'inventory/host_vars/fw-11.yml'],
+    ]);
+    expect(plan.lines[0]).toMatch(/^Renamed fw-01 to fw-11\. Its variables file is renamed too/);
+  });
+
+  it('refuses the whole batch with the op and the reason; a group that could go to several files asks', async () => {
+    const data = await lab();
+    const bad = planInventoryChanges(data, [
+      { op: 'add_host', host: 'fw-02', group: 'fw' },
+      { op: 'remove_group', group: 'all' },
+    ]);
+    expect(bad).toEqual({
+      error: "op 2 (remove_group): all is Ansible's own group. Nothing was changed.",
+    });
+    expect(planInventoryChanges(data, [])).toEqual({
+      error: 'edit needs ops: a list of at least one change',
+    });
+    const two = await readInventory(
+      fsOf({
+        'ansible.cfg': CFG,
+        'inventory/a': '[edge]\nsw-edge-01\n',
+        'inventory/b.yml': 'all:\n  children:\n    fw:\n      hosts:\n        fw-01:\n',
+      }),
+      '',
+    );
+    const ask = planInventoryChanges(two, [{ op: 'add_group', group: 'core' }]);
+    expect('choose' in ask && ask.choose).toEqual(['inventory/a', 'inventory/b.yml']);
+  });
+
+  it('a vaulted value is not changed', async () => {
+    const data = await lab({
+      'inventory/host_vars/fw-01.yml': 'banner: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  6162\n',
+    });
+    const r = planInventoryChanges(data, [
+      { op: 'set_var', host: 'fw-01', key: 'banner', value: 'x' },
+    ]);
+    expect('error' in r && r.error).toMatch(/vault-encrypted/);
+  });
+});
