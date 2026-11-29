@@ -17,7 +17,7 @@ import type { LaunchPlan } from '../../../src/core/run/launch';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { NodeRunPanel, RunPanel } from '../../../src/webview/panels/RunPanel';
-import { stepKeyCommand, stepKeys } from '../../../src/webview/panels/StepBar';
+import { stepKeyCommand, stepKeys, stepKeysLine } from '../../../src/webview/panels/StepBar';
 import { TopBar } from '../../../src/webview/panels/TopBar';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
@@ -430,7 +430,24 @@ describe('AFS-205: keys', () => {
     expect(stepKeyCommand(key('F8', { shiftKey: true }), true, true)).toBeUndefined();
     // VS Code runs its own key bindings for them.
     expect(stepKeyCommand(key('F10'), true, false)).toBeUndefined();
-    expect(stepKeys(true)).toEqual({ step: 'F10', continue: 'F8', pause: 'F8' });
-    expect(stepKeys(false).continue).toBe('F5');
+    expect(stepKeys(true, false)).toEqual({ step: 'F10', continue: 'F8', pause: 'F8' });
+    expect(stepKeys(false, false).continue).toBe('F5');
+  });
+
+  // AFD-387: a page with its own debug toolbar names F5 there; the canvas says the same keys.
+  it("with the host page's toolbar the keys are the page's; VS Code keeps its own", () => {
+    expect(stepKeys(true, true)).toEqual({
+      step: 'F10',
+      continue: 'F5',
+      pause: 'F5',
+      stop: 'Shift+F5',
+    });
+    expect(stepKeysLine(true, true)).toBe('Step (F10), Continue (F5), Stop (Shift+F5)');
+    expect(stepKeysLine(true, false)).toBe('Step (F10), Continue (F8), Stop');
+    expect(stepKeys(false, true)).toEqual(stepKeys(false, false));
+    useUi.setState({ hostToolbar: true });
+    expect(stepKeys(true).continue).toBe('F5');
+    useUi.setState({ hostToolbar: false });
+    expect(stepKeys(true).continue).toBe('F8');
   });
 });

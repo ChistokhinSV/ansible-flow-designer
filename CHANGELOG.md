@@ -25,6 +25,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- In a web page, the first right-click on a step opens its menu (with **Add Pause Point**). It only selected the step and opened the side panel, and the menu came on the second right-click.
+- On a page with a debug toolbar of its own, the canvas names that toolbar's keys (F5 to continue, Shift+F5 to stop), not F8.
 - In a web page, a canvas that the page makes narrower later (a debugger opening beside it) folds the run's side panel, as it does when it opens narrow. The panel had taken half the canvas's room.
 - A step added between the last step and **Done** (or on any wire going down) is placed between them, and **Done** and the steps below move down to make room. It was put under **Done**, with its wires looping round it, and kept there when saved.
 - A wire label no longer sits on the edge of a step, cut by it ("iled_hosts").

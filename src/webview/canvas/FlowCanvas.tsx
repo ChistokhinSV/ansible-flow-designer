@@ -1504,10 +1504,13 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       onKeyDown={onNudge}
       onMoveStart={(e) => {
         // A pan or zoom of the user's own (code moves have no event): the view is theirs now.
-        if (e) touched.current = true;
+        useUi.getState().setPreview(null);
+        // AFD-387: a code move keeps the menus. In a web page the right-click's selection unfolds
+        // the side panel, and the fit that follows closed the menu it had just opened.
+        if (!e) return;
+        touched.current = true;
         openPortMenu(null);
         useUi.getState().openContextMenu(null);
-        useUi.getState().setPreview(null);
       }}
       className={[
         connecting && reconnecting !== 'source' ? 'afd-connecting' : '',
