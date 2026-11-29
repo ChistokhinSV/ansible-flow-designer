@@ -164,7 +164,7 @@ export function runCanvasAction(
       void run({ kind: 'dissolveSubflow', id: action.node, place: true });
       return;
     case 'saveToLibrary':
-      send({ type: 'saveToLibrary', nodeId: action.node });
+      send({ type: 'saveToLibrary', node: action.node });
       return;
     case 'expandRole':
       send({ type: 'expandRole', node: action.node });

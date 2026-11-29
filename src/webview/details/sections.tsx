@@ -220,7 +220,7 @@ function SaveToLibrary({ node }: { node: FlowNode }) {
         type="button"
         disabled={!!why}
         title={why ?? 'Save this subflow to a library project'}
-        onClick={() => send({ type: 'saveToLibrary', nodeId: node.id })}
+        onClick={() => send({ type: 'saveToLibrary', node: node.id })}
       >
         <span className="codicon codicon-library" aria-hidden="true" /> Save to Library…
       </button>

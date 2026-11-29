@@ -306,7 +306,7 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
 `config`. Off by default, as in VS Code; an older designer ignores it.
 
 - In Design mode, a subflow's menu and its Details offer **Save to Library…**. It sends
-  `saveToLibrary` (`nodeId`: the subflow's id) and changes nothing: the host opens its own dialog.
+  `saveToLibrary` (`node`: the subflow's id) and changes nothing: the host opens its own dialog.
   It is disabled, with the reason, on a library copy, on a subflow without steps and on one holding
   a node with an error finding. A viewer never shows it.
 - The host builds the library flow with `libraryFlowFromSubflow(doc, nodeId, {key, name, owner})`

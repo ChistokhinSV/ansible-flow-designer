@@ -64,7 +64,7 @@ export function messageProblem(m: unknown): string | undefined {
     case 'lens':
       return m.lens === null || str(m.lens, 64) ? undefined : 'lens: bad lens';
     case 'saveToLibrary':
-      return str(m.nodeId, 64) && m.nodeId !== '' ? undefined : 'saveToLibrary: bad nodeId';
+      return str(m.node, 64) && m.node !== '' ? undefined : 'saveToLibrary: bad node';
     default:
       return undefined;
   }

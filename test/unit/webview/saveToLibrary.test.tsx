@@ -75,7 +75,7 @@ describe('Save to Library… (AFD-395)', () => {
     const save = item() as HTMLElement;
     expect(save.getAttribute('aria-disabled')).not.toBe('true');
     act(() => save.click());
-    expect(posted).toEqual([{ type: 'saveToLibrary', nodeId: SUB }]);
+    expect(posted).toEqual([{ type: 'saveToLibrary', node: SUB }]);
   });
 
   it('Details offers it too; on a library copy and a subflow with an error it says why not', () => {
@@ -84,7 +84,7 @@ describe('Save to Library… (AFD-395)', () => {
     const button = screen.getByRole('button', { name: /Save to Library/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     act(() => button.click());
-    expect(posted).toEqual([{ type: 'saveToLibrary', nodeId: SUB }]);
+    expect(posted).toEqual([{ type: 'saveToLibrary', node: SUB }]);
     cleanup();
 
     show(TEXT, [{ node: INNER, severity: 'error' }]);

@@ -487,7 +487,7 @@ export type WebviewMessage =
    * AFD-395: Save to Library… on a subflow (its id), where the host offers it
    * (config.saveToLibrary). The host opens its own dialog; the canvas changes nothing.
    */
-  | { type: 'saveToLibrary'; nodeId: Ulid }
+  | { type: 'saveToLibrary'; node: Ulid }
   /**
    * ADR-0040 §6 (AFD-371): a pause point's settings from Edit Pause Point… (a bare id or no
    * settings: always pause); null takes the point away.
