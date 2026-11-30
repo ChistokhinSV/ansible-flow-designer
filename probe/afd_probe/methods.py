@@ -138,7 +138,9 @@ def inventory(
         "groups": dict(sorted(groups.items())),
         "prod_groups": sorted(g for g in groups if PROD.search(g)),
         "prod_hosts": sorted(h.name for h in hosts if PROD.search(h.name))[:50],
-        "vault": _vault_present(root, source_list),
+        # AFD-402: with hosts matched, only their variables decide: a vaulted password of a host
+        # the run does not target must not make the run ask for the vault password.
+        "vault": _vault_present(root, source_list, hosts if names else None),
     }
 
 
@@ -170,12 +172,66 @@ def inventory_tree(root: str, inventory: str | None = None) -> dict[str, Any]:
     }
 
 
-def _vault_present(root: str, sources: list[Any]) -> bool:
-    """Vault-encrypted files or inline !vault values near the inventory or in the repo vars."""
+VARS_EXTENSIONS = ("", ".yml", ".yaml", ".json")
+
+
+def _vars_owner(path: str) -> tuple[str, str] | None:
+    """("host_vars" or "group_vars", the file or folder name under it) for a variables file."""
+    parts = os.path.normpath(path).split(os.sep)
+    for i in range(len(parts) - 2, -1, -1):
+        if parts[i] in ("host_vars", "group_vars"):
+            return parts[i], parts[i + 1]
+    return None
+
+
+def _owned_by(entry: str, names: set[str]) -> bool:
+    return any(entry == n + ext for n in names for ext in VARS_EXTENSIONS)
+
+
+def _inline_vault(hosts: list[Any]) -> bool:
+    """A vaulted value written in the inventory itself, on these hosts or their groups."""
+    from afd_probe.lens import _encrypted_types
+
+    encrypted = _encrypted_types()
+    if not encrypted:
+        return False
+
+    def holds(value: Any) -> bool:
+        if isinstance(value, encrypted):
+            return True
+        if isinstance(value, dict):
+            return any(holds(v) for v in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(holds(v) for v in value)
+        return False
+
+    groups = {g.name: g for h in hosts for g in h.get_groups()}
+    return any(holds(h.get_vars()) for h in hosts) or any(
+        holds(g.get_vars()) for g in groups.values()
+    )
+
+
+def _vault_present(root: str, sources: list[Any], hosts: list[Any] | None = None) -> bool:
+    """Vault-encrypted files or inline !vault values near the inventory or in the repo vars.
+
+    With `hosts` (the hosts a run targets), host_vars and group_vars count only for those hosts
+    and their groups, and the inventory files only by the values set on them. Other files near
+    the inventory (vars files, role variables) count as before.
+    """
     places = [os.path.join(root, "group_vars"), os.path.join(root, "host_vars")]
+    inventory_files: set[str] = set()
     for source in sources:
         path = os.path.join(root, str(source)) if not os.path.isabs(str(source)) else str(source)
         places.append(path if os.path.isdir(path) else os.path.dirname(path))
+        inventory_files.add(os.path.abspath(path))
+    owners: dict[str, set[str]] | None = None
+    if hosts is not None:
+        if _inline_vault(hosts):
+            return True
+        owners = {
+            "host_vars": {h.name for h in hosts},
+            "group_vars": {"all"} | {g.name for h in hosts for g in h.get_groups()},
+        }
     seen: set[str] = set()
     for place in places:
         if not os.path.isdir(place) or place in seen:
@@ -183,8 +239,17 @@ def _vault_present(root: str, sources: list[Any]) -> bool:
         seen.add(place)
         for folder, _dirs, files in os.walk(place):
             for name in files:
+                path = os.path.join(folder, name)
+                if owners is not None:
+                    full = os.path.abspath(path)
+                    # The inventory's own files: their values were read above, per host.
+                    if full in inventory_files or os.path.dirname(full) in inventory_files:
+                        continue
+                    owner = _vars_owner(full)
+                    if owner and not _owned_by(owner[1], owners[owner[0]]):
+                        continue
                 try:
-                    with open(os.path.join(folder, name), encoding="utf-8", errors="ignore") as fh:
+                    with open(path, encoding="utf-8", errors="ignore") as fh:
                         head = fh.read(65536)
                 except OSError:
                     continue

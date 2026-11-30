@@ -93,6 +93,10 @@ describe('Run This Step (AFD-244)', () => {
     expect(partialLine('Validate', true, r)).toBe(
       'Ran "Validate" alone; 4 steps before it did not run',
     );
+    // AFD-402: a check says it before the run, when nothing ran yet.
+    expect(partialLine('Validate', true, r, true)).toBe(
+      'Runs "Validate" alone; 4 steps before it do not run',
+    );
   });
 
   it('a subflow runs with its inner steps', () => {

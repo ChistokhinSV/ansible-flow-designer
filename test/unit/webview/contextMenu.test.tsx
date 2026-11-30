@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import type { FlowCommand } from '../../../src/core/flow/commands';
 import { buildModel } from '../../../src/core/flow/model';
@@ -116,6 +116,37 @@ describe('canvas context menu', () => {
     const del = screen.getByRole('menuitem', { name: 'Delete' });
     expect(del.getAttribute('aria-keyshortcuts')).toBe('Delete');
     expect(del.textContent).toContain('Delete');
+  });
+
+  // AFD-402: a 607 px menu in a 486 px webview (VS Code's panel open) cut off Delete.
+  it('a menu taller than the window fits it and scrolls; the last item is reachable', () => {
+    const tall = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 240,
+      height: 607,
+      top: 0,
+      left: 0,
+      right: 240,
+      bottom: 607,
+    } as DOMRect);
+    const height = window.innerHeight;
+    window.innerHeight = 486;
+    try {
+      mount();
+      act(() => {
+        fireEvent.contextMenu(node('precheck'), { clientX: 200, clientY: 300 });
+      });
+      const menu = document.querySelector('[data-canvas-menu]') as HTMLElement;
+      expect(menu.style.maxHeight).toBe('470px');
+      expect(menu.style.top).toBe('8px');
+      const del = screen.getByRole('menuitem', { name: 'Delete' });
+      act(() => {
+        fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'End' });
+      });
+      expect(document.activeElement).toBe(del);
+    } finally {
+      window.innerHeight = height;
+      tall.mockRestore();
+    }
   });
 
   // AFD-387: in a web page the first right-click on a step unfolds the side panel, and the view is

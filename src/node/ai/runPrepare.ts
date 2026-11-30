@@ -63,6 +63,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
   let partial: ReadRun['partial'];
   let partialError: string | undefined;
   let line: string | undefined;
+  let plan: string | undefined;
   let runDoc = doc;
   if (o.partial) {
     const id = stepId(model, o.partial.node);
@@ -73,11 +74,9 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
       else {
         partial = { node: id, only: o.partial.only };
         runDoc = trimmed.doc;
-        line = partialLine(
-          model.nodes.get(id)?.node.title ?? o.partial.node,
-          o.partial.only,
-          trimmed,
-        );
+        const title = model.nodes.get(id)?.node.title ?? o.partial.node;
+        line = partialLine(title, o.partial.only, trimmed);
+        plan = partialLine(title, o.partial.only, trimmed, true);
       }
     }
   }
@@ -103,6 +102,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     ...(generateError ? { generateError } : {}),
     ...(partialError ? { partialError } : {}),
     ...(line ? { partialLine: line } : {}),
+    ...(plan ? { partialPlan: plan } : {}),
   };
   return {
     preflight,

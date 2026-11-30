@@ -8,6 +8,7 @@ import { parseFlow } from '../core/flow/document';
 import { formatOf } from '../core/flow/format';
 import { isLibraryRef, subflowsOf } from '../core/flow/refs';
 import type { FlowDocument, Position, Ulid } from '../core/flow/types';
+import type { Notice } from '../core/protocol';
 import { sharedSource } from '../node/sharedRefs';
 import { CMD } from './commands/ids';
 import type { Host } from './host';
@@ -130,7 +131,7 @@ export async function unlinkShared(host: Host, uri: vscode.Uri | undefined, targ
 export async function insertShared(
   host: Host,
   uri?: vscode.Uri,
-  where: { level?: string; position?: Position; pick?: string } = {},
+  where: { level?: string; position?: Position; pick?: string; say?: (n: Notice) => void } = {},
 ) {
   const doc = await host.resolveTargetFlow(uri);
   if (!doc) return undefined;
@@ -191,11 +192,12 @@ export async function insertShared(
       });
   }
   if (!items.some((i) => i.from)) {
-    void vscode.window.showInformationMessage(
-      library.error
-        ? `No other flow in the workspace has a subflow with steps to share, and the server's library cannot be read now (${library.error}).`
-        : "No other flow in the workspace (or the server's library) has a subflow with steps to share.",
-    );
+    const text = library.error
+      ? `No other flow in the workspace has a subflow with steps to share, and the server's library cannot be read now (${library.error}).`
+      : "No other flow in the workspace (or the server's library) has a subflow with steps to share.";
+    // AFD-402: asked from the canvas, the canvas says it where the click was.
+    if (where.say) where.say({ level: 'info', text });
+    else void vscode.window.showInformationMessage(text);
     return undefined;
   }
   const chosen = where.pick

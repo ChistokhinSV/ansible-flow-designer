@@ -138,7 +138,17 @@ describe('failed steps in the run panel', () => {
     );
     const list = document.querySelector('[data-failed-steps]') as HTMLElement;
     expect(list.textContent).toContain('1 of 3 hosts failed');
-    fireEvent.click(within(list).getByRole('button', { name: inner.node.title }));
+    // AFD-402: as the step's badge, a host that could not be reached is unreachable.
+    act(() =>
+      useUi.setState({
+        runNodes: { [inner.node.id]: { state: 'failed', hosts: 3, failed: 1, unreachable: 1 } },
+      }),
+    );
+    expect(document.querySelector('[data-failed-steps]')?.textContent).toContain(
+      '1 of 3 hosts unreachable',
+    );
+    const shown = document.querySelector('[data-failed-steps]') as HTMLElement;
+    fireEvent.click(within(shown).getByRole('button', { name: inner.node.title }));
     expect(useUi.getState().level).toBe(inner.level);
     expect(useUi.getState().selection).toEqual({ node: inner.node.id });
   });

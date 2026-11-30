@@ -12,6 +12,12 @@
   color: var(--vscode-foreground);
 }
 
+/* AFD-402: as a button it took the primary button's blue on hover, under text in the
+   foreground colour: a toolbar's hover keeps it readable in both themes. */
+button.afd-run-status:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+}
+
 .afd-run-status.ok {
   border-color: var(--afd-ok);
 }

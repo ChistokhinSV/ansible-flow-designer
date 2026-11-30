@@ -1286,7 +1286,7 @@
           ],
           "default": "auto",
           "scope": "resource",
-          "markdownDescription": "Ask for the vault password before a run (`auto`: when the inventory or repository vars contain vault data). The password is used for that run only and never stored."
+          "markdownDescription": "Ask for the vault password before a run (`auto`: when the inventory or repository vars contain vault data, counting only the variables of the hosts the run targets once they are known). The password is used for that run only and never stored."
         },
         "afd.run.recordInputs": {
           "type": "boolean",

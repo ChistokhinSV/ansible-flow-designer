@@ -15,6 +15,13 @@
   border-radius: 6px;
   box-shadow: 0 6px 20px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.25));
   font-size: var(--afd-fs-12p5);
+  /* Its height is capped to the window inline (AFD-402): the items scroll, never shrink. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.afd-menu > * {
+  flex-shrink: 0;
 }
 
 .afd-menu > button[role^="menuitem"] {

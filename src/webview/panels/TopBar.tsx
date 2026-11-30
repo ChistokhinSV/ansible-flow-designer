@@ -11,7 +11,13 @@ import type { RunView } from '../../core/protocol';
 import { reasonLine } from '../../core/run/debug';
 import { stepPath } from '../../core/run/step';
 import { runVerdict } from '../../core/run/view';
-import { checkButton, decidedAgainst, hostsWord } from '../../core/run/words';
+import {
+  checkButton,
+  decidedAgainst,
+  failedWords,
+  hostsWord,
+  unreachableFailed,
+} from '../../core/run/words';
 import { scenarioChip } from '../../core/scenario/authoring';
 import { chooseMode } from '../actions';
 import { send } from '../bus';
@@ -658,6 +664,8 @@ function RunStatus({ run }: { run: RunView | null }) {
   const { ok, failed } = runVerdict(run);
   const where = run.awx ? `AWX #${run.awx.jobId} · ` : '';
   const hosts = hostsWord(s?.hosts.length ?? 0);
+  // AFD-402: hosts that could not be reached are said so, as on their step.
+  const lost = failedWords(failed, s ? unreachableFailed(s) : 0);
   // AFS-153: a server's pages say how a run went, not Ansible's exit code.
   // AFD-359: hosts a decision sent to a failed end were not approved; nothing broke.
   const against = server && !ok && s ? decidedAgainst(s) : undefined;
@@ -668,10 +676,10 @@ function RunStatus({ run }: { run: RunView | null }) {
         ? `${hosts} · went well`
         : against
           ? `${hosts} · ${against === 'rejected' ? 'rejected' : 'not decided in time'}`
-          : `${hosts} · ${failed} failed`
+          : `${hosts} · ${lost}`
     : s?.stoppedEarly
       ? `${where}Stopped early · exit ${run.rc}`
-      : `${where}${hosts} · ${failed} failed · exit ${run.rc}`;
+      : `${where}${hosts} · ${lost} · exit ${run.rc}`;
   return (
     <button
       type="button"

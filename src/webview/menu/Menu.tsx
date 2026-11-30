@@ -66,7 +66,7 @@ function enabledItems(box: HTMLElement | null): HTMLElement[] {
 export function Menu(props: MenuProps) {
   const { x, y, label, items, onClose, header, className, data, opener, flipX, onBack } = props;
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [sub, setSub] = useState<{ index: number; x: number; y: number; flipX: number } | null>(
     null,
   );
@@ -75,14 +75,16 @@ export function Menu(props: MenuProps) {
   // that itself).
   useReturnFocus(!onBack);
 
-  // Keep the menu inside the window: open to the left or upwards when there is no room.
+  // Keep the menu inside the window: open to the left or upwards when there is no room. A menu
+  // taller than the window (a short webview under VS Code's panel, AFD-402) fits it and scrolls.
   useLayoutEffect(() => {
     if (!box.current) return;
     const { width, height } = box.current.getBoundingClientRect();
+    const maxHeight = Math.max(80, window.innerHeight - 2 * MARGIN);
     const right = x + width + MARGIN > window.innerWidth;
     const left = right ? (flipX ?? x - 16) - width : x;
-    const top = Math.min(y, window.innerHeight - height - MARGIN);
-    setPos({ left: Math.max(MARGIN, left), top: Math.max(MARGIN, top) });
+    const top = Math.min(y, window.innerHeight - Math.min(height, maxHeight) - MARGIN);
+    setPos({ left: Math.max(MARGIN, left), top: Math.max(MARGIN, top), maxHeight });
   }, [x, y, flipX]);
 
   // A hidden element cannot take focus: focus the first item once the menu is placed.
@@ -181,7 +183,11 @@ export function Menu(props: MenuProps) {
       role="menu"
       aria-label={label}
       {...data}
-      style={pos ? { left: pos.left, top: pos.top } : { left: x, top: y, visibility: 'hidden' }}
+      style={
+        pos
+          ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
+          : { left: x, top: y, visibility: 'hidden' }
+      }
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
     >

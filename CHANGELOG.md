@@ -35,6 +35,16 @@ All notable changes to Ansible Flow Designer.
 - A parameter's **@** list opens under the field and moves the parameter's help line down, instead of covering it.
 - After you pan or zoom the canvas, a selected step no longer ends up under the zoom controls when the canvas narrows (the side panel opening, the window getting smaller).
 - A debug run stopped before its first step counts its hosts in the Run panel and in **Run shown** ("4 hosts"), no longer "0 hosts".
+- A vaulted variable of a host the run does not target no longer makes every run need the vault password: the Run and Debug dialogs ask for it, and the agents' run tools want `afd.ai.vaultPasswordFile`, only when the targeted hosts' variables hold vault data.
+- An agent's **Stop** at a pause waits for the run to end and answers with how it ended, no longer at once with the pause it ended; a run still ending reads "stopping", and Step or Continue are refused meanwhile. A failure that was not rescued is listed once in the first errors, no longer twice.
+- The canvas's right-click menu fits a short window and scrolls, so **Delete**, **Run This Step** and the pause point items at its end can be reached with the bottom panel open.
+- A host that could not be reached reads "1 unreachable" in the Run mode chip, the Run panel's status and **Run shown**, and "1 of 3 hosts unreachable" under **Failed steps**, as its step does, no longer "1 failed".
+- Run mode after a reload, with a kept run listed under **Run shown**, says no run is shown and to pick one, no longer "No run of this flow yet".
+- **Shared Subflow…** in the palette says on the canvas when no other flow has a subflow to share, instead of nothing.
+- The **Inventory** view shows the variables a range line gives its hosts (`leaf-[01:03] site=lab-a`), and its title names the inventory as the run dialogs do ("inv/hosts.ini (from ansible.cfg)"), no longer by its full path.
+- A debug run's Run panel says "Ran as a debug run: paused 2 times" (or "it did not pause"), no longer "Ran step by step: paused 0 times".
+- The agents' run tools: a refused real run names the argument that asked for it (`check`), the check of part of a flow says what will run ("Runs "Say hello" alone; 2 steps before it do not run"), and the inventory tool names its variables folders plainly ("Variables folders: host_vars (no group_vars folder).").
+- The run result chip in the top bar keeps its text readable when hovered.
 
 ## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 

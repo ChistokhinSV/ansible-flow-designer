@@ -32,6 +32,25 @@ describe('kept runs (AFD-245)', () => {
     });
   });
 
+  it('AFD-402: a host that could not be reached is said unreachable, not failed', () => {
+    const lost = pastRunOf(
+      run({
+        summary: {
+          hosts: ['fw-01', 'sw-edge-01', 'far-01'],
+          nodes: {},
+          outcome: {},
+          failures: [{ host: 'far-01' }],
+          unreachable: [],
+          problems: { n1: { 'far-01': { task: 'Ping', status: 'unreachable' } } },
+        } as never,
+      }),
+    );
+    expect(lost?.unreachable).toBe(1);
+    expect(lost && pastRunLabel(lost, 'en-GB')).toMatch(/· 3 hosts, 1 unreachable$/);
+    const both = pastRunOf(run({ summary: { ...run().summary, unreachable: ['sw3'] } as never }));
+    expect(both && pastRunLabel(both, 'en-GB')).toMatch(/· 3 hosts, 1 failed, 1 unreachable$/);
+  });
+
   it('a run still going, or one that never got events, is not listed', () => {
     expect(pastRunOf(run({ state: 'running' }))).toBeUndefined();
     expect(pastRunOf(run({ summary: undefined }))).toBeUndefined();

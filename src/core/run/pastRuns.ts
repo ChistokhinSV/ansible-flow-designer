@@ -2,7 +2,7 @@
 // whole beside its events (run.json: the summary the canvas showed, no input values), so an
 // earlier run can be shown again on the canvas as it was.
 import type { RunView } from '../protocol';
-import { awxRunWord, checkWord, hostsWord, type RunWords } from './words';
+import { awxRunWord, checkWord, failedWords, hostsWord, lostHosts, type RunWords } from './words';
 
 export interface PastRun {
   /** The run id: its start time, sortable. */
@@ -13,6 +13,8 @@ export interface PastRun {
   ok: boolean;
   hosts: number;
   failed: number;
+  /** AFD-402: of `failed`, the hosts that could not be reached. */
+  unreachable?: number;
   /** The flow version it ran. */
   flowVersion?: number;
   /** AFD-244: what a partial run ran. */
@@ -55,10 +57,13 @@ export function pastRunOf(run: RunView): PastRun | undefined {
   if (run.state === 'running') return undefined;
   // AFD-393: a run stopped before its first play ended may have no summary, yet it held hosts.
   if (!run.summary && !run.step?.stopped?.hosts.length) return undefined;
-  const failed = new Set([
+  const failedHosts = new Set([
     ...Object.keys(run.summary?.outcome ?? {}),
     ...(run.summary?.failures ?? []).map((f) => f.host),
-  ]).size;
+  ]);
+  const failed = failedHosts.size;
+  const lost = run.summary ? lostHosts(run.summary) : new Set<string>();
+  const unreachable = [...failedHosts].filter((h) => lost.has(h)).length;
   return {
     id: run.id,
     mode: run.mode,
@@ -66,6 +71,7 @@ export function pastRunOf(run: RunView): PastRun | undefined {
     ok: run.state === 'done',
     hosts: runHosts(run).length,
     failed,
+    ...(unreachable ? { unreachable } : {}),
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
     ...(run.step?.debug ? { debug: true } : {}),
@@ -106,7 +112,7 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
   const result = !run.ok
     ? (run.ended ?? (server ? 'failed' : 'did not finish'))
     : run.failed
-      ? `${run.failed} failed`
+      ? failedWords(run.failed, run.unreachable)
       : server
         ? 'went well'
         : 'all passed';

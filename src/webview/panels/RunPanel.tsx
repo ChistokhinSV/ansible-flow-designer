@@ -21,9 +21,11 @@ import {
 import {
   awxRunWord,
   decidedAgainst,
+  failedWords,
   hostsWord,
   outcomeWords,
   type RunWords,
+  unreachableFailed,
 } from '../../core/run/words';
 import {
   endRows,
@@ -182,7 +184,10 @@ function statusOf(
   }
   if (runPassed(run)) return { label: `passed · exit ${run.rc}`, tone: 'ok' };
   const { ok, failed } = runVerdict(run);
-  const hosts = failed ? ` · ${failed} failed` : '';
+  // AFD-402: a host that could not be reached is said so, as on its step.
+  const hosts = failed
+    ? ` · ${failedWords(failed, run.summary ? unreachableFailed(run.summary) : 0)}`
+    : '';
   const label = run.awx ? `${run.awx.status} · exit ${run.rc}${hosts}` : `exit ${run.rc}${hosts}`;
   return { label, tone: ok ? 'ok' : 'warn' };
 }
@@ -247,6 +252,18 @@ function Proposal({ run }: { run: RunView }) {
 }
 
 /**
+ * "1 of 3 hosts failed"; AFD-402: as the step's badge says it, "1 of 3 hosts unreachable" or
+ * "2 of 3 hosts failed, 1 unreachable".
+ */
+function stepFailed(r: { failed: number; hosts: number; unreachable?: number }, why: string) {
+  const of = `of ${r.hosts} host${r.hosts === 1 ? '' : 's'}`;
+  const out = why === 'failed' ? Math.min(r.unreachable ?? 0, r.failed) : 0;
+  if (out === 0) return `${r.failed} ${of} ${why}`;
+  if (out === r.failed) return `${out} ${of} unreachable`;
+  return `${r.failed - out} ${of} failed, ${out} unreachable`;
+}
+
+/**
  * The steps where hosts failed, on every level (AFD-48): each shows its node, opening the subflow
  * it is in, so a failure deep in the flow is one click or Enter away.
  */
@@ -291,7 +308,7 @@ function FailedSteps() {
             </button>{' '}
             <span className="muted">
               {trail.length ? `${trail.join(' › ')} · ` : ''}
-              {r.failed} of {r.hosts} host{r.hosts === 1 ? '' : 's'} {why}
+              {stepFailed(r, why)}
             </span>
           </li>
         ))}
@@ -366,6 +383,7 @@ export function RunPanel() {
   const mayRun = useUi((s) => s.embed.mayRun);
   // AFD-335: a flow with no run is not told to open one of its runs.
   const noRuns = useUi((s) => s.pastRunsKnown && s.pastRuns.length === 0);
+  const kept = useUi((s) => s.pastRuns.length > 0);
   const words = useUi((s) => s.embed.words);
   // AFD-314: the page shows the run's hosts, outputs and approvals; a step shows its own here.
   if (viewer && runShown)
@@ -405,9 +423,16 @@ export function RunPanel() {
         </h2>
         {/* AFD-332: a host that runs only saved flows (Ansible Flow Server's draft) says so, not
             the ways VS Code runs a flow. */}
-        <p className="muted" data-run-none={mayRun ? 'may-run' : 'saved-only'}>
+        <p
+          className="muted"
+          data-run-none={mayRun ? 'may-run' : 'saved-only'}
+          {...(kept ? { 'data-kept-runs': '' } : {})}
+        >
+          {/* AFD-402: after a reload no run is shown, yet kept runs are listed below. */}
           {mayRun
-            ? 'No run of this flow yet. Launch it in AWX, or run it as a skeleton in the local environment; nodes and wires then show what each host did.'
+            ? kept
+              ? 'No run shown. Pick a kept run under Run shown, launch the flow in AWX, or run it as a skeleton in the local environment; nodes and wires then show what each host did.'
+              : 'No run of this flow yet. Launch it in AWX, or run it as a skeleton in the local environment; nodes and wires then show what each host did.'
             : 'No run here while editing: runs use the saved flow. Save it, then launch it; its runs show what each host did.'}
         </p>
         <PastRuns run={null} />

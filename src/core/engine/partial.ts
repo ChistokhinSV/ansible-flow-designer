@@ -140,14 +140,29 @@ export function partialFlow(doc: FlowDocument, run: PartialRun): PartialFlow | {
   return { doc: out, skipped: skipped.length, stubbed };
 }
 
-/** "from Validate" or "Validate alone", with what was left out, for the run's panel. */
-export function partialLine(title: string, only: boolean, flow: PartialFlow): string {
-  const what = only ? `Ran "${title}" alone` : `Ran from "${title}"`;
+/**
+ * "from Validate" or "Validate alone", with what was left out, for the run's panel; `ahead`: as a
+ * check says it before the run (AFD-402: nothing ran yet).
+ */
+export function partialLine(
+  title: string,
+  only: boolean,
+  flow: PartialFlow,
+  ahead = false,
+): string {
+  const what = ahead
+    ? only
+      ? `Runs "${title}" alone`
+      : `Runs from "${title}"`
+    : only
+      ? `Ran "${title}" alone`
+      : `Ran from "${title}"`;
+  const one = flow.skipped === 1;
   const left = flow.skipped
-    ? `; ${flow.skipped} step${flow.skipped === 1 ? '' : 's'} before it did not run`
+    ? `; ${flow.skipped} step${one ? '' : 's'} before it ${ahead ? (one ? 'does not run' : 'do not run') : 'did not run'}`
     : '';
   const stubs = flow.stubbed.length
-    ? `. As stubs, since they read a step that did not run: ${flow.stubbed.map((s) => s.title).join(', ')}`
+    ? `. As stubs, since they read a step that ${ahead ? 'does not run' : 'did not run'}: ${flow.stubbed.map((s) => s.title).join(', ')}`
     : '';
   return `${what}${left}${stubs}`;
 }
