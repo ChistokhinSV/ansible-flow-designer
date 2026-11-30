@@ -141,6 +141,15 @@ def test_inventory_detects_production_and_vault(probe):
     assert result["vault"] is True
 
 
+def test_inventory_vault_counts_only_the_targeted_hosts(probe):
+    """AFD-402: dc_prod's vaulted value does not make a run on lab-sw-01 need the password."""
+    inv = "probe/tests/fixtures/prod/inventory.ini"
+    result = probe.call("inventory", inventory=inv, targets=["lab-sw-01"])["result"]
+    assert result["count"] == 1
+    assert result["vault"] is False
+    assert probe.call("inventory", inventory=inv, targets=["dc_prod"])["result"]["vault"] is True
+
+
 def test_syntax_check_accepts_generated_examples(probe):
     for playbook in (
         "examples/generated/edge-baseline.yml",

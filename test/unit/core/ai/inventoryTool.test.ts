@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { type InventoryIO, inventoryTool, shownToAgent } from '../../../../src/core/ai/inventory';
-import { type InventoryFs, readInventory } from '../../../../src/core/inventory/files';
+import { type InventoryFs, readInventory, shownVars } from '../../../../src/core/inventory/files';
 
 const INI = [
   '# Fictional lab',
@@ -81,6 +81,17 @@ describe('inventory list', () => {
     expect(r.text).toContain('- edge: 1 host line: sw-edge-0[1:2]');
     expect(r.text).toContain('- lab: 2 host lines: h01, h02; 2 variables');
     expect(r.text).not.toContain('hunter2');
+    expect(r.text).toContain('Variables folders: none (no host_vars or group_vars folder).');
+  });
+
+  it('AFD-402: the variables folders by path, a missing one named once', async () => {
+    const { io } = repo({
+      'ansible.cfg': CFG,
+      'inventory.ini': INI,
+      'host_vars/h01.yml': 'a: 1\n',
+    });
+    const r = await inventoryTool(io, {});
+    expect(r.text).toContain('Variables folders: host_vars (no group_vars folder).');
   });
 
   it('a host: its groups and variables with where each is written; secrets and vault masked', async () => {
@@ -318,5 +329,30 @@ describe('inventory edit', () => {
       ops: [{ op: 'add_group', group: 'x' }],
     });
     expect(r.text).toMatch(/no YAML or INI file to change/);
+  });
+});
+
+describe('AFD-402: what the Inventory view shows of a host', () => {
+  it('a host of a range line gets that line variables, marked as from the range', async () => {
+    const { io } = repo({
+      'ansible.cfg': CFG,
+      'inventory.ini': '[ranged]\nleaf-[01:03].example.net ansible_connection=local site=lab-a\n',
+      'host_vars/leaf-02.example.net.yml': 'site: lab-b\n',
+    });
+    const { data } = (await io.read(undefined)) as Exclude<
+      Awaited<ReturnType<InventoryIO['read']>>,
+      string
+    >;
+    const one = shownVars(data, { host: 'leaf-01.example.net' });
+    expect(one.map((v) => [v.key, v.fromRange])).toEqual([
+      ['ansible_connection', true],
+      ['site', true],
+    ]);
+    // Its own value comes first and wins over the range line's.
+    const two = shownVars(data, { host: 'leaf-02.example.net' });
+    expect(two.map((v) => [v.key, v.fromRange ?? false])).toEqual([
+      ['site', false],
+      ['ansible_connection', true],
+    ]);
   });
 });

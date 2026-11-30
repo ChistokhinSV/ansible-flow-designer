@@ -103,6 +103,8 @@ interface Entry {
   done: Promise<RunView>;
   output: string;
   stoppedBecause?: string;
+  /** Stop was sent: the driver's pause is stale until the run ends. */
+  stopping?: boolean;
   timer?: NodeJS.Timeout;
 }
 
@@ -366,13 +368,14 @@ export class AgentRuns implements RunTools {
   }
 
   private statusOf(entry: Entry, outputTail = 0): string {
-    const paused = entry.live ? entry.driver?.paused() : undefined;
+    const paused = entry.live && !entry.stopping ? entry.driver?.paused() : undefined;
     return statusText(entry.view, {
       run: entry.id,
       path: entry.path,
       model: entry.model,
       debug: entry.debug,
       ...(paused ? { paused } : {}),
+      ...(entry.stopping && entry.live ? { stopping: true } : {}),
       ...(entry.stoppedBecause ? { stoppedBecause: entry.stoppedBecause } : {}),
       ...(outputTail > 0
         ? this.backend.outputElsewhere
@@ -396,13 +399,21 @@ export class AgentRuns implements RunTools {
     const entry = this.pick(args.run);
     if (!('model' in entry)) return entry;
     if (!entry.live) return { text: `The run has ended.\n${this.statusOf(entry)}`, isError: true };
+    if (entry.stopping && args.command !== 'stop')
+      return { text: `The run is stopping.\n${this.statusOf(entry)}`, isError: true };
     const paused = entry.driver?.paused();
     if (args.command === 'stop') {
-      if (paused && entry.driver) {
-        const why = await entry.driver.send('stop');
-        if (why) await this.stopEntry(entry);
-      } else await this.stopEntry(entry);
-      await this.wait(entry, args.waitS);
+      // Asked again while stopping: the stop already went out; only the wait is left.
+      if (!entry.stopping) {
+        if (paused && entry.driver) {
+          const why = await entry.driver.send('stop');
+          if (why) await this.stopEntry(entry);
+        } else await this.stopEntry(entry);
+      }
+      // AFD-402: the pause stays in the driver until the run goes on, so stop waits for the end
+      // itself, not for a pause, and never answers with the pause it ended.
+      if (entry.live) entry.stopping = true;
+      await this.wait(entry, args.waitS, undefined, true);
       return { text: this.statusOf(entry) };
     }
     if (!entry.driver)
@@ -447,10 +458,11 @@ export class AgentRuns implements RunTools {
     await entry.stop?.();
   }
 
-  /** Waits for the next pause (not `past`), the end, or `waitS` seconds. */
-  private wait(entry: Entry, waitS: number, past?: string): Promise<void> {
+  /** Waits for the next pause (not `past`; none with `end`), the end, or `waitS` seconds. */
+  private wait(entry: Entry, waitS: number, past?: string, end = false): Promise<void> {
     const settled = () => {
       if (!entry.live) return true;
+      if (end) return false;
       const p = entry.driver?.paused();
       return !!p && p.id !== past;
     };

@@ -13,6 +13,7 @@ import { OriginIndex } from '../core/inventory/origins';
 
 export {
   type ShownVar,
+  shownVars,
   targetVars,
   type VarFile,
   varPlace,

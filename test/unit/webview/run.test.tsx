@@ -340,6 +340,31 @@ describe('Run mode', () => {
     expect(screen.getByText('Run as Skeleton')).toBeTruthy();
   });
 
+  it('AFD-402: a host that could not be reached is unreachable in the chip, not failed', () => {
+    act(() =>
+      useUi.getState().setRun({
+        ...job,
+        mode: 'check',
+        rc: 2,
+        source: 'local',
+        awx: undefined,
+        summary: {
+          hosts: ['fw-01', 'sw-edge-01', 'far-01'],
+          nodes: {},
+          outcome: {},
+          failures: [{ host: 'far-01', node: 'n1', task: 'Ping', msg: 'no route' }],
+          unreachable: [],
+          problems: { n1: { 'far-01': { task: 'Ping', status: 'unreachable', msg: 'no route' } } },
+          stoppedEarly: false,
+        },
+      } as RunView),
+    );
+    render(<TopBar />);
+    const chip = document.querySelector<HTMLElement>('.afd-run-status')?.textContent ?? '';
+    expect(chip).toContain('3 hosts · 1 unreachable · exit 2');
+    expect(chip).not.toContain('failed');
+  });
+
   it('a host that runs only saved flows names neither AWX nor the local environment (AFD-332)', () => {
     act(() => {
       useUi.getState().setRun(null);
@@ -399,6 +424,10 @@ describe('Run mode', () => {
     expect(options[0]).toBe('Pick a run to show');
     expect(options[1]).toMatch(/· debug run · 2 hosts, did not finish$/);
     expect(document.body.textContent).not.toContain('not among the kept runs');
+    // AFD-402: after a reload no run is shown, but this flow has a kept run: not "no run yet".
+    const none = document.querySelector('[data-run-none]') as HTMLElement;
+    expect(none.textContent).toMatch(/^No run shown\. Pick a kept run under Run shown/);
+    expect(none.textContent).not.toContain('No run of this flow yet');
     unmount();
     act(() => useUi.setState({ pastRuns: [], pastRunsKnown: false }));
   });

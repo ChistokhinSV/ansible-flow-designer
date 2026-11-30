@@ -149,9 +149,12 @@ export interface AgentRunSettings {
   runMinutes: number;
 }
 
-/** Words for a tool given a real run. The tools run in check mode only and offer nothing else. */
-export const CHECK_ONLY =
-  'The run tools run flows in check mode only and take no mode: nothing ran. Leave mode out.';
+/**
+ * Words for a tool given a real run, naming the argument that asked for it (AFD-402). The tools
+ * run in check mode only and offer nothing else.
+ */
+export const checkOnlyText = (arg: string): string =>
+  `The run tools run flows in check mode only and take no ${arg}: nothing ran. Leave ${arg} out.`;
 
 /** A secret input given to a tool. */
 export const secretInputsText = (names: string[]): string =>
@@ -163,14 +166,16 @@ type Input = Record<string, unknown>;
 
 const has = (o: Input, k: string) => o[k] !== undefined && o[k] !== null;
 
-/** Arguments that would ask for a real run (any spelling an agent tried): refused, never mapped. */
-function realAsked(input: Input): boolean {
-  return (
-    (has(input, 'mode') && input.mode !== 'check') ||
-    input.real === true ||
-    input.check === false ||
-    input.check_mode === false
-  );
+/**
+ * The argument that would ask for a real run (any spelling an agent tried): refused, never
+ * mapped.
+ */
+function realAsked(input: Input): string | undefined {
+  if (has(input, 'mode') && input.mode !== 'check') return 'mode';
+  if (input.real === true) return 'real';
+  if (input.check === false) return 'check';
+  if (input.check_mode === false) return 'check_mode';
+  return undefined;
 }
 
 export interface PartialArg {
@@ -220,7 +225,8 @@ function inputsOf(input: Input): Input | string {
 export function readCheck(
   input: Input,
 ): { path?: string; inputs: Input; partial?: PartialArg } | { error: string } {
-  if (realAsked(input)) return { error: CHECK_ONLY };
+  const real = realAsked(input);
+  if (real) return { error: checkOnlyText(real) };
   const inputs = inputsOf(input);
   if (typeof inputs === 'string') return { error: inputs };
   const partial = partialOf(input);
@@ -523,7 +529,10 @@ export interface RunPreflight {
   unchecked: string[];
   /** The code does not generate: why. */
   generateError?: string;
+  /** The part of the flow a run ran, as its view says it after the run. */
   partialLine?: string;
+  /** The same before the run, as flow_run_check says it. */
+  partialPlan?: string;
   partialError?: string;
 }
 
@@ -563,7 +572,8 @@ export function blockers(p: RunPreflight, s: AgentRunSettings, vaultReadable: bo
 export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: boolean): string {
   const f = p.facts;
   const lines = [`${p.path} ("${p.flowName}"), check mode`];
-  if (p.partialLine) lines.push(`Part of the flow: ${p.partialLine}`);
+  const part = p.partialPlan ?? p.partialLine;
+  if (part) lines.push(`Part of the flow: ${part}`);
   lines.push(`Environment: ${p.environment ?? `none (${p.environmentError ?? 'not set'})`}`);
   if (p.inventory) lines.push(`Inventory: ${p.inventory}`);
   const shown = Object.entries(p.inputs).map(
@@ -619,6 +629,8 @@ export interface StatusContext {
   paused?: StepPause;
   /** Why the registry stopped it (its time limit, the client went away). */
   stoppedBecause?: string;
+  /** Stop was asked and the run has not ended yet: its last pause is over (AFD-402). */
+  stopping?: boolean;
   /** The output's end, when asked and the host has it. */
   output?: string;
   /** Where the output is when the host does not keep it (VS Code's terminal). */
@@ -662,12 +674,16 @@ export function pauseLines(
 /** flow_run_status's answer (also what launch and step answer). */
 export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()): string {
   const { model } = ctx;
-  const paused = view.state === 'running' ? (ctx.paused ?? view.step?.paused) : undefined;
+  const stopping = view.state === 'running' && !!ctx.stopping;
+  const paused =
+    view.state === 'running' && !stopping ? (ctx.paused ?? view.step?.paused) : undefined;
   const state =
     view.state === 'running'
       ? paused
         ? 'paused'
-        : 'running'
+        : stopping
+          ? 'stopping'
+          : 'running'
       : view.state === 'done'
         ? view.rc === 0
           ? 'ended (rc 0)'
@@ -679,7 +695,7 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
   if (view.partial?.line) lines.push(`Part of the flow: ${view.partial.line}`);
   if (ctx.stoppedBecause) lines.push(ctx.stoppedBecause);
   else if (view.error) lines.push(view.error);
-  if (view.state === 'running' && view.step?.running && !paused)
+  if (view.state === 'running' && view.step?.running && !paused && !stopping)
     lines.push(`Running ${stepPath(model, view.step.running.node)}…`);
   if (paused) {
     const points: PointSpec[] = [...(view.step?.settings ?? []), ...(view.step?.points ?? [])];
@@ -702,15 +718,20 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
       steps.push(`- ${keyOf(model, s.running)}: running`);
     if (steps.length) lines.push('', 'Steps (hosts by port):', ...steps);
     const errors: string[] = [];
+    // A failure not rescued is also its step's problem: said once (AFD-402).
+    const said = new Set<string>();
     for (const [id, hosts] of Object.entries(s.problems ?? {}))
-      for (const [host, p] of Object.entries(hosts))
+      for (const [host, p] of Object.entries(hosts)) {
+        said.add(`${host} ${id}`);
         errors.push(
           `- ${host} at ${keyOf(model, id)}: ${p.status}: ${CUT([p.task, p.msg].filter(Boolean).join(': '), 400)}`,
         );
+      }
     for (const f of s.failures)
-      errors.push(
-        `- ${f.host}${f.node ? ` at ${keyOf(model, f.node)}` : ''}: not rescued: ${CUT([f.task, f.msg].filter(Boolean).join(': '), 400)}`,
-      );
+      if (!f.node || !said.has(`${f.host} ${f.node}`))
+        errors.push(
+          `- ${f.host}${f.node ? ` at ${keyOf(model, f.node)}` : ''}: not rescued: ${CUT([f.task, f.msg].filter(Boolean).join(': '), 400)}`,
+        );
     if (errors.length)
       lines.push(
         '',
@@ -742,7 +763,12 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
   if (ctx.output !== undefined)
     lines.push('', 'Output (its end):', ctx.output || '(no output yet)');
   else if (ctx.outputElsewhere) lines.push('', ctx.outputElsewhere);
-  lines.push('', nextLine(view, ctx.debug, paused));
+  lines.push(
+    '',
+    stopping
+      ? 'Next: flow_run_status again: the run is stopping.'
+      : nextLine(view, ctx.debug, paused),
+  );
   return lines.join('\n');
 }
 

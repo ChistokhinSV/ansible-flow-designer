@@ -167,7 +167,8 @@ registers.
 
 1. `flow_run_check` says what a run would do: the Ansible environment, the inventory, the hosts the
    targets match, what looks like production, missing inputs, whether the vault password is
-   needed, and anything in the way. Nothing runs.
+   needed (only the variables of the hosts the targets match count), and anything in the way.
+   Nothing runs.
 2. `flow_run_launch` runs it with `ansible-playbook` in check mode. With `debug: true` it pauses
    where a host fails a step, before the steps given as `points` (a key, or a condition, a hit
    count or a log message, as in **Edit Pause Point…**) and, with `stop_on_entry`, before the
@@ -177,8 +178,9 @@ registers.
    each failed host's task and message, each step's hosts by port, the first errors.
 4. At a pause, `flow_run_inspect` reads a host's variables by scope (step inputs, host variables,
    flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
-   `flow_run_step` sends step, continue, retry or stop. `flow_run_status` with `output_tail` shows
-   the end of Ansible's output.
+   `flow_run_step` sends step, continue, retry or stop. Stop answers when the run has ended
+   (within `wait_s`); a run still ending then reads "stopping". `flow_run_status` with
+   `output_tail` shows the end of Ansible's output.
 
 In VS Code, a debug run the agent starts is a debug session you see: Call Stack, Variables and the
 canvas follow it, and you can press Continue or Stop yourself. Its output is in the run's terminal.

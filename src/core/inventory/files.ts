@@ -146,6 +146,24 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
 export interface ShownVar extends VarEntry {
   /** Written in the inventory file itself, not in a variables file. */
   inline: boolean;
+  /** AFD-402: written on a host range line: shown for the host, not changed for it alone. */
+  fromRange?: boolean;
+}
+
+/**
+ * What a reader is shown of a host or group: its own variables, and for a host (AFD-402) what a
+ * range line it is one of gives it (`sw-[01:04] site=lab-a`), after its own.
+ */
+export function shownVars(
+  files: Pick<InventoryData, 'texts' | 'varFiles'>,
+  target: { host?: string; group?: string },
+): ShownVar[] {
+  const own = targetVars(files, target);
+  if (!target.host) return own;
+  const fromRange = inlineVars(files.texts, { host: target.host, ranges: true })
+    .filter((v) => !own.some((o) => o.key === v.key))
+    .map((v) => ({ ...v, inline: true, fromRange: true }));
+  return [...own, ...fromRange];
 }
 
 type Target = { host?: string; group?: string };

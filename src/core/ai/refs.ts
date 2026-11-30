@@ -89,7 +89,7 @@ export function resolveNode(model: FlowModel, ref: string, context?: string): Re
     .map((x) => x.n.path);
   const top = all.filter((n) => n.level === ROOT).map((n) => n.path);
   throw new RefError(
-    `No node "${wanted}"${near.length ? `; did you mean ${near.join(' or ')}?` : ''} Nodes on the top level: ${top.join(', ')}`,
+    `No node "${wanted}"${near.length ? `; did you mean ${near.join(' or ')}?` : '.'} Nodes on the top level: ${top.join(', ')}`,
   );
 }
 

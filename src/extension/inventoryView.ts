@@ -25,6 +25,7 @@ import {
   readInventoryFiles,
   type ShownVar,
   type SourceFile,
+  shownVars,
   targetVars,
 } from './inventoryFiles';
 
@@ -74,7 +75,15 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
   const describe = (at: vscode.Uri | undefined) => {
     if (!at) return undefined;
     const env = environmentFor(at);
-    const inventory = setting(at) || (tree ? tree.sources.join(', ') : 'default inventory');
+    // AFD-402: as the run dialogs say it, relative to the folder: the environment answers with
+    // absolute paths.
+    const inventory =
+      setting(at) ||
+      (files?.named.length
+        ? `${files.named.join(', ')} (from ansible.cfg)`
+        : tree
+          ? tree.sources.join(', ')
+          : 'default inventory');
     return env.ok ? `${inventory} · ${env.env.label}` : inventory;
   };
   /**
@@ -217,14 +226,15 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
         const t = new vscode.TreeItem(v.key);
         const shown = showValue(v);
         t.description = shown.length > 80 ? `${shown.slice(0, 79)}…` : shown;
-        t.tooltip = `${v.key}: ${v.file}, line ${v.line + 1}`;
+        t.tooltip = `${v.key}: ${v.file}, line ${v.line + 1}${v.fromRange ? ' (its range line: change it as text, or set it in host_vars/ for this host)' : ''}`;
         t.iconPath = new vscode.ThemeIcon(v.vaulted ? 'lock' : 'symbol-variable');
-        t.contextValue = v.vaulted ? 'afd-var-vaulted' : 'afd-var';
+        // AFD-402: a range line's variable is not changed for one host of the range.
+        t.contextValue = v.vaulted ? 'afd-var-vaulted' : v.fromRange ? 'afd-var-range' : 'afd-var';
         t.command = { command: 'afd.inventory.open', title: 'Open in Editor', arguments: [item] };
         return t;
       }
       if (item.kind === 'host') {
-        const own = files ? targetVars(files, { host: item.host }) : [];
+        const own = files ? shownVars(files, { host: item.host }) : [];
         const vars = own.length;
         const t = new vscode.TreeItem(
           item.host,
@@ -266,7 +276,7 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
     async getChildren(parent) {
       if (parent?.kind === 'host')
         return files
-          ? targetVars(files, { host: parent.host }).map(
+          ? shownVars(files, { host: parent.host }).map(
               (variable): InventoryItem => ({ kind: 'var', variable, host: parent.host }),
             )
           : [];

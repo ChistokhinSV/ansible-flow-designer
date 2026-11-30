@@ -189,7 +189,8 @@ need the module catalog, so it can list more. A generated playbook edited by han
 there, with **Open the Flow**.
 
 **Inventory**, in the **Ansible Flows** view of the Activity Bar, lists the inventory the runs use
-(`afd.run.inventory`, else `ansible.cfg`'s), read in your Ansible environment. Each group shows its
+(`afd.run.inventory`, else `ansible.cfg`'s: its title says which, as the run dialogs do,
+"inventory.ini (from ansible.cfg)"), read in your Ansible environment. Each group shows its
 host count and opens into its child groups and its hosts. **Run Flow on This Group…** (the play
 button on a group or a host) opens the launch dialog of the flow you are working on, with that group
 as its targets.
@@ -230,7 +231,9 @@ saved, and the view reads it again.
   group, or the whole file, and the hosts are missing.
 - **Variables** show under their host or group, each with where it is written: the inventory file,
   or a file in `host_vars/` or `group_vars/`. A value is typed as it would be in YAML: text, a
-  number, `true`, a list `[a, b]`, a mapping `{k: v}`.
+  number, `true`, a list `[a, b]`, a mapping `{k: v}`. A host of a range also shows the variables
+  written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
+  `host_vars/` for that host.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that
   folder, into the inventory file otherwise; when the host or group already has variables in both,
   you are asked. An INI line holds simple values only: a list or a mapping goes to a variables file.
@@ -271,7 +274,9 @@ runs, and the dialog opens again with the new facts. From the Command Palette th
 as a confirmation.
 
 The vault password is asked per run (in the dialog, a field) when the inventory or repository vars contain vault data
-(`afd.run.askVaultPassword`). It is passed through an environment variable, never stored or logged.
+(`afd.run.askVaultPassword`). Once the hosts are known, only the variables of the hosts the run
+targets count: a vaulted password in `host_vars/vault-01.yml` does not make a run on `fw-01` ask
+for it. It is passed through an environment variable, never stored or logged.
 Secret-looking inputs (names with password, secret, token, key or vault) are typed hidden, travel
 the same way and are never remembered. Other input values are written for the run only and deleted
 when it ends.

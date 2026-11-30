@@ -881,10 +881,20 @@ export class FlowSession implements vscode.Disposable {
         void vscode.commands.executeCommand(CMD.expandRole, this.uri, m.node);
         break;
       case 'insertShared':
-        void vscode.commands.executeCommand(CMD.insertShared, this.uri, {
-          level: m.level,
-          ...(m.at ? { position: m.at } : {}),
-        });
+        // AFD-402: nothing to share, or a failure, is said on the canvas that asked.
+        void vscode.commands
+          .executeCommand(CMD.insertShared, this.uri, {
+            level: m.level,
+            ...(m.at ? { position: m.at } : {}),
+            say: (n: Notice) => this.broadcast({ type: 'notify', ...n }),
+          })
+          .then(undefined, (e: unknown) =>
+            this.broadcast({
+              type: 'notify',
+              level: 'error',
+              text: `Shared subflow not inserted: ${e instanceof Error ? e.message : String(e)}`,
+            }),
+          );
         break;
       case 'sync':
         void this.sync();

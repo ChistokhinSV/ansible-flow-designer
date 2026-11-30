@@ -8,6 +8,43 @@ export type RunWords = 'designer' | 'server';
 export const hostsWord = (n: number): string => `${n} ${n === 1 ? 'host' : 'hosts'}`;
 
 /**
+ * AFD-402: failed hosts in words, those that could not be reached apart: "1 failed",
+ * "1 unreachable", "2 failed, 1 unreachable". `unreachable` is a part of `failed`.
+ */
+export function failedWords(failed: number, unreachable = 0): string {
+  const out = Math.min(unreachable, failed);
+  if (out === 0) return `${failed} failed`;
+  return failed > out ? `${failed - out} failed, ${out} unreachable` : `${out} unreachable`;
+}
+
+interface FailedOf {
+  outcome: Record<string, unknown>;
+  failures: { host: string }[];
+  unreachable: string[];
+  problems?: Record<string, Record<string, { status: string }>>;
+}
+
+/** AFD-402: the hosts of a run that could not be reached somewhere. */
+export function lostHosts(summary: FailedOf): Set<string> {
+  const lost = new Set(summary.unreachable);
+  for (const hosts of Object.values(summary.problems ?? {}))
+    for (const [host, p] of Object.entries(hosts)) if (p.status === 'unreachable') lost.add(host);
+  return lost;
+}
+
+/**
+ * AFD-402: of a run's failures as `runVerdict` counts them (its outcome and failures), those of
+ * hosts that could not be reached.
+ */
+export function unreachableFailed(summary: FailedOf): number {
+  const lost = lostHosts(summary);
+  return (
+    Object.keys(summary.outcome).filter((h) => lost.has(h)).length +
+    summary.failures.filter((f) => lost.has(f.host)).length
+  );
+}
+
+/**
  * AFD-386: an AWX run by what it is: "AWX job #161" or "AWX workflow #162" (a workflow split at
  * approvals has a workflow job id, not a job id).
  */

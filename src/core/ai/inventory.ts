@@ -133,8 +133,11 @@ function list(data: InventoryData, label: string, input: InventoryInput): ToolRe
     lines.push(
       `Hosts of ${model.dynamic.join(', ')} come from elsewhere and are not listed; they are read-only here.`,
     );
+  // The folder paths say which they are (inv/host_vars); a missing one is named (AFD-402).
+  const { host, group } = model.varDirs;
+  const missing = [host ? '' : 'host_vars', group ? '' : 'group_vars'].filter(Boolean);
   lines.push(
-    `Variables folders: host_vars ${model.varDirs.host ?? '(none)'}, group_vars ${model.varDirs.group ?? '(none)'}.`,
+    `Variables folders: ${[host, group].filter(Boolean).join(', ') || 'none'}${missing.length ? ` (no ${missing.join(' or ')} folder)` : ''}.`,
     'Details: action list with host or group. Changes: action edit with ops.',
   );
   return { text: lines.join('\n') };

@@ -69,6 +69,7 @@ class FakeRun {
   ended = false;
   sent: StepCommand[] = [];
   stopped = 0;
+  stopDelayMs = 0;
   private end!: (v: RunView) => void;
   readonly done = new Promise<RunView>((r) => {
     this.end = r;
@@ -83,7 +84,10 @@ class FakeRun {
         this.sent.push(c);
         if (c === 'retry' && this.paused?.retryRefused) return this.paused.retryRefused;
         if (c === 'stop') {
-          this.finish('stopped at a pause');
+          // As the real run: the pause stays in the driver until the run ends.
+          if (this.stopDelayMs)
+            setTimeout(() => this.finish('stopped at a pause'), this.stopDelayMs);
+          else this.finish('stopped at a pause');
           return undefined;
         }
         if (c === 'step' || c === 'retry')
@@ -260,6 +264,33 @@ describe('AFD-398: the run registry', () => {
     const stop = await runs.call('flow_run_step', { command: 'stop', wait_s: 2 });
     expect(stop.text).toMatch(/ended with an error/);
     expect(backend.runs[0]?.stopped).toBe(1);
+  });
+
+  it('AFD-402: stop at a pause waits for the end and answers it, not the pause it ended', async () => {
+    await runs.call('flow_run_launch', { debug: true, stop_on_entry: true, wait_s: 1 });
+    const run = backend.runs[0] as FakeRun;
+    run.stopDelayMs = 150;
+    const stop = await runs.call('flow_run_step', { command: 'stop', wait_s: 5 });
+    expect(stop.text).toMatch(/^Run \w+: ended with an error/);
+    expect(stop.text).not.toContain('Paused');
+    expect(run.sent).toEqual(['stop']);
+    expect(runs.live()).toEqual([]);
+  });
+
+  it('AFD-402: a stop that outlasts wait_s says stopping, and refuses step meanwhile', async () => {
+    await runs.call('flow_run_launch', { debug: true, stop_on_entry: true, wait_s: 1 });
+    const run = backend.runs[0] as FakeRun;
+    run.stopDelayMs = 400;
+    const stop = await runs.call('flow_run_step', { command: 'stop', wait_s: 0 });
+    expect(stop.text).toMatch(/^Run \w+: stopping/);
+    expect(stop.text).not.toContain('Paused');
+    expect(stop.text).toContain('the run is stopping');
+    expect(await runs.call('flow_run_step', { command: 'step' })).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/^The run is stopping/),
+    });
+    await run.done;
+    expect(run.sent).toEqual(['stop']);
   });
 
   it('stops a run at its time limit and says why', async () => {

@@ -367,6 +367,25 @@ describe('AFD-390: a log point never pauses', () => {
   });
 });
 
+describe('AFD-402: how an ended debug run ran', () => {
+  it.each([
+    [0, true, 'Ran as a debug run: it did not pause.'],
+    [2, true, 'Ran as a debug run: paused 2 times.'],
+    [1, false, 'Ran step by step: paused 1 time.'],
+  ])('%i pauses, debug %s', (pauses, debug, said) => {
+    act(() =>
+      useUi.getState().setRun({
+        ...failed(),
+        state: 'done',
+        rc: 0,
+        step: { every: !debug, points: [], pauses, debug },
+      }),
+    );
+    render(<RunPanel />);
+    expect(document.querySelector('[data-step-ran]')?.textContent).toBe(said);
+  });
+});
+
 describe('ADR-0040: Debug in the launch dialog', () => {
   const debugPlan = (over: Partial<LaunchPlan> = {}): LaunchPlan => ({
     token: 't-1',

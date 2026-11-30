@@ -8,9 +8,9 @@ import {
   type AgentRunSettings,
   agentInputs,
   blockers,
-  CHECK_ONLY,
   checkModeInText,
   checkModeSteps,
+  checkOnlyText,
   checkText,
   inspectText,
   pointSpecs,
@@ -87,7 +87,12 @@ describe('AFD-398: the run tools as specs', () => {
 describe('AFD-398: arguments', () => {
   it('refuses a real run in any spelling, and nothing else is taken for it', () => {
     for (const bad of [{ mode: 'real' }, { real: true }, { check: false }, { check_mode: false }])
-      expect(readLaunch(bad)).toEqual({ error: CHECK_ONLY });
+      expect(readLaunch(bad)).toEqual({ error: checkOnlyText(Object.keys(bad)[0] as string) });
+    // AFD-402: the refusal names the argument given, not mode.
+    expect(readLaunch({ check: false })).toEqual({
+      error:
+        'The run tools run flows in check mode only and take no check: nothing ran. Leave check out.',
+    });
     expect(readLaunch({ mode: 'check' })).not.toHaveProperty('error');
   });
 
@@ -283,6 +288,49 @@ describe('AFD-398: answers', () => {
       { run: 'R1', path: 'f', model, debug: true },
     );
     expect(refused).toContain('Retry is not offered here: A rolling subflow runs as one play.');
+  });
+
+  it('AFD-402: a failure not rescued is said once; stopping is not paused', () => {
+    const summary = paused.summary as NonNullable<RunView['summary']>;
+    const ended: RunView = {
+      ...paused,
+      state: 'error',
+      summary: {
+        ...summary,
+        failures: [{ host: 'sw-edge-01', node: PROBE, task: 'Ping', msg: 'timed out' }],
+        stoppedEarly: true,
+      },
+    };
+    const text = statusText(ended, { run: 'R1', path: 'f', model, debug: true });
+    expect(text).toContain('- sw-edge-01 at probe: failed: Ping: timed out');
+    expect(text).not.toContain('not rescued');
+    const stopping = statusText(paused, {
+      run: 'R1',
+      path: 'f',
+      model,
+      debug: true,
+      paused: paused.step?.paused as StepPause,
+      stopping: true,
+    });
+    expect(stopping).toMatch(/^Run R1: stopping/);
+    expect(stopping).not.toContain('Paused');
+    expect(stopping).toContain('Next: flow_run_status again: the run is stopping.');
+  });
+
+  it('AFD-402: flow_run_check says the part of the flow before the run', () => {
+    const text = checkText(
+      preflight({
+        partialLine: 'Ran "Work" alone; 1 step before it did not run',
+        partialPlan: 'Runs "Work" alone; 1 step before it does not run',
+      }),
+      settings,
+      false,
+    );
+    expect(text).toContain('Part of the flow: Runs "Work" alone; 1 step before it does not run');
+    expect(text).not.toContain('Ran "Work"');
+    expect(pointSpecs(model, ['nosuchnodeatall'])).toMatchObject({
+      error: expect.stringMatching(/No node "nosuchnodeatall"\. Nodes on the top level: /),
+    });
   });
 
   it('inspect answers say masked values with why, never their size or value', () => {

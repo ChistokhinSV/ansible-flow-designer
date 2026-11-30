@@ -394,8 +394,13 @@ export function StepSection({ run }: { run: RunView }) {
             </ul>
           </>
         ) : (
-          <p className="muted">
-            Ran step by step: paused {step.pauses} time{step.pauses === 1 ? '' : 's'}.
+          // AFD-402: a debug run is not a step-by-step run, and "paused 0 times" is no pause.
+          <p className="muted" data-step-ran>
+            {step.debug ? 'Ran as a debug run' : 'Ran step by step'}:{' '}
+            {step.pauses
+              ? `paused ${step.pauses} time${step.pauses === 1 ? '' : 's'}`
+              : 'it did not pause'}
+            .
           </p>
         )}
       </div>
