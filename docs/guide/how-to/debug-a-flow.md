@@ -142,7 +142,15 @@ reach an inventory with vaulted values, also the first time it opens.
 Retry is not offered for a rolling subflow (it runs as one play) or a host that failed outside the
 step's rescue (a missing role, an include error: Ansible takes the host out of the run). There the
 bar still names each host's task and message, says once why there is no Retry, and **Continue** or
-**Stop** remain. Run the flow again from that step as a new run instead.
+**Stop** remain; the run's terminal line then offers only Continue or Stop. Run the flow again from
+that step as a new run instead.
+
+The paused step reads "1 host failed · paused", and "1 host failed · paused · 3 waiting" when more
+hosts wait there than failed it.
+
+On Ansible Flow Server's pages the Debug dialog names the page's debug toolbar keys: **F10**
+(Step), **F5** (Continue) and **Shift+F5** (Stop). Right-clicking a step for its menu there leaves
+the side panel folded; click the step to open its details.
 
 ## Good to know
 

@@ -439,12 +439,17 @@ function RunLine({ node }: { node: FlowNode }) {
     const unreachable = list.filter((f) => f.unreachable).length;
     return `${list.length - unreachable}/${unreachable}`;
   });
-  if (failedHere !== undefined)
+  if (failedHere !== undefined) {
+    // AFD-404: the waiting count only when more hosts wait than failed ("1 host failed · paused ·
+    // 1 waiting" said the one host twice).
+    const failedCount = failedHere.split('/').reduce((a, n) => a + Number(n), 0);
     return (
       <div className="afd-node-run tone-warn" data-run-state="failure-paused">
-        {failureWords(failedHere)} · paused · {paused ?? 0} waiting
+        {failureWords(failedHere)} · paused
+        {(paused ?? 0) > failedCount ? ` · ${paused} waiting` : ''}
       </div>
     );
+  }
   // AFD-346: the step a step-by-step run waits before, with the hosts waiting there.
   if (paused !== undefined)
     return (

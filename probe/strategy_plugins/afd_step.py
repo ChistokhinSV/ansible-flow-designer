@@ -79,10 +79,12 @@ def _paused_line(play: str, hosts: int) -> str:
     return f"Paused before {title}: {waits} for Step, Continue or Stop"
 
 
-def _failed_line(play: str, failed: int, hosts: int, attempt: int) -> str:
+def _failed_line(play: str, failed: int, hosts: int, attempt: int, retry: bool = True) -> str:
     title = re.sub(r"^\[[^\]]*\]\s*", "", play) or play
     of = f"{failed} of {hosts} hosts" if hosts > 1 else "1 host"
-    return f"Paused after {title}: {of} failed (attempt {attempt}): Retry, Continue or Stop"
+    # AFD-404: Retry only where it is offered (a refused Retry was named all the same).
+    answers = "Retry, Continue or Stop" if retry else "Continue or Stop"
+    return f"Paused after {title}: {of} failed (attempt {attempt}): {answers}"
 
 
 def _log_line(play: str, event: dict) -> str | None:
@@ -391,7 +393,8 @@ class StrategyModule(LinearStrategy):
         state.emit(**event)
         if kind == "failure":
             failed = extra.get("failed") or []
-            display.display(_failed_line(name, len(failed), len(names), extra.get("attempt", 1)))
+            attempt = extra.get("attempt", 1)
+            display.display(_failed_line(name, len(failed), len(names), attempt, not refused))
             for f in failed:
                 display.display(f"  {f['host']}: {f.get('task') or ''}: {f.get('msg') or ''}"[:300])
         else:

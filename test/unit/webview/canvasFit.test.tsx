@@ -3,7 +3,7 @@
 // folding its palette, the hover card inside the canvas, a step missing a required parameter.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type Edge, ReactFlowProvider, useStore } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -309,6 +309,17 @@ describe('a narrow designer in a web page (AFS-148 a9.n1, a2.n1)', () => {
       });
       expect(useUi.getState().panelCollapsed).toBe(true);
       expect(screen.getByRole('button', { name: 'Show Side Panel' })).toBeTruthy();
+      // AFD-404: a step right-clicked for its menu leaves the panel folded.
+      const step = document.querySelector(`[data-node-id="${doc.nodes[2]?.id}"]`);
+      expect(step).toBeTruthy();
+      fireEvent.contextMenu(step as Element);
+      expect(useUi.getState().contextMenu?.target).toMatchObject({ kind: 'node' });
+      expect(useUi.getState().selection.node).toBe(doc.nodes[2]?.id);
+      expect(useUi.getState().panelCollapsed).toBe(true);
+      act(() => {
+        useUi.getState().openContextMenu(null);
+        useUi.getState().select({});
+      });
       act(() => useUi.getState().select({ node: doc.nodes[1]?.id }));
       expect(useUi.getState().panelCollapsed).toBe(false);
       // Folded for the width, not by the user: not kept as the user's choice.

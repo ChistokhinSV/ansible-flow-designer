@@ -267,9 +267,10 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
                   {debug
                     ? 'The run pauses at pause points and where a host fails a step; each pause shows the variables of each host.'
                     : null}{' '}
-                  {/* AFS-205: the keys of this host (a web page has no F5). */}
-                  {stepKeysLine()}: Step runs the next step, Continue runs on to a pause point, Stop
-                  ends the run there.
+                  {/* AFS-205: the keys of this host (a web page has no F5). AFD-404: a debug run
+                      in a web page is driven by the page's own toolbar, whose keys are F5. */}
+                  {stepKeysLine(undefined, debug || undefined)}: Step runs the next step, Continue
+                  runs on to a pause point, Stop ends the run there.
                 </span>
               </div>
             ) : null}

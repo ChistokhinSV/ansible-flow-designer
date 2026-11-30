@@ -1483,8 +1483,10 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
           openMenu(e, { kind: 'nodes', ids: current.nodes });
           return;
         }
-        if (current.node !== n.id) select({ node: n.id });
+        // AFD-404: the menu first, so selecting for it does not unfold a side panel folded for a
+        // narrow page (that is for a step clicked to see it).
         openMenu(e, { kind: 'node', id: n.id });
+        if (current.node !== n.id) select({ node: n.id });
       }}
       onSelectionContextMenu={(e, picked) => {
         const ids = picked.filter((n) => n.type === 'flow').map((n) => n.id);
