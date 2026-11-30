@@ -298,7 +298,14 @@ function usePanelState() {
     const off = useUi.subscribe((s, before) => {
       if (s.embed !== before.embed) foldForRun(s);
       // A step selected on a run's page shows what its hosts did there.
-      if (panelFolded && s.panelCollapsed && s.selection.node && !before.selection.node)
+      // AFD-404: not a step right-clicked for its menu.
+      if (
+        panelFolded &&
+        s.panelCollapsed &&
+        s.selection.node &&
+        !before.selection.node &&
+        !s.contextMenu
+      )
         s.setPanelCollapsed(false);
       if (s.paletteCollapsed !== before.paletteCollapsed && !s.paletteCollapsed)
         paletteFolded = false;

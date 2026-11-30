@@ -200,6 +200,26 @@ describe('launch dialog', () => {
   });
 });
 
+describe('the Debug dialog in a web page (AFD-404)', () => {
+  it("names F5, the key of the page's debug toolbar; a step-by-step run keeps F8", () => {
+    const g = globalThis as { acquireVsCodeApi?: unknown };
+    const vscode = g.acquireVsCodeApi;
+    delete g.acquireVsCodeApi;
+    useUi.setState({ hostToolbar: false });
+    try {
+      const help = () => document.querySelector('.afd-launch-step .afd-help')?.textContent;
+      open({ ...plan, steps: { on: false, debug: true } });
+      expect(help()).toContain('Continue (F5)');
+      expect(help()).not.toContain('F8');
+      cleanup();
+      open({ ...plan, steps: { on: false } });
+      expect(help()).toContain('Continue (F8)');
+    } finally {
+      g.acquireVsCodeApi = vscode;
+    }
+  });
+});
+
 describe('as the server launch form (AFD-355)', () => {
   it('a boolean input is a true/false select; each input says where it goes when the host says', () => {
     const dialog = open({

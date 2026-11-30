@@ -274,6 +274,19 @@ describe('AFD-372: a failure pause', () => {
     );
   });
 
+  it('AFD-404: a single failed host is not counted twice on the paused step', () => {
+    act(() => useUi.getState().setRun(failed({ ...failurePause, hosts: ['web-02'] })));
+    render(
+      <ReactFlowProvider>
+        <div style={{ width: 1600, height: 600 }}>
+          <FlowCanvas cull={false} />
+        </div>
+      </ReactFlowProvider>,
+    );
+    const n = document.querySelector<HTMLElement>(`[data-node-id="${first.id}"]`);
+    expect(n?.querySelector('.afd-node-run')?.textContent).toBe('1 host failed · paused');
+  });
+
   it('AFD-379: a refusal that already says Retry is not offered is not said twice', () => {
     expect(
       refusedLine("Retry is not offered for a host that failed outside the step's rescue."),
