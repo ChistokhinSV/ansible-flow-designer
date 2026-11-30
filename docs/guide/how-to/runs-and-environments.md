@@ -282,6 +282,15 @@ are removed however the run ends, Stop included. Their variables are unset befor
 run's events (what the canvas and **Show output** read) never contain their values: a list or dict
 secret is hidden by its parts too.
 
+The same goes for the values of vaulted variables and of variables whose name looks like a secret
+(`db_password`, `api_token`), from the inventory, group and host variables, the play's variables
+and facts set while the run goes. Wherever a task prints one (a failure message, `msg`, `stdout`,
+`stderr`, the terminal, a pause reason, the kept run and what the AI tools answer) it reads
+`********`, also base64-encoded, JSON-escaped or URL-quoted, and a multi-line value line by line.
+Values shorter than four characters, templates and switches (`vault_enabled: true`) are not
+replaced. A secret under a harmless name (`snmp_community`) is not known as one: name it so it
+looks secret, or vault it.
+
 A run adds Ansible Flow's event callback to the `callbacks_enabled` and `callback_plugins` of your
 `ansible.cfg`, so your own callbacks (ARA, syslog, audit) keep recording runs started here.
 
@@ -300,7 +309,8 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   Select a node or a wire to list the hosts and why they failed. For a local run, **Output** on a
   host's row shows what each task of that step printed for it: `msg`, `stdout` and `stderr` (up to
   2000 characters each), changed and the return code. A `no_log` task shows only that its output
-  is hidden. Secret inputs never appear: their values are replaced in the run's kept events.
+  is hidden. Secret inputs, vaulted values and values under secret-looking names never appear:
+  they read `********`.
   The variable icon on a host's row lists the values the step's inputs had for that host, and
   **Details › Data** shows them under each input
   ([the value in a run](data-between-steps.md#the-value-in-a-run)). With nothing selected, the panel

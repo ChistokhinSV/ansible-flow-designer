@@ -2,12 +2,23 @@
 # Stdlib only; enabled with ANSIBLE_CALLBACKS_ENABLED=afd_events next to the normal stdout callback.
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import time
+import urllib.parse
+from collections.abc import Mapping
 
 from ansible.plugins.callback import CallbackBase
+
+try:  # ansible-core 2.19+: data tagging tells a decrypted vaulted value apart (AFD-401)
+    from ansible._internal._datatag._tags import Origin, VaultedValue
+    from ansible.module_utils._internal._datatag import AnsibleTagHelper
+
+    _TAGS = True
+except ImportError:  # older cores: their vaulted values are AnsibleVaultEncryptedUnicode
+    _TAGS = False
 
 DOCUMENTATION = """
     name: afd_events
@@ -21,6 +32,9 @@ DOCUMENTATION = """
       - The generated record inputs task of a step becomes an inputs event with the values the
         step's inputs had for the host, secrets left out, each value and the run's total
         size-limited (AFD-341). AFD_RECORD_INPUTS=0 turns it off.
+      - The plain texts of vaulted values and the values under secret-looking names, of the
+        run's plays and hosts, are replaced in every event and in the run's terminal output
+        (AFD-401).
     requirements: []
 """
 
@@ -75,10 +89,9 @@ def _leaves(value: object, out: set[str]) -> None:
             _leaves(v, out)
 
 
-def _secrets() -> list[str]:
+def _secrets() -> set[str]:
     """The run's secret values, from the files the run's shell names (AFD-139): the secret
-    inputs (AFD_SECRETS_FILE, JSON) and the vault password (AFD_VAULT_FILE). Longest first, so a
-    secret that contains another is replaced whole."""
+    inputs (AFD_SECRETS_FILE, JSON) and the vault password (AFD_VAULT_FILE)."""
     found: set[str] = set()
     path = os.environ.get("AFD_SECRETS_FILE")
     if path:
@@ -98,19 +111,166 @@ def _secrets() -> list[str]:
                 found.add(password)
         except OSError:
             pass
-    return sorted(found, key=len, reverse=True)
+    return found
 
 
-def _scrub(value: object, secrets: list[str]) -> object:
+# AFD-401: values learned from the run's variables shorter than this are not replaced: they would
+# mask ordinary words and numbers (the debugger's rule, probe/afd_lib/mask.py MIN_KNOWN).
+MIN_LEARNED = 4
+LEARN_DEPTH = 40
+# Not learned: magic variables hold host and group names (a step key may look secret), `vars` and
+# `hostvars` hold every variable again (probe/afd_lib/capture.py MAGIC).
+NOT_LEARNED = {
+    "hostvars", "groups", "group_names", "inventory_hostname", "inventory_hostname_short",
+    "inventory_dir", "inventory_file", "play_hosts", "playbook_dir", "role_names", "omit",
+    "environment", "ansible_play_hosts", "ansible_play_hosts_all", "ansible_play_batch",
+    "ansible_play_name", "ansible_play_role_names", "ansible_role_names", "ansible_version",
+    "ansible_check_mode", "ansible_diff_mode", "ansible_forks", "ansible_inventory_sources",
+    "ansible_playbook_python", "ansible_config_file", "ansible_verbosity", "ansible_run_tags",
+    "ansible_skip_tags", "ansible_dependent_role_names", "ansible_collection_name",
+    "ansible_search_path", "ansible_loop_var", "ansible_index_var", "ansible_parent_role_names",
+    "ansible_parent_role_paths", "ansible_role_name", "ansible_vault_id", "vars", "flow_node_id",
+}  # fmt: skip
+# A secret-looking name holding one of these is a switch, not a secret (vault_enabled: "true").
+PLAIN_WORDS = {"true", "false", "yes", "no", "none", "null", MARK_SECRET, MARK_VAULT}
+
+
+def _forms(text: str) -> set[str]:
+    """The forms a task commonly prints a learned secret in: plain, JSON-escaped, base64,
+    URL-quoted, and each line of a multi-line value (a key or a certificate)."""
+    out = {text}
+    out.add(json.dumps(text, ensure_ascii=False)[1:-1])
+    out.add(json.dumps(text)[1:-1])
+    out.add(base64.b64encode(text.encode("utf-8", "surrogatepass")).decode())
+    out.add(urllib.parse.quote(text, safe=""))
+    if "\n" in text:
+        out.update(line.strip() for line in text.splitlines())
+    return {f for f in out if len(f) >= MIN_LEARNED}
+
+
+class _Known:
+    """The run's secret texts, found with one pattern, longest first: a secret that holds another
+    is replaced whole."""
+
+    def __init__(self, exact: set[str] | None = None) -> None:
+        self._texts: set[str] = set(exact or ())
+        self._re: re.Pattern[str] | None = None
+        self._dirty = True
+
+    def __bool__(self) -> bool:
+        return bool(self._texts)
+
+    def __len__(self) -> int:
+        return len(self._texts)
+
+    def add(self, text: str) -> None:
+        for f in _forms(text):
+            if f not in self._texts:
+                self._texts.add(f)
+                self._dirty = True
+
+    def _pattern(self) -> re.Pattern[str] | None:
+        if self._dirty:
+            keys = sorted(self._texts, key=len, reverse=True)
+            self._re = re.compile("|".join(re.escape(k) for k in keys)) if keys else None
+            self._dirty = False
+        return self._re
+
+    def found(self, text: str) -> bool:
+        pattern = self._pattern()
+        return bool(pattern and pattern.search(text))
+
+    def scrub(self, text: str) -> str:
+        pattern = self._pattern()
+        return pattern.sub(REDACTED, text) if pattern else text
+
+
+class _Learner:
+    """Finds the plain texts of vaulted values and the values under secret-looking names in a
+    run's variables (AFD-401): the same rule as the debugger's masking (afd_lib/mask.py)."""
+
+    def __init__(self, known: _Known) -> None:
+        self.known = known
+        self._vault_files: dict[str, bool] = {}
+        # Ciphertexts already decrypted: each costs a key derivation (about 10 ms).
+        self._seen: set[str] = set()
+
+    def _from_vault_file(self, value: str) -> bool:
+        """A whole-file vault's values carry no VaultedValue tag, only an Origin in that file."""
+        try:
+            path = getattr(Origin.get_tag(value), "path", None)
+        except Exception:  # noqa: BLE001 - a value that cannot say its origin has none
+            return False
+        if not path:
+            return False
+        if path not in self._vault_files:
+            try:
+                with open(path, "rb") as f:
+                    self._vault_files[path] = f.read(14) == b"$ANSIBLE_VAULT"
+            except OSError:
+                self._vault_files[path] = False
+        return self._vault_files[path]
+
+    def plain(self, value: object) -> str | None:
+        """The plain text of a vaulted value (learned, never output); None for any other."""
+        kind = type(value).__name__
+        if kind in ("EncryptedString", "AnsibleVaultEncryptedUnicode"):
+            key = str(getattr(value, "_ciphertext", "") or id(value))
+            if key in self._seen:
+                return None
+            self._seen.add(key)
+            try:
+                text = value._decrypt() if kind == "EncryptedString" else value.data  # noqa: SLF001
+                return str.__str__(text) if isinstance(text, str) else str(text)
+            except Exception:  # noqa: BLE001 - no password for it: nothing to learn
+                return None
+        if _TAGS and isinstance(value, str):
+            try:
+                tagged = VaultedValue in AnsibleTagHelper.tag_types(value)
+            except Exception:  # noqa: BLE001
+                tagged = False
+            if tagged or self._from_vault_file(value):
+                return str.__str__(value)
+        return None
+
+    def walk(self, value: object, secret: bool = False, depth: int = 0) -> None:
+        if depth > LEARN_DEPTH:
+            return
+        plain = self.plain(value)
+        if plain:
+            self.known.add(plain)
+            return
+        if isinstance(value, Mapping):
+            if type(value).__name__ in ("HostVars", "HostVarsVars"):
+                return
+            for k, v in value.items():
+                self.walk(v, secret or bool(SECRET_NAME.search(str(k))), depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for v in value:
+                self.walk(v, secret, depth + 1)
+        elif secret and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            text = str.__str__(value) if isinstance(value, str) else str(value)
+            # A template is not the secret (its value is learned where it is defined).
+            if "{{" in text or "{%" in text or text.lower() in PLAIN_WORDS:
+                return
+            self.known.add(text)
+
+    def variables(self, variables: object) -> None:
+        if not isinstance(variables, Mapping):
+            return
+        for name, value in variables.items():
+            if str(name) in NOT_LEARNED:
+                continue
+            self.walk(value, bool(SECRET_NAME.search(str(name))))
+
+
+def _scrub(value: object, known: _Known) -> object:
     if isinstance(value, str):
-        for s in secrets:
-            if s in value:
-                value = value.replace(s, REDACTED)
-        return value
+        return known.scrub(value)
     if isinstance(value, list):
-        return [_scrub(v, secrets) for v in value]
+        return [_scrub(v, known) for v in value]
     if isinstance(value, dict):
-        return {k: _scrub(v, secrets) for k, v in value.items()}
+        return {k: _scrub(v, known) for k, v in value.items()}
     return value
 
 
@@ -125,11 +285,11 @@ def _redact_keys(value: object) -> object:
     return value
 
 
-def _hidden(value: object, secrets: list[str]) -> bool:
+def _hidden(value: object, secrets: _Known) -> bool:
     """A value that holds a vaulted value or one of the run's secrets anywhere inside it."""
     if isinstance(value, str):
         marked = value in (MARK_SECRET, MARK_VAULT) or VAULT_MASK in value
-        return marked or any(s in value for s in secrets)
+        return marked or secrets.found(value)
     if isinstance(value, dict):
         return any(_hidden(v, secrets) for v in value.values())
     if isinstance(value, list):
@@ -142,15 +302,16 @@ def _cut(text: str, limit: int) -> str:
     return text[:half] + "…" + text[len(text) - half :]
 
 
-def _text(value: object) -> str | None:
-    """Output as text, cut at OUT_LIMIT; None when empty."""
+def _text(value: object, known: _Known) -> str | None:
+    """Output as text without the run's secrets, cut at OUT_LIMIT; None when empty. Replaced
+    before the cut, so a secret across the cut leaves no part of itself."""
     if value is None or value == "" or value == []:
         return None
     if isinstance(value, list):
         value = "\n".join(str(v) for v in value)
     elif not isinstance(value, str):
         value = json.dumps(value, default=str)
-    return value[:OUT_LIMIT]
+    return known.scrub(value)[:OUT_LIMIT]
 
 
 class CallbackModule(CallbackBase):
@@ -166,7 +327,13 @@ class CallbackModule(CallbackBase):
         self._node: str | None = None
         # AFD-139: secret values never reach the file, also when the run stops before the
         # extension's own redaction pass at its end.
-        self._secrets = _secrets()
+        self._secrets = _Known(_secrets())
+        # AFD-401: and the plain texts of the run's vaulted values and of its values under
+        # secret-looking names, learned per play and per host before their tasks run.
+        self._learner = _Learner(self._secrets)
+        self._vm = None
+        self._hosts_learned: set[str] = set()
+        self._guard_display()
         # AFD-341: input values, unless the run turns them off; the run's budget left for them.
         self._record = os.environ.get("AFD_RECORD_INPUTS", "") != "0"
         try:
@@ -174,12 +341,53 @@ class CallbackModule(CallbackBase):
         except ValueError:
             self._budget = RUN_BUDGET
 
+    def _guard_display(self) -> None:
+        """AFD-401: the run's terminal output (the stdout callback's failure messages and results,
+        the step strategy's lines) loses the secrets too: Display is one object per process, and
+        every line on the terminal goes through its display(). The step strategy reads
+        `_afd_scrub` for the pause events it writes."""
+        display = self._display
+        display._afd_scrub = self.scrub_text
+        display._afd_scrub_event = self.scrub_event
+        if getattr(display, "_afd_guarded", False):
+            return
+        original = display.display
+
+        def guarded(*args, **kwargs):
+            scrub = getattr(display, "_afd_scrub", None)
+            if scrub is not None:
+                if args and isinstance(args[0], str):
+                    args = (scrub(args[0]), *args[1:])
+                elif isinstance(kwargs.get("msg"), str):
+                    kwargs["msg"] = scrub(kwargs["msg"])
+            return original(*args, **kwargs)
+
+        display.display = guarded
+        display._afd_guarded = True
+
+    def scrub_text(self, text: str) -> str:
+        try:
+            return self._secrets.scrub(text)
+        except Exception:  # noqa: BLE001 - output is never lost to the masking
+            return text
+
+    def scrub_event(self, event: object) -> object:
+        if not self._secrets:
+            return event
+        return _scrub(json.loads(json.dumps(event, default=str)), self._secrets)
+
+    def _learn(self, what: str, get) -> None:
+        """Learning never stops a run: a variable that cannot be read is not learned."""
+        try:
+            self._learner.variables(get())
+        except Exception as ex:  # noqa: BLE001
+            self._display.vvv(f"afd_events: {what} variables not read: {type(ex).__name__}")
+
     def _emit(self, **event: object) -> None:
         if self._out is None:
             return
         event["ts"] = round(time.time(), 3)
-        if self._secrets:
-            event = _scrub(json.loads(json.dumps(event, default=str)), self._secrets)
+        event = self.scrub_event(event)  # type: ignore[assignment]
         self._out.write(json.dumps(event, default=str) + "\n")
         self._out.flush()
 
@@ -193,7 +401,21 @@ class CallbackModule(CallbackBase):
     def v2_playbook_on_play_start(self, play) -> None:
         node = (play.vars or {}).get("flow_node_id")
         self._node = str(node) if node else None
+        # AFD-401: the play's own variables (vars, vars_files, roles), once per play.
+        get_vm = getattr(play, "get_variable_manager", None)
+        self._vm = get_vm() if callable(get_vm) else None
+        if self._vm is not None:
+            self._learn("play", lambda: self._vm.get_vars(play=play, include_hostvars=False))
         self._emit(event="play", name=play.get_name(), node=self._node)
+
+    def v2_runner_on_start(self, host, task) -> None:
+        """AFD-401: a host's variables (inventory, group_vars, host_vars, facts), once per run,
+        before its first task: the stdout callback prints a result before this callback sees it."""
+        name = host.get_name()
+        if name in self._hosts_learned or self._vm is None:
+            return
+        self._hosts_learned.add(name)
+        self._learn("host", lambda: self._vm.get_vars(host=host, include_hostvars=False))
 
     def _inputs(self, status: str, result) -> bool:
         """The record inputs task: an inputs event (when recorded), never a task result."""
@@ -208,13 +430,15 @@ class CallbackModule(CallbackBase):
         recorded: dict[str, object] = {}
         for name, value in values.items():
             name = str(name)
+            # Secret-looking keys lose their values first: a dict input keeps its other keys,
+            # though its password is a learned secret too (AFD-401).
+            value = _redact_keys(value)
             if SECRET_NAME.search(name) or _hidden(value, self._secrets):
                 recorded[name] = {"missing": "secret"}
                 continue
             if value == MARK_UNDEFINED:
                 recorded[name] = {"missing": "undefined"}
                 continue
-            value = _redact_keys(value)
             try:
                 text = json.dumps(value, default=str, ensure_ascii=False)
             except (TypeError, ValueError):
@@ -243,6 +467,11 @@ class CallbackModule(CallbackBase):
         if self._inputs(status, result):
             return
         data = result._result
+        # AFD-401: a variable set while the run goes (set_fact, include_vars) under a
+        # secret-looking name, or vaulted, is masked from here on.
+        facts = data.get("ansible_facts")
+        if status == "ok" and isinstance(facts, Mapping) and not data.get("_ansible_no_log"):
+            self._learn("fact", lambda: facts)
         event: dict[str, object] = {
             "event": "result",
             "status": status,
@@ -280,14 +509,18 @@ class CallbackModule(CallbackBase):
             said = " and ".join(str(c) for c in conditions if c is not None)
             message = "Its failed_when condition was true" + (f": {said}" if said else "")
         if status in ("failed", "unreachable") and message:
-            event["msg"] = str(message)[:MSG_LIMIT]
+            event["msg"] = self.scrub_text(str(message))[:MSG_LIMIT]
         routing = "group" in event or "added" in event or result._task.action in ROUTING
         if not routing:
             if "changed" in data:
                 event["changed"] = bool(data["changed"])
             if isinstance(data.get("rc"), int):
                 event["rc"] = data["rc"]
-            out = {k: t for k in ("stdout", "stderr", "msg") if (t := _text(data.get(k)))}
+            out = {
+                k: t
+                for k in ("stdout", "stderr", "msg")
+                if (t := _text(data.get(k), self._secrets))
+            }
             if out:
                 event["out"] = out
         event.update(extra)

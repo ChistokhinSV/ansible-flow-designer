@@ -1,0 +1,224 @@
+"""AFD-401: the afd_events callback masks the plain texts of vaulted values and the values under
+secret-looking names in every event and terminal line, not only the run's secret inputs.
+
+Runs without Ansible: the callback's one Ansible import is stood in for when it is missing.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+CALLBACK = Path(__file__).resolve().parents[1] / "callback_plugins" / "afd_events.py"
+
+# Fictional values; none may leave a run.
+VAULTED = "Fict-Vault-Login-81Qz"
+DB_PASS = "Db-Fict-Pass-26Wn"
+KEY = "-----BEGIN FICT KEY-----\nAAAAFictLine1Xq\nBBBBFictLine2Yr\n-----END FICT KEY-----"
+
+
+class _Display:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def display(self, msg: str, color: str | None = None, stderr: bool = False) -> None:
+        self.lines.append(msg)
+
+    def vvv(self, msg: str) -> None:
+        self.lines.append(msg)
+
+
+def _load():
+    try:
+        import ansible.plugins.callback  # noqa: F401
+    except ImportError:
+        base = types.ModuleType("ansible.plugins.callback")
+
+        class CallbackBase:
+            def __init__(self) -> None:
+                self._display = _Display()
+
+        base.CallbackBase = CallbackBase
+        for name in ("ansible", "ansible.plugins"):
+            sys.modules.setdefault(name, types.ModuleType(name))
+        sys.modules["ansible.plugins.callback"] = base
+    spec = importlib.util.spec_from_file_location("afd_events_under_test", CALLBACK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+events = _load()
+
+
+class AnsibleVaultEncryptedUnicode:
+    """Stands in for an older core's vaulted value: decrypted on .data."""
+
+    def __init__(self, plain: str) -> None:
+        self._ciphertext = f"$ANSIBLE_VAULT;1.1;AES256\n{abs(hash(plain))}"
+        self._plain = plain
+
+    @property
+    def data(self) -> str:
+        return self._plain
+
+
+class _Host:
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def get_name(self) -> str:
+        return self._name
+
+
+class _VM:
+    def __init__(self, hosts: dict[str, dict], play: dict) -> None:
+        self.hosts = hosts
+        self.play = play
+
+    def get_vars(self, play=None, host=None, include_hostvars=True):
+        return self.hosts[host.get_name()] if host is not None else self.play
+
+
+class _Play:
+    def __init__(self, vm: _VM) -> None:
+        self.vars = {"flow_node_id": "n-login"}
+        self._vm = vm
+
+    def get_variable_manager(self):
+        return self._vm
+
+    def get_name(self) -> str:
+        return "[login] Log in"
+
+
+class _Task:
+    def __init__(self, name: str, action: str = "ansible.builtin.fail") -> None:
+        self._name = name
+        self.action = action
+
+    def get_name(self) -> str:
+        return self._name
+
+
+class _Result:
+    def __init__(self, host: _Host, task: _Task, data: dict) -> None:
+        self._host = host
+        self._task = task
+        self._result = data
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    out = tmp_path / "events.jsonl"
+    monkeypatch.setenv("AFD_EVENTS", str(out))
+    monkeypatch.delenv("AFD_SECRETS_FILE", raising=False)
+    monkeypatch.delenv("AFD_VAULT_FILE", raising=False)
+    cb = events.CallbackModule()
+    # A display of the test's own, so what reaches the terminal can be read.
+    cb._display = _Display()
+    cb._guard_display()
+    host = _Host("fw-01")
+    vm = _VM(
+        {
+            "fw-01": {
+                "vaulted_login": AnsibleVaultEncryptedUnicode(VAULTED),
+                "db_password": DB_PASS,
+                "ansible_password": "{{ vaulted_login }}",
+                "vault_enabled": "true",
+                "api_token": "abc",
+                "deploy": {"private_key": KEY},
+                "inventory_hostname": "fw-01",
+                "ntp_server": "192.0.2.10",
+            }
+        },
+        {"snmp_secret": "Snmp-Fict-Play-63Lp"},
+    )
+    play = _Play(vm)
+    cb.v2_playbook_on_play_start(play)
+    task = _Task("[login] check the login")
+    cb.v2_runner_on_start(host, task)
+    return cb, host, task, out
+
+
+def _lines(out: Path) -> list[dict]:
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_failure_message_and_output_lose_vaulted_and_secret_named_values(run):
+    cb, host, task, out = run
+    msg = f"bad login {VAULTED} for db {DB_PASS} via 192.0.2.10"
+    cb.v2_runner_on_failed(_Result(host, task, {"msg": msg, "stderr": "x" * 1995 + DB_PASS}))
+    cb.v2_playbook_on_stats(types.SimpleNamespace(processed={}, custom={}))
+    text = out.read_text(encoding="utf-8")
+    for secret in (VAULTED, DB_PASS):
+        assert secret not in text
+    failed = [e for e in _lines(out) if e.get("event") == "result"][0]
+    assert failed["msg"] == "bad login ******** for db ******** via 192.0.2.10"
+    # Replaced before the cut: no part of a secret is left at the end of the output.
+    assert DB_PASS[:5] not in failed["out"]["stderr"]
+
+
+def test_terminal_lines_lose_them_too(run):
+    cb, *_ = run
+    display = cb._display
+    display.display(f'fatal: [fw-01]: FAILED! => {{"msg": "bad login {VAULTED}"}}')
+    display.display(msg=f"play secret Snmp-Fict-Play-63Lp and {json.dumps(KEY)[1:-1]}")
+    printed = "\n".join(display.lines)
+    assert "bad login ********" in printed
+    assert VAULTED not in printed
+    assert "Snmp-Fict-Play-63Lp" not in printed
+    assert "FictLine1Xq" not in printed
+
+
+def test_learned_forms_and_limits():
+    known = events._Known()
+    learner = events._Learner(known)
+    learner.variables(
+        {
+            "db_password": DB_PASS,
+            "deploy": {"private_key": KEY},
+            "api_token": "abc",
+            "vault_enabled": "true",
+            "ansible_become_pass": "{{ vault_become }}",
+            "hostvars": {"fw-02": {"db_password": "never-walked-1"}},
+            "groups": {"flow_secret_ok_hosts": ["sw-edge-01"]},
+        }
+    )
+    import base64
+
+    assert known.scrub(base64.b64encode(DB_PASS.encode()).decode()) == events.REDACTED
+    assert known.scrub("AAAAFictLine1Xq") == events.REDACTED  # a key printed line by line
+    assert known.scrub("abc true sw-edge-01 never-walked-1") == "abc true sw-edge-01 never-walked-1"
+    assert known.scrub("{{ vault_become }}") == "{{ vault_become }}"
+
+
+def test_inputs_holding_a_learned_value_are_left_out(run):
+    cb, host, _task, out = run
+    record = _Task("[login] record inputs", "ansible.builtin.set_fact")
+    creds = {"user": "admin", "password": DB_PASS}
+    facts = {"afd_inputs": {"user": "admin", "login": f"x{VAULTED}", "creds": creds}}
+    cb.v2_runner_on_ok(_Result(host, record, {"ansible_facts": facts}))
+    inputs = [e for e in _lines(out) if e.get("event") == "inputs"][0]["inputs"]
+    assert inputs["login"] == {"missing": "secret"}
+    assert inputs["user"] == {"value": "admin"}
+    # A dict keeps its other keys: its secret-looking one loses the (learned) value first.
+    assert inputs["creds"] == {"value": {"user": "admin", "password": events.REDACTED}}
+
+
+def test_a_secret_set_while_the_run_goes_is_masked_after(run):
+    cb, host, task, out = run
+    cb.v2_runner_on_ok(
+        _Result(
+            host,
+            _Task("[login] set", "ansible.builtin.set_fact"),
+            {"ansible_facts": {"session_token": "Tok-Fict-Run-90Ab"}},
+        )
+    )
+    cb.v2_runner_on_failed(_Result(host, task, {"msg": "token Tok-Fict-Run-90Ab refused"}))
+    assert "Tok-Fict-Run-90Ab" not in out.read_text(encoding="utf-8")

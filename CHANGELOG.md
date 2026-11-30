@@ -25,6 +25,7 @@ All notable changes to Ansible Flow Designer.
 ### Fixed
 
 - The inventory tool no longer shows agents a secret kept inside another value, such as `creds:` with a `password:` under it, a list of entries with a `token:`, a key under a secret name, or a vaulted value deep inside: the whole value reads "(hidden: a value in it looks like a secret)". Pages that embed the designer get it masked the same way.
+- The value of a vaulted variable, or of a variable whose name looks like a secret (`db_password`, `api_token`), no longer shows in plain text when a task prints it or fails with it: failure messages, task output, the terminal, pause reasons, the kept runs, the canvas and what the AI tools answer now read `********` in its place, as the debugger's Variables already did.
 - A debug run paused by **Step** before a step whose only point is **Log only, never pause** no longer says "at a pause point", and the Run panel's line on what Continue does no longer counts log points as pause points: they never pause.
 - On the canvas, a step stopped after hosts could not be reached reads "4 hosts unreachable · stopped" (or "1 host failed, 2 unreachable · stopped"), no longer "4 hosts failed · stopped"; a running step counts unreachable hosts apart from failed ones too.
 - The Run and Debug dialogs name the inventory the folder's `ansible.cfg` names ("Inventory: inventory.ini (from ansible.cfg)"), no longer Ansible's default `/etc/ansible/hosts`, which the run did not read.
