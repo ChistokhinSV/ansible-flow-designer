@@ -381,11 +381,11 @@ change an inventory as the designer's `inventory` tool does, with the same rules
 INI files only: a dynamic source, a host of a range and a vaulted file are read-only, with the
 reason said.
 
-| Module            | Main exports                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------- |
-| `inventory/model` | `inventoryModel`, `InventoryModel`, `ModelGroup`, `ModelHost`, `ModelVar`          |
-| `inventory/plan`  | `planInventoryChanges`, `InventoryChangeOp`, `InventoryPlan`, `InventoryPlanError` |
-| `inventory/edit`  | `maskedValue`, `secretName`, `SECRET_NAME`                                         |
+| Module            | Main exports                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `inventory/model` | `inventoryModel`, `InventoryModel`, `ModelGroup`, `ModelHost`, `ModelVar`           |
+| `inventory/plan`  | `planInventoryChanges`, `InventoryChangeOp`, `InventoryPlan`, `InventoryPlanError`  |
+| `inventory/edit`  | `maskedValue`, `deepMaskedValue`, `NESTED_SECRET_MASK`, `secretName`, `SECRET_NAME` |
 
 ```ts
 import { maskedValue } from '@ansible-flow/core/inventory/edit';
@@ -411,7 +411,13 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   `hostVars: false` or a list of names leaves other hosts' variables out.
 - **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
   one whose name matches `password|passwd|secret|token|key` reads "(hidden: the name looks like a
-  secret)", with no `value`. `maskedValue(v)` is that rule, for a host that masks other values.
+  secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
+  inside it (`creds: {password: …}`, a list of mappings with `token:`, a dict written as INI
+  text) reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
+  no `value`. `maskedValue(v)` is that rule, for a host that masks other values: pass `value` to
+  have it looked into (without it, only the name and `vaulted` count). `deepMaskedValue(value)`
+  returns `{ value, changed }`: the value with each secret inside it masked, for a host that
+  wants to show the rest.
 - **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`)
   and applies them all on the files in memory, or none: `{error}` names the op and why, and
   `choose` lists the files a new group could go to. Comments, order and layout of the files stay.

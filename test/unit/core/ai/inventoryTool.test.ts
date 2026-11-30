@@ -108,6 +108,43 @@ describe('inventory list', () => {
     );
   });
 
+  it('AFD-400: a secret nested in a value is not shown in a host or group list; a plain one is', async () => {
+    const nestedYaml = [
+      'creds:',
+      '  user: netops',
+      '  password: hunter2',
+      'apis:',
+      '  - name: netbox',
+      '    token: tok-9f2e',
+      'tls:',
+      '  private_key: |',
+      '    MIIEblock',
+      'deep:',
+      '  inner: !vault |',
+      '    $ANSIBLE_VAULT;1.1;AES256',
+      '    3966',
+      'ntp:',
+      '  servers: [192.0.2.123]',
+      '',
+    ].join('\n');
+    const { io } = repo({
+      'ansible.cfg': CFG,
+      'inventory.ini': INI,
+      'host_vars/h01.yml': nestedYaml,
+      'group_vars/lab.yml': nestedYaml,
+    });
+    for (const input of [{ host: 'h01' }, { group: 'lab' }]) {
+      const r = await inventoryTool(io, input);
+      for (const key of ['creds', 'apis', 'tls', 'deep'])
+        expect(r.text).toContain(`- ${key} = (hidden: a value in it looks like a secret)`);
+      expect(r.text).toContain('- ntp = {"servers":["192.0.2.123"]}');
+      expect(r.text).not.toMatch(/hunter2|tok-9f2e|MIIEblock|3966|ANSIBLE_VAULT/);
+    }
+    expect(shownToAgent({ key: 'creds', value: { password: 'hunter2' }, file: 'f', line: 0 })).toBe(
+      '(hidden: a value in it looks like a secret)',
+    );
+  });
+
   it('a host of a range, and names that are not there', async () => {
     const { io } = repo({ 'ansible.cfg': CFG, 'inventory.ini': INI });
     const range = await inventoryTool(io, { host: 'sw-edge-02' });

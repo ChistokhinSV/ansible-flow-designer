@@ -1060,13 +1060,60 @@ export const SECRET_NAME = /(password|passwd|secret|token|key)/i;
 /** Whether a variable's name looks like a secret, by the product owner's list. */
 export const secretName = (name: string): boolean => SECRET_NAME.test(name);
 
+/** AFD-400: what a value reads when a secret is somewhere inside it. */
+export const NESTED_SECRET_MASK = '(hidden: a value in it looks like a secret)';
+
+// An INI value Ansible reads as a literal (`creds={'password': 'x'}`) is a string here.
+const SECRET_IN_LITERAL =
+  /^\s*[[{][\s\S]*?["']?[\w.-]*(password|passwd|secret|token|key)[\w.-]*["']?\s*:/i;
+
+/**
+ * AFD-400: a value with the secrets inside it masked, and whether there were any: a key whose
+ * name looks like a secret at any depth of a mapping or list (whatever its value: a block scalar,
+ * a mapping), vault text (a nested `!vault` reads as its `$ANSIBLE_VAULT` text), and a dict or
+ * list written as text with such a key (masked whole).
+ */
+export function deepMaskedValue(value: unknown): { value: unknown; changed: boolean } {
+  let changed = false;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      if (v.includes('$ANSIBLE_VAULT')) {
+        changed = true;
+        return '(vaulted)';
+      }
+      if (SECRET_IN_LITERAL.test(v)) {
+        changed = true;
+        return NESTED_SECRET_MASK;
+      }
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object')
+      return Object.fromEntries(
+        Object.entries(v).map(([k, inner]) => {
+          if (!secretName(k)) return [k, walk(inner)];
+          changed = true;
+          return [k, '(hidden: the name looks like a secret)'];
+        }),
+      );
+    return v;
+  };
+  const out = walk(value);
+  return { value: out, changed };
+}
+
 /**
  * AFD-394: what is shown instead of a variable's value, or undefined when the value may be shown:
  * "(vaulted)" for a vault-encrypted value, "(hidden: the name looks like a secret)" for a name on
- * the secret list. The inventory tool and Ansible Flow Server's Inventory tab mask by this one rule.
+ * the secret list. AFD-400: given the `value`, also "(hidden: a value in it looks like a secret)"
+ * when a secret is anywhere inside it (`deepMaskedValue`): masked whole, no part of it shown. The
+ * inventory tool and Ansible Flow Server's Inventory tab mask by this one rule.
  */
-export function maskedValue(v: Pick<VarEntry, 'key' | 'vaulted'>): string | undefined {
+export function maskedValue(
+  v: Pick<VarEntry, 'key' | 'vaulted'> & { value?: unknown },
+): string | undefined {
   if (v.vaulted) return '(vaulted)';
   if (secretName(v.key)) return '(hidden: the name looks like a secret)';
+  if (v.value !== undefined && deepMaskedValue(v.value).changed) return NESTED_SECRET_MASK;
   return undefined;
 }
