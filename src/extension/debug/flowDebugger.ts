@@ -14,9 +14,9 @@ import type { FlowDocument } from '../../core/flow/types';
 import {
   breakpointName,
   breakpointOf,
+  mergeFailures,
   pointFromBreakpoint,
   readBreakpointName,
-  startFailures,
   stepByPath,
 } from '../../core/run/debug';
 import { type FailureFilters, normalPoints, type PointSpec, pointNode } from '../../core/run/step';
@@ -38,7 +38,7 @@ import {
 import { stopRun } from '../run/stop';
 
 export const DEBUG_TYPE = 'ansible-flow';
-/** AFD-406: the Breakpoints view's failure filters as the last session heard them. */
+/** AFD-406, AFD-407: the Breakpoints view's failure filters as it last sent them, unmerged. */
 const VIEW_FAILURES = 'afd.debug.viewFailures';
 
 /** The launch dialog's answers for a debug session about to start, by a one-time id. */
@@ -123,19 +123,19 @@ function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
       const id = loaded?.flow.id;
       return id ? pointSpecs(host.context.workspaceState, id) : [];
     },
-    // AFD-379: the Breakpoints view's filters are the flow's: Edit Pause Point shows them.
-    startFailures(view) {
+    // AFD-379: changes in the Breakpoints view become the flow's (keepFailures), so Edit Pause
+    // Point shows them. The flow's are read per send: Edit Pause Point may change them meanwhile.
+    viewFailures(view) {
       const state = host.context.workspaceState;
       const id = loaded?.flow.id;
       const seen = state.get<FailureFilters>(VIEW_FAILURES);
       void state.update(VIEW_FAILURES, view);
-      return id ? startFailures(view, seen, failureFilters(state, id)) : view;
+      return id ? mergeFailures(view, seen, failureFilters(state, id)) : view;
     },
     keepFailures(failures) {
       const uri = flowUri;
       const id = loaded?.flow.id;
       const state = host.context.workspaceState;
-      void state.update(VIEW_FAILURES, failures);
       if (!uri || !id) return;
       const now = failureFilters(state, id);
       if (now.failed === failures.failed && now.unreachable === failures.unreachable) return;

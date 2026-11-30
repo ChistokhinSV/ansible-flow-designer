@@ -23,6 +23,7 @@ import {
   failedLines,
   keyLines,
   maskedText,
+  mergeFailures,
   pausesAt,
   pointFromBreakpoint,
   readBreakpointName,
@@ -94,10 +95,11 @@ export interface DebugHost {
    */
   keepFailures?(failures: Required<FailureFilters>): void;
   /**
-   * AFD-406: the filters a session starts with, given the view's first ones: the flow's, unless a
-   * person changed the view since the last session (startFailures in core/run/debug).
+   * AFD-406, AFD-407: the filters to use, given each set the view sends: per filter, the view's
+   * where a person changed it since its last send, the flow's otherwise (mergeFailures in
+   * core/run/debug). Without it, a session merges against its own last send and filters.
    */
-  startFailures?(view: Required<FailureFilters>): Required<FailureFilters>;
+  viewFailures?(view: Required<FailureFilters>): Required<FailureFilters>;
 }
 
 type Json = Record<string, unknown>;
@@ -136,7 +138,8 @@ export class FlowDebugAdapter {
   private fnPoints = new Map<Ulid, { spec: PointSpec; id: number }>();
   private srcPoints = new Map<Ulid, { spec: PointSpec; id: number }>();
   private failures: FailureFilters = { failed: true, unreachable: false };
-  private filtersSeen = false;
+  /** What the Breakpoints view last sent in this session. */
+  private lastView?: Required<FailureFilters>;
   private nextBp = 1;
   private driver?: StepDriver;
   private view?: RunView;
@@ -246,11 +249,15 @@ export class FlowDebugAdapter {
           failed: filters.includes('failed'),
           unreachable: filters.includes('unreachable'),
         };
-        // AFD-406: the session's first filters are the view's as it was: the flow's may be newer.
-        const use =
-          !this.filtersSeen && this.host.startFailures ? this.host.startFailures(view) : view;
-        this.filtersSeen = true;
-        if (use === view) this.host.keepFailures?.(view);
+        // AFD-406, AFD-407: the view sends every filter, also ones it shows stale: only those
+        // a person changed there count, the others keep the flow's.
+        const use = this.host.viewFailures
+          ? this.host.viewFailures(view)
+          : this.lastView
+            ? mergeFailures(view, this.lastView, this.failures)
+            : view;
+        this.lastView = view;
+        this.host.keepFailures?.(use);
         this.failures = use;
         const error = this.driver ? await this.driver.setFailures(this.failures) : undefined;
         if (error) this.output(error, 'stderr');

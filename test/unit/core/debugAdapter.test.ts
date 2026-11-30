@@ -13,6 +13,7 @@ import type { RunView } from '../../../src/core/protocol';
 import {
   entryText,
   keyLines,
+  mergeFailures,
   pausesAt,
   pausingPoints,
   pointDot,
@@ -22,7 +23,6 @@ import {
   reasonLine,
   retryWarning,
   shortReason,
-  startFailures,
   stepByPath,
 } from '../../../src/core/run/debug';
 import type {
@@ -90,6 +90,7 @@ function setup() {
   const saved: PointSpec[] = [];
   const kept: FailureFilters[] = [];
   let flowFailures: Required<FailureFilters> | undefined;
+  let seenView: FailureFilters | undefined;
   const host: DebugHost = {
     load: async () => ({ path: FLOW, text, doc }),
     start: (_args, h) => {
@@ -105,9 +106,16 @@ function setup() {
     },
     samePath: (a, b) => a.toLowerCase() === b.toLowerCase(),
     savedPoints: () => saved,
-    keepFailures: (f) => kept.push(f),
-    // AFD-406: the flow's filters when set (the view unchanged since the last session).
-    startFailures: (v) => flowFailures ?? v,
+    keepFailures: (f) => {
+      kept.push(f);
+      if (flowFailures) flowFailures = f;
+    },
+    // As VS Code's host: merged with the flow's filters, when set, against the view's last send.
+    viewFailures: (v) => {
+      const seen = seenView;
+      seenView = v;
+      return flowFailures ? mergeFailures(v, seen, flowFailures) : v;
+    },
   };
   const adapter = new FlowDebugAdapter(host, (m) => out.push(m as Msg));
   let seq = 1;
@@ -128,6 +136,7 @@ function setup() {
     stopped: () => stopped,
     saved,
     kept,
+    host,
     flowFailures: (f: Required<FailureFilters>) => {
       flowFailures = f;
     },
@@ -251,11 +260,32 @@ describe('AFD-369: the debug adapter', () => {
     await t.req('setExceptionBreakpoints', { filters: ['failed'] });
     await t.req('configurationDone');
     expect(t.hooks().failures).toEqual({ failed: true, unreachable: true });
-    expect(t.kept).toEqual([]);
-    // Changed in the view while the session goes: the person's, kept as the flow's.
+    expect(t.kept).toEqual([{ failed: true, unreachable: true }]);
+    // Host unreachable changed in the view while the session goes: the person's, kept.
+    await t.req('setExceptionBreakpoints', { filters: ['failed', 'unreachable'] });
     await t.req('setExceptionBreakpoints', { filters: ['failed'] });
     expect(t.driver.failures.at(-1)).toEqual({ failed: true, unreachable: false });
-    expect(t.kept).toEqual([{ failed: true, unreachable: false }]);
+    expect(t.kept.at(-1)).toEqual({ failed: true, unreachable: false });
+  });
+
+  it("AFD-407: changing Host failed in the view keeps the flow's Host unreachable", async () => {
+    t.flowFailures({ failed: true, unreachable: true });
+    // The view shows Host unreachable off (stale); Host failed is unticked, then ticked again.
+    await t.req('setExceptionBreakpoints', { filters: ['failed'] });
+    await t.req('configurationDone');
+    await t.req('setExceptionBreakpoints', { filters: [] });
+    expect(t.driver.failures.at(-1)).toEqual({ failed: false, unreachable: true });
+    await t.req('setExceptionBreakpoints', { filters: ['failed'] });
+    expect(t.driver.failures.at(-1)).toEqual({ failed: true, unreachable: true });
+    expect(t.kept.at(-1)).toEqual({ failed: true, unreachable: true });
+  });
+
+  it('AFD-407: a host without the merge hook merges against its own last send', async () => {
+    delete t.host.viewFailures;
+    await t.req('setExceptionBreakpoints', { filters: ['failed', 'unreachable'] });
+    await t.req('configurationDone');
+    await t.req('setExceptionBreakpoints', { filters: ['unreachable'] });
+    expect(t.driver.failures.at(-1)).toEqual({ failed: false, unreachable: true });
   });
 
   it('a failure pause: one stopped event on the failed host, threads host first, frames, info', async () => {
@@ -628,14 +658,19 @@ describe('ADR-0040: the debugger words and mappings', () => {
   });
 });
 
-describe('AFD-406: the filters a debug session starts with', () => {
+describe('AFD-406, AFD-407: the filters a debug session uses', () => {
   const on = { failed: true, unreachable: true };
   const off = { failed: true, unreachable: false };
-  it("are the flow's while the Breakpoints view is as the last session left it", () => {
-    expect(startFailures(off, undefined, on)).toEqual(on);
-    expect(startFailures(off, off, on)).toEqual(on);
+  it("are the flow's while the Breakpoints view is as it last sent", () => {
+    expect(mergeFailures(off, undefined, on)).toEqual(on);
+    expect(mergeFailures(off, off, on)).toEqual(on);
   });
   it("are the view's when a person changed it since", () => {
-    expect(startFailures(on, off, off)).toBe(on);
+    expect(mergeFailures(on, off, off)).toEqual(on);
+  });
+  it("take only the filter a person changed: a stale one keeps the flow's", () => {
+    // Saved: unreachable on. The view still shows it off and Host failed was just unticked.
+    const sent = { failed: false, unreachable: false };
+    expect(mergeFailures(sent, off, on)).toEqual({ failed: false, unreachable: true });
   });
 });

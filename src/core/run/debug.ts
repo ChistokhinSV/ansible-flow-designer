@@ -32,20 +32,24 @@ export function failuresOf(f: FailureFilters | undefined): Required<FailureFilte
 }
 
 /**
- * AFD-406: the failure filters a debug session starts with. VS Code first sends its Breakpoints
- * view's filters, which only a session hears change: they win when a person changed them there
- * since the last session (`seen`: what the view said then; the defaults before any). Otherwise
- * the flow's own, which Edit Pause Point may have changed with no session going.
+ * AFD-406, AFD-407: the failure filters a debug session uses, given what VS Code's Breakpoints
+ * view sent. An extension cannot set the view's ticks, and VS Code always sends the whole set, so
+ * a tick the view shows may be stale: Edit Pause Point may have changed the flow's since. Per
+ * filter, the view wins only where it differs from what it said before (`seen`: its last send,
+ * the defaults before any), which is a person's change there; every other filter keeps the
+ * flow's (`flow`). Changing Host failed in the view leaves the flow's Host unreachable alone.
  */
-export function startFailures(
+export function mergeFailures(
   view: Required<FailureFilters>,
   seen: FailureFilters | undefined,
   flow: FailureFilters,
 ): Required<FailureFilters> {
   const was = failuresOf(seen);
-  return view.failed === was.failed && view.unreachable === was.unreachable
-    ? failuresOf(flow)
-    : view;
+  const base = failuresOf(flow);
+  return {
+    failed: view.failed !== was.failed ? view.failed : base.failed,
+    unreachable: view.unreachable !== was.unreachable ? view.unreachable : base.unreachable,
+  };
 }
 
 /** How a pause point pauses, as the popover offers it. */
