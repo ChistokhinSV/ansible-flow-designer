@@ -4,7 +4,7 @@
 // same things are read-only: a host of a range, a dynamic source, vaulted values. Values that are
 // vaulted, or whose name looks like a secret, or that hold such a name or vault text inside
 // (AFD-400), are never shown (maskedValue).
-import { maskedValue, showValue, type VarEntry } from '../inventory/edit';
+import { isVaultFile, maskedValue, showValue, type VarEntry } from '../inventory/edit';
 import type { InventoryData } from '../inventory/files';
 import { type InventoryModel, inventoryModel, type ModelVar } from '../inventory/model';
 import { isStatic, SOURCE_LABEL, type SourceKind } from '../inventory/origins';
@@ -62,6 +62,16 @@ function varLines(vars: readonly ModelVar[] | undefined): string[] {
     : ['  (none written for it)'];
 }
 
+/** AFD-406: its variables files encrypted whole with ansible-vault: none of their variables show. */
+function vaultedFiles(data: InventoryData, of: 'host' | 'group', name: string): string[] {
+  return data.varFiles
+    .filter((f) => f.of === of && f.name === name && isVaultFile(f.text))
+    .map(
+      (f) =>
+        `  - ${f.path}: encrypted with ansible-vault, its variables are not shown (a run needs the vault password)`,
+    );
+}
+
 function list(data: InventoryData, label: string, input: InventoryInput): ToolResult {
   const model: InventoryModel = inventoryModel(data, {
     values: false,
@@ -85,6 +95,7 @@ function list(data: InventoryData, label: string, input: InventoryInput): ToolRe
           : []),
         'Variables written for it:',
         ...varLines(host.vars),
+        ...vaultedFiles(data, 'host', host.name),
       ].join('\n'),
     };
   }
@@ -99,6 +110,7 @@ function list(data: InventoryData, label: string, input: InventoryInput): ToolRe
         `Hosts as written (${hosts.length}): ${hosts.length ? few(hosts) : '(none)'}`,
         'Variables written for it:',
         ...varLines(group.vars),
+        ...vaultedFiles(data, 'group', group.name),
       ].join('\n'),
     };
   }

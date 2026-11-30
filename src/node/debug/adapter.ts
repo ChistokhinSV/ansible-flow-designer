@@ -93,6 +93,11 @@ export interface DebugHost {
    * as the flow's failure filters, so the designer's Edit Pause Point shows the same.
    */
   keepFailures?(failures: Required<FailureFilters>): void;
+  /**
+   * AFD-406: the filters a session starts with, given the view's first ones: the flow's, unless a
+   * person changed the view since the last session (startFailures in core/run/debug).
+   */
+  startFailures?(view: Required<FailureFilters>): Required<FailureFilters>;
 }
 
 type Json = Record<string, unknown>;
@@ -131,6 +136,7 @@ export class FlowDebugAdapter {
   private fnPoints = new Map<Ulid, { spec: PointSpec; id: number }>();
   private srcPoints = new Map<Ulid, { spec: PointSpec; id: number }>();
   private failures: FailureFilters = { failed: true, unreachable: false };
+  private filtersSeen = false;
   private nextBp = 1;
   private driver?: StepDriver;
   private view?: RunView;
@@ -236,14 +242,16 @@ export class FlowDebugAdapter {
         return this.setFunctionBreakpoints(req, a);
       case 'setExceptionBreakpoints': {
         const filters = Array.isArray(a.filters) ? a.filters.map(String) : [];
-        this.failures = {
+        const view = {
           failed: filters.includes('failed'),
           unreachable: filters.includes('unreachable'),
         };
-        this.host.keepFailures?.({
-          failed: this.failures.failed === true,
-          unreachable: this.failures.unreachable === true,
-        });
+        // AFD-406: the session's first filters are the view's as it was: the flow's may be newer.
+        const use =
+          !this.filtersSeen && this.host.startFailures ? this.host.startFailures(view) : view;
+        this.filtersSeen = true;
+        if (use === view) this.host.keepFailures?.(view);
+        this.failures = use;
         const error = this.driver ? await this.driver.setFailures(this.failures) : undefined;
         if (error) this.output(error, 'stderr');
         return this.respond(req, { breakpoints: filters.map(() => ({ verified: true })) });

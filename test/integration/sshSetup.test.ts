@@ -246,8 +246,8 @@ describe('AFD-247: Set Up Ansible Environment… for an SSH host', () => {
     let command = vscode.commands.executeCommand('afd.inventory.switch');
     const list = await next(at, ['pick'], 'the list of inventories');
     assert.equal(list.item.title, 'Switch Inventory');
-    assert.equal(list.item.labels?.[0], 'The Default of ansible.cfg');
-    assert.equal(list.item.inUse, 'The Default of ansible.cfg');
+    assert.equal(list.item.labels?.[0], 'The default of ansible.cfg');
+    assert.equal(list.item.inUse, 'The default of ansible.cfg');
     assert.equal(list.item.labels?.at(-1), 'Browse…');
     await choose(list.item, 'inventory.ini');
     assert.equal(await withTimeout(Promise.resolve(command), 10_000, 'the switch ends'), true);
@@ -257,7 +257,7 @@ describe('AFD-247: Set Up Ansible Environment… for an SSH host', () => {
     command = vscode.commands.executeCommand('afd.inventory.switch');
     const again = await next(at, ['pick'], 'the list of inventories');
     assert.equal(again.item.inUse, 'inventory.ini');
-    await choose(again.item, 'The Default of ansible.cfg');
+    await choose(again.item, 'The default of ansible.cfg');
     assert.equal(await withTimeout(Promise.resolve(command), 10_000, 'the switch ends'), true);
     assert.equal(inventory(), undefined);
   }).timeout(60_000);

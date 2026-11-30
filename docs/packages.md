@@ -300,7 +300,10 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
   Point… dialog for that step, as the step's menu does, and saves through `setPausePoint` and
   `setFailureFilters` as usual. It needs `hostToolbar`, `stepRuns` and `debugRuns` in `config`;
   otherwise, and for a node that is not in the flow or cannot hold a pause point (start, end, a
-  subflow, a disabled step), it is ignored. An older designer ignores it too.
+  subflow, a disabled step), it is ignored. An older designer ignores it too. The dialog sends
+  no `setPausePoint` for a condition that cannot be a Jinja expression (an operator with nothing
+  after it, an unclosed quote or bracket, two operators in a row, a lone `!`): it stays open and
+  says why. `conditionProblem` in `@ansible-flow/core/run/condition` is that check.
 
 A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrary: true` in
 `config`. Off by default, as in VS Code; an older designer ignores it.

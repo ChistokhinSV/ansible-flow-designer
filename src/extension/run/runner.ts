@@ -26,7 +26,7 @@ import {
 import { revealAfterRun } from '../../core/run/redact';
 import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/run/step';
 import type { DebugRunHooks } from '../../node/debug/adapter';
-import type { Execution } from '../../node/run/exec';
+import { type Execution, exitOrGone, processAlive } from '../../node/run/exec';
 import {
   launchFacts as factsOfLaunch,
   inventoryGroups as groupsOfInventory,
@@ -311,7 +311,31 @@ export async function runFlow(
     const terminal = watchRunTerminal(document.uri, label);
     return new Promise<Execution>((started) => {
       let execution: vscode.TaskExecution | undefined;
-      const exit = new Promise<number | undefined>((resolve) => {
+      // AFD-406: the task's process, watched: with no window (a closed browser tab) the task's
+      // end never comes, and a stopped run would never end.
+      let pidOf: (pid: number | undefined) => void = () => undefined;
+      const pid = new Promise<number | undefined>((r) => {
+        pidOf = r;
+      });
+      const early = new Map<vscode.TaskExecution, number>();
+      const starts = vscode.tasks.onDidStartTaskProcess((e) => {
+        if (!execution) early.set(e.execution, e.processId);
+        else if (e.execution === execution) pidOf(e.processId);
+      });
+      // A process the window cannot terminate (none there) is ended here.
+      const terminate = (x: vscode.TaskExecution) => {
+        x.terminate();
+        void pid.then((p) =>
+          setTimeout(() => {
+            try {
+              if (p && processAlive(p)) process.kill(p);
+            } catch {
+              // It ended meanwhile.
+            }
+          }, 3000),
+        );
+      };
+      const reported = new Promise<number | undefined>((resolve) => {
         // A terminated task may end without a process exit event: either event ends the run.
         const sub = vscode.tasks.onDidEndTaskProcess((e) => {
           if (e.execution !== execution) return;
@@ -328,16 +352,24 @@ export async function runFlow(
         void vscode.tasks.executeTask(task).then(
           (x) => {
             execution = x;
-            started({ exit, terminate: () => x.terminate() });
+            const p = early.get(x);
+            if (p !== undefined) pidOf(p);
+            early.clear();
+            started({ exit, terminate: () => terminate(x) });
           },
           () => {
             sub.dispose();
             ended.dispose();
             resolve(undefined);
+            pidOf(undefined);
             started({ exit, terminate: () => undefined });
           },
         );
-      }).finally(() => terminal.dispose());
+      });
+      const exit = exitOrGone(reported, pid).finally(() => {
+        starts.dispose();
+        terminal.dispose();
+      });
     });
   };
 

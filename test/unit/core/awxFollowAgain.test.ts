@@ -19,6 +19,7 @@ import {
   followAgain,
   isUnfinishedAwx,
   unfinishedView,
+  workflowEnd,
 } from '../../../src/node/awx/awxFollow';
 import { type AwxClient, AwxError } from '../../../src/node/awx/client';
 import {
@@ -286,5 +287,18 @@ describe('AWX runs followed again after a reload (AFD-399)', () => {
       unfinishedView(base, { jobId: 42, url, template: 't', status: 'running' }),
     )();
     expect(cancelled).toEqual(['workflow 179', 'job 42']);
+  });
+
+  it('AFD-406: a workflow cancelled in AWX ends as stopped, as the top bar says it', () => {
+    const base = { id: 'r1', mode: 'real', startedAt: '', source: 'awx' } as const;
+    const info = { jobId: 195, url: BASE, template: 't', status: 'canceled', workflow: true };
+    const end = (status: string) =>
+      workflowEnd(base, {
+        info,
+        summary: summarizeRun('', {}),
+        workflow: { id: 195, status, finished: '2026-11-30T18:20:00Z' },
+      } as unknown as Parameters<typeof workflowEnd>[1]);
+    expect(end('canceled')).toMatchObject({ state: 'error', errorCode: 'cancelled' });
+    expect(end('failed').errorCode).toBeUndefined();
   });
 });

@@ -120,6 +120,20 @@ describe('inventory list', () => {
     );
   });
 
+  it('AFD-406: a variables file encrypted whole is named, its contents never shown', async () => {
+    const { io } = repo({
+      'ansible.cfg': CFG,
+      'inventory.ini': INI,
+      'host_vars/h02.yml': '$ANSIBLE_VAULT;1.1;AES256\n6162\n',
+      'group_vars/lab.yml': '$ANSIBLE_VAULT;1.1;AES256\n6364\n',
+    });
+    const host = await inventoryTool(io, { host: 'h02' });
+    expect(host.text).toMatch(/- host_vars\/h02\.yml: encrypted with ansible-vault/);
+    const group = await inventoryTool(io, { group: 'lab' });
+    expect(group.text).toMatch(/- group_vars\/lab\.yml: encrypted with ansible-vault/);
+    expect(`${host.text}${group.text}`).not.toMatch(/6162|6364/);
+  });
+
   it('AFD-400: a secret nested in a value is not shown in a host or group list; a plain one is', async () => {
     const nestedYaml = [
       'creds:',

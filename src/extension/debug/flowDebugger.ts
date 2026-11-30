@@ -16,9 +16,10 @@ import {
   breakpointOf,
   pointFromBreakpoint,
   readBreakpointName,
+  startFailures,
   stepByPath,
 } from '../../core/run/debug';
-import { normalPoints, type PointSpec, pointNode } from '../../core/run/step';
+import { type FailureFilters, normalPoints, type PointSpec, pointNode } from '../../core/run/step';
 import {
   type DebugFlow,
   type DebugHost,
@@ -37,6 +38,8 @@ import {
 import { stopRun } from '../run/stop';
 
 export const DEBUG_TYPE = 'ansible-flow';
+/** AFD-406: the Breakpoints view's failure filters as the last session heard them. */
+const VIEW_FAILURES = 'afd.debug.viewFailures';
 
 /** The launch dialog's answers for a debug session about to start, by a one-time id. */
 const prepared = new Map<string, Omit<RunOptions, 'debug'>>();
@@ -121,11 +124,19 @@ function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
       return id ? pointSpecs(host.context.workspaceState, id) : [];
     },
     // AFD-379: the Breakpoints view's filters are the flow's: Edit Pause Point shows them.
+    startFailures(view) {
+      const state = host.context.workspaceState;
+      const id = loaded?.flow.id;
+      const seen = state.get<FailureFilters>(VIEW_FAILURES);
+      void state.update(VIEW_FAILURES, view);
+      return id ? startFailures(view, seen, failureFilters(state, id)) : view;
+    },
     keepFailures(failures) {
       const uri = flowUri;
       const id = loaded?.flow.id;
-      if (!uri || !id) return;
       const state = host.context.workspaceState;
+      void state.update(VIEW_FAILURES, failures);
+      if (!uri || !id) return;
       const now = failureFilters(state, id);
       if (now.failed === failures.failed && now.unreachable === failures.unreachable) return;
       void setFailureFilters(state, uri, id, failures)

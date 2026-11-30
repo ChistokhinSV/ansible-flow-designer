@@ -1,8 +1,10 @@
 // AFD-398: one debugger per flow. The run tools' bundle has a copy of the lock module of its own
 // (dist/chat-runs.js beside dist/extension.js): a lock one copy holds must hold for the other too.
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildSync } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const FLOW = '01JS5F00000000000000000020';
@@ -47,6 +49,35 @@ describe('AFD-398: the debug lock', () => {
     // Nobody holds it: nothing to ask.
     expect(await askToStop(storage, FLOW, 100)).toBe(true);
   });
+
+  it('AFD-406: Stop It frees the lock of another process whose window is gone', async () => {
+    const { askToStop, lockHolder } = await import('../../../src/node/run/lock');
+    const child = join(storage, 'holder.mjs');
+    buildSync({
+      entryPoints: [join(__dirname, 'lockHolder.child.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: child,
+      logLevel: 'silent',
+    });
+    const holder = spawn(process.execPath, [child, storage, FLOW], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      await new Promise<void>((ready, failed) => {
+        holder.stdout.on('data', (d: Buffer) => d.toString().includes('ready') && ready());
+        holder.on('exit', (code) => failed(new Error(`the holder exited (${code})`)));
+      });
+      expect(lockHolder(storage, FLOW)).toMatch(/in another process \(\d+\)/);
+      expect(await askToStop(storage, FLOW, 10_000)).toBe(true);
+      expect(lockHolder(storage, FLOW)).toBeUndefined();
+      // The holder lives on, as a closed tab's extension host does: the lock went with its run.
+      expect(holder.exitCode).toBeNull();
+    } finally {
+      holder.kill();
+    }
+  }, 20_000);
 
   it('AFD-405: a stop request left from an earlier lock does not stop the next run', async () => {
     const { takeLock } = await import('../../../src/node/run/lock');

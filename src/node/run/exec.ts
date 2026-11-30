@@ -62,3 +62,50 @@ export function startProcess(
     },
   };
 }
+
+/** Whether process `pid` runs (EPERM: it does, as another user's). */
+export function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * AFD-406: how a run's process ended when its host may never say. A VS Code task's end comes
+ * from the window: a browser tab closed on a paused run leaves its extension host running the
+ * run with no window, so a stopped run never ended, kept its debug lock and was not kept. The
+ * exit code `reported`, or undefined once process `pid` has gone and `graceMs` passed with no
+ * word from the host.
+ */
+export function exitOrGone(
+  reported: Promise<number | undefined>,
+  pid: Promise<number | undefined>,
+  everyMs = 1000,
+  graceMs = 3000,
+): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    let watch: ReturnType<typeof setInterval> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const end = (rc: number | undefined) => {
+      if (done) return;
+      done = true;
+      clearInterval(watch);
+      clearTimeout(grace);
+      resolve(rc);
+    };
+    void reported.then(end, () => end(undefined));
+    void pid.then((p) => {
+      if (done || !p) return;
+      watch = setInterval(() => {
+        if (processAlive(p)) return;
+        clearInterval(watch);
+        grace = setTimeout(() => end(undefined), graceMs);
+      }, everyMs);
+    });
+  });
+}

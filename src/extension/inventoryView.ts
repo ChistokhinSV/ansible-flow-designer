@@ -110,7 +110,7 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
     const icon = (current: boolean) => new vscode.ThemeIcon(current ? 'check' : 'blank');
     const items: Pick[] = [
       {
-        label: 'The Default of ansible.cfg',
+        label: 'The default of ansible.cfg',
         detail: now ? undefined : tree?.sources.join(', '),
         description: now ? undefined : 'in use',
         iconPath: icon(!now),

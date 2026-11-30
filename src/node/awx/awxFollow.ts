@@ -60,6 +60,8 @@ export function jobView(
         }
       : {}),
     ...(state === 'error' ? { error: job.job_explanation || `AWX job ${job.status}` } : {}),
+    // AFD-406: cancelled in AWX is stopped, as the top bar says of a stopped run.
+    ...(state === 'error' && job.status === 'canceled' ? { errorCode: 'cancelled' as const } : {}),
   };
 }
 
@@ -79,6 +81,7 @@ export function workflowEnd(
     ...(failed
       ? { error: end.workflow.job_explanation || `AWX workflow ${end.workflow.status}` }
       : {}),
+    ...(end.workflow.status === 'canceled' ? { errorCode: 'cancelled' as const } : {}),
   };
 }
 

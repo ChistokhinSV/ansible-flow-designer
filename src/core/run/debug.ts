@@ -31,6 +31,23 @@ export function failuresOf(f: FailureFilters | undefined): Required<FailureFilte
   };
 }
 
+/**
+ * AFD-406: the failure filters a debug session starts with. VS Code first sends its Breakpoints
+ * view's filters, which only a session hears change: they win when a person changed them there
+ * since the last session (`seen`: what the view said then; the defaults before any). Otherwise
+ * the flow's own, which Edit Pause Point may have changed with no session going.
+ */
+export function startFailures(
+  view: Required<FailureFilters>,
+  seen: FailureFilters | undefined,
+  flow: FailureFilters,
+): Required<FailureFilters> {
+  const was = failuresOf(seen);
+  return view.failed === was.failed && view.unreachable === was.unreachable
+    ? failuresOf(flow)
+    : view;
+}
+
 /** How a pause point pauses, as the popover offers it. */
 export type PointHow = 'always' | 'when' | 'log';
 

@@ -89,10 +89,14 @@ export function launchSettingsOf(source: WorkflowSource): LaunchSettings {
 
 /**
  * AFD-405: the Launch in AWX confirmation's line on the code AWX runs: the last pushed commit. It
- * asks for a push only when something is not pushed (or Git cannot tell).
+ * asks for a push only when something is not pushed (or Git cannot tell). AFD-406: pushed to the
+ * branch's upstream promises nothing: AWX's project may use another remote.
  */
 export function commitLine(git: GitState | undefined): string {
   if (git?.dirty.length)
     return `Uncommitted changes: ${git.dirty.slice(0, 4).join(', ')}. AWX runs the last pushed commit.`;
-  return `Commit: ${git?.commit ?? 'unknown'}. ${git?.ahead === 0 ? 'Pushed: AWX runs' : 'Push it so AWX runs'} the same code.`;
+  const commit = `Commit: ${git?.commit ?? 'unknown'}.`;
+  return git?.ahead === 0
+    ? `${commit} Pushed to its upstream: AWX runs what its project's remote has.`
+    : `${commit} Push it so AWX runs the same code.`;
 }

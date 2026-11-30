@@ -829,12 +829,13 @@ export const useUi = create<UiState>((set, get) => ({
     const plan = get().launch;
     if (plan?.token !== token) return;
     // AFD-379: the hosts now known may hold vaulted values: the Vault password field follows.
+    // AFD-406: both ways: targets with no vaulted values take the field (and its check) away.
     set({
       launch: {
         ...plan,
         facts,
         factsError: facts ? undefined : error,
-        ...(vault !== undefined ? { vault: plan.vault || vault } : {}),
+        ...(vault !== undefined ? { vault } : {}),
       },
     });
   },
