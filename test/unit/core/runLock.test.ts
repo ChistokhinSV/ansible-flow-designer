@@ -1,6 +1,6 @@
 // AFD-398: one debugger per flow. The run tools' bundle has a copy of the lock module of its own
 // (dist/chat-runs.js beside dist/extension.js): a lock one copy holds must hold for the other too.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,5 +29,37 @@ describe('AFD-398: the debug lock', () => {
     const c = await two.takeLock(storage, FLOW, { what: "an agent's run (chat)" });
     expect('release' in c).toBe(true);
     if ('release' in c) c.release();
+  });
+
+  it('AFD-405: Stop It asks the holder to stop; the lock is free once its run ends', async () => {
+    const { askToStop, lockHolder, takeLock } = await import('../../../src/node/run/lock');
+    let asked = 0;
+    const lock = await takeLock(storage, FLOW, { what: 'a debug run in VS Code' }, () => {
+      asked += 1;
+      // As the run does: it stops, then its end releases the lock.
+      if ('release' in lock) lock.release();
+    });
+    expect('release' in lock).toBe(true);
+    expect(lockHolder(storage, FLOW)).toMatch(/a debug run in VS Code, here/);
+    expect(await askToStop(storage, FLOW, 5000)).toBe(true);
+    expect(asked).toBe(1);
+    expect(lockHolder(storage, FLOW)).toBeUndefined();
+    // Nobody holds it: nothing to ask.
+    expect(await askToStop(storage, FLOW, 100)).toBe(true);
+  });
+
+  it('AFD-405: a stop request left from an earlier lock does not stop the next run', async () => {
+    const { takeLock } = await import('../../../src/node/run/lock');
+    const { runsDir } = await import('../../../src/node/run/pastRuns');
+    const dir = runsDir(storage, FLOW);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'debug.stop'), JSON.stringify({ at: '2026-01-01T00:00:00.000Z' }));
+    let asked = 0;
+    const lock = await takeLock(storage, FLOW, { what: 'a debug run' }, () => {
+      asked += 1;
+    });
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(asked).toBe(0);
+    if ('release' in lock) lock.release();
   });
 });

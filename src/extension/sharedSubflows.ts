@@ -194,7 +194,7 @@ export async function insertShared(
   if (!items.some((i) => i.from)) {
     const text = library.error
       ? `No other flow in the workspace has a subflow with steps to share, and the server's library cannot be read now (${library.error}).`
-      : "No other flow in the workspace (or the server's library) has a subflow with steps to share.";
+      : `No other flow in the workspace${library.server ? " (or the server's library)" : ''} has a subflow with steps to share.`;
     // AFD-402: asked from the canvas, the canvas says it where the click was.
     if (where.say) where.say({ level: 'info', text });
     else void vscode.window.showInformationMessage(text);

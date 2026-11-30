@@ -27,13 +27,14 @@ import {
   runConfirmation,
   statusText,
 } from '../../core/ai/runTools';
+import { unknownField } from '../../core/ai/specs';
 import type { FlowModel } from '../../core/flow/model';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import { failuresOf } from '../../core/run/debug';
 import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stamp } from '../run/ids';
-import { takeLock } from '../run/lock';
+import { lockHolder, takeLock } from '../run/lock';
 import type { StepDriver } from '../run/runFlow';
 
 type Input = Record<string, unknown>;
@@ -105,6 +106,8 @@ interface Entry {
   stoppedBecause?: string;
   /** Stop was sent: the driver's pause is stale until the run ends. */
   stopping?: boolean;
+  /** The agent asked for the stop (AFD-405): the end reads "stopped". */
+  stopAsked?: boolean;
   timer?: NodeJS.Timeout;
 }
 
@@ -140,6 +143,20 @@ export class AgentRuns implements RunTools {
   ) {}
 
   async call(name: RunToolName, input: Input): Promise<RunToolResult> {
+    // AFD-405: a misspelt key is refused, not dropped. Keys that ask for a real run or a password
+    // have refusals of their own in the readers; `flow` is the tools' other name for `path`.
+    const {
+      mode: _m,
+      real: _r,
+      check: _c,
+      check_mode: _cm,
+      vault_password: _v,
+      password: _p,
+      flow: _f,
+      ...rest
+    } = input ?? {};
+    const unknown = unknownField(name, rest);
+    if (unknown) return { text: unknown, isError: true };
     switch (name) {
       case 'flow_run_check':
         return this.check(input);
@@ -161,7 +178,7 @@ export class AgentRuns implements RunTools {
     if ('error' in args) return undefined;
     const prepared = await this.backend.prepare(args.path, args.inputs, args.partial);
     if ('error' in prepared) return undefined;
-    const p = prepared.preflight;
+    const p = this.withLock(prepared);
     const settings = await this.backend.settings();
     const vault = settings.vaultFile ? await readVaultFile(settings.vaultFile) : undefined;
     return {
@@ -212,7 +229,13 @@ export class AgentRuns implements RunTools {
     if ('error' in prepared) return { text: prepared.error, isError: true };
     const settings = await this.backend.settings();
     const vault = settings.vaultFile ? await readVaultFile(settings.vaultFile) : undefined;
-    return { text: checkText(prepared.preflight, settings, vault !== undefined) };
+    return { text: checkText(this.withLock(prepared), settings, vault !== undefined) };
+  }
+
+  /** AFD-405: the check names a debug run that holds the flow (VS Code, another agent). */
+  private withLock(prepared: PreparedRun): RunPreflight {
+    const locked = lockHolder(this.backend.storage(), prepared.flowId);
+    return locked ? { ...prepared.preflight, locked } : prepared.preflight;
   }
 
   private async launch(input: Input): Promise<RunToolResult> {
@@ -253,10 +276,16 @@ export class AgentRuns implements RunTools {
     const base = stamp();
     let id = base;
     for (let n = 2; this.runs.has(id); n++) id = `${base}${n}`;
-    const lock = await takeLock(this.backend.storage(), flowId, {
-      what: `an agent's run (${this.backend.source})`,
-      run: id,
-    });
+    const lock = await takeLock(
+      this.backend.storage(),
+      flowId,
+      { what: `an agent's run (${this.backend.source})`, run: id },
+      // AFD-405: a person chose Stop It where this lock refused their run.
+      () => {
+        const e = this.runs.get(id);
+        if (e) void this.stopEntry(e, 'Stopped from VS Code: a person asked for the flow.');
+      },
+    );
     if ('held' in lock) return { text: lock.held, isError: true };
 
     const client = this.backend.client?.();
@@ -376,6 +405,7 @@ export class AgentRuns implements RunTools {
       debug: entry.debug,
       ...(paused ? { paused } : {}),
       ...(entry.stopping && entry.live ? { stopping: true } : {}),
+      ...(entry.stopAsked ? { stopAsked: true } : {}),
       ...(entry.stoppedBecause ? { stoppedBecause: entry.stoppedBecause } : {}),
       ...(outputTail > 0
         ? this.backend.outputElsewhere
@@ -403,6 +433,7 @@ export class AgentRuns implements RunTools {
       return { text: `The run is stopping.\n${this.statusOf(entry)}`, isError: true };
     const paused = entry.driver?.paused();
     if (args.command === 'stop') {
+      entry.stopAsked = true;
       // Asked again while stopping: the stop already went out; only the wait is left.
       if (!entry.stopping) {
         if (paused && entry.driver) {

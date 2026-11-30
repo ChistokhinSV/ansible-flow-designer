@@ -59,6 +59,9 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   const [problem, setProblem] = useState<{ field: string; text: string } | null>(null);
   // AFD-346: step by step, where the host offers it (chosen by Run Step by Step).
   const [stepped, setStepped] = useState(plan.steps?.on === true);
+  // AFD-405 (as the server's Launch page): a web page's debug run with no pause points pauses
+  // before the first step whatever the tick says, so the tick stays and says why.
+  const [steppedWhy, setSteppedWhy] = useState<string>();
   const real = plan.mode === 'real';
 
   // The host counts the hosts again when the targets change (secrets do not pick hosts).
@@ -88,6 +91,10 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
 
   // AFD-270: a viewer's host decides where a run goes.
   const viewer = useUi((s) => s.viewer);
+  const web = useUi((s) => s.viewer || s.hostToolbar);
+  const noPoints = useUi((s) => s.pausePoints.length === 0);
+  const forced = plan.steps?.debug === true && web && noPoints;
+  const pauseFirst = stepped || forced;
   const close = () => {
     send({ type: 'launchCancel', token: plan.token });
     useUi.getState().setLaunch(null);
@@ -104,7 +111,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
       token: plan.token,
       mode: plan.mode,
       what,
-      ...(plan.steps ? { step: stepped } : {}),
+      ...(plan.steps ? { step: pauseFirst } : {}),
       ...(plan.steps?.debug ? { debug: true } : {}),
       texts: kept,
     });
@@ -130,7 +137,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
       inputs: r.inputs,
       ...(plan.vault ? { vaultPassword: vault } : {}),
       // AFD-376: a debug run pauses before the first step only when the tick asks for it.
-      ...(plan.steps && stepped ? { step: true } : {}),
+      ...(plan.steps && pauseFirst ? { step: true } : {}),
       ...(plan.steps?.debug ? { debug: true } : {}),
     });
     setVault('');
@@ -257,12 +264,26 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
                 <label>
                   <input
                     type="checkbox"
-                    checked={stepped}
+                    checked={pauseFirst}
                     data-launch-step
-                    onChange={(e) => setStepped(e.target.checked)}
+                    aria-describedby={steppedWhy ? `${title}-step-why` : undefined}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      if (!on && forced) {
+                        setSteppedWhy(NO_POINTS_WHY);
+                        return;
+                      }
+                      setSteppedWhy(undefined);
+                      setStepped(on);
+                    }}
                   />{' '}
                   {debug ? 'Pause before the first step' : 'Step by step: pause before each step'}
                 </label>
+                {steppedWhy ? (
+                  <span className="afd-help" id={`${title}-step-why`} role="status">
+                    {steppedWhy}
+                  </span>
+                ) : null}
                 <span className="afd-help">
                   {debug
                     ? 'The run pauses at pause points and where a host fails a step; each pause shows the variables of each host.'
@@ -285,7 +306,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
               </button>
               <button type="submit" disabled={!!plan.factsError} data-launch-run>
                 {runLabel}
-                {plan.steps && stepped && !debug ? ' Step by Step' : ''}
+                {plan.steps && pauseFirst && !debug ? ' Step by Step' : ''}
               </button>
             </div>
           </div>
@@ -294,6 +315,10 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     </div>
   );
 }
+
+/** AFD-405: the server's Launch page says the same. */
+export const NO_POINTS_WHY =
+  "You have no pause points on this flow: a debug run without them pauses before the first step. Add pause points on the flow's canvas to pause only there.";
 
 /** Errors listed before "and N more". */
 const ERRORS_SHOWN = 5;
@@ -493,7 +518,9 @@ function Facts({ plan }: { plan: LaunchPlan }) {
     );
   const f = plan.facts;
   if (!f) return null;
-  const lines = realRunLines(f);
+  // AFD-405: the line above names the inventory already (and the host's sources here are full
+  // paths): said once.
+  const lines = realRunLines(f).filter((l) => !(plan.inventory && l.startsWith('Inventory: ')));
   return (
     <div
       className="afd-launch-facts"

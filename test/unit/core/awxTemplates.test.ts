@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { allTemplates, findApiBase, listTemplates, onApiBase } from '../../../src/core/awx/api';
-import { launchSettingsOf } from '../../../src/core/awx/launch';
+import { commitLine, launchSettingsOf } from '../../../src/core/awx/launch';
 import {
   scheduleFromRrule,
   schedulesFromApi,
@@ -246,5 +246,19 @@ describe('schedules and launch settings: the API and an export file alike', () =
     expect(s.notes).toContain(
       'The image of the execution environment Network EE is not known here.',
     );
+  });
+});
+
+describe('AFD-405: the Launch in AWX confirmation on the commit AWX runs', () => {
+  it('asks for a push only when something is not pushed', () => {
+    const at = { commit: '7e0c39e', dirty: [] as string[] };
+    expect(commitLine({ ...at, ahead: 0 })).toBe(
+      'Commit: 7e0c39e. Pushed: AWX runs the same code.',
+    );
+    expect(commitLine({ ...at, ahead: 2 })).toMatch(/Push it so AWX runs/);
+    expect(commitLine({ ...at, dirty: ['flows/a.flow.yaml'] })).toMatch(/^Uncommitted changes/);
+    // Git does not say: the old advice stays.
+    expect(commitLine(at)).toMatch(/Push it so AWX runs the same code/);
+    expect(commitLine(undefined)).toMatch(/^Commit: unknown/);
   });
 });

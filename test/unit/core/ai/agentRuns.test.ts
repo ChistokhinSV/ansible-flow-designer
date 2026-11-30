@@ -34,6 +34,7 @@ import {
   type StartRequest,
 } from '../../../../src/node/ai/agentRuns';
 import type { Execution } from '../../../../src/node/run/exec';
+import { takeLock } from '../../../../src/node/run/lock';
 import { runsDir } from '../../../../src/node/run/pastRuns';
 import type { StepDriver } from '../../../../src/node/run/runFlow';
 
@@ -223,7 +224,10 @@ describe('AFD-398: the run registry', () => {
     // The parent of this test process is alive: another process holds the flow.
     writeFileSync(lock, JSON.stringify({ pid: process.ppid, what: 'a debug run', at: 'x' }));
     const r = await runs.call('flow_run_launch', { wait_s: 0 });
-    expect(r).toMatchObject({ isError: true, text: expect.stringMatching(/another process/) });
+    expect(r).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/another process/),
+    });
     writeFileSync(lock, JSON.stringify({ pid: 999_999_999, what: 'gone', at: 'x' }));
     expect((await runs.call('flow_run_launch', { wait_s: 0 })).isError).toBeUndefined();
     expect(JSON.parse(readFileSync(lock, 'utf8')).pid).toBe(process.pid);
@@ -262,8 +266,40 @@ describe('AFD-398: the run registry', () => {
       /need a debug run/,
     );
     const stop = await runs.call('flow_run_step', { command: 'stop', wait_s: 2 });
-    expect(stop.text).toMatch(/ended with an error/);
+    // AFD-405: a stop the agent asked for reads stopped, not an error.
+    expect(stop.text).toMatch(/^Run \w+: stopped/);
+    expect(stop.text).not.toMatch(/ended with an error/);
     expect(backend.runs[0]?.stopped).toBe(1);
+  });
+
+  it('AFD-405: a misspelt key is refused by name and nothing starts', async () => {
+    const point = await runs.call('flow_run_launch', {
+      debug: true,
+      points: [{ node: 'probe', conditon: "inventory_hostname == 'fw-01'" }],
+    });
+    expect(point).toMatchObject({ isError: true });
+    expect(point.text).toContain('Unknown argument points[0].conditon');
+    expect(point.text).toContain('node, condition, hits, log');
+    const top = await runs.call('flow_run_launch', { debug: true, stop_on_entr: true });
+    expect(top.text).toMatch(/^Unknown argument stop_on_entr/);
+    expect((await runs.call('flow_run_step', { command: 'step', wat_s: 5 })).text).toMatch(
+      /^Unknown argument wat_s/,
+    );
+    expect(backend.starts).toBe(0);
+    // A real run asked for keeps its own refusal; `flow` is the other name of path.
+    expect((await runs.call('flow_run_launch', { mode: 'real' })).text).not.toMatch(/Unknown/);
+    expect((await runs.call('flow_run_check', { flow: 'x.flow.yaml' })).text).not.toMatch(
+      /Unknown/,
+    );
+  });
+
+  it('AFD-405: the check names a debug run in VS Code that holds the flow', async () => {
+    const lock = await takeLock(dir, doc.flow.id, { what: 'a debug run in VS Code' });
+    const check = await runs.call('flow_run_check', {});
+    expect(check.text).toMatch(/In the way:\n- The flow is being run .*a debug run in VS Code/);
+    expect(check.text).not.toContain('Nothing in the way');
+    if ('release' in lock) lock.release();
+    expect((await runs.call('flow_run_check', {})).text).toContain('Nothing in the way');
   });
 
   it('AFD-402: stop at a pause waits for the end and answers it, not the pause it ended', async () => {
@@ -271,7 +307,7 @@ describe('AFD-398: the run registry', () => {
     const run = backend.runs[0] as FakeRun;
     run.stopDelayMs = 150;
     const stop = await runs.call('flow_run_step', { command: 'stop', wait_s: 5 });
-    expect(stop.text).toMatch(/^Run \w+: ended with an error/);
+    expect(stop.text).toMatch(/^Run \w+: stopped/);
     expect(stop.text).not.toContain('Paused');
     expect(run.sent).toEqual(['stop']);
     expect(runs.live()).toEqual([]);

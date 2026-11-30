@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { type InventoryIO, inventoryTool, shownToAgent } from '../../../../src/core/ai/inventory';
+import { unknownField } from '../../../../src/core/ai/specs';
 import { type InventoryFs, readInventory, shownVars } from '../../../../src/core/inventory/files';
 
 const INI = [
@@ -319,6 +320,23 @@ describe('inventory edit', () => {
       /name a host or a group/,
     );
     expect((await run([])).text).toMatch(/at least one change/);
+    // AFD-405: set_var's `name` is refused by name, and the fields it takes include key.
+    expect(
+      unknownField('inventory', { action: 'edit', ops: [{ op: 'set_var', name: 'rack' }] }),
+    ).toMatch(/^Unknown argument ops\[0\]\.name: .* key, value/);
+    // add_host's vars and set_var's name are refused by name before the tool reads anything.
+    expect(
+      unknownField('inventory', {
+        action: 'edit',
+        ops: [{ op: 'add_host', host: 'h03', group: 'lab', vars: { ansible_connection: 'local' } }],
+      }),
+    ).toMatch(/^Unknown argument ops\[0\]\.vars: it takes op, host, group/);
+    expect(
+      unknownField('inventory', {
+        action: 'edit',
+        ops: [{ op: 'set_var', key: 'k', value: { a: 1 } }],
+      }),
+    ).toBeUndefined();
     expect((await inventoryTool(undefined, {})).isError).toBe(true);
     const dynamic = repo({
       'ansible.cfg': '[defaults]\ninventory = nb.yml\n',

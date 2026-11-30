@@ -3,6 +3,7 @@
 // activity stream are the audit of record (decision 18); the local audit log records the launch.
 // The token lives in SecretStorage only.
 import * as vscode from 'vscode';
+import { commitLine } from '../../core/awx/launch';
 import { launchVars, surveyAction, surveyFor } from '../../core/awx/survey';
 import type { AwxJob, AwxJobTemplate, AwxNamed } from '../../core/awx/types';
 import { engineFor } from '../../core/engine/engines';
@@ -19,6 +20,7 @@ import type { FlowDocument } from '../../core/flow/types';
 import type { RunErrorCode, RunView } from '../../core/protocol';
 import {
   type AwxRunBase,
+  cancelOf,
   followAgain,
   isUnfinishedAwx,
   jobView,
@@ -555,9 +557,7 @@ export async function launchInAwx(
           const gate = buildModel(doc).nodes.get(s.gate as string)?.node;
           return `Approval in AWX: [${gate?.key}] ${gate?.title} (approve, deny or let it time out)`;
         }),
-      git?.dirty.length
-        ? `Uncommitted changes: ${git.dirty.slice(0, 4).join(', ')}. AWX runs the last pushed commit.`
-        : `Commit: ${git?.commit ?? 'unknown'}. Push it so AWX runs the same code.`,
+      commitLine(git),
     ];
     const go = 'Launch in AWX';
     const choice = await vscode.window.showWarningMessage(
@@ -750,6 +750,7 @@ export async function followUnfinishedAwx(
   const run = runs.find((r) => !followed.has(r.id));
   if (!run) return undefined;
   followed.add(run.id);
+  let stopping: vscode.Disposable | undefined;
   try {
     const awx = await awxClient(document.uri, deps.secrets);
     if ('error' in awx) {
@@ -757,6 +758,8 @@ export async function followUnfinishedAwx(
       deps.report(view);
       return view;
     }
+    // AFD-405: Stop Run (the top bar, the Command Palette) cancels it in AWX, as after a launch.
+    stopping = runStarted(document.uri, cancelOf(awx, run));
     deps.report(run);
     const plan = engineFor(doc).generate(doc, {
       source: document.uri.path.split('/').pop() ?? '',
@@ -790,6 +793,7 @@ export async function followUnfinishedAwx(
     deps.report(outcome.run);
     return outcome.run;
   } finally {
+    stopping?.dispose();
     followed.delete(run.id);
   }
 }

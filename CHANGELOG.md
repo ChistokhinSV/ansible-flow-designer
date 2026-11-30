@@ -49,6 +49,18 @@ All notable changes to Ansible Flow Designer.
 - A debug run's Run panel says "Ran as a debug run: paused 2 times" (or "it did not pause"), no longer "Ran step by step: paused 0 times".
 - The agents' run tools: a refused real run names the argument that asked for it (`check`), the check of part of a flow says what will run ("Runs "Say hello" alone; 2 steps before it do not run"), and the inventory tool names its variables folders plainly ("Variables folders: host_vars (no group_vars folder).").
 - The run result chip in the top bar keeps its text readable when hovered.
+- **Stop Run** (the top bar, the Command Palette) cancels an AWX job or workflow that is followed again after a reload, as it does one launched in this window. Before, it did nothing and the job kept running in AWX.
+- When a flow is already debugged elsewhere, the refusal offers **Stop It**, which stops that run and frees the flow. In VS Code in a browser a closed tab keeps its paused run for a while, and Debug in the reopened tab was refused for up to an hour. The refusal names the run "a debug run in VS Code".
+- The agents' run tools and inventory tool refuse an argument they do not know and name it (`conditon`, `wat_s`, `stop_on_entr`, `vars` on `add_host`, `name` instead of `key`), instead of dropping it and doing something else.
+- At a pause, an agent's step list includes the step that ran just before the pause.
+- The agents' check of a run lists a debug run in VS Code that holds the flow, instead of saying nothing is in the way.
+- A run an agent stopped reads "stopped", no longer "ended with an error".
+- The **Launch in AWX** confirmation asks you to push only when your commit is not pushed; a pushed commit reads "Pushed: AWX runs the same code."
+- In a web page, the Debug dialog's **Pause before the first step** stays ticked when the flow has no pause points and says why, as the server's Launch page does: such a run pauses before the first step anyway.
+- Escape in the **Add Node** title closes the list of suggestions first, keeping what you typed; a second Escape closes the dialog.
+- At a failure pause the pause badge sits beside a step's problem mark instead of on top of it.
+- The Run and Debug dialogs name the inventory once, no longer a second time as a full path.
+- A refused Retry ends with a full stop, and **Shared Subflow…** mentions the server's library only when a server is set up.
 
 ## 1.2.0 — Debug a flow in VS Code, and the canvas inside a server's debugger
 

@@ -33,7 +33,7 @@ import {
   repositoryCallbacks,
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
-import { takeLock } from '../../node/run/lock';
+import { askToStop, takeLock } from '../../node/run/lock';
 import {
   LIVE_MS,
   runFlow as runGenerated,
@@ -48,10 +48,23 @@ import { CANCELLED } from '../errors';
 import { collectInputs } from './inputs';
 import { auditHeader, prepareRun } from './prepare';
 import { pointSpecs, stepReported, stepStarted } from './stepRun';
-import { runStarted } from './stop';
+import { runStarted, stopRun } from './stop';
 import { showRunTerminal, watchRunTerminal } from './terminal';
 
 export { LIVE_MS, STALL_MS };
+
+/**
+ * AFD-405: a refusal by the lock offers to stop the run that holds it. In a browser, the window
+ * of that run may be gone (a closed tab) while its extension host still runs it.
+ */
+function offerStop(storage: string, flowId: string, held: string): void {
+  void vscode.window.showWarningMessage(held, 'Stop It').then(async (pick) => {
+    if (!pick) return;
+    void vscode.window.showInformationMessage(
+      (await askToStop(storage, flowId)) ? 'Stopped: start your run again.' : 'It did not stop.',
+    );
+  });
+}
 /** AFD-244: where a partial run's code is generated, beside generated/; removed after the run. */
 export const PARTIAL_DIR = '.afd-run';
 
@@ -332,14 +345,19 @@ export async function runFlow(
   // took the lock in the run registry already.
   let release: (() => void) | undefined;
   if ((options.step || options.debug) && !agent) {
-    const lock = await takeLock(deps.storage.fsPath, doc.flow.id, {
-      what: options.debug ? 'a debug run' : 'a step-by-step run',
-    });
+    const lock = await takeLock(
+      deps.storage.fsPath,
+      doc.flow.id,
+      { what: options.debug ? 'a debug run in VS Code' : 'a step-by-step run in VS Code' },
+      // AFD-405: another window's "Stop It" (a browser tab closed on this window's paused run).
+      () => void stopRun(document.uri),
+    );
     if ('held' in lock) {
       if (partial)
         await vscode.workspace.fs
           .delete(codeDir, { recursive: true })
           .then(undefined, () => undefined);
+      if (!deps.testMode) offerStop(deps.storage.fsPath, doc.flow.id, lock.held);
       return fail(lock.held);
     }
     release = lock.release;

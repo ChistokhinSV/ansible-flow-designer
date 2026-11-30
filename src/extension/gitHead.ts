@@ -13,7 +13,7 @@ interface GitChange {
 interface GitRepository {
   rootUri: vscode.Uri;
   state: {
-    HEAD?: { name?: string; commit?: string };
+    HEAD?: { name?: string; commit?: string; upstream?: { name: string }; ahead?: number };
     /** Ref type 0 is a local branch (vscode.git RefType.Head). */
     refs?: { type: number; name?: string; commit?: string }[];
     workingTreeChanges: GitChange[];
@@ -189,7 +189,14 @@ export async function gitState(
         .filter(relevant),
     ),
   ].sort();
-  return { branch: head?.name, commit: head?.commit?.slice(0, 7), sha: head?.commit, when, dirty };
+  return {
+    branch: head?.name,
+    commit: head?.commit?.slice(0, 7),
+    sha: head?.commit,
+    when,
+    dirty,
+    ...(head?.upstream ? { ahead: head.ahead } : {}),
+  };
 }
 
 /** AFD-276: the addresses of the repository's remotes, fetch and push. */

@@ -287,6 +287,11 @@
   font-size: var(--afd-fs-12);
 }
 
+/* AFD-405: a step with a problem mark (its top right corner) has the pause badge beside it. */
+.afd-node-problem ~ .afd-step-badge {
+  right: 14px;
+}
+
 /* AFD-346: a pause point, as an editor's breakpoint: a dot at the node's top left corner. */
 .afd-pause-point {
   position: absolute;

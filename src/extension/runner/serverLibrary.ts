@@ -60,11 +60,14 @@ export class ServerLibrary {
   }
 
   /** The library's subflows now, or why there are none. */
-  async list(scope: vscode.Uri): Promise<{ subflows?: LibrarySubflow[]; error?: string }> {
+  async list(
+    scope: vscode.Uri,
+  ): Promise<{ subflows?: LibrarySubflow[]; error?: string; server?: true }> {
     if (!runnerConfigured(scope)) return {};
     await this.refresh(scope);
     const l = this.listings.get(runnerUrl(scope) ?? '');
     return {
+      server: true,
       ...(l?.subflows ? { subflows: l.subflows } : {}),
       ...(l?.error ? { error: l.error } : {}),
     };

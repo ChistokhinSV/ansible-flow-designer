@@ -262,6 +262,24 @@ describe('Quick Add finds what the step runs (AFD-232)', () => {
     expect(commands()).toEqual([]);
   });
 
+  it('AFD-405: Escape closes the suggestions, not the dialog with the typed title', () => {
+    canvas();
+    act(() => useUi.getState().openQuickAdd({ type: 'task' }));
+    const title = screen.getByLabelText('Title') as HTMLInputElement;
+    fireEvent.change(title, { target: { value: 'dec' } });
+    expect(screen.queryAllByRole('option').length).toBeGreaterThan(0);
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(useUi.getState().quickAdd).toBeTruthy();
+    expect(title.value).toBe('dec');
+    // Down brings the list back; a second Escape (no list) closes the dialog.
+    fireEvent.keyDown(title, { key: 'ArrowDown' });
+    expect(screen.queryAllByRole('option').length).toBeGreaterThan(0);
+    fireEvent.keyDown(title, { key: 'Escape' });
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(useUi.getState().quickAdd).toBeFalsy();
+  });
+
   it('a module from the catalog: picked, the step is added bound to it', async () => {
     canvas();
     act(() => useUi.getState().openQuickAdd({ type: 'task' }));

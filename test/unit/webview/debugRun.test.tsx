@@ -459,6 +459,60 @@ describe('ADR-0040: Debug in the launch dialog', () => {
     expect(sent('launchRun')[0]).not.toHaveProperty('step');
   });
 
+  it('AFD-405: the inventory is named once, not again as a full path with the hosts', () => {
+    const facts = {
+      sources: ['/home/dana/work/inventory.ini'],
+      count: 2,
+      hosts: ['fw-01', 'sw-edge-01'],
+      unknown: [],
+      uses: [],
+      prod: [],
+      vault: false,
+      environment: 'local',
+    };
+    act(() => useUi.getState().setLaunch(debugPlan({ vault: false, facts })));
+    render(<LaunchDialog />);
+    const dialog = document.querySelector('.afd-launch') as HTMLElement;
+    expect(dialog.textContent?.match(/Inventory:/g)).toHaveLength(1);
+    expect(dialog.textContent).not.toContain('/home/dana');
+    expect(document.querySelector('.afd-launch-facts')?.textContent).toContain('Hosts: 2');
+  });
+
+  it('AFD-405: in a web page with no pause points the tick stays on and says why', () => {
+    act(() => {
+      useUi.getState().setHostToolbar(true);
+      useUi.getState().setPausePoints([]);
+      useUi.getState().setLaunch(debugPlan({ fields: [], vault: false }));
+    });
+    try {
+      render(<LaunchDialog />);
+      const tick = document.querySelector('[data-launch-step]') as HTMLInputElement;
+      expect(tick.checked).toBe(true);
+      fireEvent.click(tick);
+      expect(tick.checked).toBe(true);
+      expect(document.querySelector('.afd-launch-step [role="status"]')?.textContent).toMatch(
+        /no pause points on this flow: a debug run without them pauses before the first step/,
+      );
+      fireEvent.click(document.querySelector('[data-launch-run]') as HTMLButtonElement);
+      expect(sent('launchRun')[0]).toMatchObject({ step: true, debug: true });
+      cleanup();
+      // With a pause point the tick may be off, as in VS Code.
+      act(() => {
+        useUi.getState().setPausePoints([first.id]);
+        useUi.getState().setLaunch(debugPlan({ fields: [], vault: false, token: 't-2' }));
+      });
+      render(<LaunchDialog />);
+      expect((document.querySelector('[data-launch-step]') as HTMLInputElement).checked).toBe(
+        false,
+      );
+    } finally {
+      act(() => {
+        useUi.getState().setHostToolbar(false);
+        useUi.getState().setPausePoints([]);
+      });
+    }
+  });
+
   it('AFD-376: the tick sits with Run in the footer, below a vault field', () => {
     act(() => useUi.getState().setLaunch(debugPlan()));
     render(<LaunchDialog />);

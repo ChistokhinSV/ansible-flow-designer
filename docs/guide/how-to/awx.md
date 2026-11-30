@@ -38,11 +38,13 @@ not find the playbooks, the setup stops and names them.
 
 **Launch in AWX** (under the arrow of **Run as Skeleton** in the top bar, or the Command Palette):
 - asks for the flow inputs, then confirms the targets and the commit;
-- warns when AWX would run another commit than your HEAD (unpushed or uncommitted changes);
+- warns when AWX would run another commit than your HEAD (uncommitted changes, or commits not
+  pushed); a commit that is pushed reads "Pushed: AWX runs the same code.";
 - launches with the inputs as extra vars and follows the job's events until it ends.
 
 **Stop** in the top bar (or **Ansible Flow: Stop Run**) cancels the job or workflow in AWX; the
-run panel follows it until AWX reports it canceled.
+run panel follows it until AWX reports it canceled. The same goes for a run followed again after
+a reload.
 
 While it follows the job, a notification shows **Following AWX job …** with a **Cancel** button.
 Cancelling, or 12 hours without the job ending, stops following only: the job keeps running in

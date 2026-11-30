@@ -1335,3 +1335,30 @@ export function checkOps(ops: unknown): string[] {
   }
   return problems;
 }
+
+/**
+ * AFD-405: the first field a tool's arguments have that its schema does not, as a refusal that
+ * names it: a misspelt `conditon` or `wait_s` dropped in silence changes what the tool does.
+ * Objects without listed properties (flow inputs, a variable's value) take any field.
+ */
+export function unknownField(tool: string, input: unknown): string | undefined {
+  return unknownIn(input, TOOL_SPECS.find((s) => s.name === tool)?.inputSchema, '');
+}
+
+function unknownIn(value: unknown, schema: Json | undefined, at: string): string | undefined {
+  if (!schema || !value || typeof value !== 'object') return undefined;
+  const list = Array.isArray(value);
+  // A point is a step key or {node, …}: the branch with fields.
+  const s = ((schema.anyOf as Json[] | undefined)?.find((b) => b.properties) ?? schema) as Json;
+  const props = (list ? {} : s.properties) as Record<string, Json> | undefined;
+  if (!props) return undefined;
+  for (const [k, v] of Object.entries(value)) {
+    const here = list ? `${at}[${k}]` : at ? `${at}.${k}` : k;
+    const bad =
+      list || k in props
+        ? unknownIn(v, list ? (s.items as Json) : props[k], here)
+        : `Unknown argument ${here}: it takes ${Object.keys(props).join(', ')}.`;
+    if (bad) return bad;
+  }
+  return undefined;
+}

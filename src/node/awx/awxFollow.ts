@@ -95,6 +95,15 @@ export function isUnfinishedAwx(run: RunView): boolean {
 const kindOf = (run: RunView) => (run.awx?.workflow ? 'workflow' : 'job');
 
 /**
+ * AFD-405: how Stop Run cancels a run followed again after a reload: its workflow or its job in
+ * AWX, as for a run launched in this window.
+ */
+export function cancelOf(awx: AwxClient, run: RunView): () => Promise<void> {
+  const id = run.awx?.jobId as number;
+  return run.awx?.workflow ? () => awx.cancelWorkflow(id) : () => awx.cancel(id);
+}
+
+/**
  * AFD-399: why an unfinished run could not be followed again, in words that say it may well go on
  * in AWX (an approval may still wait there) and how to try again.
  */

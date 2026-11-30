@@ -58,6 +58,8 @@ export interface GitState {
   when?: string;
   /** Repository-relative paths with uncommitted changes that matter to this flow. */
   dirty: string[];
+  /** AFD-405: commits not pushed to the branch's upstream; undefined without one. */
+  ahead?: number;
 }
 
 /** One sync (Re-sync from git): the working tree as the probe compiled it (decision M6-1). */
