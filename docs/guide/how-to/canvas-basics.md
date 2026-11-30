@@ -133,6 +133,8 @@ takes it back. In a format 1 flow the Lifecycle and Status ▸ in the menu set a
     first row leaves the list, and Enter then adds the step as typed, without a binding. With
     nothing listed, Enter adds the step at once. Enter again adds a bound step. Change the title
     after a pick and the list searches again, with **Keep …** (what the step runs now) first.
+    Escape closes the list and keeps what you typed (↓ opens it again); Escape with no list
+    closes the dialog.
   - **Wire failed_hosts to Rollback** is ticked when the step is added after or between steps
     on a level with a Rollback; a step added on its own (palette, nothing selected) is not wired
     unless you tick it.

@@ -15,6 +15,7 @@ import type { RunView } from '../../../src/core/protocol';
 import { summarizeRun } from '../../../src/core/run/events';
 import {
   baseOf,
+  cancelOf,
   followAgain,
   isUnfinishedAwx,
   unfinishedView,
@@ -262,5 +263,28 @@ describe('AWX runs followed again after a reload (AFD-399)', () => {
     ]);
     await forgetRun(root, doc.flow.id, run.id);
     expect(await listRuns(root, doc.flow.id)).toEqual([]);
+  });
+
+  it('AFD-405: Stop Run on a run followed again cancels its workflow or its job in AWX', async () => {
+    const cancelled: string[] = [];
+    const awx = {
+      cancel: async (id: number) => {
+        cancelled.push(`job ${id}`);
+      },
+      cancelWorkflow: async (id: number) => {
+        cancelled.push(`workflow ${id}`);
+      },
+    } as unknown as AwxClient;
+    const base = { id: 'r1', mode: 'real', startedAt: '', source: 'awx' } as const;
+    const url = `${BASE}/#/jobs/x`;
+    await cancelOf(
+      awx,
+      unfinishedView(base, { jobId: 179, url, template: 't', status: 'running', workflow: true }),
+    )();
+    await cancelOf(
+      awx,
+      unfinishedView(base, { jobId: 42, url, template: 't', status: 'running' }),
+    )();
+    expect(cancelled).toEqual(['workflow 179', 'job 42']);
   });
 });

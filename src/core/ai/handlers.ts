@@ -46,7 +46,7 @@ import {
   scenariosLine,
   scenariosTool,
 } from './scenarios';
-import { checkOps, dropNulls } from './specs';
+import { checkOps, dropNulls, unknownField } from './specs';
 
 export interface FlowIO {
   /** Flow files the tools may see, as the paths tools take. */
@@ -831,8 +831,13 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
       return sourceOutlineTool(io, args);
     case 'flow_import':
       return flowImport(io, args);
-    case 'inventory':
+    case 'inventory': {
+      // AFD-405: add_host's `vars`, set_var's `name`: refused by name, not dropped.
+      const { flow: _f, ...rest } = args as Record<string, unknown>;
+      const unknown = unknownField(name, rest);
+      if (unknown) return fail(unknown);
       return inventoryTool(io.inventory, args as InventoryInput);
+    }
     case 'flow_scenarios': {
       const l = await load(io, (args as { path?: string }).path);
       if (isResult(l)) return l;

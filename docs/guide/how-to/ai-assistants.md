@@ -167,20 +167,25 @@ registers.
 
 1. `flow_run_check` says what a run would do: the Ansible environment, the inventory, the hosts the
    targets match, what looks like production, missing inputs, whether the vault password is
-   needed (only the variables of the hosts the targets match count), and anything in the way.
-   Nothing runs.
+   needed (only the variables of the hosts the targets match count), and anything in the way,
+   such as a debug run in VS Code that holds the flow. Nothing runs.
 2. `flow_run_launch` runs it with `ansible-playbook` in check mode. With `debug: true` it pauses
    where a host fails a step, before the steps given as `points` (a key, or a condition, a hit
    count or a log message, as in **Edit Pause Point…**) and, with `stop_on_entry`, before the
    first step. `partial` runs from a top-level step, or that step alone.
 3. The answer comes when the run pauses or ends (or after `wait_s`, 30 seconds by default): the
    pause in the debugger's words ("Paused after Apply config: 1 of 4 hosts failed (attempt 1)"),
-   each failed host's task and message, each step's hosts by port, the first errors.
+   each failed host's task and message, each step's hosts by port (the step just before the
+   pause included), the first errors.
 4. At a pause, `flow_run_inspect` reads a host's variables by scope (step inputs, host variables,
    flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
    `flow_run_step` sends step, continue, retry or stop. Stop answers when the run has ended
-   (within `wait_s`); a run still ending then reads "stopping". `flow_run_status` with
-   `output_tail` shows the end of Ansible's output.
+   (within `wait_s`); a run still ending then reads "stopping", and one that has ended reads
+   "stopped". `flow_run_status` with `output_tail` shows the end of Ansible's output.
+
+The run tools and the inventory tool refuse an argument they do not know and name it ("Unknown
+argument points[0].conditon: it takes node, condition, hits, log."), so a misspelt key never
+changes what runs.
 
 In VS Code, a debug run the agent starts is a debug session you see: Call Stack, Variables and the
 canvas follow it, and you can press Continue or Stop yourself. Its output is in the run's terminal.
@@ -202,7 +207,8 @@ Runs from the MCP server show in **Run shown** in Run mode once they end.
 - **Run long.** A run stops after 15 minutes (`afd.ai.runTimeout`, at most 60); a pause nobody
   answers stops it after 10 minutes. One run per flow, two at a time.
 - **Debug a flow you debug.** VS Code and an MCP server never debug the same flow at once: the
-  second one is refused and says who has it.
+  second one is refused and says who has it. In VS Code, **Stop It** in that refusal stops the
+  agent's run.
 
 The three settings are read from your user settings only, by VS Code and by the MCP server: a
 repository cannot set them. Every run goes to the audit log, with `source: mcp` or `chat`, the

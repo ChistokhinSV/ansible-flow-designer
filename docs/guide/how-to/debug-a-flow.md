@@ -150,13 +150,19 @@ hosts wait there than failed it.
 
 On Ansible Flow Server's pages the Debug dialog names the page's debug toolbar keys: **F10**
 (Step), **F5** (Continue) and **Shift+F5** (Stop). Right-clicking a step for its menu there leaves
-the side panel folded; click the step to open its details.
+the side panel folded; click the step to open its details. With no pause points on the flow,
+**Pause before the first step** stays ticked there and says why: such a run pauses before the
+first step anyway, as the server's Launch page says.
 
 ## Good to know
 
 - The pause points, their settings and the failure filters are kept for this workspace, not in the
   flow file.
 - A debug run waits for an answer as long as a step-by-step run (`afd.run.stepTimeout`).
+- One debugger per flow: while a run debugs the flow (another VS Code window, an agent), Debug is
+  refused and says who has it ("a debug run in VS Code"). **Stop It** in the refusal asks that run
+  to stop, at its pause, and frees the flow; then start yours again. In VS Code in a browser a
+  closed tab keeps its paused run for a while, and this is how you get the flow back.
 - A step-by-step or debug run uses a strategy plugin of its own. ansible-core 2.19 and later warn
   that strategy plugins outside `ansible.builtin` are deprecated; the run leaves out that one
   warning, and every other deprecation warning still shows.

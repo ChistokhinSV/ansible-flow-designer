@@ -300,16 +300,21 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
       ? { ...stepState(stepEvents), every: request.step.every, ...pointsView() }
       : undefined;
   const tail = tailFile(eventsFile, (lines) => {
+    // AFD-405: a new pause is reported at once, with the summary of the steps before it. A driver
+    // reads the pause before the next tick: its answer listed the steps of the tick before.
+    let paused = false;
     for (const line of lines) {
       live.push(redactLine(line, hidden));
       const e = request.step ? stepEvent(line) : undefined;
       if (e) stepEvents.push(e);
+      paused ||= e?.event === 'pause';
     }
     lastEvent = Date.now();
     changed = true;
     quiet = false;
+    if (paused) tick();
   });
-  const ticker = setInterval(() => {
+  const tick = () => {
     const step = stepView();
     // A run paused for its driver is not quiet: it waits for Step, Continue or Stop.
     if (step?.paused) lastEvent = Date.now();
@@ -326,7 +331,8 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
       ...(quiet ? { quiet } : {}),
       ...(step ? { step } : {}),
     });
-  }, LIVE_MS);
+  };
+  const ticker = setInterval(tick, LIVE_MS);
   // ADR-0040: how the run goes on after a Retry (as the driver went before it).
   let going: 'step' | 'continue' =
     (control?.command === 'retry' ? control.after : control?.command) === 'continue'
@@ -350,7 +356,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
           if (command === 'pause' && paused) return undefined;
           if (command === 'retry') {
             if (paused?.kind !== 'failure')
-              return 'Retry is offered only where hosts failed a step';
+              return 'Retry is offered only where hosts failed a step.';
             if (paused.retryRefused) return paused.retryRefused;
             control = withRun({ ...answer('retry', points, paused.id), after: going });
             return writeStep(control);

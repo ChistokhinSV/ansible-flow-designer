@@ -534,6 +534,8 @@ export interface RunPreflight {
   /** The same before the run, as flow_run_check says it. */
   partialPlan?: string;
   partialError?: string;
+  /** AFD-405: another run holds the flow's debug lock (VS Code debugging it): who, in words. */
+  locked?: string;
 }
 
 /** What stops a run from starting, each a sentence; empty: it may start. */
@@ -565,6 +567,7 @@ export function blockers(p: RunPreflight, s: AgentRunSettings, vaultReadable: bo
     );
   else if (s.vaultFile && !vaultReadable)
     out.push('The vault password file named in afd.ai.vaultPasswordFile cannot be read');
+  if (p.locked) out.push(p.locked);
   return out;
 }
 
@@ -631,6 +634,8 @@ export interface StatusContext {
   stoppedBecause?: string;
   /** Stop was asked and the run has not ended yet: its last pause is over (AFD-402). */
   stopping?: boolean;
+  /** AFD-405: the run was stopped on request, so its end reads "stopped", not an error. */
+  stopAsked?: boolean;
   /** The output's end, when asked and the host has it. */
   output?: string;
   /** Where the output is when the host does not keep it (VS Code's terminal). */
@@ -688,7 +693,10 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         ? view.rc === 0
           ? 'ended (rc 0)'
           : `ended (rc ${view.rc ?? '?'})`
-        : 'ended with an error';
+        : // AFD-405: a stop asked for (by the agent, a person or a limit) is not an error.
+          view.errorCode === 'cancelled' || ctx.stoppedBecause || ctx.stopAsked
+          ? 'stopped'
+          : 'ended with an error';
   const lines = [
     `Run ${ctx.run}: ${state} · ${ctx.path} · check mode${ctx.debug ? ', debug' : ''}${view.environment ? ` · ${view.environment}` : ''}`,
   ];

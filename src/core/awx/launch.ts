@@ -3,6 +3,7 @@
 // none is copied), the limit, the extra variables without the secret-looking ones, and the
 // execution environment's image. The same for a template read through the API and one of an
 // export file: both are a `WorkflowSource` first.
+import type { GitState } from '../drift/types';
 import { isSecret } from '../import/secrets';
 import { secretName } from '../inventory/edit';
 import type { WorkflowSource } from './workflow';
@@ -84,4 +85,14 @@ export function launchSettingsOf(source: WorkflowSource): LaunchSettings {
     ...(environments.size === 1 && only?.[1] ? { image: only[1] } : {}),
     notes,
   };
+}
+
+/**
+ * AFD-405: the Launch in AWX confirmation's line on the code AWX runs: the last pushed commit. It
+ * asks for a push only when something is not pushed (or Git cannot tell).
+ */
+export function commitLine(git: GitState | undefined): string {
+  if (git?.dirty.length)
+    return `Uncommitted changes: ${git.dirty.slice(0, 4).join(', ')}. AWX runs the last pushed commit.`;
+  return `Commit: ${git?.commit ?? 'unknown'}. ${git?.ahead === 0 ? 'Pushed: AWX runs' : 'Push it so AWX runs'} the same code.`;
 }

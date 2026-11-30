@@ -135,6 +135,9 @@ describe('AFD-346: runFlow step by step', () => {
       },
     });
     await until(() => !!driver?.paused());
+    // AFD-405: the pause is reported as soon as the driver sees it, not at the next tick: an
+    // agent's answer at a pause read a summary without the step just before it.
+    expect(reports.at(-1)?.step?.paused?.id).toBe('k-1');
     // The control was there before the process: Step, with the flow's pause points.
     expect(run.seen.atStart).toEqual({ v: 1, command: 'step', points: ['01JPOINT'], reply: null });
     expect(run.seen.env?.ANSIBLE_STRATEGY).toBe('afd_step');

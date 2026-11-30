@@ -72,6 +72,8 @@ function QuickAddDialog() {
   const [retitled, setRetitled] = useState(false);
   // The row the arrows are on; null until they move it (Enter then takes an exact match).
   const [active, setActive] = useState<number | null>(null);
+  // AFD-405: Escape in the title closes the suggestions first, not the dialog with what was typed.
+  const [listHidden, setListHidden] = useState(false);
   const listId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLFormElement>(null);
@@ -146,7 +148,7 @@ function QuickAddDialog() {
           },
         ]
       : [];
-  const suggestions: Suggestion[] = [
+  const offered: Suggestion[] = [
     ...keep,
     ...found.filter(
       (s) =>
@@ -155,6 +157,7 @@ function QuickAddDialog() {
         ),
     ),
   ];
+  const suggestions = listHidden ? [] : offered;
   // AFD-328, AFD-334: the exact match, else the first module or role, is highlighted and Enter
   // picks it; the arrows move off it (up from the first row: the step as typed).
   const at =
@@ -186,6 +189,17 @@ function QuickAddDialog() {
     titleRef.current?.focus();
   };
   const onTitleKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape' && suggestions.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      setListHidden(true);
+      return;
+    }
+    if (e.key === 'ArrowDown' && listHidden && offered.length > 0) {
+      e.preventDefault();
+      setListHidden(false);
+      return;
+    }
     if (suggestions.length === 0) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -315,6 +329,7 @@ function QuickAddDialog() {
               setTitle(e.target.value);
               setTyped(true);
               setActive(null);
+              setListHidden(false);
               if (bound) setRetitled(true);
             }}
             onKeyDown={onTitleKey}
