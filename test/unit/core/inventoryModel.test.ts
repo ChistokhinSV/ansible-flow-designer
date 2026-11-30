@@ -2,7 +2,7 @@
 // to the files to write, comments kept), the model of what the files write (masked values, where
 // each is written, read-only places with the reason), and the one masking rule.
 import { describe, expect, it } from 'vitest';
-import { maskedValue, secretName } from '../../../src/core/inventory/edit';
+import { deepMaskedValue, maskedValue, secretName } from '../../../src/core/inventory/edit';
 import { type InventoryFs, readInventory } from '../../../src/core/inventory/files';
 import { inventoryModel } from '../../../src/core/inventory/model';
 import { planInventoryChanges } from '../../../src/core/inventory/plan';
@@ -74,6 +74,28 @@ describe('maskedValue', () => {
     expect(maskedValue({ key: 'snmp_community' })).toBeUndefined();
     expect(secretName('vault_pass')).toBe(false);
   });
+
+  it('AFD-400: a secret inside a value masks the value whole; a value without one is shown', () => {
+    const nested = '(hidden: a value in it looks like a secret)';
+    expect(maskedValue({ key: 'creds', value: { user: 'netops', password: 'hunter2' } })).toBe(
+      nested,
+    );
+    expect(maskedValue({ key: 'apis', value: [{ name: 'a' }, { name: 'b', token: 'x' }] })).toBe(
+      nested,
+    );
+    expect(maskedValue({ key: 'x', value: { a: ['$ANSIBLE_VAULT;1.1;AES256\n6162'] } })).toBe(
+      nested,
+    );
+    expect(maskedValue({ key: 'creds', value: "{'password': 'hunter2'}" })).toBe(nested);
+    expect(maskedValue({ key: 'ntp', value: { servers: ['192.0.2.123'] } })).toBeUndefined();
+    expect(deepMaskedValue({ user: 'netops', db: { secret: 's', port: 5432 } })).toEqual({
+      value: {
+        user: 'netops',
+        db: { secret: '(hidden: the name looks like a secret)', port: 5432 },
+      },
+      changed: true,
+    });
+  });
 });
 
 describe('inventoryModel', () => {
@@ -139,6 +161,46 @@ describe('inventoryModel', () => {
     const password = fw?.vars?.find((v) => v.key === 'ansible_password');
     expect(password && 'value' in password).toBe(false);
     expect(JSON.stringify(m)).not.toMatch(/hunter2|abc123|6162/);
+  });
+
+  it('AFD-400: a secret nested in a value is masked whole in the model; a plain nested value is not', async () => {
+    const m = inventoryModel(
+      await lab({
+        'inventory/group_vars/fw.yml': [
+          'creds:',
+          '  user: netops',
+          '  password: hunter2',
+          'apis:',
+          '  - name: netbox',
+          '    token: tok-9f2e',
+          'tls:',
+          '  cert: /etc/ssl/fw.pem',
+          '  private_key: |',
+          '    -----BEGIN KEY-----',
+          '    MIIEblock',
+          'deep:',
+          '  inner:',
+          '    note: !vault |',
+          '      $ANSIBLE_VAULT;1.1;AES256',
+          '      3966',
+          'ntp:',
+          '  servers: [192.0.2.123]',
+          '',
+        ].join('\n'),
+      }),
+    );
+    const vars = m.groups.find((g) => g.name === 'fw')?.vars ?? [];
+    const of = (key: string) => vars.find((v) => v.key === key);
+    for (const key of ['creds', 'apis', 'tls', 'deep']) {
+      expect(of(key)).toMatchObject({
+        text: '(hidden: a value in it looks like a secret)',
+        masked: '(hidden: a value in it looks like a secret)',
+      });
+      expect(of(key) && 'value' in (of(key) as object)).toBe(false);
+    }
+    expect(of('ntp')).toMatchObject({ value: { servers: ['192.0.2.123'] } });
+    expect(of('ntp')?.masked).toBeUndefined();
+    expect(JSON.stringify(m)).not.toMatch(/hunter2|tok-9f2e|MIIEblock|3966|ANSIBLE_VAULT/);
   });
 
   it('read-only places say why: a host of a range, its range line, a vaulted file', async () => {

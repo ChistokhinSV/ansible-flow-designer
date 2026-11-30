@@ -2,7 +2,8 @@
 // its files, groups, hosts and variables as they are written (AFD-394: from inventoryModel); `edit`
 // changes them with the same engine as the Inventory view (AFD-394: planInventoryChanges), so the
 // same things are read-only: a host of a range, a dynamic source, vaulted values. Values that are
-// vaulted, or whose name looks like a secret, are never shown (maskedValue).
+// vaulted, or whose name looks like a secret, or that hold such a name or vault text inside
+// (AFD-400), are never shown (maskedValue).
 import { maskedValue, showValue, type VarEntry } from '../inventory/edit';
 import type { InventoryData } from '../inventory/files';
 import { type InventoryModel, inventoryModel, type ModelVar } from '../inventory/model';
