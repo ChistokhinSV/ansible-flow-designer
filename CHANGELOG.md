@@ -26,6 +26,7 @@ All notable changes to Ansible Flow Designer.
 
 - In the Run and Debug dialogs, the **Vault password** field goes away when you change the targets to hosts with no vaulted values; Run is no longer refused for a vault password those hosts do not need.
 - **Pause when a host is unreachable**, ticked in **Edit Pause Point…** before any debug session, is kept: the next debug session pauses where a host cannot be reached.
+- Changing one failure checkbox in VS Code's Breakpoints view (**Host failed** or **Host unreachable**) changes only that one: the other keeps what **Edit Pause Point…** has, even while the Breakpoints view shows it as it was. Unticking and ticking **Host failed** there no longer turns off the pause where a host is unreachable.
 - **Stop It** on a refused debug run frees the flow once the other run has stopped, also when that run's browser tab was closed; the stopped run is kept under **Run shown**.
 - **Edit Pause Point…** no longer closes on a condition that cannot be a Jinja expression (`inventory_hostname ==`, an unclosed quote or bracket, two operators in a row, a lone `!`): it stays open and says what is wrong.
 - The **Launch in AWX** confirmation no longer promises that AWX runs your commit when it is pushed: AWX's project may use another remote.

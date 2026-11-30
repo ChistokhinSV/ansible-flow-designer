@@ -119,9 +119,10 @@ always, and passes a log-only point.
 A debug run pauses where a host fails a step (the **Host failed** filter in the Breakpoints view,
 on by default) and, if you turn it on, where a host is unreachable (**Host unreachable**). The same
 two checkboxes are in **Edit Pause Point…**: once a debug session has started, they show what the
-Breakpoints view has. Ticked there before any debug session, they hold for the next one, even
-while the Breakpoints view still shows them as they were; a change you make in the Breakpoints
-view wins over them.
+Breakpoints view has. Ticked there, before or during a debug session, they hold even while the
+Breakpoints view still shows them as they were. A change you make in the Breakpoints view wins,
+but only for the checkbox you changed: unticking **Host failed** there leaves **Host unreachable**
+as **Edit Pause Point…** has it.
 
 The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts failed
 (attempt 1)", each failed host with its task and message, and:
