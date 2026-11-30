@@ -252,7 +252,7 @@ change them:
 - **Switch Ansible Environment…**: see [Switch between environments](#switch-between-environments).
 - **Switch Inventory…** lists the inventories found in the repository (a `hosts` or `inventory`
   file at the root, the `inventory/` folder and its files, one folder or file for each environment
-  under `inventories/`), **The Default of ansible.cfg**, and **Browse…** for one kept elsewhere in
+  under `inventories/`), **The default of ansible.cfg**, and **Browse…** for one kept elsewhere in
   the repository. The pick is this workspace's `afd.run.inventory`: runs, the launch dialog and the
   Inventory lens use it from then on.
 

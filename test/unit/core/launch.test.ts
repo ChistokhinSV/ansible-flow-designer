@@ -214,7 +214,16 @@ describe("the dialog's Inventory line (AFD-385)", () => {
   });
   it('the setting and the sources the inventory answered with come first', () => {
     expect(inventoryLine('hosts.yml', ['other.ini'], cfg)).toBe('hosts.yml');
-    expect(inventoryLine('', ['/repo/inventory.ini'], cfg)).toBe('/repo/inventory.ini');
+    expect(inventoryLine('', ['/repo/other.ini'], cfg)).toBe('/repo/other.ini');
+  });
+  it('AFD-406: sources that are the ones ansible.cfg names are said as it names them', () => {
+    expect(inventoryLine('', ['/home/dana/work/inventory.ini'], cfg)).toBe(
+      'inventory.ini (from ansible.cfg)',
+    );
+    const nested = ['[defaults]', 'inventory = ./inv/hosts.ini'].join('\n');
+    expect(inventoryLine('', ['C:\\work\\inv\\hosts.ini'], nested)).toBe(
+      './inv/hosts.ini (from ansible.cfg)',
+    );
   });
   it("says Ansible's default without an ansible.cfg that names one", () => {
     expect(inventoryLine('', [], undefined)).toMatch(/^Ansible's default/);

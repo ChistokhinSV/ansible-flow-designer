@@ -34,8 +34,9 @@ const MCP_BUDGET = 1280 * 1024;
 // budgets on every push since (AFD-288). AFD-309 (flow outputs) crossed it at 1,188 KB: the product
 // owner raised it to 1,248 KB. AFD-340 and AFD-341 (where a value comes from: the repository's
 // variables, a run's values) crossed it at 1,268 KB: the product owner raised it to 1,312 KB. The 1.2
-// round-1 debugger fixes crossed it at 1,315 KB: the product owner raised it to 1,344 KB.
-const EXTENSION_BUDGET = 1344 * 1024;
+// round-1 debugger fixes crossed it at 1,315 KB: the product owner raised it to 1,344 KB. The 1.3
+// round-3 fixes (AFD-406) had 10 bytes left: the product owner raised it to 1,360 KB.
+const EXTENSION_BUDGET = 1360 * 1024;
 const WEBVIEW_BUDGET = 1216 * 1024;
 
 /** Fails a production build when a bundle grew past its budget. */

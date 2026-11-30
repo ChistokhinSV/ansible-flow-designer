@@ -39,7 +39,8 @@ not find the playbooks, the setup stops and names them.
 **Launch in AWX** (under the arrow of **Run as Skeleton** in the top bar, or the Command Palette):
 - asks for the flow inputs, then confirms the targets and the commit;
 - warns when AWX would run another commit than your HEAD (uncommitted changes, or commits not
-  pushed); a commit that is pushed reads "Pushed: AWX runs the same code.";
+  pushed); a commit pushed to its upstream reads "Pushed to its upstream: AWX runs what its
+  project's remote has." (AWX's project may use another remote);
 - launches with the inputs as extra vars and follows the job's events until it ends.
 
 **Stop** in the top bar (or **Ansible Flow: Stop Run**) cancels the job or workflow in AWX; the

@@ -150,7 +150,8 @@ the same rules as the [Inventory view](runs-and-environments.md#edit-the-invento
   or not at all. A new variable goes to `host_vars/` or `group_vars/` when the repository has that
   folder, else into the inventory file.
 - **Read-only:** hosts of a range or of a dynamic source (their variables still go to
-  `host_vars/`), vault-encrypted values and files.
+  `host_vars/`), vault-encrypted values and files. A host's or group's details name its
+  variables files encrypted whole with ansible-vault, without their contents.
 - **What an agent does not see:** a vaulted value, and the value of any variable whose name
   contains `password`, `passwd`, `secret`, `token` or `key`, or that holds such a name or a
   vaulted value anywhere inside it (`creds:` with a `password:` under it reads "(hidden: a value

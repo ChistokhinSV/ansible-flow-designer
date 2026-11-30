@@ -92,8 +92,10 @@ Right-click a step and choose **Edit Pause Point…** (or edit the breakpoint in
 
 - **Always pause**: as a plain pause point.
 - **Pause when** a condition: a Jinja condition checked per host before the step. All hosts wait
-  when any host matches, and the pause names the hosts that matched. A condition that fails says so
-  in the Debug Console and does not pause. A condition that reads a masked value is not checked
+  when any host matches, and the pause names the hosts that matched. A condition that cannot be a
+  Jinja expression (an operator with nothing after it, an unclosed quote or bracket, two operators
+  in a row, a lone `!`) is not saved: the dialog stays open and says why. A condition that fails
+  says so in the Debug Console and does not pause. A condition that reads a masked value is not checked
   (its true or false would tell the value): the Debug Console says so for each host. In VS Code it
   is the breakpoint's condition.
 - **Only after it is reached N times**: counts the hosts arriving at the step (those the
@@ -117,7 +119,9 @@ always, and passes a log-only point.
 A debug run pauses where a host fails a step (the **Host failed** filter in the Breakpoints view,
 on by default) and, if you turn it on, where a host is unreachable (**Host unreachable**). The same
 two checkboxes are in **Edit Pause Point…**: once a debug session has started, they show what the
-Breakpoints view has.
+Breakpoints view has. Ticked there before any debug session, they hold for the next one, even
+while the Breakpoints view still shows them as they were; a change you make in the Breakpoints
+view wins over them.
 
 The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts failed
 (attempt 1)", each failed host with its task and message, and:
@@ -137,7 +141,8 @@ debugging**; the run in progress is the **Run shown** until it ends and joins th
 listed there as a **debug run**. A
 designer opened at a pause (from a launch.json debug session) opens in Run mode, with the ring on
 the paused step. The Debug dialog shows the **Vault password** field as soon as the hosts typed
-reach an inventory with vaulted values, also the first time it opens.
+reach an inventory with vaulted values, also the first time it opens, and takes it away when
+you change the targets to hosts with none.
 
 Retry is not offered for a rolling subflow (it runs as one play) or a host that failed outside the
 step's rescue (a missing role, an include error: Ansible takes the host out of the run). There the
@@ -162,7 +167,8 @@ first step anyway, as the server's Launch page says.
 - One debugger per flow: while a run debugs the flow (another VS Code window, an agent), Debug is
   refused and says who has it ("a debug run in VS Code"). **Stop It** in the refusal asks that run
   to stop, at its pause, and frees the flow; then start yours again. In VS Code in a browser a
-  closed tab keeps its paused run for a while, and this is how you get the flow back.
+  closed tab keeps its paused run for a while, and this is how you get the flow back: the run
+  stopped this way is kept under **Run shown** like any other.
 - A step-by-step or debug run uses a strategy plugin of its own. ansible-core 2.19 and later warn
   that strategy plugins outside `ansible.builtin` are deprecated; the run leaves out that one
   warning, and every other deprecation warning still shows.

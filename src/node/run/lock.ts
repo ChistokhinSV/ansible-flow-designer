@@ -6,6 +6,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { processAlive as alive } from './exec';
 import { runsDir } from './pastRuns';
 
 const FILE = 'debug.lock';
@@ -35,17 +36,6 @@ const SHARED = Symbol.for('afd.debugLocks');
 const shared = globalThis as Record<symbol, Map<string, LockFile> | undefined>;
 if (!shared[SHARED]) shared[SHARED] = new Map();
 const held = shared[SHARED] as Map<string, LockFile>;
-
-function alive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    // EPERM: the process exists, it is another user's.
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 function read(file: string): LockFile | undefined {
   try {

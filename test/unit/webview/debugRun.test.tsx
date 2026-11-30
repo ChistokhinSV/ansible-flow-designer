@@ -14,6 +14,7 @@ import { buildModel, ROOT } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
+import { conditionProblem } from '../../../src/core/run/condition';
 import type { LaunchPlan } from '../../../src/core/run/launch';
 import type { StepPause } from '../../../src/core/run/step';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
@@ -130,6 +131,32 @@ describe('AFD-371: Edit Pause Point…', () => {
       { type: 'setFailureFilters', failures: { failed: true, unreachable: true } },
     ]);
     expect(useUi.getState().pointEdit).toBeNull();
+  });
+
+  it('AFD-406: a condition that cannot parse keeps the dialog open and says why', () => {
+    act(() => useUi.getState().setPointEdit(first.id));
+    render(<PausePointDialog />);
+    const dialog = document.querySelector('[data-point-dialog]') as HTMLElement;
+    fireEvent.click(dialog.querySelector('[data-point-how="when"]') as HTMLElement);
+    const problems: Record<string, RegExp> = {
+      'inventory_hostname ==': /ends with ==/,
+      "inventory_hostname == 'core": /quote ' is not closed/,
+      '(x > 1': /\( is not closed/,
+      'x == == 1': /== is followed by ==/,
+      '!enabled': /! is not an operator/,
+    };
+    for (const [text, why] of Object.entries(problems)) {
+      fireEvent.change(dialog.querySelector('[data-point-condition]') as HTMLElement, {
+        target: { value: text },
+      });
+      fireEvent.click(dialog.querySelector('[data-point-save]') as HTMLElement);
+      expect(dialog.querySelector('[data-point-problem]')?.textContent).toMatch(why);
+    }
+    expect(sent('setPausePoint')).toEqual([]);
+    expect(useUi.getState().pointEdit).toBe(first.id);
+    // Accepted as Jinja may read it: `is not`, `not in`, a filter's argument.
+    for (const ok of ['x is not defined', "'a' not in groups", 'peers | default(value=1) > 0'])
+      expect(conditionProblem(ok)).toBeUndefined();
   });
 
   it('opens with the point as kept; log only; Remove takes the point away', () => {
@@ -432,6 +459,19 @@ describe('ADR-0040: Debug in the launch dialog', () => {
     // The host's answer for the hosts typed: their inventory holds vaulted values.
     act(() => useUi.getState().setLaunchFacts('t-1', undefined, 'Pick the hosts', true));
     expect(document.getElementById('afd-launch-__vault')).not.toBeNull();
+  });
+
+  it('AFD-406: targets with no vaulted values take the Vault field and its check away', () => {
+    act(() => useUi.getState().setLaunch(debugPlan({ fields: [], vault: false })));
+    render(<LaunchDialog />);
+    act(() => useUi.getState().setLaunchFacts('t-1', undefined, undefined, true));
+    expect(document.getElementById('afd-launch-__vault')).not.toBeNull();
+    // The targets changed to hosts with no vault data.
+    act(() => useUi.getState().setLaunchFacts('t-1', undefined, undefined, false));
+    expect(document.getElementById('afd-launch-__vault')).toBeNull();
+    fireEvent.click(document.querySelector('[data-launch-run]') as HTMLButtonElement);
+    expect(document.querySelector('[role="alert"]')?.textContent ?? '').not.toMatch(/vault/i);
+    expect(sent('launchRun')[0]).not.toHaveProperty('vaultPassword');
   });
 
   it('AFD-376: Change beside the inventory keeps it a Debug dialog with what was typed', () => {

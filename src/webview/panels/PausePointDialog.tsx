@@ -3,6 +3,7 @@
 // pauses); and the flow's failure filters (ADR-0040 §7). Saved through the host's messages
 // (setPausePoint, setFailureFilters), so VS Code and a server's pages keep them their own way.
 import { type FormEvent, useRef, useState } from 'react';
+import { conditionProblem } from '../../core/run/condition';
 import { failuresOf, type PointHow, pointHow } from '../../core/run/debug';
 import type { PausePoint } from '../../core/run/step';
 import { useDialogFocus } from '../focus';
@@ -38,6 +39,9 @@ function Dialog({ node }: { node: string }) {
     if (how === 'when') {
       if (!condition.trim()) return setProblem('Write the condition, or choose Always pause');
       point.condition = condition.trim().replace(/^\{\{\s*([\s\S]*?)\s*\}\}$/, '$1');
+      // AFD-406: one that cannot parse never pauses (and a server refuses it): said here.
+      const why = conditionProblem(point.condition);
+      if (why) return setProblem(`The condition does not parse: ${why}`);
     }
     if (how === 'log') {
       if (!log.trim()) return setProblem('Write the message, or choose another way');

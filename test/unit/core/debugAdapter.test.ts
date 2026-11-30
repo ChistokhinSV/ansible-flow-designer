@@ -22,6 +22,7 @@ import {
   reasonLine,
   retryWarning,
   shortReason,
+  startFailures,
   stepByPath,
 } from '../../../src/core/run/debug';
 import type {
@@ -88,6 +89,7 @@ function setup() {
   let stopped = 0;
   const saved: PointSpec[] = [];
   const kept: FailureFilters[] = [];
+  let flowFailures: Required<FailureFilters> | undefined;
   const host: DebugHost = {
     load: async () => ({ path: FLOW, text, doc }),
     start: (_args, h) => {
@@ -104,6 +106,8 @@ function setup() {
     samePath: (a, b) => a.toLowerCase() === b.toLowerCase(),
     savedPoints: () => saved,
     keepFailures: (f) => kept.push(f),
+    // AFD-406: the flow's filters when set (the view unchanged since the last session).
+    startFailures: (v) => flowFailures ?? v,
   };
   const adapter = new FlowDebugAdapter(host, (m) => out.push(m as Msg));
   let seq = 1;
@@ -124,6 +128,9 @@ function setup() {
     stopped: () => stopped,
     saved,
     kept,
+    flowFailures: (f: Required<FailureFilters>) => {
+      flowFailures = f;
+    },
   };
 }
 
@@ -236,6 +243,19 @@ describe('AFD-369: the debug adapter', () => {
       { failed: true, unreachable: true },
       { failed: false, unreachable: false },
     ]);
+  });
+
+  it("AFD-406: a session starts with the flow's filters, ticked with no session going", async () => {
+    t.flowFailures({ failed: true, unreachable: true });
+    // The Breakpoints view as it was: Host unreachable off.
+    await t.req('setExceptionBreakpoints', { filters: ['failed'] });
+    await t.req('configurationDone');
+    expect(t.hooks().failures).toEqual({ failed: true, unreachable: true });
+    expect(t.kept).toEqual([]);
+    // Changed in the view while the session goes: the person's, kept as the flow's.
+    await t.req('setExceptionBreakpoints', { filters: ['failed'] });
+    expect(t.driver.failures.at(-1)).toEqual({ failed: true, unreachable: false });
+    expect(t.kept).toEqual([{ failed: true, unreachable: false }]);
   });
 
   it('a failure pause: one stopped event on the failed host, threads host first, frames, info', async () => {
@@ -605,5 +625,17 @@ describe('ADR-0040: the debugger words and mappings', () => {
     expect(entryText({ type: 'template', value: { __afd__: 'template', text: '{{ x }}' } })).toBe(
       '{{ x }}  (template, not rendered)',
     );
+  });
+});
+
+describe('AFD-406: the filters a debug session starts with', () => {
+  const on = { failed: true, unreachable: true };
+  const off = { failed: true, unreachable: false };
+  it("are the flow's while the Breakpoints view is as the last session left it", () => {
+    expect(startFailures(off, undefined, on)).toEqual(on);
+    expect(startFailures(off, off, on)).toEqual(on);
+  });
+  it("are the view's when a person changed it since", () => {
+    expect(startFailures(on, off, off)).toBe(on);
   });
 });

@@ -233,9 +233,13 @@ export function inventoryLine(
   ansibleCfg: string | undefined,
 ): string {
   if (setting) return setting;
-  if (sources?.length) return sources.join(', ');
   const named = ansibleCfg ? defaultInventory(ansibleCfg) : [];
-  if (named.length) return `${named.join(', ')} (from ansible.cfg)`;
+  const cfg = named.length ? `${named.join(', ')} (from ansible.cfg)` : undefined;
+  // AFD-406: the sources are absolute paths: the ones ansible.cfg names are said as it names them.
+  const ofCfg = (s: string) =>
+    named.some((n) => s.replaceAll('\\', '/').endsWith(`/${n.replace(/^\.\//, '')}`));
+  if (sources?.length) return cfg && sources.every(ofCfg) ? cfg : sources.join(', ');
+  if (cfg) return cfg;
   return "Ansible's default (/etc/ansible/hosts, unless an ansible.cfg names one)";
 }
 

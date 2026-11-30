@@ -24,6 +24,15 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- In the Run and Debug dialogs, the **Vault password** field goes away when you change the targets to hosts with no vaulted values; Run is no longer refused for a vault password those hosts do not need.
+- **Pause when a host is unreachable**, ticked in **Edit Pause Point…** before any debug session, is kept: the next debug session pauses where a host cannot be reached.
+- **Stop It** on a refused debug run frees the flow once the other run has stopped, also when that run's browser tab was closed; the stopped run is kept under **Run shown**.
+- **Edit Pause Point…** no longer closes on a condition that cannot be a Jinja expression (`inventory_hostname ==`, an unclosed quote or bracket, two operators in a row, a lone `!`): it stays open and says what is wrong.
+- The **Launch in AWX** confirmation no longer promises that AWX runs your commit when it is pushed: AWX's project may use another remote.
+- An AWX job or workflow cancelled in AWX reads "Stopped" in the top bar, no longer "Run interrupted".
+- The Run dialog's inventory line keeps naming the inventory as `ansible.cfg` does after **Change** and Escape, instead of an absolute path.
+- **Switch Inventory** reads "The default of ansible.cfg".
+- The inventory tool's details of a host or group name its variables files encrypted with ansible-vault.
 - The inventory tool no longer shows agents a secret kept inside another value, such as `creds:` with a `password:` under it, a list of entries with a `token:`, a key under a secret name, or a vaulted value deep inside: the whole value reads "(hidden: a value in it looks like a secret)". Pages that embed the designer get it masked the same way.
 - The value of a vaulted variable, or of a variable whose name looks like a secret (`db_password`, `api_token`), no longer shows in plain text when a task prints it or fails with it: failure messages, task output, the terminal, pause reasons, the kept runs, the canvas and what the AI tools answer now read `********` in its place, as the debugger's Variables already did.
 - In a web page (Ansible Flow Server), the Debug dialog names F5 for Continue, the key of the page's debug toolbar, no longer F8.

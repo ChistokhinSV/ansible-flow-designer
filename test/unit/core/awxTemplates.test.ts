@@ -252,8 +252,9 @@ describe('schedules and launch settings: the API and an export file alike', () =
 describe('AFD-405: the Launch in AWX confirmation on the commit AWX runs', () => {
   it('asks for a push only when something is not pushed', () => {
     const at = { commit: '7e0c39e', dirty: [] as string[] };
+    // AFD-406: AWX's project may use another remote: no promise that it runs this commit.
     expect(commitLine({ ...at, ahead: 0 })).toBe(
-      'Commit: 7e0c39e. Pushed: AWX runs the same code.',
+      "Commit: 7e0c39e. Pushed to its upstream: AWX runs what its project's remote has.",
     );
     expect(commitLine({ ...at, ahead: 2 })).toMatch(/Push it so AWX runs/);
     expect(commitLine({ ...at, dirty: ['flows/a.flow.yaml'] })).toMatch(/^Uncommitted changes/);
