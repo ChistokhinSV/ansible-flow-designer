@@ -346,6 +346,21 @@ const SCENARIOS: Scenario[] = [
       failures: { failed: true, unreachable: true },
     }),
   },
+  {
+    name: 'leak: failure messages with vaulted and secret-named values, debug run',
+    playbook: 'leak.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: { ...startControl(false), failures },
+    decide: (p) => answer('continue', [], p.id),
+  },
+  {
+    name: 'leak: the same failures, step-by-step run without the debugger',
+    playbook: 'leak.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    plain: true,
+    start: startControl(false),
+    decide: cont(),
+  },
 ];
 // The marker flow's folders must match the scenario index.
 const RETRY_OK = SCENARIOS.findIndex((s) => s.name === 'retry: the step succeeds the second time');
@@ -889,5 +904,30 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(off.pauses).toHaveLength(0);
     expect(off.rc).toBe(2);
     expect(results(off).some((r) => r.startsWith('h02 ok [fix]'))).toBe(true);
+  });
+
+  // AFD-401: inspecting a variable masked it; a failure message, a pause reason and the terminal
+  // showed its plain text.
+  it('masks vaulted and secret-named values in messages, pause reasons and output', () => {
+    const o = get('leak: failure messages with vaulted and secret-named values, debug run');
+    const fail = o.pauses.find((p) => p.kind === 'failure');
+    expect(fail?.failed?.map((f) => f.host).sort()).toEqual(['h02', 'h03']);
+    expect(fail?.failed?.find((f) => f.host === 'h02')?.msg).toMatch(
+      /^bad login \*{8} for db \*{8} \(/,
+    );
+    expect(fail?.failed?.find((f) => f.host === 'h03')?.msg).toBe('whole-file ********');
+    const failed = o.events.filter((e) => e.event === 'result' && e.status === 'failed');
+    expect(failed.map((e) => e.msg)).toContainEqual(expect.stringMatching(/^bad login \*{8}/));
+    expect(o.out).toMatch(/bad login \*{8} for db \*{8}/);
+    expect(o.out).toMatch(/login \*{8} \/ \*{8} \/ \*{8}/);
+    for (const name of [
+      'leak: failure messages with vaulted and secret-named values, debug run',
+      'leak: the same failures, step-by-step run without the debugger',
+    ]) {
+      const r = get(name);
+      expect(r.out).toMatch(/whole-file \*{8}/);
+      expect(leaks(r.text)).toEqual([]);
+      expect(leaks(r.out)).toEqual([]);
+    }
   });
 });

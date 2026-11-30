@@ -1,0 +1,30 @@
+---
+# AFD-401: failures whose messages hold vaulted values and values under secret-looking names.
+# h02 fails inside the step's rescue (the failure pause reads its afd_failed_result), h03 fails
+# outside it; h01 prints them in a debug task. None of the values may leave the run.
+- name: "[login] Log in"
+  hosts: devices
+  gather_facts: false
+  vars:
+    flow_node_id: n-login
+  tasks:
+    - name: "[login] block"
+      block:
+        - name: "[login] show the login"
+          ansible.builtin.debug:
+            msg: "login {{ vault_secret }} / {{ wf_secret }} / {{ db_password }}"
+          when: inventory_hostname == 'h01'
+        - name: "[login] check the login"
+          ansible.builtin.fail:
+            msg: "bad login {{ vault_secret }} for db {{ db_password }} ({{ nested_vault }})"
+          when: inventory_hostname == 'h02'
+      rescue:
+        - name: "[login] record the failure"
+          ansible.builtin.set_fact:
+            afd_failed_result: "{{ ansible_failed_result | default({}) }}"
+            afd_failed_task: "{{ ansible_failed_task.name | default('') }}"
+            afd_failed_node: n-login
+    - name: "[login] outside the rescue"
+      ansible.builtin.fail:
+        msg: "whole-file {{ wf_secret }}"
+      when: inventory_hostname == 'h03'

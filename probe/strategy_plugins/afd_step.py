@@ -192,6 +192,10 @@ class _State:
         if not self.events:
             return
         event["ts"] = round(time.time(), 3)
+        # AFD-401: a pause names failure messages: the afd_events callback's masking first.
+        scrub = getattr(display, "_afd_scrub_event", None)
+        if scrub is not None:
+            event = scrub(event)
         # Appended as one line, as the afd_events callback does (same process, same thread).
         with open(self.events, "a", encoding="utf-8") as f:
             f.write(json.dumps(event, default=str) + "\n")
@@ -238,17 +242,24 @@ def _wants_pause(control: dict, node: str) -> bool:
     return not (point.get("log") and not point.get("condition") and not point.get("hits"))
 
 
+def _masked(text: str) -> str:
+    """Text without the run's secrets (the afd_events callback learns them, AFD-401), replaced
+    before a cut so no part of a secret is left at the cut."""
+    scrub = getattr(display, "_afd_scrub", None)
+    return scrub(text) if scrub is not None else text
+
+
 def _msg(result: object) -> str:
     if not isinstance(result, dict):
         return ""
     # "The command exited with a non-zero return code; rc=1", not "code.; rc=1".
-    parts = [str(result.get("msg") or result.get("reason") or "").strip().rstrip(".")]
+    parts = [_masked(str(result.get("msg") or result.get("reason") or "")).strip().rstrip(".")]
     rc = result.get("rc")
     if rc not in (None, 0):
         parts.append(f"rc={rc}")
     err = result.get("stderr")
     if err:
-        parts.append(str(err)[:200])
+        parts.append(_masked(str(err))[:200])
     return "; ".join(p for p in parts if p)[:500]
 
 
