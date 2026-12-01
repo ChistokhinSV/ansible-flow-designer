@@ -2,18 +2,15 @@
 
 All notable changes to Ansible Flow Designer.
 
-## Unreleased
+## 1.3.0 — Agents run and debug flows in check mode, and AWX on Ansible Automation Platform
 
 ### Added
 
 - **Agents run and debug a flow in check mode:** five new AI tools let Copilot, Claude Code and the other agents check what a run would do, run the flow in check mode on your machine, pause where a host fails or before chosen steps, read a host's variables and evaluate expressions at a pause, and send Step, Continue, Retry or Stop. In VS Code a debug run an agent starts is a debug session you see and can drive. Real runs stay with you: steps with `check_mode: false`, production-looking hosts (unless `afd.ai.allowProductionHosts` is on) and flows that need a secret are refused; the vault password comes only from a file named in `afd.ai.vaultPasswordFile`. A run stops after 15 minutes (`afd.ai.runTimeout`), and VS Code and an agent never debug the same flow at once.
 - For pages that embed the designer: an inventory as data (its sources and which can be changed, groups as a tree, hosts, variables with where each is written, read-only places with the reason, problems), and a batch of inventory changes planned on the files with the inventory tool's rules, so a page can show and change an inventory as the tool does. Vaulted values and values whose name looks like a secret are masked the same way.
-
 - **Import AWX Workflow or Job Template** works with Ansible Automation Platform 2.5 and later: with `afd.awx.url` set to the platform's address, it finds the controller's API under `/api/controller/v2/`.
 - For pages that embed the designer: the job and workflow templates of AWX or Ansible Automation Platform a page at a time (search, survey, schedule and step counts), each template's schedules as a cron line in its time zone or one run (a rule cron cannot say exactly, such as every second week or the second Tuesday, is reported, never guessed), and what a template runs with (inventory and credentials by name, limit, extra variables without the secret-looking ones, the execution environment's image), from AWX and from an export file alike.
-
 - For pages that embed the designer: how each host of a run ended, in one word (changed, not changed, failed, unreachable, stopped, not reached), with the step where it went wrong, its first error (secrets masked, cut at 300 characters) and whether a rollback put it back as it was. Runs now record which hosts each step changed.
-
 - For Ansible Flow Server's pages: a subflow's menu and its Details can offer **Save to Library…**, which asks the page to save the subflow as a flow of a library project; the subflow here can then become the library's copy, keeping its key, wires, steps and pause points (Ctrl+Z takes it back). It is disabled on a library copy and on a subflow with an error. VS Code does not show it.
 - An AWX job or workflow still going when VS Code reloads (one waiting at an approval, say) is followed again when its flow opens in the designer, until it ends, and is then kept like any other run. When AWX cannot be reached, Run mode says so, with **Open in AWX**, and opening the flow again tries once more.
 
