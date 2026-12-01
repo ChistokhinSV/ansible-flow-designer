@@ -39,7 +39,8 @@ shown.
 | `stopOnEntry` | pause before the first step                                                                 |
 | `inputs`      | flow input values; the ones left out are asked for. Never put a secret here                 |
 
-A debug run in check mode changes nothing on the hosts, as any check mode run.
+A debug run in check mode is like any check mode run: bound steps report what they would change,
+and a step set to run even in a check (`check_mode: false`) changes the hosts.
 
 ## At a pause
 

@@ -358,7 +358,7 @@ export async function launchOnServer(
       ...(drift ? [drift] : []),
       ...(mayDev
         ? [
-            'Check My Work on Server sends your work, committed or not, and checks it there (check mode, nothing changes).',
+            'Check My Work on Server sends your work, committed or not, and checks it there (check mode: bound steps report what they would change).',
           ]
         : []),
     ];

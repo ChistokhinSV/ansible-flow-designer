@@ -126,7 +126,7 @@ set, or the Command Palette):
    over its connection only.
 2. Asks the server what the launch would run, and confirms it: the server, the launch
    configuration, the **commit**, the targets and the inventory. **Check on Server** runs it in
-   check mode (nothing changes); **Run for Real on Server** runs it for real.
+   check mode (bound steps report what they would change); **Run for Real on Server** runs it for real.
 3. Follows the run until it ends: steps light up on the canvas as on a local run. **Stop** stops it
    on the server. Closing the progress notification stops following only: the run goes on, and
    **Open on Server** shows it there.

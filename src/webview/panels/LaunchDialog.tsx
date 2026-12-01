@@ -188,7 +188,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
         <p className="muted">
           {real
             ? 'Not check mode: bound steps change the devices.'
-            : 'Check mode: bound steps report what they would change, and change nothing.'}{' '}
+            : 'Check mode: bound steps report what they would change; steps set to run even in a check change hosts.'}{' '}
         </p>
         <p className="muted afd-launch-where">
           Runs in: <span data-launch-environment>{plan.environment}</span>{' '}

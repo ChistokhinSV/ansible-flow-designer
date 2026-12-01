@@ -187,6 +187,21 @@ describe('launch dialog', () => {
     expect(screen.getByText('No answer')).toBeTruthy();
   });
 
+  it('check mode does not promise that nothing changes: check_mode: false steps change hosts (AFD-408)', () => {
+    for (const debug of [false, true]) {
+      cleanup();
+      const dialog = open({
+        ...plan,
+        mode: 'check',
+        ...(debug ? { steps: { on: false, debug: true } } : {}),
+      });
+      const text = dialog.textContent ?? '';
+      expect(text).toContain('Check mode: bound steps report what they would change');
+      expect(text).toContain('steps set to run even in a check change hosts');
+      expect(text).not.toMatch(/change nothing|nothing changes/i);
+    }
+  });
+
   it('groups say how many hosts and which; an input says what it is for (AFD-95)', () => {
     const dialog = open();
     const lab = within(dialog).getByRole('button', { name: 'lab' });
