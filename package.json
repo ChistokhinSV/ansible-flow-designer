@@ -4836,7 +4836,7 @@
                   "real"
                 ],
                 "default": "check",
-                "description": "check: check mode (bound steps change nothing); real: a real run, after a confirmation naming the hosts."
+                "description": "check: check mode (bound steps report what they would change; steps set to run even in a check change hosts); real: a real run, after a confirmation naming the hosts."
               },
               "stopOnEntry": {
                 "type": "boolean",

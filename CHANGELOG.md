@@ -31,6 +31,7 @@ All notable changes to Ansible Flow Designer.
 - **Edit Pause Point…** no longer closes on a condition that cannot be a Jinja expression (`inventory_hostname ==`, an unclosed quote or bracket, two operators in a row, a lone `!`): it stays open and says what is wrong.
 - The **Launch in AWX** confirmation no longer promises that AWX runs your commit when it is pushed: AWX's project may use another remote.
 - An AWX job or workflow cancelled in AWX reads "Stopped" in the top bar, no longer "Run interrupted".
+- The Run and Debug dialogs and the **Check on Server** confirmation no longer say check mode changes nothing: bound steps report what they would change, and steps set to run even in a check (`check_mode: false`) change hosts.
 - The Run dialog's inventory line keeps naming the inventory as `ansible.cfg` does after **Change** and Escape, instead of an absolute path.
 - **Switch Inventory** reads "The default of ansible.cfg".
 - The inventory tool's details of a host or group name its variables files encrypted with ansible-vault.
@@ -65,7 +66,7 @@ All notable changes to Ansible Flow Designer.
 - At a pause, an agent's step list includes the step that ran just before the pause.
 - The agents' check of a run lists a debug run in VS Code that holds the flow, instead of saying nothing is in the way.
 - A run an agent stopped reads "stopped", no longer "ended with an error".
-- The **Launch in AWX** confirmation asks you to push only when your commit is not pushed; a pushed commit reads "Pushed: AWX runs the same code."
+- The **Launch in AWX** confirmation asks you to push only when your commit is not pushed; a pushed commit reads "Commit: <sha>. Pushed to its upstream: AWX runs what its project's remote has."
 - In a web page, the Debug dialog's **Pause before the first step** stays ticked when the flow has no pause points and says why, as the server's Launch page does: such a run pauses before the first step anyway.
 - Escape in the **Add Node** title closes the list of suggestions first, keeping what you typed; a second Escape closes the dialog.
 - At a failure pause the pause badge sits beside a step's problem mark instead of on top of it.
