@@ -105,3 +105,19 @@ export function nestedRepos(folder: string, depth = 3, limit = 400): NestedRepo[
   walk(folder, depth);
   return out;
 }
+
+/**
+ * AFD-411: whether a new flow goes beside the flow in `dir` (a flow's own folder,
+ * flows/<key>/<key>.flow.yaml) rather than into `dir/flows`. Never for a repository's top or one
+ * of `tops` (the workspace folders): the folder above it is outside the place picked, and a flow
+ * file loose at the top is no flow folder of its own.
+ */
+export function besideFlowIn(dir: string, tops: readonly string[]): boolean {
+  const norm = (p: string) => resolve(p).toLowerCase();
+  if (existsSync(join(dir, '.git')) || tops.some((t) => norm(t) === norm(dir))) return false;
+  try {
+    return readdirSync(dir).some((n) => n.endsWith('.flow.yaml'));
+  } catch {
+    return false;
+  }
+}

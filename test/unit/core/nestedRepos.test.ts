@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { nestedRepoOf, nestedRepos } from '../../../src/node/runner/nestedRepos';
+import { besideFlowIn, nestedRepoOf, nestedRepos } from '../../../src/node/runner/nestedRepos';
 
 describe('nestedRepos', () => {
   let root = '';
@@ -49,5 +49,21 @@ describe('nestedRepos', () => {
   it('answers nothing for a repository, and stops at the depth', () => {
     expect(nestedRepos(at('afdtest'))).toEqual([]);
     expect(nestedRepos(root, 1).map((r) => r.name)).toEqual(['afdtest']);
+  });
+
+  it('AFD-411: a new flow goes beside a flow in its own folder, never above the place picked', () => {
+    // A repository inside another (work/r13), opened as the workspace folder, with a flow loose at
+    // its top: New Flow writes into its flows/, not into work/.
+    repo('work');
+    repo('work/r13');
+    writeFileSync(at('work/r13/hello.flow.yaml'), 'schema_version: 2\n');
+    expect(besideFlowIn(at('work/r13'), [at('work/r13')])).toBe(false);
+    // The repository's top is not left even when it is not a workspace folder.
+    expect(besideFlowIn(at('work/r13'), [at('work')])).toBe(false);
+    // A workspace folder that is no repository, with a loose flow: not left either.
+    expect(besideFlowIn(root, [root])).toBe(false);
+    // A flow's own folder: beside it.
+    expect(besideFlowIn(at('afdtest/flows/fw'), [at('afdtest')])).toBe(true);
+    expect(besideFlowIn(at('afdtest/flows'), [at('afdtest')])).toBe(false);
   });
 });
