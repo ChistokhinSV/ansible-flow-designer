@@ -2,7 +2,7 @@
 
 All notable changes to Ansible Flow Designer.
 
-## Unreleased
+## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 
 ### Fixed
 
