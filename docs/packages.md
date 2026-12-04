@@ -153,6 +153,9 @@ const run = await runFlow(
 - Hooks for a host with its own way: `execute` (start the process yourself; the extension uses a
   terminal task), `started` (get the function that stops the run), `watchQuiet` and `quiet` (no
   event for 20 s), `ended`, `finished`.
+- `root` need not be a Git checkout: a folder unpacked from `git archive` runs the same. Give its
+  commit as `commit`: the audit log's launch names it, and an SSH host gets every file of the
+  folder rather than the ones Git lists (a folder above it may be another repository).
 
 Before a run: `run/facts` has `launchFacts` (the hosts the targets match, what looks like
 production, whether a vault is used), `inventoryGroups` and `repositoryCallbacks`, each asked of a
@@ -184,6 +187,48 @@ const run = await runSegments(request, code.segments ?? [], {
   inputs; `segmentsSummary([events...], code.routes)` is the run as one.
 - Flows whose approvals cannot be split (`awx-segments`: inside a subflow, or two waiting at once)
   have no `code.segments`.
+
+### Scenario tests
+
+`scenario/runner` runs a flow's scenarios (`<key>.scenarios.yaml`) in Ansible, each as the flow's
+scenario build (every step as its stub) on a local-connection inventory: no device is reached and
+no credential is used.
+
+```ts
+import { parseScenarios, scenarioKey } from '@ansible-flow/core/scenario/scenarios';
+import { runScenarios } from '@ansible-flow/node/scenario/runner';
+
+const file = parseScenarios(text).file; // the scenarios file, read
+const key = scenarioKey(doc, file, 'registry.example.com/afd-ee:2.19', 'edge-baseline.flow.yaml');
+if (verdicts.has(key)) return verdicts.get(key); // nothing the check depends on changed
+
+const results = await runScenarios({
+  env, // where ansible-playbook runs (the image the key names)
+  root, // the repository at the commit: a checkout, or a `git archive` snapshot
+  commit: 'a1b2c3d', // a snapshot's commit: Git is not asked about the folder
+  probeDir,
+  flowFile: join(root, 'flows/edge-baseline/edge-baseline.flow.yaml'),
+  doc,
+  file,
+  workDir, // each scenario's folder is made here, and removed after
+  onResult: (result) => post(result), // each scenario as it ends, before the next starts
+  mask: (text) => masker(text), // every text of the results and every log line
+  log: (line) => appendToLog(line),
+  signal: abort.signal,
+});
+```
+
+- `scenarioKey(doc, file, image, source?)` is a SHA-256 of the flow's scenario build, the
+  scenarios file and the image. Equal keys give equal verdicts, so a commit that changed only a
+  README, or a step's binding the stubs never run, reuses the verdict before. Key order and
+  comments in the file do not count. `source` is the flow file's name (default
+  `<key>.flow.yaml`); give the same one each time. A key of one scenario is the key of a file
+  holding it alone.
+- `onResult` gets each `ScenarioResult` as its scenario ends; one that throws is logged and the run
+  goes on. `runScenarios` resolves with all of them, in file order.
+- `mask` passes every string of the results and every log line; object keys (host names, node
+  ids) are kept.
+- `execute` starts the process yourself, as `runFlow`'s hook does (default: a child process).
 
 ## `@ansible-flow/designer`
 
@@ -374,7 +419,7 @@ can be imported and is internal: it changes without notice.
 | `run/launch`, `run/redact`                               | `launchFields`, `parseInput`, `LaunchPlan`; `redactLine`, `secretValues`                        |
 | `protocol`                                               | `HostMessage`, `WebviewMessage`, `Snapshot`, `RunView`                                          |
 | `viewer`                                                 | `VIEWER_MESSAGES`, `viewerAllows`                                                               |
-| `scenario/scenarios`, `scenario/simulate`                | `parseScenarios`, `checkScenarios`; `simulateScenario`                                          |
+| `scenario/scenarios`, `scenario/simulate`                | `parseScenarios`, `checkScenarios`, `scenarioKey`; `simulateScenario`                           |
 | `awx/events`, `awx/workflow`, `awx/import`, `awx/survey` | `awxEventsToLines`; `workflowFromApi`; `importWorkflow`; `surveyFor`                            |
 | `ai/specs`, `ai/handlers`                                | `TOOL_SPECS`; `FlowIO`, `runTool`                                                               |
 | `inventory/files`, `inventory/edit`                      | `readInventory`, `InventoryFs`; `editInventory`, `InventoryOp`                                  |

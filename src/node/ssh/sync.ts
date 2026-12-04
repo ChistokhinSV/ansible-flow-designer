@@ -54,7 +54,10 @@ function walk(root: string, rel = ''): string[] {
 export async function listFiles(
   root: string,
   include: readonly string[] = [],
+  /** AFD-413: a snapshot, not a checkout: every file under it, Git not asked. */
+  snapshot = false,
 ): Promise<{ files: string[]; exec: Set<string> }> {
+  if (snapshot) return { files: walk(root), exec: new Set() };
   const listed = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']);
   // Not a repository, or a folder a repository above it ignores whole: every file under it.
   if (listed === undefined || listed === '') return { files: walk(root), exec: new Set() };
@@ -113,11 +116,13 @@ export function syncFolder(
   into: string,
   /** Folders of `root` copied whatever .gitignore says. */
   include: readonly string[] = [],
+  /** AFD-413: `root` is a snapshot, not a checkout: every file of it, Git not asked. */
+  snapshot = false,
 ): Promise<SyncResult> {
   const key = `${target.host}|${target.dir}|${into}`;
   const turn = (queue.get(key) ?? Promise.resolve()).then(
-    () => syncNow(target, root, into, include),
-    () => syncNow(target, root, into, include),
+    () => syncNow(target, root, into, include, snapshot),
+    () => syncNow(target, root, into, include, snapshot),
   );
   queue.set(
     key,
@@ -132,10 +137,11 @@ async function syncNow(
   into: string,
   /** Folders of `root` copied whatever .gitignore says. */
   include: readonly string[] = [],
+  snapshot = false,
 ): Promise<SyncResult> {
   const key = `${target.host}|${target.dir}|${into}|${root}`;
   const before = sent.get(key);
-  const { files, exec } = await listFiles(root, include);
+  const { files, exec } = await listFiles(root, include, snapshot);
   const now = manifest(root, files, exec);
   const changed = [...now.keys()].filter((f) => {
     const was = before?.get(f);

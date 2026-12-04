@@ -4,9 +4,13 @@
 // hosts, and the run's routing events say where each host really ended. Pure: the host or the CLI
 // writes the files and runs ansible-playbook.
 import { parse } from 'yaml';
+import { engineFor } from '../engine/engines';
+import type { GenerateResult } from '../engine/types';
+import { sha256 } from '../engine/util';
 import { flowFileKey } from '../flow/ids';
 import { modelOf } from '../flow/model';
 import { portsFor } from '../flow/ports';
+import { canonical } from '../flow/semantic';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { RunSummary } from '../run/events';
 import { arrivals } from '../run/view';
@@ -430,4 +434,44 @@ export function scenarioTemplate(doc: FlowDocument): string {
     `      host-02: ${end}`,
     '',
   ].join('\n');
+}
+
+/**
+ * The SCENARIO build of a flow (AFD-58): every step as its stub, with the `afd_simulate` hooks.
+ * `source` is the flow file's name, which the generated files point back to.
+ */
+export const scenarioBuild = (doc: FlowDocument, source: string): GenerateResult =>
+  engineFor(doc).generate(doc, { source, simulate: true, stubAll: true });
+
+/** AFD-413: what a scenario key is made of; a new version changes every key. */
+const KEY_VERSION = 'afd-scenario-key/1';
+
+/**
+ * AFD-413 (server ADR-0041 D1): a stable key of what a scenario check depends on: the flow's
+ * scenario build (what `stageScenario` stages), the scenarios file and the image it runs in.
+ * Equal keys give equal verdicts, so a host may reuse a verdict for a commit that changed none of
+ * them (a README, a step's binding, which the stubs never run). Key order in the file and its
+ * comments do not count. For a key of one scenario, pass a file of that scenario alone.
+ * `source` is the flow file's name, as the build is given it (default `<key>.flow.yaml`).
+ */
+export function scenarioKey(
+  doc: FlowDocument,
+  file: ScenarioFile,
+  image?: string,
+  source = `${String(doc.flow?.key ?? '')}.flow.yaml`,
+): string {
+  let build: unknown;
+  try {
+    const generated = scenarioBuild(doc, source);
+    build =
+      generated.ok && generated.files.length > 0
+        ? generated.files.map((f) => ({ name: f.name, text: f.text }))
+        : { findings: generated.findings };
+  } catch (e) {
+    // A flow the engine cannot read still has a key: checking it again finds the same error.
+    build = { error: (e as Error).message };
+  }
+  const parts = { build, file: canonical(file), image: image ?? null };
+  return sha256(`${KEY_VERSION}
+${JSON.stringify(canonical(parts))}`);
 }

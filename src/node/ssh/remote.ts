@@ -28,12 +28,17 @@ export async function syncWorkspace(
   paths: { root: string; probe: string },
   /** Folders of the repository copied whatever .gitignore says. */
   include: readonly string[] = [],
+  /**
+   * AFD-413: the repository is a snapshot (`git archive`), not a checkout: every file of it is
+   * copied, without asking Git (a folder above it may be another repository).
+   */
+  snapshot = false,
 ): Promise<string | undefined> {
   for (const [from, into] of [
     [paths.probe, 'probe'],
     [paths.root, 'repo'],
   ] as const) {
-    const r = await syncFolder(env, from, into, into === 'repo' ? include : []);
+    const r = await syncFolder(env, from, into, into === 'repo' ? include : [], snapshot);
     if (!r.ok) return r.error;
   }
   return undefined;
