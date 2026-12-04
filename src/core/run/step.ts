@@ -168,6 +168,8 @@ export interface StepState {
     reason: 'driver' | 'timeout';
     after?: boolean;
     failed?: string[];
+    /** AFD-409: those of `failed` that were unreachable (the failure pause said so). */
+    unreachable?: string[];
   };
   /** Debug runs: log point lines and condition errors, the newest `LOGS_KEPT`. */
   logs?: PointLog[];
@@ -251,6 +253,10 @@ export function stepState(events: Iterable<Record<string, unknown>>): StepState 
         state.paused = undefined;
       }
     } else if (e.event === 'stopped' && typeof e.node === 'string') {
+      // AFD-409: the stop names the failed hosts only; the pause it ends says which of them were
+      // unreachable.
+      const was = state.paused;
+      const lost = was && was.id === e.id ? (was.failed ?? []).filter((f) => f.unreachable) : [];
       state.paused = undefined;
       state.running = undefined;
       state.stopped = {
@@ -259,6 +265,7 @@ export function stepState(events: Iterable<Record<string, unknown>>): StepState 
         reason: e.reason === 'timeout' ? 'timeout' : 'driver',
         ...(e.after === true ? { after: true } : {}),
         ...(Array.isArray(e.failed) ? { failed: strings(e.failed) } : {}),
+        ...(lost.length ? { unreachable: lost.map((f) => f.host) } : {}),
       };
     } else if (e.event === 'stats') {
       state.paused = undefined;

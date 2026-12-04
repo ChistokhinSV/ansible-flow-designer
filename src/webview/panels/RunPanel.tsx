@@ -255,6 +255,18 @@ function Proposal({ run }: { run: RunView }) {
  * "1 of 3 hosts failed"; AFD-402: as the step's badge says it, "1 of 3 hosts unreachable" or
  * "2 of 3 hosts failed, 1 unreachable".
  */
+/**
+ * AFD-409: a host the run lists as failed that could not be reached at the step: its result there,
+ * Ansible's list of unreachable hosts, or the debug run's failure pause it was stopped at.
+ */
+function unreachableHost(run: RunView, f: { host: string; node?: Ulid }): boolean {
+  const s = run.summary;
+  if (f.node && s?.problems?.[f.node]?.[f.host]?.status === 'unreachable') return true;
+  if (s?.unreachable?.includes(f.host)) return true;
+  const stopped = run.step?.stopped;
+  return !!stopped?.unreachable?.includes(f.host) && (!f.node || f.node === stopped.node);
+}
+
 function stepFailed(r: { failed: number; hosts: number; unreachable?: number }, why: string) {
   const of = `of ${r.hosts} host${r.hosts === 1 ? '' : 's'}`;
   const out = why === 'failed' ? Math.min(r.unreachable ?? 0, r.failed) : 0;
@@ -557,8 +569,9 @@ export function RunPanel() {
                       `: ${forcedText(doc ?? undefined, planted)}`
                     ) : (
                       <>
-                        {' '}
-                        failed in {f.task}
+                        {/* AFD-409: a host that could not be reached was not failed by the task. */}
+                        {unreachableHost(run, f) ? ' was unreachable at ' : ' failed in '}
+                        {f.task}
                         {f.msg ? <span className="muted"> · {f.msg}</span> : null}
                       </>
                     )}

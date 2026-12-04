@@ -14,6 +14,7 @@ import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
 import type { LaunchPlan } from '../../../src/core/run/launch';
+import { stepState } from '../../../src/core/run/step';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { NodeRunPanel, RunPanel } from '../../../src/webview/panels/RunPanel';
@@ -323,6 +324,59 @@ describe('Run panel and top bar', () => {
     expect(hosts.textContent).not.toContain('before');
     // A finished run says nothing of what Continue would do.
     expect(section.querySelector('[data-pause-points]')).toBeNull();
+  });
+
+  it('AFD-409: a host stopped at an unreachable pause was unreachable, not failed', () => {
+    // The engine's events: a failure pause on an unreachable host, then Stop there.
+    const step = stepState([
+      {
+        event: 'pause',
+        id: 'k-1',
+        node: first.id,
+        play: `[x] ${first.title}`,
+        hosts: ['web-01', 'web-02', 'web-03'],
+        kind: 'failure',
+        failed: [{ host: 'web-02', task: '', msg: 'Unreachable', unreachable: true }],
+      },
+      {
+        event: 'stopped',
+        id: 'k-1',
+        node: first.id,
+        hosts: ['web-01', 'web-03'],
+        failed: ['web-02'],
+        reason: 'driver',
+        after: true,
+      },
+    ]);
+    expect(step.stopped?.unreachable).toEqual(['web-02']);
+    act(() =>
+      useUi.getState().setRun({
+        ...stopped,
+        summary: {
+          hosts: ['web-01', 'web-02', 'web-03'],
+          nodes: {},
+          outcome: {},
+          unreachable: [],
+          failures: [
+            {
+              host: 'web-02',
+              node: first.id,
+              task: `[x] ${first.title}`,
+              msg: 'Task failed: Failed to connect',
+            },
+          ],
+        } as never,
+        step: { ...step, every: false, points: [], debug: true },
+      }),
+    );
+    render(<RunPanel />);
+    const hosts = document.querySelector('[data-step-stopped-hosts]') as HTMLElement;
+    expect(hosts.textContent).toContain(`web-02 was unreachable at ${first.title}, then stopped`);
+    expect(hosts.textContent).toContain(`web-01 stopped after ${first.title}`);
+    expect(hosts.textContent).not.toContain('failed');
+    const failures = document.querySelector('[data-run-failures]') as HTMLElement;
+    expect(failures.textContent).toContain(`web-02 was unreachable at [x] ${first.title}`);
+    expect(failures.textContent).not.toContain('failed in');
   });
 
   it('AFD-379: a debug run is named as one; the live run is the run shown', () => {

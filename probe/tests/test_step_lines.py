@@ -56,3 +56,19 @@ def test_failure_pause_offers_retry_only_where_it_is_allowed():
         afd_step._failed_line("[apply] Apply config", 1, 1, 2, retry=False)
         == "Paused after Apply config: 1 host failed (attempt 2): Continue or Stop"
     )
+
+
+def test_unreachable_hosts_are_called_unreachable():
+    # AFD-409: not "1 of 2 hosts failed", and no empty task between two colons.
+    assert (
+        afd_step._failed_line("[ping] Check the host answers", 1, 2, 1, True, True)
+        == "Paused after Check the host answers: 1 of 2 hosts unreachable (attempt 1): "
+        "Retry, Continue or Stop"
+    )
+    lost = {"host": "sw-lost-01", "task": "", "msg": "Unreachable", "unreachable": True}
+    assert (
+        afd_step._failed_host_line("[ping] Check the host answers", lost)
+        == "  sw-lost-01: [ping] Check the host answers: unreachable"
+    )
+    failed = {"host": "fw-01", "task": "Push config", "msg": "rejected"}
+    assert afd_step._failed_host_line("[push] Push", failed) == "  fw-01: Push config: rejected"

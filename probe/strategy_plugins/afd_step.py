@@ -79,12 +79,31 @@ def _paused_line(play: str, hosts: int) -> str:
     return f"Paused before {title}: {waits} for Step, Continue or Stop"
 
 
-def _failed_line(play: str, failed: int, hosts: int, attempt: int, retry: bool = True) -> str:
+def _failed_line(
+    play: str,
+    failed: int,
+    hosts: int,
+    attempt: int,
+    retry: bool = True,
+    unreachable: bool = False,
+) -> str:
     title = re.sub(r"^\[[^\]]*\]\s*", "", play) or play
     of = f"{failed} of {hosts} hosts" if hosts > 1 else "1 host"
+    # AFD-409: hosts that could not be reached are unreachable, as the run's status says.
+    what = "unreachable" if unreachable else "failed"
     # AFD-404: Retry only where it is offered (a refused Retry was named all the same).
     answers = "Retry, Continue or Stop" if retry else "Continue or Stop"
-    return f"Paused after {title}: {of} failed (attempt {attempt}): {answers}"
+    return f"Paused after {title}: {of} {what} (attempt {attempt}): {answers}"
+
+
+def _failed_host_line(play: str, failed: dict) -> str:
+    """A failed host's line under a failure pause's line: "  sw-01: [ping] Ping: unreachable".
+
+    AFD-409: an unreachable host has no task of its own (the step could not start on it): the
+    step's play stands in, and it says unreachable, not an empty task between two colons."""
+    if failed.get("unreachable"):
+        return f"  {failed['host']}: {failed.get('task') or play}: unreachable"[:300]
+    return f"  {failed['host']}: {failed.get('task') or ''}: {failed.get('msg') or ''}"[:300]
 
 
 def _log_line(play: str, event: dict) -> str | None:
@@ -394,9 +413,10 @@ class StrategyModule(LinearStrategy):
         if kind == "failure":
             failed = extra.get("failed") or []
             attempt = extra.get("attempt", 1)
-            display.display(_failed_line(name, len(failed), len(names), attempt, not refused))
+            lost = bool(failed) and all(f.get("unreachable") for f in failed)
+            display.display(_failed_line(name, len(failed), len(names), attempt, not refused, lost))
             for f in failed:
-                display.display(f"  {f['host']}: {f.get('task') or ''}: {f.get('msg') or ''}"[:300])
+                display.display(_failed_host_line(name, f))
         else:
             # AFS-205: in plain words, once: "Paused before Read facts: 2 hosts wait for Step, ...".
             display.display(_paused_line(name, len(names)))
