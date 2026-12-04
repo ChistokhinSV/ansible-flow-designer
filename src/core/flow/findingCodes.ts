@@ -268,6 +268,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',
     fix: 'Write the path from the repository root (templates/motd.j2), or add the file there.',
   },
+  'script-binding': {
+    meaning:
+      'A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates.',
+    fix: 'Bind the script on a task, upgrade the flow format, name it by its path from the repository root (scripts/check.py), and pass values as inputs: the script reads them as JSON from AFD_INPUT.',
+  },
   'binding-playbook-dir': {
     meaning:
       "A binding reads playbook_dir. Generated plays run from the flow's generated/ folder, so paths next to the source playbook are not found there.",

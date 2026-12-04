@@ -28,6 +28,7 @@ import { registerName } from '../../core/flow/dataNames';
 import { isBareParam } from '../../core/flow/keywords';
 import type { FlowModel } from '../../core/flow/model';
 import { repoSetsName } from '../../core/flow/origin';
+import { SCRIPT_OPTIONS, SCRIPT_PARAM_NAMES } from '../../core/flow/script';
 import type { ContractField, FlowNode } from '../../core/flow/types';
 import { sameValue, textOfValue, valueOfText } from '../../core/flow/valueText';
 import type { CatalogDoc, PlaybookInfo, RoleInfo } from '../../core/protocol';
@@ -55,6 +56,7 @@ const KINDS: { kind: BindKind; label: string }[] = [
   { kind: 'module', label: 'Module' },
   { kind: 'role', label: 'Role' },
   { kind: 'playbook', label: 'Playbook' },
+  { kind: 'script', label: 'Script' },
 ];
 
 export interface DraftProps {
@@ -186,6 +188,8 @@ export function Implementation(props: DraftProps) {
             />
           ) : draft.kind === 'role' ? (
             <RoleDoc {...props} role={role} reading={roles.loading} />
+          ) : draft.kind === 'script' ? (
+            <ScriptDoc path={draft.ref} />
           ) : (
             <PlaybookDoc playbook={playbook} />
           )}
@@ -223,9 +227,14 @@ function Find({
       kind,
       ref,
       params: ref === draft.ref && kind === draft.kind ? draft.params : {},
-      register: kind === 'module' ? draft.register || registerName(node) : '',
+      register: kind === 'module' || kind === 'script' ? draft.register || registerName(node) : '',
       ...extra,
     });
+  // AFD-275: a script is named by its path; it is used on Enter or with the button, not per key.
+  const pickScript = () => {
+    const path = query.trim();
+    if (path) choose('script', path, path === draft.ref ? {} : { params: {} });
+  };
   const filter = query.trim().toLowerCase();
   return (
     <>
@@ -248,16 +257,45 @@ function Find({
           ? 'Search modules'
           : draft.kind === 'role'
             ? 'Filter roles'
-            : 'Filter playbooks'}
+            : draft.kind === 'script'
+              ? 'Script path in the repository'
+              : 'Filter playbooks'}
       </label>
-      <input
-        id={id}
-        className="afd-input"
-        value={query}
-        placeholder={draft.kind === 'module' ? suggestion || 'vlan, restart service…' : ''}
-        onChange={(e) => setQuery(e.target.value)}
-        data-catalog-search
-      />
+      {draft.kind === 'script' ? (
+        <div className="afd-script-path">
+          <input
+            id={id}
+            className="afd-input mono"
+            value={query}
+            placeholder={draft.ref || 'scripts/check.py'}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              pickScript();
+            }}
+            data-catalog-search
+          />
+          <button
+            type="button"
+            className="secondary"
+            disabled={!query.trim()}
+            onClick={pickScript}
+            data-use-script
+          >
+            Use Script
+          </button>
+        </div>
+      ) : (
+        <input
+          id={id}
+          className="afd-input"
+          value={query}
+          placeholder={draft.kind === 'module' ? suggestion || 'vlan, restart service…' : ''}
+          onChange={(e) => setQuery(e.target.value)}
+          data-catalog-search
+        />
+      )}
       <div className="afd-chips">
         {status.environment ? (
           <span className="afd-chip afd-ctx">in {status.environment}</span>
@@ -274,7 +312,12 @@ function Find({
           {status.message ?? 'Loading the catalog…'}
         </p>
       ) : null}
-      {draft.kind === 'module' ? (
+      {draft.kind === 'script' ? (
+        <p className="muted">
+          A shell or Python script from this repository, run through Ansible: on each arriving host,
+          or on the controller.
+        </p>
+      ) : draft.kind === 'module' ? (
         <>
           {!query.trim() && suggestion ? (
             <p className="muted afd-suggested">Suggested from intent: “{suggestion}”</p>
@@ -654,6 +697,33 @@ function RoleDoc({
   );
 }
 
+/** AFD-275: what a script step gets and gives, the contract a script author writes to. */
+function ScriptDoc({ path }: { path: string }) {
+  return (
+    <div className="afd-doc" data-doc={path}>
+      <h3 className="mono">{path}</h3>
+      <ul>
+        <li>
+          It gets the node's inputs as one JSON object in the{' '}
+          <span className="mono">AFD_INPUT</span> environment variable; on the controller also on
+          standard input.
+        </li>
+        <li>
+          For outputs it prints one JSON object: each output reads the key of its name. An output
+          from <span className="mono">impl.register</span> reads the whole result (rc, stdout,
+          stderr).
+        </li>
+        <li>A non-zero exit code sends the host to failed_hosts.</li>
+        <li>
+          It reports no change unless the changed_when keyword says so. A check-mode run skips it (
+          <span className="mono">AFD_CHECK_MODE</span> says which run it is when the check_mode
+          keyword is false).
+        </li>
+      </ul>
+    </div>
+  );
+}
+
 function PlaybookDoc({ playbook }: { playbook?: PlaybookInfo }) {
   if (!playbook) return <p className="muted afd-empty">Choose a playbook from this repository.</p>;
   return (
@@ -741,8 +811,15 @@ function Configure({
       ? documentedOptions(draft.ref, doc?.options)
       : draft.kind === 'role'
         ? role?.entry_points[entry]?.options
-        : undefined;
-  const groups = paramGroups(options, draft.params, extra);
+        : draft.kind === 'script'
+          ? SCRIPT_OPTIONS
+          : undefined;
+  // A script's few params are all shown, set or not.
+  const groups = paramGroups(
+    options,
+    draft.params,
+    draft.kind === 'script' ? [...SCRIPT_PARAM_NAMES, ...extra] : extra,
+  );
   const optional = [...groups.set, ...groups.added];
   const known = new Set(Object.keys(options ?? {}));
   const free = Object.keys(draft.params).filter((k) => !known.has(k) && k !== 'tasks_from');
@@ -793,7 +870,9 @@ function Configure({
         </div>
       ) : null}
       {groups.rest.length > 0 ? <ParamPicker fields={groups.rest} onPick={addParam} /> : null}
-      {draft.kind !== 'module' || !options || takesFreeKeys(draft.ref) ? (
+      {draft.kind === 'script' ? null : draft.kind !== 'module' ||
+        !options ||
+        takesFreeKeys(draft.ref) ? (
         <FreeVars
           names={free}
           params={draft.params}
@@ -808,7 +887,9 @@ function Configure({
           {...fieldProps}
         />
       ) : null}
-      {draft.kind === 'module' ? <Register node={node} draft={draft} setDraft={setDraft} /> : null}
+      {draft.kind === 'module' || draft.kind === 'script' ? (
+        <Register node={node} draft={draft} setDraft={setDraft} />
+      ) : null}
       <ul className="afd-checklist" aria-label="Checks">
         {items.map((i) => (
           <li key={i.text} className={`check-${i.state}`}>

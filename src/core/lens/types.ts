@@ -173,7 +173,7 @@ export interface InventoryState {
 }
 
 export interface CodeNodeFacts {
-  kind: 'module' | 'role' | 'playbook';
+  kind: 'module' | 'role' | 'playbook' | 'script';
   ref: string;
   fqcn?: string;
   collection?: string;

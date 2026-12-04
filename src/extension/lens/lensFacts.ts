@@ -97,6 +97,11 @@ export async function readCode(
         };
         continue;
       }
+      // AFD-275: a script is a repository file, not something the environment's catalog knows.
+      if (impl.kind === 'script') {
+        nodes[node.id] = { kind: 'script', ref: impl.ref, state: 'unknown' };
+        continue;
+      }
       const parts = impl.ref.split('.');
       const collection = parts.length >= 3 ? `${parts[0]}.${parts[1]}` : undefined;
       if (impl.kind === 'role') {

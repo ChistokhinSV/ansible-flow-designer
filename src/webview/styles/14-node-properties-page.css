@@ -220,6 +220,18 @@
   flex: 1;
 }
 
+/* AFD-275: the script path and its Use Script button share one row; the path takes the room. */
+.afd-script-path {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.afd-script-path .afd-input {
+  flex: 1;
+  min-width: 0;
+}
+
 .afd-results {
   list-style: none;
   margin: 0;

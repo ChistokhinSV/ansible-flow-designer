@@ -20,7 +20,7 @@ import {
   type VarIndex,
 } from '../inventory/varIndex';
 import { MAGIC } from '../view/jinjaVocabulary';
-import { outputVar, registerName } from './dataNames';
+import { outputVar, registerName, registersResult } from './dataNames';
 import { liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { factSource, setFactNames } from './facts';
 import { exprRefs, refsIn } from './jinja';
@@ -459,7 +459,7 @@ class Walk {
     }
     // A module step's registered result read by its register name.
     const reg = upstreamNodes(this.model, reader.id).find(
-      (up) => up.impl?.kind === 'module' && registerName(up) === name,
+      (up) => registersResult(up.impl) && registerName(up) === name,
     );
     if (reg) {
       this.register(reg, [], depth);

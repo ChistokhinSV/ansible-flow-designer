@@ -47,7 +47,8 @@ export interface Edge {
 }
 
 export interface ImplBinding {
-  kind: 'module' | 'role' | 'playbook';
+  /** AFD-275: `script` runs a repository script (ref: its path) through Ansible; see flow/script.ts. */
+  kind: 'module' | 'role' | 'playbook' | 'script';
   ref: string;
   collection_version?: string;
   params?: Record<string, unknown>;

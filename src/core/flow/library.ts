@@ -10,6 +10,7 @@ import { localFileOf } from './localFiles';
 import { buildModel, type FlowModel, modelOf } from './model';
 import { portsFor } from './ports';
 import { isLibraryRef, refDesign } from './refs';
+import { scriptPath } from './script';
 import { contentStatus } from './status';
 import { flowText } from './text';
 import type { Contract, Edge, FlowDocument, FlowNode, Ulid } from './types';
@@ -151,6 +152,8 @@ function needOf(step: FlowNode): Omit<LibraryNeed, 'step' | 'title'> | undefined
   // from this repository's roles/.
   if (impl.kind === 'role')
     return impl.ref.includes('.') ? undefined : { kind: 'role', path: impl.ref };
+  // AFD-275: a script step needs its file in the repository it is copied to.
+  if (impl.kind === 'script') return { kind: 'file', path: scriptPath(impl.ref) };
   const file = localFileOf(impl.ref, impl.params);
   return file ? { kind: 'file', path: file.path } : undefined;
 }

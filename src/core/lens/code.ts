@@ -35,7 +35,11 @@ export function codeLens(doc: FlowDocument, facts: CodeFacts | undefined): LensV
       bound++;
       const version = nf?.version;
       list.push({
-        text: `${short(impl.ref)}${version ? ` ${version}` : ''}`,
+        // AFD-275: a script's path has dots of its own; its file name says what it is.
+        text:
+          impl.kind === 'script'
+            ? (impl.ref.split('/').at(-1) ?? impl.ref)
+            : `${short(impl.ref)}${version ? ` ${version}` : ''}`,
         title: `${impl.kind} ${nf?.fqcn ?? impl.ref}${nf?.collection ? ` (${nf.collection})` : ''}`,
         tone: nf && nf.state !== 'ok' && nf.state !== 'unknown' ? 'warn' : undefined,
       });

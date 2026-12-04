@@ -339,7 +339,7 @@ Write the flow's generated/ code again from the file as it is (after the file wa
 
 ### bind
 
-Bind what the node runs (a module, role or playbook), or null for a TODO stub. Prefer modules the catalog knows.
+Bind what the node runs (a module, role, playbook or script), or null for a TODO stub. Prefer modules the catalog knows. A script (format 2) is a shell or Python file of the repository: {kind: script, ref: scripts/check.py, params: {run_on: controller}}; it reads the inputs as JSON from AFD_INPUT and prints a JSON object whose keys are its outputs.
 
 - `node` (string, required): A node by key (check-ntp), or subflow/step for a step inside a subflow (fix-ntp/push-config).
 - `impl` (object | null, required): The binding; null removes it.
@@ -489,6 +489,7 @@ Lay out a level again with the auto-layout and store every position (positions o
 | notify-no-change | A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change. | Notify from the module step that makes the change, or bind this step to a module. |
 | notify-unknown | A step notifies a name that is no handler's key and no topic a handler of its level listens to. | Mark the step to notify Runs When Notified, add the name to a handler's topics, or fix the name. |
 | binding-file-missing | A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root. | Write the path from the repository root (templates/motd.j2), or add the file there. |
+| script-binding | A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates. | Bind the script on a task, upgrade the flow format, name it by its path from the repository root (scripts/check.py), and pass values as inputs: the script reads them as JSON from AFD_INPUT. |
 | binding-playbook-dir | A binding reads playbook_dir. Generated plays run from the flow's generated/ folder, so paths next to the source playbook are not found there. | Write repository paths from {{ afd_repo_root }}, the repository root the generated play sets; a shared task file can use {{ afd_repo_root | default(playbook_dir) }} so it works from the source playbook too. |
 | binding-connection-local | A step runs a network module (CLI, NETCONF or REST), and the repository's inventory sets ansible_connection: local for its hosts: the run fails with "Connection type local is not valid for this module". Shown only where the designer has read the repository. | Set ansible_connection to ansible.netcommon.network_cli (or httpapi, netconf) for those hosts in the inventory, or bind a module that runs locally. |
 | binding-unknown-var | A binding parameter (assert that included) uses a variable no input provides. In an assert's that, x is defined is the test itself, not a fallback: a warning, since the assert fails wherever nothing sets x. | Add the input the message names (set_io) or fix the name. A variable set outside the flow at run time (AWX or Kestra extra vars, inventory, a caller) goes into flow.external_vars (update_flow). |

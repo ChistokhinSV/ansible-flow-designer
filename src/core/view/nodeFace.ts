@@ -3,6 +3,7 @@
 import { NODE_TYPE_LABEL } from '../export/details';
 import { purposeOf } from '../flow/format';
 import { keywordHint } from '../flow/keywords';
+import { scriptLabel } from '../flow/script';
 import type { FlowNode } from '../flow/types';
 
 /** The normal path carries no label at rest: hosts that went on as planned. */
@@ -31,7 +32,8 @@ export function subLine(node: FlowNode): string {
   if (node.type === 'decision') return node.condition ? `if ${node.condition}` : 'Decision';
   // AFD-86: a task without a binding says so (round 1: "Task" told the participant nothing, P12).
   const what =
-    node.impl?.ref ??
+    // AFD-275: a script says it is one, and where it runs when not on the hosts.
+    (node.impl?.kind === 'script' && node.impl.ref ? scriptLabel(node.impl) : node.impl?.ref) ??
     (node.type === 'task'
       ? `${NODE_TYPE_LABEL.task} · not implemented yet`
       : NODE_TYPE_LABEL[node.type]);

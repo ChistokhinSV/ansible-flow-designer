@@ -29,7 +29,7 @@ import { planSegments, type Segment } from '../flow/segments';
 import type { Edge, FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { Finding } from '../flow/validate';
 import { plainText } from '../view/markdown';
-import { bindingTask, inputVars, isIncludeTasks, stubFacts } from './binding';
+import { bindingTask, inputVars, isIncludeTasks, scriptOutput, stubFacts } from './binding';
 import { withoutDisabled } from './bypass';
 import { recordInputsTask } from './recordInputs';
 import { effectiveTargets } from './targets';
@@ -721,7 +721,7 @@ class Generator {
         name: `[${node.key}] target done`,
         'ansible.builtin.group_by': {
           key:
-            kind === 'module'
+            kind === 'module' || kind === 'script'
               ? `{{ '${failedOnTarget}' if (${reg}.unreachable | default(false)) else '${done}' }}`
               : done,
         },
@@ -1027,11 +1027,21 @@ class Generator {
    * output the code did not set stays unset, and its reader fails as it would have.
    */
   private captures(node: FlowNode): Out[] {
-    return capturedOutputs(this.model, node).map(([out, name]) => ({
-      name: captureTaskName(node.key, out),
-      'ansible.builtin.set_fact': { [name]: `{{ ${out} }}` },
-      when: `${out} is defined`,
-    }));
+    // AFD-275: a script step's outputs are the keys of the JSON object it printed.
+    const script =
+      node.impl?.kind === 'script' && node.impl.ref && !this.opts.stubAll
+        ? registerName(node)
+        : undefined;
+    return capturedOutputs(this.model, node).map(([out, name]) => {
+      const read = script
+        ? scriptOutput(script, out)
+        : { value: `{{ ${out} }}`, when: `${out} is defined` };
+      return {
+        name: captureTaskName(node.key, out),
+        'ansible.builtin.set_fact': { [name]: read.value },
+        when: read.when,
+      };
+    });
   }
 
   /**
@@ -1044,6 +1054,8 @@ class Generator {
     if (!impl?.ref || impl.kind === 'playbook') return {};
     const reads =
       impl.kind === 'role' ||
+      // AFD-275: a script is read from the repository by path.
+      impl.kind === 'script' ||
       isIncludeTasks(impl.ref) ||
       // AFD-291: a relative file the step reads is written from the root.
       (impl.kind === 'module' && !!localFileOf(impl.ref, impl.params)) ||
@@ -1067,7 +1079,10 @@ class Generator {
     const enabled = new Set(portsFor(node).map((p) => p.name));
     const impl = node.impl?.ref ? node.impl : undefined;
     const kind =
-      !this.opts.stubAll && (impl?.kind === 'module' || impl?.kind === 'role') ? impl.kind : 'todo';
+      !this.opts.stubAll &&
+      (impl?.kind === 'module' || impl?.kind === 'role' || impl?.kind === 'script')
+        ? impl.kind
+        : 'todo';
     const sim = this.opts.simulate && kind === 'todo';
     const timeout = timeoutValue(node.settings?.timeout);
     const reg = registerName(node, impl);
@@ -1108,7 +1123,7 @@ class Generator {
     // ok_hosts, refined by unchanged (module results or simulation) and unreachable (module
     // results ignore unreachable so the host stays routable, ADR-0009).
     const okChoices: Choice[] = [];
-    if (kind === 'module') {
+    if (kind === 'module' || kind === 'script') {
       const group = enabled.has('unreachable')
         ? on('unreachable')
         : this.unreachableNotEnabled(ctx, node);

@@ -54,7 +54,7 @@ export async function scanFlow(
       const tf = tasksFromOf(node);
       roles.set(`${impl.ref}|${tf ?? ''}`, { name: impl.ref, tasks_from: tf });
     } else if (impl.kind === 'playbook') playbooks.add(impl.ref.replace(/^\.\//, ''));
-    else modules.add(impl.ref);
+    else if (impl.kind === 'module') modules.add(impl.ref);
   }
 
   const compiled = await probe.client.call<{

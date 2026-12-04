@@ -437,13 +437,14 @@
           "enum": [
             "module",
             "role",
-            "playbook"
+            "playbook",
+            "script"
           ],
-          "description": "module, role or playbook."
+          "description": "module, role, playbook or script (a shell or Python script from the repository, run through Ansible; format 2)."
         },
         "ref": {
           "type": "string",
-          "description": "Fully qualified module or role name (e.g. ansible.builtin.ping, netops.baseline), or the playbook path in the repository."
+          "description": "Fully qualified module or role name (e.g. ansible.builtin.ping, netops.baseline), or the path in the repository of the playbook or script (scripts/check.py)."
         },
         "collection_version": {
           "type": "string",
@@ -451,7 +452,7 @@
         },
         "params": {
           "type": "object",
-          "description": "Module parameters or role variables. Jinja may reference inputs by name."
+          "description": "Module parameters or role variables. Jinja may reference inputs by name. A script takes run_on (targets: copied to each host and run there, the default; controller: run on the controller once per host), interpreter (python3, bash; unset: the script's #! line on the targets, Ansible's Python for .py and bash for .sh on the controller), args (a command line; Jinja may read inputs) and creates (a path: when it exists the script is skipped). The script gets the node's inputs as a JSON object in the AFD_INPUT environment variable (on the controller also on stdin), and AFD_CHECK_MODE (true or false); for outputs it prints one JSON object, and each output without from is the key of its name. A non-zero exit code fails the host. It reports no change unless keywords.changed_when says so, and a check-mode run skips it unless keywords.check_mode is false."
         },
         "register": {
           "type": "string",

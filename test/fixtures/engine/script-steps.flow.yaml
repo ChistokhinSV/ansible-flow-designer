@@ -1,0 +1,143 @@
+# Engine test flow (AFD-275; written by key): script steps run a Python and a shell script from the
+# repository on the controller and on the targets; inputs reach them as JSON, outputs come from the
+# JSON they print, and a non-zero exit code sends the host to failed_hosts.
+schema_version: 2
+flow:
+  key: script-steps
+  name: Engine test · script steps
+  version: 1
+  owner: netops
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+    site:
+      type: string
+      default: lab
+nodes:
+  - key: start
+    type: start
+    title: Start
+  - key: py-ctl
+    type: task
+    title: Python on the controller
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+      fail_on: {type: string, default: h02}
+    outputs:
+      greeting: {type: string}
+      piped: {type: boolean}
+      result: {type: dict, from: impl.register}
+    impl:
+      kind: script
+      ref: scripts/greet.py
+      params:
+        run_on: controller
+        args: "{{ inventory_hostname }} --stdin"
+  - key: refused
+    type: task
+    title: Note the refusal
+    status: implemented
+    impl:
+      kind: module
+      ref: ansible.builtin.debug
+      params:
+        msg: refused
+  - key: sh-ctl
+    type: task
+    title: Shell on the controller
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+    outputs:
+      words: {type: integer}
+      same: {type: string}
+    impl:
+      kind: script
+      ref: ./scripts/count.sh
+      params:
+        run_on: controller
+        args: --stdin one two
+  - key: py-tgt
+    type: task
+    title: Python on the targets
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+    outputs:
+      greeting: {type: string}
+    impl:
+      kind: script
+      ref: scripts/greet.py
+      params:
+        args: "{{ inventory_hostname }}"
+  - key: sh-tgt
+    type: task
+    title: Shell on the targets
+    status: implemented
+    outputs:
+      mode: {type: string}
+      words: {type: integer}
+    impl:
+      kind: script
+      ref: scripts/count.sh
+      params:
+        run_on: targets
+        interpreter: sh
+        args: a b c
+  - key: check
+    type: task
+    title: Check what the scripts gave
+    status: implemented
+    inputs:
+      greet_ctl: {type: string, from: py-ctl.greeting}
+      piped_ctl: {type: boolean, from: py-ctl.piped}
+      ctl_rc: {type: integer, from: py-ctl.result.rc}
+      ctl_words: {type: integer, from: sh-ctl.words}
+      ctl_same: {type: string, from: sh-ctl.same}
+      greet_tgt: {type: string, from: py-tgt.greeting}
+      tgt_mode: {type: string, from: sh-tgt.mode}
+      tgt_words: {type: integer, from: sh-tgt.words}
+    impl:
+      kind: module
+      ref: ansible.builtin.assert
+      params:
+        that:
+          - greet_ctl == 'hello lab from ' ~ inventory_hostname
+          - piped_ctl
+          - ctl_rc == 0
+          - ctl_words == 2
+          - ctl_same == 'yes'
+          - greet_tgt == 'hello lab from ' ~ inventory_hostname
+          - tgt_mode == 'false'
+          - tgt_words == 3
+      keywords:
+        # A check-mode run skips the scripts, so there is nothing to check.
+        when: not ansible_check_mode
+  - key: handled
+    type: end
+    title: Refusal noted
+    outcome: success
+  - key: done
+    type: end
+    title: Done
+    outcome: success
+edges:
+  - from: {node: start, port: ok_hosts}
+    to: {node: py-ctl, port: in}
+  - from: {node: py-ctl, port: failed_hosts}
+    to: {node: refused, port: in}
+  - from: {node: refused, port: ok_hosts}
+    to: {node: handled, port: in}
+  - from: {node: py-ctl, port: ok_hosts}
+    to: {node: sh-ctl, port: in}
+  - from: {node: sh-ctl, port: ok_hosts}
+    to: {node: py-tgt, port: in}
+  - from: {node: py-tgt, port: ok_hosts}
+    to: {node: sh-tgt, port: in}
+  - from: {node: sh-tgt, port: ok_hosts}
+    to: {node: check, port: in}
+  - from: {node: check, port: ok_hosts}
+    to: {node: done, port: in}

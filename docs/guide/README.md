@@ -49,7 +49,8 @@ playbooks are generated from it.
 - [Merging flows in git](how-to/merging-flows.md)
 
 **Implementing**
-- [Bind a step to a module, role or playbook](how-to/binding-and-catalog.md)
+- [Bind a step to a module, role, playbook or script](how-to/binding-and-catalog.md)
+- [Run a script from the repository](how-to/script-steps.md)
 - [Data between steps](how-to/data-between-steps.md)
 - [Files, templates and variables in the repository](how-to/repository-files.md)
 - [Retries and polling](how-to/polling-and-retries.md)

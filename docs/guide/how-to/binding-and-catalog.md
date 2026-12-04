@@ -1,4 +1,4 @@
-# Bind a step to a module, role or playbook
+# Bind a step to a module, role, playbook or script
 
 A step without a binding runs as a TODO message, which is fine while you design. Binding it says
 what it really runs. Select the node and open the **Binding** tab of its Details (right panel), or
@@ -18,13 +18,15 @@ right-click → **Binding…**.
 
 ## Find
 
-Choose **Module**, **Role** or **Playbook**.
+Choose **Module**, **Role**, **Playbook** or **Script**.
 - **Modules** come from your environment's catalog. The search starts from the node's intent and
   ranks results by your words, `ansible.builtin`, the collections the repository already uses and
   the inventory's platform (`ansible_network_os`).
 - Badges: _in EE_, _check mode_, _diff_, _read-only_, _other platform_ (dimmed), _deprecated_.
 - **Roles** come from your `roles_path`, with their `meta/argument_specs.yml`; **playbooks** from
   the repository.
+- **A script** is named by its path in the repository: type it and press Enter or **Use Script**
+  ([run a script from the repository](script-steps.md)).
 
 The first search in a folder reads every collection's docs from the environment
 (`ansible-doc --metadata-dump`, about 30 seconds for a full execution environment). After that,
@@ -37,7 +39,9 @@ The **About** fold shows the docs of what you picked, with **Full Docs** at its 
 - **a module:** its docs, the parameter table (**+** on a row adds that parameter to Configure),
   the returns (click one to make it a node output) and an example;
 - **a role:** its entry points and argument spec;
-- **a playbook:** its plays and the hosts they target.
+- **a playbook:** its plays and the hosts they target;
+- **a script:** what it gets and gives (inputs as JSON in `AFD_INPUT`, outputs as the JSON it
+  prints).
 
 ## Configure
 

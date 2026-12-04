@@ -42,6 +42,7 @@ import {
   portsFor,
 } from './ports';
 import { copySubflow, parseRefFrom, refDesign, refFor } from './refs';
+import { scriptParamsProblem, scriptPathProblem } from './script';
 import { nodeDesigns, testedDropBack } from './semantic';
 import { canMarkTested, contentStatus, hasStatus, statusAfterBinding, statusFor } from './status';
 import {
@@ -1741,9 +1742,17 @@ function setBinding(
     throw new CommandError('bad-type', `A ${node.type} node has no implementation`);
   if (cmd.impl) {
     if (!cmd.impl.ref.trim())
-      throw new CommandError('bad-ref', 'Choose a module, role or playbook');
+      throw new CommandError('bad-ref', 'Choose a module, role, playbook or script');
     const bad = cmd.impl.register ? varNameProblem(cmd.impl.register) : undefined;
     if (bad) throw new CommandError('bad-name', bad);
+    if (cmd.impl.kind === 'script') {
+      // AFD-275: a script runs in a task's place; older designers do not know the kind.
+      if (node.type !== 'task')
+        throw new CommandError('bad-type', 'Only a task runs a script; a subflow runs its steps');
+      requireFormat(state(tx).doc, 2, 'A script step');
+      const problem = scriptPathProblem(cmd.impl.ref) ?? scriptParamsProblem(cmd.impl.params);
+      if (problem) throw new CommandError('bad-ref', problem);
+    }
   }
   for (const side of ['inputs', 'outputs'] as const) {
     for (const [name, field] of Object.entries(cmd[side] ?? {})) {

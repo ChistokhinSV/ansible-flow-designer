@@ -141,10 +141,10 @@ One input or output field.
 
 What the node runs: an Ansible module, a role or a playbook. null or absent: the node runs as a TODO stub (walking skeleton).
 
-- `kind` (module | role | playbook, required): module, role or playbook.
-- `ref` (string, required): Fully qualified module or role name (e.g. ansible.builtin.ping, netops.baseline), or the playbook path in the repository.
+- `kind` (module | role | playbook | script, required): module, role, playbook or script (a shell or Python script from the repository, run through Ansible; format 2).
+- `ref` (string, required): Fully qualified module or role name (e.g. ansible.builtin.ping, netops.baseline), or the path in the repository of the playbook or script (scripts/check.py).
 - `collection_version` (string): Collection version the binding was made against.
-- `params` (object): Module parameters or role variables. Jinja may reference inputs by name.
+- `params` (object): Module parameters or role variables. Jinja may reference inputs by name. A script takes run_on (targets: copied to each host and run there, the default; controller: run on the controller once per host), interpreter (python3, bash; unset: the script's #! line on the targets, Ansible's Python for .py and bash for .sh on the controller), args (a command line; Jinja may read inputs) and creates (a path: when it exists the script is skipped). The script gets the node's inputs as a JSON object in the AFD_INPUT environment variable (on the controller also on stdin), and AFD_CHECK_MODE (true or false); for outputs it prints one JSON object, and each output without from is the key of its name. A non-zero exit code fails the host. It reports no change unless keywords.changed_when says so, and a check-mode run skips it unless keywords.check_mode is false.
 - `register` (string): Variable that keeps the task result; outputs read it with from: impl.register.
 - `keywords` (object): Ansible task keywords written on the generated task as they are (module and role bindings). Jinja may reference inputs by name; when, changed_when and failed_when are Jinja tests without braces. What the flow models itself is set there instead: register (impl.register), tags, become, timeout, retries, delay and until (settings), handlers (steps with when: <register> is changed), block and rescue (subflows and failure paths).
 

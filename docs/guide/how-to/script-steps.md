@@ -1,0 +1,96 @@
+# Run a script from the repository
+
+A step can run a shell or Python script kept in the repository. It runs through Ansible, so it
+behaves the same in VS Code, in AWX and on Ansible Flow Server.
+
+## Bind the script
+
+Select the step, open the **Binding** tab and choose **Script**. Type the script's path from the
+repository root (`scripts/collect.py`) and press Enter or **Use Script**. A path that is not in
+the repository is a warning; an absolute path, one that leaves the repository or one with Jinja
+is a problem.
+
+**Configure** then shows:
+
+- **run_on:** `targets` (the default) copies the script to each arriving host and runs it there;
+  `controller` runs it where Ansible runs, once for each arriving host.
+- **interpreter:** the program that runs it, such as `python3` or `bash`. Left empty, the
+  script's `#!` line runs it on the hosts; on the controller Ansible's own Python runs a `.py`
+  file and `bash` a `.sh` file.
+- **args:** a command line, such as `--site {{ site }} --verbose`. It can read the step's inputs.
+- **creates:** a path; when it exists, the script is skipped.
+- **Register result as:** the variable that keeps the result (exit code, output). **Expose as
+  node output** makes the whole result an output.
+
+The **Generated task** at the bottom shows the Ansible task it becomes.
+
+## What the script gets and gives
+
+| What               | How                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| The step's inputs  | One JSON object in the `AFD_INPUT` environment variable. On the controller also on standard input. |
+| Check mode         | `AFD_CHECK_MODE` is `true` or `false`.                                                             |
+| The step's outputs | The script prints one JSON object; each output reads the key of its name.                          |
+| Failure            | An exit code other than 0 sends the host to `failed_hosts`.                                        |
+| Change             | The step reports no change, unless the `changed_when` task keyword says otherwise.                 |
+
+A step with the inputs `site` and `device` and the outputs `serial` and `uptime`:
+
+```python
+#!/usr/bin/env python3
+import json
+import os
+import sys
+
+data = json.loads(os.environ["AFD_INPUT"])  # {"site": "lab", "device": "fw-01"}
+if not data["device"]:
+    print("no device", file=sys.stderr)
+    sys.exit(2)  # the host takes failed_hosts
+print(json.dumps({"serial": "FX1234", "uptime": 3600}))
+```
+
+The same in a shell script, with `jq` where it is installed:
+
+```sh
+#!/bin/sh
+device=$(printf '%s' "$AFD_INPUT" | jq -r .device)
+printf '{"serial": "%s-0001", "uptime": %d}\n' "$device" 3600
+```
+
+- **Outputs:** an output with a `from` of `impl.register` (or `impl.register.rc`,
+  `impl.register.stderr`) reads the registered result instead of the printed JSON. When the
+  script prints nothing, its outputs stay unset; when it prints something that is not JSON while
+  the step has outputs, the host fails.
+- **Print only the JSON** on standard output; write messages to standard error.
+
+## Check mode
+
+Ansible does not run scripts in check mode, so a check run (a skeleton run, the AI tools' runs)
+skips the step: every host goes on, and its outputs stay unset. Give the steps that read them a
+default, or `when: not ansible_check_mode` in their task keywords. A script that only reads can
+run in check mode too: set the task keyword `check_mode: false` and let it look at
+`AFD_CHECK_MODE`. The AI tools refuse to run a flow with such a step, as they do for any
+`check_mode: false`.
+
+## In the flow file
+
+A script step needs flow format 2 (**Ansible Flow: Upgrade Flow Format**).
+
+```yaml
+- key: collect
+  type: task
+  title: Collect the serial numbers
+  inputs:
+    site: { type: string, from: flow.site }
+  outputs:
+    serial: { type: string }
+  impl:
+    kind: script
+    ref: scripts/collect.py
+    params:
+      run_on: controller
+      args: "--site {{ site }}"
+```
+
+See also: [Bind a step to a module, role or playbook](binding-and-catalog.md),
+[Files, templates and variables in the repository](repository-files.md).

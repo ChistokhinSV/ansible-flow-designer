@@ -88,10 +88,10 @@ For more than about 40 tasks, `flow_import` first, then regroup and rename by in
   `tested`: only a passing run sets it.
 - Do not edit `flow.version`, IDs or anything under `generated/`: the tools bump the version and
   regenerate code. Positions change only through the layout ops (see Layout).
-- Bindings (`bind`): use fully qualified names (`ansible.builtin.command`, `cisco.ios.ios_config`)
-  that exist; ask the user when unsure. Without a binding a node runs as a TODO stub, which is fine
-  while designing. Task keywords go in `impl.keywords` (`when`, `loop`, `ignore_errors`,
-  `delegate_to`, …); register, tags, become, timeout, retries and until have their own fields.
+- Bindings (`bind`): fully qualified names that exist (`cisco.ios.ios_config`); ask when unsure. No
+  binding runs a TODO stub, fine while designing. Task keywords go in `impl.keywords` (`when`, `loop`,
+  …); register, tags, become, timeout, retries, until have own fields. A repository script is
+  `{kind: script, ref: scripts/x.py}` (`params.run_on`: targets or controller; format reference).
 - Use fictional sample values in examples (192.0.2.0/24, example.net); never put secrets in a
   flow. Credentials are AWX credential names (`settings.credential`).
 
