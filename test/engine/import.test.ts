@@ -92,7 +92,10 @@ describe.each(IMAGES)('imported playbook on %s', (image) => {
         '#!/bin/sh',
         'cd /work/repo',
         'export ANSIBLE_CONFIG=/work/repo/ansible.cfg ANSIBLE_HOST_PATTERN_MISMATCH=ignore ANSIBLE_LOCALHOST_WARNING=False',
-        `ansible-playbook site.yml -e out_dir=/work/orig -e enable_secret=${ENABLE} --vault-password-file .vault-pass > /work/orig.txt 2>&1; echo $? > /work/orig.rc`,
+        // AFD-403: Ansible runs an executable vault password file as a script, and a Windows bind
+        // mount shows every file executable ("Exec format error"): a plain copy is read as text.
+        'cp .vault-pass /tmp/vault-pass && chmod 600 /tmp/vault-pass',
+        `ansible-playbook site.yml -e out_dir=/work/orig -e enable_secret=${ENABLE} --vault-password-file /tmp/vault-pass > /work/orig.txt 2>&1; echo $? > /work/orig.rc`,
         'ansible-playbook flows/site/generated/site.yml -e @/work/flow-vars.json > /work/flow.txt 2>&1; echo $? > /work/flow.rc',
       ].join('\n'),
     );
