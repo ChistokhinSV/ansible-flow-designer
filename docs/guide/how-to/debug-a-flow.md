@@ -126,7 +126,8 @@ but only for the checkbox you changed: unticking **Host failed** there leaves **
 as **Edit Pause Point…** has it.
 
 The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts failed
-(attempt 1)", each failed host with its task and message, and:
+(attempt 1)" ("1 of 4 hosts unreachable" when they could not be reached; the run's output says
+the same), each failed host with its task and message, and:
 
 - **Retry** runs the step again on the failed hosts. The step runs again and changes it made on the
   hosts are not undone. If it fails again, the run pauses again (attempt 2), still with every
@@ -136,7 +137,8 @@ The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts f
 - **Continue** sends the failed hosts where the flow says (the fail port's wire, or a failed end).
 - **Stop** ends the run there, after the step: the failed hosts stay failed at it (they do not go
   on by the fail port), and the others are stopped after it. The Run panel's **Debug** section says "Stopped after <step>", each host
-  "stopped after <step>" or "failed <step>, then stopped".
+  "stopped after <step>", "failed <step>, then stopped" or, for a host that could not be reached,
+  "was unreachable at <step>, then stopped".
 
 In the Run panel a debug run reads **Local debug run (check mode)** and its status **paused,
 debugging**; the run in progress is the **Run shown** until it ends and joins the kept runs,
@@ -168,7 +170,8 @@ first step anyway, as the server's Launch page says.
 - A debug run waits for an answer as long as a step-by-step run (`afd.run.stepTimeout`).
 - One debugger per flow: while a run debugs the flow (another VS Code window, an agent), Debug is
   refused and says who has it ("a debug run in VS Code"). **Stop It** in the refusal asks that run
-  to stop, at its pause, and frees the flow; then start yours again. In VS Code in a browser a
+  to stop, at its pause, and frees the flow; then start yours again. The Run panel names the
+  refused one **Debug run (not started)**, with the reason as its status; it is not kept. In VS Code in a browser a
   closed tab keeps its paused run for a while, and this is how you get the flow back: the run
   stopped this way is kept under **Run shown** like any other.
 - A step-by-step or debug run uses a strategy plugin of its own. ansible-core 2.19 and later warn

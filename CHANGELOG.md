@@ -2,6 +2,14 @@
 
 All notable changes to Ansible Flow Designer.
 
+## Unreleased
+
+### Fixed
+
+- A debug run stopped where a host could not be reached says the host was unreachable at that step, not that it failed it: in the Run panel's **Debug** and **Hosts** sections, and in the run's output, whose pause line no longer shows an empty step name.
+- A Debug run or **Launch in AWX** that is refused (the flow is debugged elsewhere, it has no AWX job template) no longer shows in Run mode as a local skeleton or real run: it reads **Debug run (not started)** or **AWX launch (not started)**, with the reason.
+- **New Flow…** writes the flow into the opened folder's `flows/`, no longer into the folder above it, outside the workspace, when a flow file sits at the top of the opened folder or repository (seen in a repository inside another repository).
+
 ## 1.3.0 — Agents run and debug flows in check mode, and AWX on Ansible Automation Platform
 
 ### Added
