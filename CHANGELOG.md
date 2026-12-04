@@ -2,6 +2,12 @@
 
 All notable changes to Ansible Flow Designer.
 
+## Unreleased
+
+### Added
+
+- For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
+
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 
 ### Fixed

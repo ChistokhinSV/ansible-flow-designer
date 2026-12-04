@@ -4,7 +4,6 @@
 // (runProcess), and its routing events say where each host ended.
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { engineFor } from '../../core/engine/engines';
 import type { GenerateResult } from '../../core/engine/types';
 import type { FlowDocument } from '../../core/flow/types';
 import { insidePaths, type ProcessSpec, runProcess } from '../../core/run/command';
@@ -15,11 +14,12 @@ import {
   type Scenario,
   type ScenarioFile,
   type ScenarioResult,
+  scenarioBuild,
   scenarioInventory,
   scenarioVars,
 } from '../../core/scenario/scenarios';
 import { missWhy } from '../../core/scenario/view';
-import { startProcess } from '../run/exec';
+import { type Execution, startProcess } from '../run/exec';
 import { stopStarted } from '../run/stop';
 import { fetchRunFile, putRunFolder, removeRunDir, syncWorkspace } from '../ssh/remote';
 
@@ -39,6 +39,29 @@ export interface ScenarioRunOptions {
   timeoutMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
+  /**
+   * AFD-413 (server ADR-0041 D2): called with each scenario's result as soon as it ends, in file
+   * order, before the next one starts (a server posts each as it comes).
+   */
+  onResult?: (result: ScenarioResult) => void;
+  /**
+   * AFD-413: the run's masker: every text of the results and every log line passes through it
+   * before it leaves. Scenario runs use no credential, but a scenario's inputs and the output of
+   * a stub may still hold a value a host hides.
+   */
+  mask?: (text: string) => string;
+  /**
+   * AFD-413 (D4): the commit `root` holds, when it is a snapshot of a repository (`git archive`)
+   * rather than a checkout. Nothing of Git is read then: an SSH host gets every file of the folder.
+   * The log names the commit.
+   */
+  commit?: string;
+  /** AFD-413: starts the process (default: a child process whose output goes to `log`). */
+  execute?: (
+    spec: ProcessSpec,
+    env: Record<string, string>,
+    log: (line: string) => void,
+  ) => Execution;
 }
 
 /** The folder an EE image writes the events into, inside a scenario's folder (AFD-159). */
@@ -58,8 +81,9 @@ async function exec(
   log: (line: string) => void,
   timeoutMs: number,
   signal?: AbortSignal,
+  execute: NonNullable<ScenarioRunOptions['execute']> = startProcess,
 ): Promise<number | null> {
-  const started = startProcess(spec, spec.env, log);
+  const started = execute(spec, spec.env, log);
   // Killing the client leaves a container or a WSL process running; spec.stop ends those.
   const stop = () => {
     started.terminate();
@@ -84,7 +108,7 @@ export function stageScenario(
   dir: string,
   source: string,
 ): GenerateResult | undefined {
-  const generated = engineFor(doc).generate(doc, { source, simulate: true, stubAll: true });
+  const generated = scenarioBuild(doc, source);
   if (!generated.ok || generated.files.length === 0) return undefined;
   for (const f of generated.files) writeFileSync(join(dir, f.name), f.text);
   writeFileSync(join(dir, 'vars.json'), JSON.stringify(scenarioVars(s), null, 2));
@@ -122,7 +146,7 @@ async function runOne(
       return judge(o.doc, s, undefined, 'The flow does not generate: fix its errors first');
     if (ssh) {
       const failed =
-        (await syncWorkspace(ssh, { root: o.root, probe: o.probeDir })) ??
+        (await syncWorkspace(ssh, { root: o.root, probe: o.probeDir }, [], !!o.commit)) ??
         (await putRunFolder(ssh, dir, eventsDir));
       if (failed) return judge(o.doc, s, undefined, failed);
     }
@@ -148,7 +172,7 @@ async function runOne(
       },
       `afd-scenario-${Date.now().toString(36)}-${index}`,
     );
-    const rc = await exec(spec, log, o.timeoutMs ?? 300_000, o.signal);
+    const rc = await exec(spec, log, o.timeoutMs ?? 300_000, o.signal, o.execute);
     const events = join(dir, eventsDir ?? '', 'events.jsonl');
     if (ssh) {
       await fetchRunFile(ssh, dir, `${eventsDir ? `${eventsDir}/` : ''}events.jsonl`, events);
@@ -176,16 +200,36 @@ async function runOne(
   }
 }
 
+/** Every string of a value passed through `mask` (object keys are names, not values: kept). */
+function masked<T>(value: T, mask: (text: string) => string): T {
+  if (typeof value === 'string') return mask(value) as T;
+  if (Array.isArray(value)) return value.map((v) => masked(v, mask)) as T;
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, masked(v, mask)])) as T;
+  return value;
+}
+
 export async function runScenarios(o: ScenarioRunOptions): Promise<ScenarioResult[]> {
-  const log = o.log ?? (() => undefined);
+  const mask = o.mask;
+  const out = o.log ?? (() => undefined);
+  const log = mask ? (line: string) => out(mask(line)) : out;
   const results: ScenarioResult[] = [];
+  if (o.commit) log(`# Scenarios at ${o.commit}`);
   for (const [i, s] of o.file.scenarios.entries()) {
     // AFD-159: checkScenarios reports an entry that is no map; a run without the check skips it.
     if (!s || typeof s !== 'object') continue;
     if (o.only && !o.only.includes(s.name)) continue;
     if (o.signal?.aborted) break;
     log(`# Scenario: ${s.name}`);
-    results.push(await runOne(o, s, i, log));
+    const raw = await runOne(o, s, i, log);
+    const result = mask ? masked(raw, mask) : raw;
+    results.push(result);
+    try {
+      o.onResult?.(result);
+    } catch (e) {
+      // A host that could not take one result still gets the others, and all of them at the end.
+      log(`# Could not report ${s.name}: ${(e as Error).message}`);
+    }
   }
   return results;
 }

@@ -91,6 +91,12 @@ export interface RunFlowRequest {
   partial?: RunView['partial'];
   /** AFD-247: paths the SSH copy needs that Git does not list (a partial run's folder). */
   syncAlso?: string[];
+  /**
+   * AFD-413 (server ADR-0041 D4): the commit `root` holds, when it is a snapshot of a repository
+   * (`git archive`, a worker's unpacked job) rather than a checkout. Nothing of Git is read then:
+   * an SSH host gets every file of the folder. The audit log's launch names the commit.
+   */
+  commit?: string;
   /** What the audit log says about the launch, besides the run's id. Never input values. */
   audit?: Record<string, unknown>;
   /** Stops the run when it aborts. */
@@ -196,6 +202,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
         remote,
         { root: request.root, probe: request.probeDir },
         request.syncAlso ?? [],
+        !!request.commit,
       )) ?? (await putRunFile(remote, runDir, 'vars.json', JSON.stringify(plain, null, 2)));
     if (failed) return fail(failed);
   }
@@ -252,7 +259,12 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   );
 
   if (request.audit)
-    await appendAudit(request.storage, { event: 'launch', run: id, ...request.audit });
+    await appendAudit(request.storage, {
+      event: 'launch',
+      run: id,
+      ...(request.commit ? { commit: request.commit } : {}),
+      ...request.audit,
+    });
   const running: RunView = {
     id,
     mode,
