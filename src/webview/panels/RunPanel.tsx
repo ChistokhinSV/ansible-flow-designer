@@ -82,7 +82,9 @@ function PastRuns({ run }: { run: RunView | null }) {
               ? 'Pick a run to show'
               : run.state === 'running' && !run.past
                 ? 'This run, in progress'
-                : 'The run shown is not among the kept runs'}
+                : run.notStarted
+                  ? 'A launch that did not start'
+                  : 'The run shown is not among the kept runs'}
           </option>
         )}
         {runs.map((r) => (
@@ -102,7 +104,27 @@ function PastRuns({ run }: { run: RunView | null }) {
   );
 }
 
+/** AFD-410: what a refused launch asked for: it did not start, so it is no local run. */
+function notStartedWords(run: RunView, words: RunWords): string | undefined {
+  switch (run.notStarted) {
+    case 'awx':
+      return 'AWX launch (not started)';
+    case 'debug':
+      return 'Debug run (not started)';
+    case 'step':
+      return 'Step-by-step run (not started)';
+    case 'run': {
+      const check = words === 'server' ? 'Check run' : 'Skeleton run';
+      return `${run.mode === 'check' ? check : 'Real run'} (not started)`;
+    }
+    default:
+      return undefined;
+  }
+}
+
 function describe(run: RunView, words: RunWords): string {
+  const refused = notStartedWords(run, words);
+  if (refused) return refused;
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;
   // AFD-244: what a partial run ran, and what it left out.
   if (run.partial) return `Local skeleton run of part of the flow. ${run.partial.line}`;

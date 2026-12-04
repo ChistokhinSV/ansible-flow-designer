@@ -96,6 +96,11 @@ export interface RunView {
   /** AFD-245: an earlier run shown again from the kept runs. */
   past?: boolean;
   /**
+   * AFD-410: the launch was refused before anything ran (the flow is debugged elsewhere, it has
+   * no AWX template, a question was cancelled): what was asked for. `error` says why.
+   */
+  notStarted?: 'run' | 'step' | 'debug' | 'awx';
+  /**
    * AFS-147: a run someone stopped: the step it was in when it was stopped (an approval it waited
    * at, too). The canvas marks that step stopped.
    */

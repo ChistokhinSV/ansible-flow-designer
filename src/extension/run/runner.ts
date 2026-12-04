@@ -172,6 +172,8 @@ export async function runFlow(
       startedAt,
       error,
       ...(errorCode ? { errorCode } : {}),
+      // AFD-410: refused before it ran, so the Run panel names it so, not as a local run.
+      notStarted: options.debug ? 'debug' : options.step ? 'step' : 'run',
     };
     agent?.report(run);
     deps.report(run);

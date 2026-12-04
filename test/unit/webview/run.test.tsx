@@ -242,6 +242,33 @@ describe('Run mode', () => {
     expect(screen.queryByText(/^Local/)).toBeNull();
   });
 
+  it('AFD-410: a refused Debug or AWX launch is named as asked and not started, not a local run', () => {
+    const refused = (notStarted: RunView['notStarted'], mode: RunView['mode'], error: string) => {
+      cleanup();
+      act(() =>
+        useUi.getState().setRun({
+          id: 'r9',
+          mode,
+          state: 'error',
+          startedAt: '2026-10-29T08:00:00Z',
+          error,
+          ...(notStarted === 'awx' ? { source: 'awx' as const } : {}),
+          notStarted,
+        }),
+      );
+      render(<RunPanel />);
+      return (document.querySelector('.afd-run-facts dd') as HTMLElement).textContent;
+    };
+    expect(
+      refused('debug', 'check', 'The flow is being run step by step or debugged already'),
+    ).toBe('Debug run (not started)');
+    expect(refused('awx', 'real', 'The flow has no AWX job template')).toBe(
+      'AWX launch (not started)',
+    );
+    expect(refused('run', 'check', 'Cancelled')).toBe('Skeleton run (not started)');
+    expect(screen.queryByText(/^Local/)).toBeNull();
+  });
+
   it("a server's page tells the run in its own words: check run, went well, stopped (AFS-153)", () => {
     const server = {
       ...job,
