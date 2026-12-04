@@ -3,11 +3,12 @@
 // generated-task preview are the same functions the tests run.
 
 import type { FlowCommand } from '../flow/commands';
-import { registerName } from '../flow/dataNames';
+import { fromRegister, registerName, registersResult } from '../flow/dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from '../flow/dataRefs';
 import { setFactNames } from '../flow/facts';
 import { refsIn } from '../flow/jinja';
 import type { FlowModel } from '../flow/model';
+import { scriptParamsProblem, scriptPathProblem } from '../flow/script';
 import type { ContractField, ContractType, FlowNode, ImplBinding, Ulid } from '../flow/types';
 import { MAGIC_VARS } from '../flow/validate';
 import { documentedOptions } from './freeKeys';
@@ -33,7 +34,7 @@ export function draftOf(node: FlowNode): BindingDraft {
     ref: impl?.ref ?? '',
     collection_version: impl?.collection_version,
     params: structuredClone(impl?.params ?? {}),
-    register: impl?.kind === 'module' || !impl ? registerName(node, impl) : '',
+    register: registersResult(impl) || !impl ? registerName(node, impl) : '',
     inputs: {},
     outputs: {},
   };
@@ -93,7 +94,7 @@ export function draftImpl(d: BindingDraft): ImplBinding | null {
       ? { collection_version: d.collection_version }
       : {}),
     ...(Object.keys(params).length > 0 ? { params } : {}),
-    ...(d.kind === 'module' && d.register ? { register: d.register } : {}),
+    ...((d.kind === 'module' || d.kind === 'script') && d.register ? { register: d.register } : {}),
   };
 }
 
@@ -298,7 +299,7 @@ export function checklist(
   },
 ): CheckItem[] {
   const impl = staged.impl;
-  if (!impl) return [{ state: 'missing', text: 'Choose a module, role or playbook' }];
+  if (!impl) return [{ state: 'missing', text: 'Choose a module, role, playbook or script' }];
   const items: CheckItem[] = [];
   const plugin = doc.plugin;
   if (impl.kind === 'module' && plugin) {
@@ -356,6 +357,7 @@ export function checklist(
         ? { state: 'ok', text: 'The role checks its arguments (argument_specs)' }
         : { state: 'warn', text: 'No argument_specs: variables are free-form' },
     );
+  if (impl.kind === 'script') items.push(...scriptChecks(staged, doc.checkRun ?? 'skeleton run'));
   if (impl.kind === 'playbook')
     items.push(
       doc.playbookTargets
@@ -365,6 +367,36 @@ export function checklist(
             text: 'Its plays do not target {{ afd_hosts }}: they run on their own hosts',
           },
     );
+  return items;
+}
+
+/** AFD-275: what a script step needs and how it behaves, in the checklist's words. */
+function scriptChecks(staged: FlowNode, run: string): CheckItem[] {
+  const impl = staged.impl as ImplBinding;
+  const items: CheckItem[] = [];
+  const problem = scriptPathProblem(impl.ref) ?? scriptParamsProblem(impl.params);
+  if (problem) items.push({ state: 'missing', text: problem });
+  const inputs = Object.keys(staged.inputs ?? {});
+  items.push({
+    state: 'ok',
+    text: inputs.length
+      ? `Inputs reach it as JSON in AFD_INPUT: ${inputs.join(', ')}`
+      : 'No inputs: AFD_INPUT holds {}',
+  });
+  const printed = Object.keys(staged.outputs ?? {}).filter((o) => !fromRegister(staged, o));
+  if (printed.length)
+    items.push({
+      state: 'ok',
+      text: `Outputs come from the JSON object it prints: ${printed.join(', ')}`,
+    });
+  items.push(
+    impl.keywords?.check_mode === false
+      ? { state: 'warn', text: `Runs for real in a ${run} (check_mode: false)` }
+      : {
+          state: 'warn',
+          text: `No check mode: a ${run} skips the script, and its outputs stay unset`,
+        },
+  );
   return items;
 }
 
@@ -546,7 +578,7 @@ export function refChoices(model: FlowModel, node: FlowNode, fieldsOf?: FieldsOf
     }
   // AFD-106: an upstream module step's registered result that is no output yet.
   for (const up of upstream) {
-    if (up.impl?.kind !== 'module') continue;
+    if (!registersResult(up.impl)) continue;
     if (Object.values(up.outputs ?? {}).some((f) => f?.from === 'impl.register')) continue;
     const result = registerName(up);
     const from = `${up.key}.${result}`;

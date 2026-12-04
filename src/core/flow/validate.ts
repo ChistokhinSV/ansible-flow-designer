@@ -4,7 +4,7 @@ import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
 import { idGaps, withIds } from './completeIds';
-import { fromRegister, outputVar, registerName } from './dataNames';
+import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
@@ -29,6 +29,7 @@ import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from '
 import { refDesign } from './refs';
 import { rollingObstacles } from './rolling';
 import type { SchemaIssue } from './schema';
+import { scriptParamsProblem, scriptPathProblem } from './script';
 import { planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
 import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
@@ -809,7 +810,7 @@ function checkBindingVars(
   const kw = keywordReads(impl);
   const known = new Set([
     ...kw.own,
-    ...(impl.kind === 'module' ? [registerName(node)] : []),
+    ...(registersResult(impl) ? [registerName(node)] : []),
     ...setFactNames(impl),
     ...external,
   ]);
@@ -1027,7 +1028,7 @@ function checkUnfed(
   if (external.has(name)) return;
   const flow = flowInputs.has(name);
   const registers = upstreamNodes(model, node.id).find(
-    (up) => up.impl?.kind === 'module' && registerName(up) === name,
+    (up) => registersResult(up.impl) && registerName(up) === name,
   );
   const hint = flow
     ? `: flow input "${name}" has the same name: set from: flow.${name}`
@@ -1114,6 +1115,7 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkConditions(model, node, level, path, flowInputs, external, add);
     checkTimingInputs(model, node, level, path, flowInputs, external, add);
     checkPlaybookDir(node, path, add);
+    checkScript(model, node, path, add);
     checkNotify(model, node, level, path, add);
     // AFD-273: who decides is a question only an approval asks.
     if (node.approval && node.type !== 'approval')
@@ -1354,7 +1356,7 @@ function hostVariables(model: FlowModel): Map<string, Set<Ulid>> {
   const add = (root: string, id: Ulid) => vars.set(root, (vars.get(root) ?? new Set()).add(id));
   for (const { node } of model.nodes.values()) {
     if (node.type === 'subflow') continue;
-    if (node.impl?.kind === 'module') add(registerName(node), node.id);
+    if (registersResult(node.impl)) add(registerName(node), node.id);
     for (const out of Object.keys(node.outputs ?? {}))
       add(outputVar(model, node, out).split('.')[0] ?? out, node.id);
   }
@@ -1492,6 +1494,7 @@ function setsName(node: FlowNode, name: string): boolean {
   const impl = node.impl;
   if (impl?.kind === 'module' && (registerName(node) === name || setFactNames(impl).includes(name)))
     return true;
+  if (impl?.kind === 'script' && registerName(node) === name) return true;
   return !!node.outputs && name in node.outputs && !fromRegister(node, name);
 }
 
@@ -1817,6 +1820,31 @@ function checkNotify(
         node: node.id,
       });
   }
+}
+
+/** AFD-275: a script binding the generator could not write as it is meant to run. */
+function checkScript(
+  model: FlowModel,
+  node: FlowNode,
+  path: Path,
+  add: (f: Finding) => void,
+): void {
+  const impl = node.impl;
+  if (impl?.kind !== 'script') return;
+  const problem =
+    node.type !== 'task'
+      ? `${label(node)} is a ${node.type}: only a task runs a script`
+      : formatOf(model.doc) < 2
+        ? `${label(node)} runs a script, which needs flow format 2: run Upgrade Flow Format`
+        : scriptPathProblem(impl.ref ?? '') || scriptParamsProblem(impl.params);
+  if (!problem) return;
+  add({
+    code: 'script-binding',
+    severity: 'error',
+    message: problem.startsWith(label(node)) ? problem : `${label(node)}: ${problem}`,
+    path: [...path, 'impl'],
+    node: node.id,
+  });
 }
 
 /**

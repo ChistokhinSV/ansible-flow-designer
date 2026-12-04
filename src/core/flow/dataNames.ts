@@ -18,10 +18,15 @@ export function registerName(
   return impl?.register || `${groupPart(node.key)}_result`;
 }
 
+/** Whether a binding registers its result: a module's, or a script's (AFD-275: rc, stdout). */
+export function registersResult(impl: Pick<ImplBinding, 'kind'> | null | undefined): boolean {
+  return impl?.kind === 'module' || impl?.kind === 'script';
+}
+
 /** Whether a step's output is read from its register (`from: impl.register[.path]`). */
 export function fromRegister(node: FlowNode, output: string): boolean {
   const from = node.outputs?.[output]?.from;
-  return node.impl?.kind === 'module' && !!from?.startsWith('impl.register');
+  return registersResult(node.impl) && !!from?.startsWith('impl.register');
 }
 
 const keyUses = new WeakMap<FlowModel, Map<string, number>>();

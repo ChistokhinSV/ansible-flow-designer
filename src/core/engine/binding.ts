@@ -7,6 +7,7 @@ import { resolveFrom } from '../flow/dataRefs';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
+import { controllerInterpreter, scriptParams, scriptPath } from '../flow/script';
 import type { ContractType, FlowNode, ImplBinding } from '../flow/types';
 import { jinjaLiteral } from './util';
 import { flow, type Out, type OutMap, oneLine, writeBlock } from './yamlWriter';
@@ -65,6 +66,7 @@ export function bindingTask(node: FlowNode, impl: ImplBinding, timeout?: number 
     };
   }
   const reg = registerName(node, impl);
+  if (impl.kind === 'script') return scriptTask(node, impl, timeout);
   if (isIncludeTasks(impl.ref)) {
     // AFD-179: ansible-core refuses keywords outside its include list on include_tasks (no
     // ignore_unreachable, retries or until). Conditions, loops and vars stay on the include; the
@@ -98,6 +100,84 @@ export function bindingTask(node: FlowNode, impl: ImplBinding, timeout?: number 
   };
 }
 
+/**
+ * The node's inputs as one JSON object for a script (AFD-275). The leading space keeps Ansible
+ * from turning the rendered text back into a dict (it reads text that starts with { or [ as a
+ * Python literal), which would reach the script as Python's repr, not JSON; JSON allows it.
+ */
+export function scriptInputJson(node: FlowNode): string {
+  const names = Object.keys(node.inputs ?? {});
+  const dict = names.map((n) => `${jinjaValue(n)}: ${n} | default(none)`).join(', ');
+  return ` {{ {${dict}} | to_json }}`;
+}
+
+/** What a script step's output reads: the key of its name in the JSON the script printed. */
+export function scriptOutput(reg: string, output: string): { value: string; when: string } {
+  const parsed = `(${reg}.stdout | from_json)`;
+  return {
+    value: `{{ ${parsed}[${jinjaValue(output)}] }}`,
+    // A skipped script (check mode, creates) printed nothing: its outputs stay unset.
+    when: `${reg}.stdout | default('') | trim | length > 0 and ${jinjaValue(output)} in ${parsed}`,
+  };
+}
+
+/**
+ * A script step (AFD-275, ADR-0042): on the targets `script` copies it to each host and runs it
+ * there; on the controller `command` runs it, delegated to localhost, once per host. Both read
+ * the file from the repository root, report no change unless changed_when says otherwise, and
+ * fail the host on a non-zero exit code.
+ */
+function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string): OutMap {
+  const p = scriptParams(impl);
+  const keywords: OutMap = { ...((impl.keywords ?? {}) as OutMap) };
+  const file = `'{{ afd_repo_root }}/${scriptPath(impl.ref)}'`;
+  const json = scriptInputJson(node);
+  const own = keywords.environment;
+  delete keywords.environment;
+  const environment: OutMap = {
+    ...(own && typeof own === 'object' && !Array.isArray(own) ? (own as OutMap) : {}),
+    AFD_INPUT: json,
+    AFD_CHECK_MODE: "{{ ansible_check_mode | ternary('true', 'false') }}",
+  };
+  const line = (head: string) => [head, file, p.args].filter(Boolean).join(' ');
+  let action: OutMap;
+  if (p.run_on === 'controller') {
+    const interpreter = p.interpreter ?? controllerInterpreter(impl.ref);
+    action = {
+      'ansible.builtin.command': {
+        cmd: interpreter ? line(interpreter) : [file, p.args].filter(Boolean).join(' '),
+        chdir: '{{ afd_repo_root }}',
+        stdin: json,
+        creates: p.creates,
+      },
+      delegate_to: 'localhost',
+    };
+  } else
+    action = {
+      'ansible.builtin.script': {
+        cmd: [file, p.args].filter(Boolean).join(' '),
+        executable: p.interpreter,
+        creates: p.creates,
+      },
+    };
+  const reg = registerName(node, impl);
+  const { retries, delay, until } = node.settings ?? {};
+  const condition = until?.trim() || (retries ? `${reg} is succeeded` : undefined);
+  return {
+    name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}`,
+    ...action,
+    environment,
+    changed_when: false,
+    ...keywords,
+    register: reg,
+    ignore_unreachable: true,
+    timeout,
+    retries,
+    delay: condition ? delay : undefined,
+    until: condition,
+  };
+}
+
 /** The generated task as text, for the properties view ("Generated task", mockup 11). */
 export function bindingTaskText(node: FlowNode, impl: ImplBinding): string {
   if (impl.kind === 'playbook')
@@ -106,7 +186,7 @@ export function bindingTaskText(node: FlowNode, impl: ImplBinding): string {
       0,
     ).join('\n');
   const task = bindingTask(node, impl);
-  if (impl.kind === 'module') {
+  if (impl.kind === 'module' || impl.kind === 'script') {
     // The preview shows what the user configured; Option A adds ignore_unreachable for routing.
     delete task.ignore_unreachable;
     task.tags = flow([`node_${node.id}`]);

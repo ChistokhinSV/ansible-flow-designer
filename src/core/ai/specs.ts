@@ -559,7 +559,7 @@ export const OP_SPECS: OpSpec[] = [
   {
     op: 'bind',
     summary:
-      'Bind what the node runs (a module, role or playbook), or null for a TODO stub. Prefer modules the catalog knows.',
+      'Bind what the node runs (a module, role, playbook or script), or null for a TODO stub. Prefer modules the catalog knows. A script (format 2) is a shell or Python file of the repository: {kind: script, ref: scripts/check.py, params: {run_on: controller}}; it reads the inputs as JSON from AFD_INPUT and prints a JSON object whose keys are its outputs.',
     properties: { node: NODE, impl: { ...IMPL, description: 'The binding; null removes it.' } },
     required: ['node', 'impl'],
     example: {

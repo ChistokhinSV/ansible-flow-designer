@@ -125,6 +125,18 @@ function nodeCode(scan: CodeScan, node: FlowNode, plays: CodePlay[], inner: Node
       missing: role?.error ?? (role ? undefined : NOT_SCANNED),
     };
   }
+  if (impl.kind === 'script') {
+    // AFD-275: the generated task that runs it; the script itself is not Ansible code to scan.
+    const tasks = plays
+      .flatMap((p) => p.tasks)
+      .filter(
+        (t) =>
+          (t.name ?? '').startsWith(`[${node.key}] `) &&
+          /(^|\.)(script|command)$/.test(t.action ?? '') &&
+          !CAPTURE_TASK.test(t.name ?? ''),
+      );
+    return { ...base, artifact: `script: ${impl.ref}`, tasks, dynamic: 0 };
+  }
   const book = scan.playbooks.find((b) => b.path === impl.ref.replace(/^\.\//, ''));
   const tasks = (book?.plays ?? []).flatMap((p) => p.tasks).filter((t) => !t.auto);
   return {

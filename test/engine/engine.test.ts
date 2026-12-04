@@ -75,6 +75,15 @@ const ACROSS = 'test/fixtures/engine/data-across.flow.yaml';
 const SAME_FACT = 'test/fixtures/engine/same-fact.flow.yaml';
 /** AFD-177/179/181/186: repository root, failure facts, a named exit. */
 const REPO_ROOT = 'test/fixtures/engine/repo-root-failures.flow.yaml';
+/** AFD-275: script steps on the controller and the targets. */
+const SCRIPTS = 'test/fixtures/engine/script-steps.flow.yaml';
+const SCRIPT_PORTS = [
+  'py-ctl.ok_hosts',
+  'sh-ctl.ok_hosts',
+  'py-tgt.ok_hosts',
+  'sh-tgt.ok_hosts',
+  'check.ok_hosts',
+];
 /** AFD-112: retries, delay and timeout given at run time through flow inputs. */
 const RUN_TIME = 'test/fixtures/engine/run-time-timing.flow.yaml';
 /** The line count Count the tries printed for a host: how many tries the poll made. */
@@ -832,6 +841,42 @@ const SCENARIOS: Scenario[] = [
       expect(ran('[change/apply]', 'h03') || ran('[apply]', 'h03')).toBe(true);
       expect(ran('[change/apply]', 'h01') || ran('[apply]', 'h01')).toBe(false);
       expect(run.outcome.size).toBe(0);
+    },
+  },
+  // AFD-275: Python and shell scripts from the repository, on the controller and on the targets.
+  {
+    name: 'script steps: inputs as JSON, outputs from printed JSON, a failing exit code',
+    flow: SCRIPTS,
+    transform: byKey,
+    vars: { devices: ['h01', 'h02'], site: 'lab' },
+    root: '../../content',
+    rc: 0,
+    expect: {
+      h01: { ports: SCRIPT_PORTS },
+      h02: { ports: ['py-ctl.failed_hosts', 'refused.ok_hosts'] },
+    },
+    also: (run) => {
+      const failed = run.events.find(
+        (e) => e.event === 'result' && e.host === 'h02' && e.status === 'failed',
+      );
+      expect(String(failed?.task)).toBe('[py-ctl] Python on the controller');
+    },
+  },
+  {
+    name: 'script steps in check mode: skipped, and every host goes on',
+    flow: SCRIPTS,
+    transform: byKey,
+    check: true,
+    vars: { devices: ['h01', 'h02'], site: 'lab' },
+    root: '../../content',
+    rc: 0,
+    expect: { h01: { ports: SCRIPT_PORTS }, h02: { ports: SCRIPT_PORTS } },
+    also: (run) => {
+      const scripts = run.events.filter(
+        (e) => e.event === 'result' && /^\[(py|sh)-(ctl|tgt)\] [PS]/.test(String(e.task)),
+      );
+      expect(scripts.length).toBe(8);
+      for (const e of scripts) expect(e.status, String(e.task)).toBe('skipped');
     },
   },
   // AFD-341: the values each step's inputs had, per host: recorded, redacted, cut, limited, off.

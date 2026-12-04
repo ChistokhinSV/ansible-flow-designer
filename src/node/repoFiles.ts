@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { join, normalize, relative } from 'node:path';
 import { LOCAL_FILES, localFileOf, REPO_ROOT_VAR } from '../core/flow/localFiles';
 import { modelOf } from '../core/flow/model';
+import { scriptPath, scriptPathProblem } from '../core/flow/script';
 import type { FlowDocument } from '../core/flow/types';
 import type { Finding } from '../core/flow/validate';
 import { shortName } from '../core/import/builtins';
@@ -30,8 +31,16 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
   const out: Finding[] = [];
   for (const { node, path } of modelOf(doc).nodes.values()) {
     const impl = node.impl;
-    if (impl?.kind !== 'module' || !impl.ref) continue;
-    const file = repoPathOf(impl.ref, impl.params);
+    if (!impl?.ref) continue;
+    // AFD-275: a script step names its file by its repository path.
+    const file =
+      impl.kind === 'script'
+        ? scriptPathProblem(impl.ref)
+          ? undefined
+          : { param: '', path: scriptPath(impl.ref) }
+        : impl.kind === 'module'
+          ? repoPathOf(impl.ref, impl.params)
+          : undefined;
     if (!file) continue;
     const full = normalize(join(root, file.path));
     // A path that climbs out of the repository is not checked here.
@@ -41,7 +50,7 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
       code: 'binding-file-missing',
       severity: 'warning',
       message: `"${node.title}" reads ${file.path}, which is not in the repository: a relative path is from the repository root when the flow runs`,
-      path: [...path, 'impl', 'params', file.param],
+      path: file.param ? [...path, 'impl', 'params', file.param] : [...path, 'impl', 'ref'],
       node: node.id,
     });
   }

@@ -1,0 +1,231 @@
+// AFD-275: a script step runs a repository script through Ansible: on the targets with `script`,
+// on the controller with `command`; inputs go in as JSON, outputs come from the JSON it prints.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { checklist } from '../../../src/core/catalog/draft';
+import { bindingTask } from '../../../src/core/engine/binding';
+import { optionA } from '../../../src/core/engine/optionA';
+import { CommandError, planCommand } from '../../../src/core/flow/commands';
+import { parseFlow } from '../../../src/core/flow/document';
+import { createIdFactory } from '../../../src/core/flow/ids';
+import { buildModel } from '../../../src/core/flow/model';
+import { createSchemaValidator } from '../../../src/core/flow/schema';
+import type { FlowDocument, FlowNode, ImplBinding } from '../../../src/core/flow/types';
+import { validateFlow } from '../../../src/core/flow/validate';
+import { subLine } from '../../../src/core/view/nodeFace';
+import { repoFileFindings } from '../../../src/node/repoFiles';
+
+const STEP = '01M6GPM979RJPCDJ0XFF22GBSV';
+
+const flowWith = (impl: string, format = 2) => `schema_version: ${format}
+flow:
+  id: 01M6GPM95NZM7QW2BDFB073CNN
+  key: inv
+  name: Inventory check
+  version: 1
+  inputs:
+    devices: {type: host_list, required: true, targets: true}
+    site: {type: string, default: lab}
+nodes:
+- {id: 01M6GPM95RHBYFR7H44Z8GD2HB, key: start, type: start, title: Start}
+- {id: 01M6GPM95RHBYFR7H44Z8GD2HC, key: done, type: end, title: Done, outcome: success}
+- id: ${STEP}
+  key: collect
+  type: task
+  title: Collect facts
+  inputs:
+    site: {type: string, from: flow.site}
+  outputs:
+    serial: {type: string}
+    result: {type: dict, from: impl.register}
+${impl ? `  impl: ${impl}\n` : ''}edges:
+- {id: 01M6GPM95RHBYFR7H44Z8GD2HD, from: {node: 01M6GPM95RHBYFR7H44Z8GD2HB, port: ok_hosts}, to: {node: ${STEP}, port: in}}
+- {id: 01M6GPM97W4B2AMEW6HFHXRBCG, from: {node: ${STEP}, port: ok_hosts}, to: {node: 01M6GPM95RHBYFR7H44Z8GD2HC, port: in}}
+`;
+
+const docOf = (text: string): FlowDocument => {
+  const doc = parseFlow(text).doc;
+  if (!doc) throw new Error('does not parse');
+  return doc;
+};
+const stepOf = (text: string): FlowNode =>
+  docOf(text).nodes.find((n) => n.key === 'collect') as FlowNode;
+
+/** The plays of the generated playbook, parsed. */
+function plays(text: string): Record<string, unknown>[] {
+  const result = optionA.generate(docOf(text), { source: 'inv.flow.yaml' });
+  expect(result.ok, JSON.stringify(result.findings)).toBe(true);
+  return parse(result.files[0]?.text ?? '') as Record<string, unknown>[];
+}
+
+/** Every task of the step's play, blocks flattened. */
+function stepTasks(text: string): Record<string, unknown>[] {
+  const play = plays(text).find((p) => String(p.name).startsWith('[collect]'));
+  const out: Record<string, unknown>[] = [];
+  const walk = (list: unknown) => {
+    for (const t of (list as Record<string, unknown>[]) ?? []) {
+      if (t.block) walk(t.block);
+      else out.push(t);
+    }
+  };
+  walk(play?.tasks);
+  return out;
+}
+
+const INPUT_JSON = " {{ {'site': site | default(none)} | to_json }}";
+const CHECK_MODE = "{{ ansible_check_mode | ternary('true', 'false') }}";
+
+describe('script step code', () => {
+  it('on the controller: command, delegated to localhost, inputs on stdin and in AFD_INPUT', () => {
+    const tasks = stepTasks(
+      flowWith(
+        '{kind: script, ref: ./scripts/collect.py, params: {run_on: controller, args: "--site {{ site }}"}}',
+      ),
+    );
+    expect(tasks.find((t) => t.name === '[collect] Collect facts')).toEqual({
+      name: '[collect] Collect facts',
+      'ansible.builtin.command': {
+        cmd: "{{ ansible_playbook_python }} '{{ afd_repo_root }}/scripts/collect.py' --site {{ site }}",
+        chdir: '{{ afd_repo_root }}',
+        stdin: INPUT_JSON,
+      },
+      delegate_to: 'localhost',
+      environment: { AFD_INPUT: INPUT_JSON, AFD_CHECK_MODE: CHECK_MODE },
+      changed_when: false,
+      register: 'collect_result',
+      ignore_unreachable: true,
+    });
+    // An output without from is the key of its name in the printed JSON; one read from the
+    // register is not copied.
+    expect(tasks.filter((t) => String(t.name).includes('keep output'))).toEqual([
+      {
+        name: '[collect] keep output serial',
+        'ansible.builtin.set_fact': {
+          afd_collect__serial: "{{ (collect_result.stdout | from_json)['serial'] }}",
+        },
+        when: "collect_result.stdout | default('') | trim | length > 0 and 'serial' in (collect_result.stdout | from_json)",
+      },
+    ]);
+  });
+
+  it('on the targets: the script module, with its interpreter, creates and the keywords given', () => {
+    const tasks = stepTasks(
+      flowWith(
+        '{kind: script, ref: scripts/collect.sh, params: {interpreter: bash, creates: /tmp/done}, keywords: {changed_when: "true", environment: {LANG: C}}}',
+      ),
+    );
+    const run = tasks.find((t) => t.name === '[collect] Collect facts');
+    expect(run?.['ansible.builtin.script']).toEqual({
+      cmd: "'{{ afd_repo_root }}/scripts/collect.sh'",
+      executable: 'bash',
+      creates: '/tmp/done',
+    });
+    expect(run?.changed_when).toBe('true');
+    expect(run?.delegate_to).toBeUndefined();
+    expect(run?.environment).toEqual({
+      LANG: 'C',
+      AFD_INPUT: INPUT_JSON,
+      AFD_CHECK_MODE: CHECK_MODE,
+    });
+  });
+
+  it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {
+    const text = flowWith('{kind: script, ref: tools/x.sh, params: {run_on: controller}}');
+    const play = plays(text).find((p) => String(p.name).startsWith('[collect]'));
+    expect((play?.vars as Record<string, unknown> | undefined)?.afd_repo_root).toBe(
+      "{{ (playbook_dir ~ '/../../..') | ansible.builtin.realpath }}",
+    );
+    const step = stepOf(text);
+    const task = bindingTask(step, step.impl as ImplBinding);
+    expect((task['ansible.builtin.command'] as Record<string, unknown>).cmd).toBe(
+      "bash '{{ afd_repo_root }}/tools/x.sh'",
+    );
+  });
+
+  it('leaves a flow without script steps as it was', () => {
+    const text = optionA.generate(docOf(flowWith('{kind: module, ref: ansible.builtin.ping}')), {
+      source: 'inv.flow.yaml',
+    }).files[0]?.text;
+    expect(text).not.toContain('AFD_INPUT');
+    expect(text).not.toContain('from_json');
+  });
+});
+
+describe('script step checks', () => {
+  const codes = (text: string) =>
+    validateFlow(docOf(text))
+      .findings.filter((f) => f.code === 'script-binding')
+      .map((f) => f.message);
+
+  it('accepts a repository path and its params', () => {
+    expect(
+      codes(flowWith('{kind: script, ref: scripts/a.py, params: {run_on: controller}}')),
+    ).toEqual([]);
+    expect(createSchemaValidator()(docOf(flowWith('{kind: script, ref: scripts/a.py}')))).toEqual(
+      [],
+    );
+  });
+
+  it('refuses a path outside the repository, unknown params and a format 1 flow', () => {
+    expect(codes(flowWith('{kind: script, ref: /usr/local/bin/a.py}'))[0]).toContain(
+      'relative to the repository root',
+    );
+    expect(codes(flowWith('{kind: script, ref: ../other/a.py}'))[0]).toContain(
+      'inside the repository',
+    );
+    expect(codes(flowWith('{kind: script, ref: a.py, params: {run_on: everywhere}}'))[0]).toContain(
+      'run_on is targets or controller',
+    );
+    expect(codes(flowWith('{kind: script, ref: a.py, params: {site: x}}'))[0]).toContain(
+      'AFD_INPUT',
+    );
+    expect(codes(flowWith('{kind: script, ref: a.py}', 1))[0]).toContain('flow format 2');
+  });
+
+  it('Save binding refuses what the generator could not run', () => {
+    const ctx = { newId: createIdFactory() };
+    const bind = (text: string, ref: string) =>
+      planCommand(text, { kind: 'setBinding', id: STEP, impl: { kind: 'script', ref } }, ctx);
+    expect(() => bind(flowWith(''), '/etc/a.sh')).toThrow(CommandError);
+    expect(() => bind(flowWith('', 1), 'scripts/a.sh')).toThrow(/flow format 2/);
+    const done = bind(flowWith(''), 'scripts/a.sh').text;
+    expect(stepOf(done).impl).toEqual({ kind: 'script', ref: 'scripts/a.sh' });
+  });
+
+  it('the checklist says how inputs and outputs travel and that a check run skips it', () => {
+    const text = flowWith('{kind: script, ref: scripts/a.py}');
+    const model = buildModel(docOf(text));
+    expect(checklist(model, stepOf(text), {}).map((i) => i.text)).toEqual([
+      'Inputs reach it as JSON in AFD_INPUT: site',
+      'Outputs come from the JSON object it prints: serial',
+      'No check mode: a skeleton run skips the script, and its outputs stay unset',
+    ]);
+  });
+
+  it('the canvas says it is a script, and where it runs', () => {
+    expect(subLine(stepOf(flowWith('{kind: script, ref: ./scripts/a.py}')))).toBe(
+      'script scripts/a.py',
+    );
+    expect(
+      subLine(stepOf(flowWith('{kind: script, ref: scripts/a.py, params: {run_on: controller}}'))),
+    ).toBe('script scripts/a.py · on the controller');
+  });
+});
+
+describe('a missing script is a warning', () => {
+  const root = mkdtempSync(join(tmpdir(), 'afd-script-'));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('warns while the script is not in the repository', () => {
+    const doc = docOf(flowWith('{kind: script, ref: scripts/a.py}'));
+    expect(repoFileFindings(doc, root).map((f) => [f.code, f.path])).toEqual([
+      ['binding-file-missing', ['nodes', 2, 'impl', 'ref']],
+    ]);
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts', 'a.py'), 'print("{}")\n');
+    expect(repoFileFindings(doc, root)).toEqual([]);
+  });
+});
