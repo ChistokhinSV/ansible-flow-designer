@@ -1,13 +1,12 @@
 // Commands on a flow (AFD-37): Generate Code, New Flow, Tidy Up, Complete IDs, Copy and Paste
 // Nodes, Open in Text Editor (Check Flow is with the run commands, AFD-41). Each works on the flow the user means (Host.resolveTargetFlow).
-import { readdirSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { slugify } from '../../core/flow/ids';
 import { CURRENT_FORMAT } from '../../core/flow/migrate';
 import { buildModel } from '../../core/flow/model';
 import { newFlowText } from '../../core/flow/template';
 import { problemFix } from '../../core/view/nodeProblems';
-import { nestedRepos } from '../../node/runner/nestedRepos';
+import { besideFlowIn, nestedRepos } from '../../node/runner/nestedRepos';
 import { AcceptProblemActions } from '../ai/acceptProblemAction';
 import { COMPLETE_IDS, CompleteIdsActions } from '../ai/completeIdsAction';
 import { codegenNotice, writeCode } from '../documents';
@@ -182,16 +181,11 @@ export function registerFlowCommands(host: Host): vscode.Disposable[] {
  * that is not a repository, the repositories of flows inside it; asked when there are several.
  */
 export async function flowsDirFor(at?: vscode.Uri): Promise<vscode.Uri | undefined> {
+  const tops = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
   const under = (dir: vscode.Uri): vscode.Uri => {
-    // A flow's own folder (flows/<key>/ with <key>.flow.yaml): the new one goes beside it.
-    const own = (() => {
-      try {
-        return readdirSync(dir.fsPath).some((n) => n.endsWith('.flow.yaml'));
-      } catch {
-        return false;
-      }
-    })();
-    if (own) return vscode.Uri.joinPath(dir, '..');
+    // A flow's own folder (flows/<key>/ with <key>.flow.yaml): the new one goes beside it. AFD-411:
+    // not a workspace folder or a repository's top with a flow loose in it: that went above it.
+    if (besideFlowIn(dir.fsPath, tops)) return vscode.Uri.joinPath(dir, '..');
     return /(^|\/)flows(\/|$)/.test(dir.path) ? dir : vscode.Uri.joinPath(dir, 'flows');
   };
   if (at) return under(at);

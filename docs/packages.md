@@ -147,6 +147,9 @@ const run = await runFlow(
 - The finished run is kept as `run.json` beside its events (`run/pastRuns`: `listRuns`,
   `loadRun`) and the launch and the finish go to the audit log (`run/audit`) when `audit` is given.
 - `runFlow` never rejects: a run that cannot start or is stopped resolves with `state: 'error'`.
+- A `RunView` with `notStarted` (`'run'`, `'step'`, `'debug'` or `'awx'`) is a launch that was
+  refused before anything ran; the Run panel names it "Debug run (not started)" and the like,
+  not a local run. A host may set it on the error view it sends for a refused launch.
 - Hooks for a host with its own way: `execute` (start the process yourself; the extension uses a
   terminal task), `started` (get the function that stops the run), `watchQuiet` and `quiet` (no
   event for 20 s), `ended`, `finished`.

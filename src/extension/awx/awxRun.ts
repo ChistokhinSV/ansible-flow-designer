@@ -497,6 +497,8 @@ export async function launchInAwx(
       error,
       source: 'awx',
       ...(errorCode ? { errorCode } : {}),
+      // AFD-410: no job was launched: an AWX launch that did not start, not a local run.
+      notStarted: 'awx',
     };
     deps.report(run);
     return run;

@@ -100,10 +100,36 @@ function stoppedWhere(run: RunView, stopped: Stopped): string {
  * The hosts a stopped run left at its step: those that stopped there and (AFD-379) those that
  * failed the step at a failure pause, which the stop lists apart.
  */
-function stoppedHosts(run: RunView, stopped: Stopped): { host: string; failed: boolean }[] {
+function stoppedHosts(
+  run: RunView,
+  stopped: Stopped,
+): { host: string; failed: boolean; unreachable: boolean }[] {
   const failed = new Set([...(stopped.failed ?? []), ...failedAt(run, stopped.node)]);
+  const lost = unreachableAt(run, stopped);
   const all = [...new Set([...stopped.hosts, ...(stopped.failed ?? [])])];
-  return all.map((host) => ({ host, failed: failed.has(host) }));
+  return all.map((host) => ({
+    host,
+    failed: failed.has(host),
+    unreachable: failed.has(host) && lost.has(host),
+  }));
+}
+
+/**
+ * AFD-409: the hosts that could not be reached at the stopped run's step: as the failure pause
+ * said, as the step's unreachable port routed them, or as their result there was.
+ */
+function unreachableAt(run: RunView, stopped: Stopped): Set<string> {
+  const ports = run.summary?.nodes?.[stopped.node] ?? {};
+  const problems = run.summary?.problems?.[stopped.node] ?? {};
+  return new Set([
+    ...(stopped.unreachable ?? []),
+    ...Object.entries(ports)
+      .filter(([port]) => port.startsWith('unreachable'))
+      .flatMap(([, hosts]) => hosts),
+    ...Object.entries(problems)
+      .filter(([, p]) => p.status === 'unreachable')
+      .map(([host]) => host),
+  ]);
 }
 
 function useNow(on: boolean): number {
@@ -379,15 +405,21 @@ export function StepSection({ run }: { run: RunView }) {
               className="afd-run-hosts"
               data-step-stopped-hosts={stoppedHosts(run, step.stopped).length}
             >
-              {stoppedHosts(run, step.stopped).map(({ host, failed }) => (
+              {stoppedHosts(run, step.stopped).map(({ host, failed, unreachable }) => (
                 <li key={host}>
                   <span className="mono">{host}</span>{' '}
                   {/* AFD-378, AFD-379: stopped at a failure pause, the step ran: a host that failed
-                      it says so, the others stopped after it, not before. */}
-                  <span className="muted" data-stopped-host={failed ? 'failed' : 'stopped'}>
-                    {failed
-                      ? `failed ${stoppedTitle}, then stopped`
-                      : `stopped ${step.stopped?.after ? 'after' : 'before'} ${stoppedTitle}`}
+                      it says so (AFD-409: or that it was unreachable), the others stopped after it,
+                      not before. */}
+                  <span
+                    className="muted"
+                    data-stopped-host={unreachable ? 'unreachable' : failed ? 'failed' : 'stopped'}
+                  >
+                    {unreachable
+                      ? `was unreachable at ${stoppedTitle}, then stopped`
+                      : failed
+                        ? `failed ${stoppedTitle}, then stopped`
+                        : `stopped ${step.stopped?.after ? 'after' : 'before'} ${stoppedTitle}`}
                   </span>
                 </li>
               ))}

@@ -48,7 +48,8 @@ These need an Ansible environment with ansible-core 2.19 or later
 
 ## AWX
 
-- **"The flow has no AWX job template":** run **Set Up AWX Template** first.
+- **"The flow has no AWX job template":** run **Set Up AWX Template** first. Run mode shows the
+  attempt as **AWX launch (not started)**.
 - **The setup names missing playbooks:** commit and push the flow and `generated/`, then sync the
   AWX project.
 - **TLS errors with a lab AWX:** turn off `afd.awx.verifyTls` in your user settings (only for a
