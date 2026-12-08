@@ -18,7 +18,7 @@ import {
   hostsWord,
   unreachableFailed,
 } from '../../core/run/words';
-import { scenarioChip } from '../../core/scenario/authoring';
+import { readonlyChip, readonlyRows, scenarioChip } from '../../core/scenario/authoring';
 import { chooseMode } from '../actions';
 import { send } from '../bus';
 import type { UiMenuEntry } from '../menu/Menu';
@@ -46,6 +46,7 @@ export function TopBar() {
   const mode = useUi((s) => s.mode);
   // AFD-270: a viewer shows the flow and runs it; what changes the flow or its files is not there.
   const viewer = useUi((s) => s.viewer);
+  const readonly = useUi((s) => s.scenariosReadonly);
   const embed = useUi((s) => s.embed);
   const lens = useUi((s) => s.lens);
   const setLens = useUi((s) => s.setLens);
@@ -96,7 +97,8 @@ export function TopBar() {
             {flow.key} · v{flow.version}
           </span>
         ) : null}
-        {viewer ? null : <ScenarioChip />}
+        {/* AFD-414: a viewer shows the chip when its host shows scenarios read-only. */}
+        {readonly ? <ReadonlyScenarioChip /> : viewer ? null : <ScenarioChip />}
       </nav>
       <fieldset
         className="afd-segmented"
@@ -171,6 +173,33 @@ function ScenarioChip() {
   );
   if (!steps && !check?.file) return null;
   const chip = scenarioChip(check);
+  return (
+    <button
+      type="button"
+      className={`afd-chip afd-scenario-chip tone-${chip.tone}`}
+      title={chip.title}
+      data-scenario-chip={chip.tone}
+      onClick={open}
+    >
+      <span className="codicon codicon-beaker" aria-hidden="true" /> {chip.label}
+    </button>
+  );
+}
+
+/**
+ * AFD-414: the way in to read-only scenarios: the host's latest verdicts (or the simulation's
+ * until it has any). A flow with no scenarios has nothing to show, so no chip.
+ */
+function ReadonlyScenarioChip() {
+  const doc = useUi((s) => s.snapshot?.doc);
+  const check = useUi((s) => s.scenarioCheck);
+  const results = useUi((s) => s.scenarioResults);
+  const keys = useUi((s) => s.scenarioKeys);
+  const open = useUi((s) => s.openScenarios);
+  if (!doc) return null;
+  const rows = readonlyRows(doc, check, results, keys);
+  if (!rows.length) return null;
+  const chip = readonlyChip(rows);
   return (
     <button
       type="button"
@@ -438,6 +467,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
   const words = useUi((s) => s.embed.words);
   const stepRuns = useUi((s) => s.stepRuns);
   const debugRuns = useUi((s) => s.debugRuns);
+  const runScenarios = useUi((s) => s.runScenarios);
   const busy = running ? 'A run is going: stop it first' : undefined;
   // AFD-381: while a step-by-step run goes, the host page's toolbar has Stop; no second one here.
   const hostToolbar = useUi((s) => s.hostToolbar);
@@ -515,7 +545,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
                     title:
                       'Run the scenario tests next to the flow: every step as its stub on local hosts, then where each host ended',
                     disabled: busy,
-                    onSelect: () => send({ type: 'runScenarios' }),
+                    onSelect: () => runScenarios(),
                   },
                   {
                     type: 'item',

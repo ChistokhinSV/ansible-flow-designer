@@ -51,6 +51,7 @@ import type { PausePoint } from '../../core/run/step';
 import { planScenarioEdit, type ScenarioRequest } from '../../core/scenario/edit';
 import { followPaths, pathChanges } from '../../core/scenario/follow';
 import { checkLive, simulatedEnds } from '../../core/scenario/live';
+import { scenarioTemplate } from '../../core/scenario/scenarios';
 import type { ThemeKind } from '../../core/theme';
 import { autoPositions, layoutLevel, shownLayout } from '../../node/autoLayout';
 import { applyStandaloneTheme } from '../theme/standalone';
@@ -115,6 +116,45 @@ function setTheme(name: string) {
  */
 let scenarios: string | undefined;
 const scenarioUndo: (string | undefined)[] = [];
+
+/**
+ * AFD-414: a starter scenarios file and a server's latest checks of it: the first failed at a
+ * commit, the second passed before the flow changed (stale), the rest not checked yet.
+ */
+function readonlyScenarios(): void {
+  const doc = parseFlow(text).doc;
+  if (!doc) return;
+  const starter = scenarioTemplate(doc);
+  scenarios = `${starter}${starter.slice(starter.indexOf('  - name:')).replace(/name: .*/, 'name: second scenario')}`;
+  const check = checkLive(doc, scenarios);
+  sendCheck();
+  const [first, second] = check.results;
+  toWebview({
+    type: 'scenarioResults',
+    keys: Object.fromEntries(check.names.map((n) => [n, `key-${n}`])),
+    results: [
+      ...(first
+        ? [
+            {
+              name: first.name,
+              key: `key-${first.name}`,
+              state: 'failed' as const,
+              label: 'at a1b2c3d, Ansible',
+              at: new Date(Date.now() - 300_000).toISOString(),
+              result: {
+                ...first,
+                passed: false,
+                hosts: first.hosts.map((h, i) => (i ? h : { ...h, actual: 'not run' })),
+              },
+            },
+          ]
+        : []),
+      ...(second
+        ? [{ name: second.name, key: 'key-old', state: 'passed' as const, commit: '4c5d6e7f' }]
+        : []),
+    ],
+  });
+}
 
 /** The live check the host sends after each change (AFD-115). */
 function sendCheck(): void {
@@ -344,7 +384,10 @@ async function onMessage(m: WebviewMessage) {
         ...(params.get('run') === 'failure' || params.has('debug')
           ? { stepRuns: true, debugRuns: true }
           : {}),
+        // AFD-414: `?scenarios=readonly` as Ansible Flow Server shows a flow's checked scenarios.
+        ...(params.get('scenarios') === 'readonly' ? { scenarios: 'readonly' as const } : {}),
       });
+      if (params.get('scenarios') === 'readonly') readonlyScenarios();
       // AFD-73: hidden, so other screenshots stay as they were; its own shot shows it.
       toWebview({ type: 'firstFlow', hidden: true, done: [] });
       toWebview({

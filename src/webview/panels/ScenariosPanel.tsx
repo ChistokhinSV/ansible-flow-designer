@@ -2,11 +2,15 @@
 // changes, the last verdict from Ansible and whether it still holds, and the actions that write the
 // scenarios file for you: New Scenario (expectations from the simulation), Show on Canvas to plant
 // outcomes with a step's menu, Accept New Ends, Verify in Ansible, Rename, Duplicate, Delete, Undo.
+// AFD-414: a host that checks scenarios itself (config.scenarios 'readonly') gets the read-only
+// panel: each scenario, where each host must end, and the host's latest result; nothing to change.
 import { type FormEvent, useState } from 'react';
 import {
   newHosts,
   newScenario,
   nextScenarioName,
+  type ReadonlyRow,
+  readonlyRows,
   scenarioRows,
 } from '../../core/scenario/authoring';
 import type { ScenarioRequest } from '../../core/scenario/edit';
@@ -129,13 +133,215 @@ function Rename({ name, close }: { name: string; close(): void }) {
   );
 }
 
+const STATE_WORDS: Record<NonNullable<ReadonlyRow['latest']>['state'], string> = {
+  passed: 'passed',
+  failed: 'failed',
+  error: 'could not tell',
+  queued: 'waiting to be checked',
+  running: 'being checked',
+};
+
+function latestTone(l: ReadonlyRow['latest']): string {
+  if (!l || l.state === 'queued' || l.state === 'running') return 'none';
+  if (l.state === 'passed') return l.stale ? 'none' : 'ok';
+  return l.state === 'failed' ? 'warn' : 'error';
+}
+
+/** The close button both panels share: an icon only, so it says what it does in both ways. */
+function CloseTab() {
+  const closeTab = useUi((s) => s.closeScenarios);
+  return (
+    <button
+      type="button"
+      className="icon afd-tab-close"
+      aria-label="Close the Scenarios tab"
+      title="Close the Scenarios tab (the chip in the top bar opens it again)"
+      onClick={closeTab}
+    >
+      <span className="codicon codicon-close" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** AFD-414: the read-only panel. The host checks the scenarios; this only shows how they stand. */
+function ReadonlyScenarios() {
+  const doc = useUi((s) => s.snapshot?.doc);
+  const check = useUi((s) => s.scenarioCheck);
+  const results = useUi((s) => s.scenarioResults);
+  const keys = useUi((s) => s.scenarioKeys);
+  const asked = useUi((s) => s.scenariosAsked);
+  const run = useUi((s) => s.runScenarios);
+  const shown = useUi((s) => s.scenarioShown);
+  const show = useUi((s) => s.showScenario);
+  if (!doc) return null;
+  const rows = readonlyRows(doc, check, results, keys, asked);
+  const checking = (r: ReadonlyRow) =>
+    r.latest?.state === 'running' || r.latest?.state === 'queued';
+  const errors = check ? blocking(check.problems) : [];
+  return (
+    <div
+      className="afd-panel-body"
+      data-scenarios-panel={rows.length}
+      data-scenarios-readonly="true"
+    >
+      <h2 className="afd-panel-title">
+        Scenarios <HelpLink topic="scenarios" about="scenario tests" />
+        <CloseTab />
+      </h2>
+      <p className="muted">
+        Where each host must end when chosen steps fail, and how the latest check went. Verify runs
+        them in Ansible, every step as its stub; the scenarios change in the repository, not here.
+      </p>
+      {rows.length ? (
+        <div className="afd-row-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={rows.every(checking)}
+            onClick={() => run()}
+            title="Run every scenario in Ansible, every step as its stub"
+          >
+            <span className="codicon codicon-play" aria-hidden="true" /> Verify All in Ansible
+          </button>
+        </div>
+      ) : null}
+      {check?.error || errors.length ? (
+        <section className="afd-section tone-error" data-scenarios-errors={errors.length || 1}>
+          <h3>The file does not fit the flow</h3>
+          <ul>
+            {check?.error ? <li>{check.error}</li> : null}
+            {errors.map((p) => (
+              <li key={`${p.scenario}:${p.path.join('.')}:${p.message}`}>{p.message}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {shown ? (
+        <p className="afd-scenario-editing" data-scenario-shown={shown}>
+          On the canvas: <strong>{shown}</strong>.{' '}
+          <button type="button" className="link" onClick={() => show(null)}>
+            Back
+          </button>
+        </p>
+      ) : null}
+      {rows.length === 0 ? (
+        <p className="muted" data-scenarios-empty>
+          This flow has no scenarios.
+        </p>
+      ) : null}
+      <ul className="afd-scenario-list">
+        {rows.map((r) => {
+          const l = r.latest;
+          return (
+            <li
+              key={r.name}
+              className={`afd-scenario tone-${latestTone(l)}${shown === r.name ? ' active' : ''}`}
+              data-scenario={r.name}
+              data-state={l?.state ?? 'none'}
+              data-stale={l?.stale ? 'true' : undefined}
+            >
+              <div className="afd-scenario-head">
+                <span className="afd-scenario-verdict">
+                  {l ? STATE_WORDS[l.state] : 'not checked'}
+                </span>
+                {l?.stale ? (
+                  <span
+                    className="afd-scenario-verdict afd-scenario-stale"
+                    title="Checked before the flow or this scenario changed: it may no longer hold"
+                  >
+                    stale
+                  </span>
+                ) : null}
+                <strong>{r.name}</strong>
+              </div>
+              {l && (l.label || l.at) ? (
+                <p className="muted" data-scenario-label>
+                  {[l.label, l.at ? ago(l.at) : undefined].filter(Boolean).join(' · ')}
+                </p>
+              ) : null}
+              {r.planted.length ? (
+                <p className="muted" data-scenario-planted>
+                  {r.planted.join('; ')}
+                </p>
+              ) : null}
+              {l?.error ? <p className="tone-error">{l.error}</p> : null}
+              {l?.misses.length ? (
+                <ul className="afd-scenario-misses" data-scenario-misses={l.misses.length}>
+                  {l.misses.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {r.expects.length ? (
+                <table className="afd-scenario-expects" data-scenario-expects={r.expects.length}>
+                  <caption className="afd-sr-only">Where each host must end</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Host</th>
+                      <th scope="col">Must end at</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.expects.map((e) => (
+                      <tr key={e.host}>
+                        <td className="mono">{e.host}</td>
+                        <td>{e.end}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+              {!l && r.simulated ? (
+                <p className="muted" data-scenario-simulated={r.simulated}>
+                  Simulated:{' '}
+                  {r.simulated === 'pass'
+                    ? 'ends where it should'
+                    : r.simulated === 'fail'
+                      ? 'a host ends elsewhere'
+                      : 'cannot tell'}
+                </p>
+              ) : null}
+              <div className="afd-row-actions">
+                {r.showable ? (
+                  <button
+                    type="button"
+                    className={shown === r.name ? '' : 'secondary'}
+                    aria-pressed={shown === r.name}
+                    onClick={() => show(shown === r.name ? null : r.name)}
+                    title="Show where this scenario's hosts went on the canvas"
+                  >
+                    Show on Canvas
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={checking(r)}
+                  onClick={() => run([r.name])}
+                  title="Run this scenario in Ansible, every step as its stub"
+                >
+                  Verify in Ansible
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function ScenariosPanel() {
+  const readonly = useUi((s) => s.scenariosReadonly);
+  return readonly ? <ReadonlyScenarios /> : <EditableScenarios />;
+}
+
+function EditableScenarios() {
   const doc = useUi((s) => s.snapshot?.doc);
   const check = useUi((s) => s.scenarioCheck);
   const undo = useUi((s) => s.scenarioUndo);
   const editing = useUi((s) => s.scenarioEditing);
   const edit = useUi((s) => s.editScenario);
-  const closeTab = useUi((s) => s.closeScenarios);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   if (!doc) return null;
@@ -146,15 +352,7 @@ export function ScenariosPanel() {
     <div className="afd-panel-body" data-scenarios-panel={rows.length}>
       <h2 className="afd-panel-title">
         Scenarios <HelpLink topic="scenarios" about="scenario tests" />
-        <button
-          type="button"
-          className="icon afd-tab-close"
-          aria-label="Close the Scenarios tab"
-          title="Close the Scenarios tab (the chip in the top bar opens it again)"
-          onClick={closeTab}
-        >
-          <span className="codicon codicon-close" aria-hidden="true" />
-        </button>
+        <CloseTab />
       </h2>
       <p className="muted">
         Where each host must end when chosen steps fail. Checked in a simulation as you change the

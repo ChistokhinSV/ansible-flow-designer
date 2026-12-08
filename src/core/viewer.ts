@@ -37,6 +37,9 @@ export const VIEWER_MESSAGES: ReadonlySet<MessageType> = new Set<MessageType>([
   'openLink',
   // AFD-327: the flow's file, where the host can show it (the server's Files tab).
   'openText',
+  // AFD-414 (ADR-0041 D3): Run and Verify in a read-only Scenarios panel, where the host checks
+  // scenarios itself (config.scenarios 'readonly'); the host checks who may run them.
+  'runScenarios',
   // AFD-342: a file of the repository at a line (where a value is defined), where the host can
   // show it (the server's Files tab).
   'openCode',
