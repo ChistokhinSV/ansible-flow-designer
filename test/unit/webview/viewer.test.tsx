@@ -54,6 +54,8 @@ describe('AFD-270: what a viewer may send', () => {
       'openText',
       // AFD-342: a definition's file at its line, on the server's Files tab.
       'openCode',
+      // AFD-414: Run and Verify in a read-only Scenarios panel (config.scenarios 'readonly').
+      'runScenarios',
     ])
       expect(viewerAllows(type)).toBe(true);
     for (const type of [
@@ -69,7 +71,6 @@ describe('AFD-270: what a viewer may send', () => {
       'launchAwx',
       'launchSwitch',
       'runPartial',
-      'runScenarios',
     ])
       expect(viewerAllows(type)).toBe(false);
     expect(VIEWER_MESSAGES.size).toBeGreaterThan(8);

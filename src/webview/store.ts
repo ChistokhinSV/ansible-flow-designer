@@ -220,6 +220,13 @@ interface UiState {
   scenariosLabel: string | null;
   setScenariosReadonly(on: boolean): void;
   setScenarioResults(results: ScenarioHostResult[], keys?: Record<string, string>): void;
+  /**
+   * AFD-414: scenarios asked of the host (`runScenarios`) whose results have not come yet: a
+   * read-only panel shows them as being checked until the next `scenarioResults`. `true`: all.
+   */
+  scenariosAsked: string[] | true | null;
+  /** Asks the host to run these scenarios (all when none are named). */
+  runScenarios(names?: string[]): void;
   /** AFD-381: the host picked on the host page; the canvas marks the steps it ran or waits at. */
   hostMark: string | null;
   setStepRuns(on: boolean): void;
@@ -511,6 +518,7 @@ export const useUi = create<UiState>((set, get) => ({
   scenarioResults: null,
   scenarioKeys: null,
   scenariosLabel: null,
+  scenariosAsked: null,
   hostMark: null,
   pointSettings: {},
   failureFilters: {},
@@ -659,7 +667,13 @@ export const useUi = create<UiState>((set, get) => ({
     set({
       scenarioResults: Array.isArray(results) ? results : [],
       scenarioKeys: keys && typeof keys === 'object' ? keys : null,
+      // The host's answer says where each check stands now (queued, running, or a result).
+      scenariosAsked: null,
     });
+  },
+  runScenarios(names) {
+    send(names?.length ? { type: 'runScenarios', names } : { type: 'runScenarios' });
+    if (get().scenariosReadonly) set({ scenariosAsked: names?.length ? names : true });
   },
   setHostMark: (hostMark) => set({ hostMark }),
   setPausePoints: (pausePoints, settings, failures) =>

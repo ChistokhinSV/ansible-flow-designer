@@ -467,7 +467,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
   const words = useUi((s) => s.embed.words);
   const stepRuns = useUi((s) => s.stepRuns);
   const debugRuns = useUi((s) => s.debugRuns);
-  const scenariosReadonly = useUi((s) => s.scenariosReadonly);
+  const runScenarios = useUi((s) => s.runScenarios);
   const busy = running ? 'A run is going: stop it first' : undefined;
   // AFD-381: while a step-by-step run goes, the host page's toolbar has Stop; no second one here.
   const hostToolbar = useUi((s) => s.hostToolbar);
@@ -538,20 +538,15 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
             ...(viewer
               ? []
               : ([
-                  // AFD-414: a host that checks scenarios itself does not run them from here.
-                  ...(scenariosReadonly
-                    ? []
-                    : [
-                        {
-                          type: 'item',
-                          label: 'Run Scenarios',
-                          icon: 'beaker',
-                          title:
-                            'Run the scenario tests next to the flow: every step as its stub on local hosts, then where each host ended',
-                          disabled: busy,
-                          onSelect: () => send({ type: 'runScenarios' }),
-                        },
-                      ]),
+                  {
+                    type: 'item',
+                    label: 'Run Scenarios',
+                    icon: 'beaker',
+                    title:
+                      'Run the scenario tests next to the flow: every step as its stub on local hosts, then where each host ended',
+                    disabled: busy,
+                    onSelect: () => runScenarios(),
+                  },
                   {
                     type: 'item',
                     label: 'Launch in AWX',

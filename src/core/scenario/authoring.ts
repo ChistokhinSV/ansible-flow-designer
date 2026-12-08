@@ -209,10 +209,18 @@ export function readonlyRows(
   check: ScenarioCheck | null,
   results: ScenarioHostResult[] | null,
   keys: Record<string, string> | null,
+  /** Scenarios asked of the host whose results have not come yet (`true`: all). */
+  asked: string[] | true | null = null,
 ): ReadonlyRow[] {
   const byName = new Map<string, ScenarioHostResult>();
   for (const r of results ?? []) if (r && typeof r.name === 'string') byName.set(r.name, r);
   const latest = (name: string): ReadonlyRow['latest'] => {
+    const known = latestOf(name);
+    if (asked === true || asked?.includes(name))
+      return { ...(known ?? { stale: false, misses: [] }), state: 'running' };
+    return known;
+  };
+  const latestOf = (name: string): ReadonlyRow['latest'] => {
     const r = byName.get(name);
     if (!r) return undefined;
     const now = keys?.[name];

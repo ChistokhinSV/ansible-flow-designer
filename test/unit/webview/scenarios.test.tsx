@@ -197,7 +197,7 @@ describe('read-only scenarios for web hosts (AFD-414)', () => {
     expect(readonlyRows(doc, null, hostResults, null)[0]?.latest?.stale).toBe(false);
   });
 
-  it('the panel shows, never edits or runs: no message leaves it', () => {
+  it('the panel shows and never edits; Show on Canvas asks nothing of the host', () => {
     act(() => {
       useUi.getState().setScenariosReadonly(true);
       useUi.getState().setScenarioCheck(checkLive(doc, TEXT), 3);
@@ -210,8 +210,6 @@ describe('read-only scenarios for web hosts (AFD-414)', () => {
       'New Scenario',
       'Undo',
       'Open File',
-      'Verify All in Ansible',
-      'Verify in Ansible',
       'Rename',
       'Duplicate',
       'Delete',
@@ -245,7 +243,41 @@ describe('read-only scenarios for web hosts (AFD-414)', () => {
     expect(posted).toEqual([]);
   });
 
-  it('a viewer shows the chip only with the flag; the run menu drops Run Scenarios', () => {
+  it('Verify asks the host to run them; rows read being checked until results come', () => {
+    act(() => {
+      useUi.getState().setScenariosReadonly(true);
+      useUi.getState().setScenarioCheck(checkLive(doc, TEXT), 0);
+      useUi.getState().setScenarioResults(hostResults, keys);
+    });
+    render(<ScenariosPanel />);
+    const row = (n: string) => document.querySelector<HTMLElement>(`[data-scenario="${n}"]`);
+    const verify = (n: string) =>
+      [...(row(n)?.querySelectorAll('button') ?? [])].find(
+        (b) => b.textContent === 'Verify in Ansible',
+      ) as HTMLButtonElement;
+    fireEvent.click(verify(THIRD));
+    expect(posted.at(-1)).toEqual({ type: 'runScenarios', names: [THIRD] });
+    expect(row(THIRD)?.dataset.state).toBe('running');
+    expect(verify(THIRD).disabled).toBe(true);
+    // The last result's words stay while it runs again.
+    expect(row(THIRD)?.querySelector('[data-scenario-label]')?.textContent).toBe(
+      'at a1b2c3d, Ansible',
+    );
+    expect(row(FIRST)?.dataset.state).toBe('passed');
+    fireEvent.click(screen.getByText('Verify All in Ansible'));
+    expect(posted.at(-1)).toEqual({ type: 'runScenarios' });
+    expect(row(FIRST)?.dataset.state).toBe('running');
+    // The host's next answer says where each stands.
+    act(() =>
+      useUi
+        .getState()
+        .setScenarioResults([{ name: THIRD, state: 'passed', label: 'at b2c3d4e, Ansible' }], keys),
+    );
+    expect(row(THIRD)?.dataset.state).toBe('passed');
+    expect(row(FIRST)?.dataset.state).toBe('none');
+  });
+
+  it('a viewer shows the chip only with the flag; the run menu keeps Run Scenarios', () => {
     act(() => {
       useUi.setState({ viewer: true });
       useUi.getState().setScenarioCheck(checkLive(doc, TEXT), 0);
@@ -263,7 +295,8 @@ describe('read-only scenarios for web hosts (AFD-414)', () => {
     act(() => useUi.setState({ viewer: false }));
     render(<TopBar />);
     fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
-    expect(screen.queryByRole('menuitem', { name: 'Run Scenarios' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Launch in AWX' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Run Scenarios' }));
+    expect(posted.at(-1)).toEqual({ type: 'runScenarios' });
   });
 });

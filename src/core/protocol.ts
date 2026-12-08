@@ -412,11 +412,11 @@ export type HostMessage =
        */
       saveToLibrary?: boolean;
       /**
-       * AFD-414 (server ADR-0041 D3): `readonly`: the Scenarios panel only shows the flow's
-       * scenarios (from `scenarioCheck`), each host's expected end and the latest result per
-       * scenario (`scenarioResults`). No New Scenario, edits, Undo, Open File or Verify in Ansible,
-       * and Run Scenarios leaves the run menu; a viewer shows the top bar's Scenarios chip. Off by
-       * default (VS Code).
+       * AFD-414 (server ADR-0041 D3): `readonly`: the Scenarios panel shows the flow's scenarios
+       * (from `scenarioCheck`), each host's expected end and the latest result per scenario
+       * (`scenarioResults`), and runs them through the host (`runScenarios`, also from a viewer).
+       * No New Scenario, edits, Undo or Open File; a viewer shows the top bar's Scenarios chip.
+       * Off by default (VS Code).
        */
       scenarios?: 'readonly';
     }

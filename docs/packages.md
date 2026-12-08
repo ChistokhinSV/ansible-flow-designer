@@ -312,7 +312,8 @@ message, or in `mount(element, { transport, viewer: true })`. Once on, it stays 
   and a run's output stay.
 - Only these messages leave the page (`VIEWER_MESSAGES` in `@ansible-flow/core/viewer`):
   `ready`; `run`, `launchCheck`, `launchRun`, `launchCancel`, `stopRun`, `showRun`, `runOutput`,
-  `showRunOutput`, `approve`; `catalog`, `copyText`, `openLink`; `inspectResult`, `pngRendered`,
+  `showRunOutput`, `approve`; `runScenarios` (a read-only Scenarios panel, below); `catalog`,
+  `copyText`, `openLink`; `inspectResult`, `pngRendered`,
   `cspViolation`, `perf`. Anything else is dropped in the page, and a request is answered there
   with "This view only shows and runs the flow".
 - **The host must refuse the rest as well**, with `viewerAllows(message.type)` from the same
@@ -379,10 +380,16 @@ A host that checks scenarios itself (Ansible Flow Server checks each commit) set
 `scenarios: 'readonly'` in `config`. Off by default, as in VS Code; an older designer ignores it,
 and the new message below.
 
-- The Scenarios tab only shows: each scenario, what it plants, where each host must end, and the
-  host's latest result. No New Scenario, edits, Undo, Open File or Verify in Ansible, and Run ▾ has
-  no Run Scenarios, so the canvas sends no `scenarioEdit`, `scenarioUndo`, `openScenarios` or
-  `runScenarios`. A viewer shows the top bar's Scenarios chip when the flow has scenarios.
+- The Scenarios tab shows each scenario, what it plants, where each host must end, and the host's
+  latest result. Nothing edits them: no New Scenario, Rename, Duplicate, Delete, Accept New Ends,
+  Undo or Open File, so the canvas sends no `scenarioEdit`, `scenarioUndo` or `openScenarios`. A
+  viewer shows the top bar's Scenarios chip when the flow has scenarios.
+- **Run:** Verify All in Ansible, each scenario's Verify in Ansible and Run ▾ › Run Scenarios send
+  the existing `runScenarios` (`names`: the scenarios to run; none: all), as in VS Code. The canvas
+  runs nothing: the host checks them and answers with `scenarioResults`. Until that answer comes,
+  the rows asked read **being checked** (the last result's words stay). A viewer may send
+  `runScenarios` (it is in `VIEWER_MESSAGES`); the host decides who may run them. Ansible Flow
+  Server's viewer passes it to its page as `afs-run-scenarios`.
 - The scenarios come from `scenarioCheck` (`undo: 0`), made with `checkLive(doc, text)` from
   `@ansible-flow/core/scenario/live` (`text` undefined: the flow has no scenarios file). Until a
   scenario has a result, it shows the simulation's verdict.
@@ -416,8 +423,8 @@ and the new message below.
   simulation's; it asks nothing of the host.
 - The `scenarios` message takes an optional `label` ("at a1b2c3d, Ansible"), shown beside the
   Run panel's scenario results.
-- The server's page and its viewer may call this `afs-run-scenarios` between themselves; the
-  canvas reads `scenarioResults`.
+- A host can send `state: 'queued'` or `'running'` for a scenario as soon as it takes the request,
+  and each result as that scenario ends: every `scenarioResults` replaces the last whole list.
 
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it

@@ -169,10 +169,14 @@ function ReadonlyScenarios() {
   const check = useUi((s) => s.scenarioCheck);
   const results = useUi((s) => s.scenarioResults);
   const keys = useUi((s) => s.scenarioKeys);
+  const asked = useUi((s) => s.scenariosAsked);
+  const run = useUi((s) => s.runScenarios);
   const shown = useUi((s) => s.scenarioShown);
   const show = useUi((s) => s.showScenario);
   if (!doc) return null;
-  const rows = readonlyRows(doc, check, results, keys);
+  const rows = readonlyRows(doc, check, results, keys, asked);
+  const checking = (r: ReadonlyRow) =>
+    r.latest?.state === 'running' || r.latest?.state === 'queued';
   const errors = check ? blocking(check.problems) : [];
   return (
     <div
@@ -185,9 +189,22 @@ function ReadonlyScenarios() {
         <CloseTab />
       </h2>
       <p className="muted">
-        Where each host must end when chosen steps fail, and how the latest check went. The
-        scenarios change in the repository, not here.
+        Where each host must end when chosen steps fail, and how the latest check went. Verify runs
+        them in Ansible, every step as its stub; the scenarios change in the repository, not here.
       </p>
+      {rows.length ? (
+        <div className="afd-row-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={rows.every(checking)}
+            onClick={() => run()}
+            title="Run every scenario in Ansible, every step as its stub"
+          >
+            <span className="codicon codicon-play" aria-hidden="true" /> Verify All in Ansible
+          </button>
+        </div>
+      ) : null}
       {check?.error || errors.length ? (
         <section className="afd-section tone-error" data-scenarios-errors={errors.length || 1}>
           <h3>The file does not fit the flow</h3>
@@ -284,8 +301,8 @@ function ReadonlyScenarios() {
                       : 'cannot tell'}
                 </p>
               ) : null}
-              {r.showable ? (
-                <div className="afd-row-actions">
+              <div className="afd-row-actions">
+                {r.showable ? (
                   <button
                     type="button"
                     className={shown === r.name ? '' : 'secondary'}
@@ -295,8 +312,17 @@ function ReadonlyScenarios() {
                   >
                     Show on Canvas
                   </button>
-                </div>
-              ) : null}
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={checking(r)}
+                  onClick={() => run([r.name])}
+                  title="Run this scenario in Ansible, every step as its stub"
+                >
+                  Verify in Ansible
+                </button>
+              </div>
             </li>
           );
         })}

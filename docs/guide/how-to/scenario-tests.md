@@ -180,8 +180,9 @@ end, and the latest check:
   expected Rolled back".
 
 **Show on Canvas** puts the scenario on the canvas as a run, as in VS Code. A scenario not checked
-yet shows the simulation's verdict and run. Nothing there changes the scenarios or runs them:
-change them in VS Code or with an AI assistant, and push.
+yet shows the simulation's verdict and run. **Verify in Ansible** (one scenario) and **Verify All in
+Ansible** ask the server to check them; they read **being checked** until the results come.
+Nothing there changes the scenarios: change them in VS Code or with an AI assistant, and push.
 
 ## In CI
 
