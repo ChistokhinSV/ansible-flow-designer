@@ -58,7 +58,10 @@ Every pause holds all hosts, wherever it comes from.
   - **Flow data**: the run's flow inputs;
   - **Facts**: read only when you open it.
 
-  A template is shown as its text, not rendered. A long list or dict loads in pages. A value cut at
+  A template is shown as its text, not rendered. An input read from a script step's output
+  shows the value the script printed, or, when it printed none, why it is unset ("collect.serial_number
+  is unset: the script did not run (check runs skip scripts) or did not print it"). A long list or
+  dict loads in pages. A value cut at
   64 KB says so first, with its whole size: `(cut at 64 KB: 70000 characters in all) "xxxx…"`.
 - **Masked values** say why, never how long they are: `masked: vault`, `masked: no_log`,
   `masked: credential`, `masked: external secret`, `masked: secret-looking name`. A value that is

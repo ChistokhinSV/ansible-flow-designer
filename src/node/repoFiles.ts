@@ -55,6 +55,10 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
       message: `"${node.title}" reads ${file.path}, which is not in the repository: a relative path is from the repository root when the flow runs`,
       path: file.param ? [...path, 'impl', 'params', file.param] : [...path, 'impl', 'ref'],
       node: node.id,
+      // AFD-418: a script's own example path, not the code's template one.
+      ...(impl.kind === 'script'
+        ? { fix: 'Write the path from the repository root (scripts/check.py), or add it there.' }
+        : {}),
     });
   }
   return out;

@@ -62,8 +62,9 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
 - **Outputs:** an output with a `from` of `impl.register` (or `impl.register.rc`,
   `impl.register.stderr`) reads the registered result instead of the printed JSON. When the
   script prints nothing, its outputs stay unset; when it prints something that is not one JSON
-  object while the step has outputs, the host takes `failed_hosts` with the message "The script
-  must print one JSON object" and the start of what it printed.
+  object while the step has outputs (text, or two objects on separate lines), the host takes
+  `failed_hosts` with the message "The script must print one JSON object" and the start of what
+  it printed.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
 - **Print only the JSON** on standard output; write messages to standard error.
 
@@ -75,8 +76,11 @@ naming it: "collect.serial_number is unset: the script did not run (check runs s
 did not print it", and the AI tools' `flow_run_check` warns about it before the run. Give the
 steps that read them a default, or `when: not ansible_check_mode` in their task keywords. A script that only reads can
 run in check mode too: set the task keyword `check_mode: false` and let it look at
-`AFD_CHECK_MODE`. The AI tools refuse to run a flow with such a step, as they do for any
-`check_mode: false`.
+`AFD_CHECK_MODE`; `flow_run_check` then does not warn about the steps that read it. The AI tools
+refuse to run a flow with such a step, as they do for any `check_mode: false`.
+
+In a debug run, the **Variables** view shows an input read from a script's output that the script
+did not print as the reason it is unset, the same words as the error.
 
 ## In the flow file
 

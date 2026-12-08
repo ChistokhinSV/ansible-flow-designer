@@ -140,6 +140,8 @@ export function scriptOutput(
 /**
  * AFD-416: a script with outputs that printed something other than one JSON object fails its
  * host with a message that says so, not with from_json's parse error inside a condition.
+ * AFD-418: two objects, one per line, too: a line break between `}` and `{` is never inside one
+ * object (JSON strings cannot hold a raw line break, and objects in a list have a comma between).
  */
 export function scriptOutputCheck(key: string, reg: string, controller: boolean): OutMap {
   const text = `(${reg}.stdout | trim)`;
@@ -148,7 +150,7 @@ export function scriptOutputCheck(key: string, reg: string, controller: boolean)
     'ansible.builtin.fail': {
       msg: `The script must print one JSON object; it printed: {{ ${text} | truncate(120) }}`,
     },
-    when: `${scriptPrinted(reg, controller)} and not (${text}.startswith('{') and ${text}.endswith('}'))`,
+    when: `${scriptPrinted(reg, controller)} and not (${text}.startswith('{') and ${text}.endswith('}') and ${text} is not search('}[ \\t\\r]*\\n[ \\t\\r]*{'))`,
   };
 }
 

@@ -1,7 +1,15 @@
 // AFD-271: a run without VS Code. The shared runFlow writes the run's folder, hands the process
 // to its host, follows the events and keeps a redacted result; startProcess is the process a host
 // without a terminal uses.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -166,6 +174,36 @@ describe('AFD-271: runFlow without VS Code', () => {
     });
   });
 
+  // AFD-418: stopped in a step's first task, before any result: the run names the step it was
+  // stopped in and counts the host the step had started on.
+  it('a run stopped in a step names that step and counts its host', async () => {
+    const step = doc.nodes.find((n) => n.type !== 'start' && n.type !== 'end')?.id as string;
+    const lines = [
+      { event: 'start', playbook: 'x.yml' },
+      { event: 'play', name: '[x] step', node: step },
+      { event: 'host', host: 'h01', node: step },
+    ].map((e) => JSON.stringify(e));
+    let end: (rc: number | undefined) => void = () => undefined;
+    const done = await runFlow(request(), {
+      report: () => undefined,
+      execute: (_spec, processEnv) => {
+        writeFileSync(processEnv.AFD_EVENTS as string, lines.map((l) => `${l}\n`).join(''));
+        return {
+          exit: new Promise<number | undefined>((resolve) => {
+            end = resolve;
+          }),
+          terminate: () => end(undefined),
+        };
+      },
+      started: (stop) => {
+        setTimeout(() => void stop(), 300);
+        return undefined;
+      },
+    });
+    expect(done).toMatchObject({ errorCode: 'cancelled', stoppedAt: step });
+    expect(done.summary?.hosts).toEqual(['h01']);
+  });
+
   it('an abort signal stops the run the same way', async () => {
     const abort = new AbortController();
     let end: (rc: number | undefined) => void = () => undefined;
@@ -243,6 +281,20 @@ describe('AFD-271: startProcess', () => {
     expect(lines.join(' ')).toMatch(/ENOENT/);
   });
 
+  // AFD-418: the run's temporary folder goes with a stop (Ansible's files there hold module
+  // arguments, a script step's inputs among them).
+  it('terminate removes the run temporary folder', async () => {
+    const temp = join(root, 'run-tmp');
+    mkdirSync(join(temp, 'ansible-local-1'), { recursive: true });
+    writeFileSync(join(temp, 'ansible-local-1', 'args'), '{"token": "fictional"}');
+    const run = startProcess({ ...node('setInterval(() => {}, 1000)'), temp }, {}, () => undefined);
+    setTimeout(() => run.terminate(), 200);
+    await run.exit;
+    const deadline = Date.now() + 9000;
+    while (existsSync(temp) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+    expect(existsSync(temp)).toBe(false);
+  }, 15_000);
+
   it('terminate ends a process that would not end by itself', async () => {
     const run = startProcess(node('setInterval(() => {}, 1000)'), {}, () => undefined);
     setTimeout(() => run.terminate(), 200);
@@ -282,5 +334,5 @@ describe('AFD-271: startProcess', () => {
     } finally {
       if (pid && processAlive(pid)) process.kill(pid, 'SIGKILL');
     }
-  }, 15_000);
+  }, 15000);
 });

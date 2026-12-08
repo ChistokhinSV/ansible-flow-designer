@@ -478,7 +478,8 @@ export function scriptOutputReads(model: FlowModel): string[] {
       const from = field?.from?.trim();
       if (!from || field?.default !== undefined) continue;
       const src = scriptOutputSource(model, node, level, from);
-      if (src)
+      // AFD-418: a script with check_mode false runs in a check run too: its outputs are set.
+      if (src && src.node.impl?.keywords?.check_mode !== false)
         out.push(`${keyPath(model, node.id)} reads ${keyPath(model, src.node.id)}.${src.name}`);
     }
   }
@@ -639,7 +640,8 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
   lines.push(
     stop.length
       ? `In the way:\n${stop.map((x) => `- ${x}`).join('\n')}`
-      : 'Nothing in the way: flow_run_launch runs it in check mode (debug: true to pause and look at variables).',
+      : // AFD-418: not "nothing" right under a warning.
+        `${p.scriptReads?.length ? 'Nothing else in the way (mind the warning above)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
   );
   lines.push(
     `Limits: a run stops after ${s.runMinutes} minutes, a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
@@ -743,12 +745,21 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
     const steps: string[] = [];
     // AFD-416: in the order the run reached them (the summary keeps the first routing first),
     // not the file's, where the first step after start may come last.
-    for (const id of Object.keys(s.nodes)) {
-      const ports = s.nodes[id];
-      if (!ports || !model.nodes.has(id)) continue;
-      const parts = Object.entries(ports)
+    // AFD-418: hosts that failed a step and were not routed (a stop at its failure pause takes
+    // them off the fail port they were on while paused) still show at that step, and the step a
+    // stop ended in shows too.
+    const failedAt = new Map<string, string[]>();
+    for (const f of s.failures)
+      if (f.node) failedAt.set(f.node, [...(failedAt.get(f.node) ?? []), f.host]);
+    const stoppedIn = view.state === 'running' ? undefined : view.stoppedAt;
+    for (const id of new Set([...Object.keys(s.nodes), ...failedAt.keys(), stoppedIn ?? ''])) {
+      if (!model.nodes.has(id)) continue;
+      const failed = failedAt.get(id) ?? [];
+      const parts = Object.entries(s.nodes[id] ?? {})
         .filter(([, h]) => h.length)
         .map(([port, h]) => `${port} ${h.length} (${names(h)})`);
+      if (failed.length) parts.push(`failed ${failed.length} (${names(failed)})`);
+      if (id === stoppedIn) parts.push('stopped here');
       if (parts.length) steps.push(`- ${keyOf(model, id)}: ${parts.join('; ')}`);
     }
     if (s.running && view.state === 'running' && !paused)

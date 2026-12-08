@@ -252,6 +252,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       return;
     }
     if (e.event === 'start' && e.record_inputs === false) inputsOff = true;
+    // AFD-418: a host a step's play started on is a host of the run, also with no result yet.
+    if (e.event === 'host' && e.host) hosts.add(e.host);
     if (e.event === 'retry') {
       const again = (e as { hosts?: unknown }).hosts;
       if (typeof e.node === 'string' && Array.isArray(again)) forget(e.node, again.map(String));

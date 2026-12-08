@@ -1,7 +1,7 @@
 # Engine test flow (AFD-416; written by key): a script skipped because its creates path exists
 # keeps the host ok and its outputs unset, on the controller and on the targets; a script that
-# prints text rather than one JSON object fails the host saying so; a step that reads the output
-# of a script a check run skipped fails naming that output.
+# prints text rather than one JSON object fails the host saying so (AFD-418: two objects too); a
+# step that reads the output of a script a check run skipped fails naming that output.
 schema_version: 2
 flow:
   key: script-edges
@@ -81,6 +81,17 @@ nodes:
       ref: ansible.builtin.debug
       params:
         msg: not JSON
+  - key: twice
+    type: task
+    title: Prints two objects
+    status: implemented
+    outputs:
+      word: {type: string}
+    impl:
+      kind: script
+      ref: scripts/twice.sh
+      params:
+        run_on: controller
   - key: reader
     type: task
     title: Reads a skipped output
@@ -116,7 +127,11 @@ edges:
   - from: {node: plain, port: failed_hosts}
     to: {node: noted, port: in}
   - from: {node: noted, port: ok_hosts}
+    to: {node: twice, port: in}
+  - from: {node: twice, port: failed_hosts}
     to: {node: handled, port: in}
+  - from: {node: twice, port: ok_hosts}
+    to: {node: done, port: in}
   - from: {node: plain, port: ok_hosts}
     to: {node: reader, port: in}
   - from: {node: reader, port: failed_hosts}

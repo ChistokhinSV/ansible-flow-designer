@@ -13,9 +13,15 @@ All notable changes to Ansible Flow Designer.
 ### Fixed
 
 - **Stop Run** ends every Ansible process of the run: the worker running a task (a long pause, say) no longer keeps running, and finishing its task on a host, after the run reads stopped.
-- A scenario's result from Ansible no longer reads out of date after a change only to a step's binding (its module, script or arguments), which the scenario runs never use.
-- The AI tools `flow_scenarios` and `flow_new` refuse an argument they do not take, by name, instead of dropping it: a mistyped `expected` no longer saves a scenario that expects every host at Done.
-- `flow_run_status` lists the steps in the order the run reached them.
+- **Stop Run** leaves none of Ansible's temporary files behind on the machine that runs Ansible: they hold the arguments of the task that was running, a script step's inputs among them.
+- A step stopped while it ran reads "stopped while running" on the canvas, not "not reached"; the run counts the hosts it ran on, and the list of runs says "stopped", not "did not finish".
+- A scenario's result from Ansible no longer reads out of date after a change only to a step's binding (its module, script or arguments), which the scenario runs never use, also when the AI tools make the change.
+- Every AI tool refuses an argument it does not take, by name, instead of dropping it: a mistyped `expected` no longer saves a scenario that expects every host at Done, and a mistyped `layout` no longer goes unnoticed.
+- `flow_run_status` lists the steps in the order the run reached them; after a stop at a failure pause it still lists the step the host failed, and it names the step a run was stopped in.
+- A script that prints two JSON objects fails its host with "The script must print one JSON object", as other text does, not with a parse error.
+- `flow_run_check` no longer warns about steps that read the output of a script set to run in check mode (`check_mode: false`), and after a warning it no longer says "Nothing in the way".
+- The VS Code debugger's **Variables** show a step input read from a script's output that the script did not print as the reason it is unset, not as a template.
+- A missing script's fix in `flow_validate` gives a script path as its example.
 - The Scenarios tab says "1 host", not "1 hosts".
 - At a failure pause the step counts only the hosts that wait as waiting: three hosts with one failed read "1 host failed · paused · 2 waiting", not "3 waiting".
 - The Scenarios chip says "1 of 2 failing", as the Scenarios tab does.

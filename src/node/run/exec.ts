@@ -1,7 +1,7 @@
 // Starts the process of a run, a scenario or a check (AFD-271: one copy for the scenario runner
 // and for hosts that run flows without a terminal).
 import { execFile, spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import type { ProcessSpec } from '../../core/run/command';
 
 /** A process that was started: how it ended, and how to end it. */
@@ -54,7 +54,7 @@ export function startProcess(
   return {
     exit,
     terminate() {
-      if (child.pid) void endTree(child.pid, { group });
+      if (child.pid) void endTree(child.pid, { group, temp: spec.temp });
       else child.kill();
     },
   };
@@ -106,34 +106,57 @@ const signal = (pid: number, sig: NodeJS.Signals) => {
 };
 
 /**
+ * AFD-418: the folders of Ansible's remote temp (`ansible-tmp-*`, which hold a module's arguments)
+ * that the command lines of processes name: a task's module runs from one. Ansible removes it when
+ * the task ends, which a stopped task never does.
+ */
+export const ansibleTemps = (lines: string[]): string[] => [
+  ...new Set(
+    lines.flatMap((l) =>
+      // One argument each (NUL-separated): the module's own path, never a shell line around it.
+      l.split('\0').flatMap((a) => /^(\/.*\/ansible-tmp-[^/\s]+)\/\S*$/.exec(a)?.[1] ?? []),
+    ),
+  ),
+];
+
+/**
  * AFD-415: ends process `root` and every process under it. Ansible runs each task in a worker
  * that puts itself in a session of its own, so a signal to the run's process group misses it;
  * once ansible-playbook is gone the worker waits on its parent's pipe for good. The tree is read
  * before anything is signalled (an orphan is no longer under the root), each process gets
  * SIGTERM, and what is left after a grace period gets SIGKILL. `group`: `root` leads a process
  * group of its own, signalled as a whole too. `first` runs once the tree is known (a VS Code
- * task's own terminate). On Windows taskkill ends the tree.
+ * task's own terminate). On Windows taskkill ends the tree. AFD-418: then the run's `temp` folder
+ * and the Ansible temp folders its processes ran modules from are removed.
  */
 export async function endTree(
   root: number,
-  options: { group?: boolean; graceMs?: number; first?: () => void } = {},
+  options: { group?: boolean; graceMs?: number; first?: () => void; temp?: string } = {},
 ): Promise<void> {
-  const { group = false, graceMs = KILL_AFTER_MS, first } = options;
+  const { group = false, graceMs = KILL_AFTER_MS, first, temp } = options;
+  const gone = [temp];
   if (process.platform === 'win32') {
     await new Promise<void>((done) =>
       execFile('taskkill', ['/PID', String(root), '/T', '/F'], { windowsHide: true }, () => done()),
     );
     first?.();
     signal(root, 'SIGTERM');
-    return;
+  } else {
+    const all = [...(await descendants(root).catch(() => [] as number[])), root];
+    // Read before the signals: a module that ended takes its command line with it.
+    const lines = await Promise.all(
+      all.map((p) => readFile(`/proc/${p}/cmdline`, 'utf8').catch(() => '')),
+    );
+    gone.push(...ansibleTemps(lines));
+    first?.();
+    if (group) signal(-root, 'SIGTERM');
+    for (const pid of all) signal(pid, 'SIGTERM');
+    await new Promise((r) => setTimeout(r, graceMs));
+    if (group) signal(-root, 'SIGKILL');
+    for (const pid of all) if (processAlive(pid)) signal(pid, 'SIGKILL');
   }
-  const all = [...(await descendants(root).catch(() => [] as number[])), root];
-  first?.();
-  if (group) signal(-root, 'SIGTERM');
-  for (const pid of all) signal(pid, 'SIGTERM');
-  await new Promise((r) => setTimeout(r, graceMs));
-  if (group) signal(-root, 'SIGKILL');
-  for (const pid of all) if (processAlive(pid)) signal(pid, 'SIGKILL');
+  for (const dir of gone)
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
 }
 
 /** Whether process `pid` runs (EPERM: it does, as another user's). */

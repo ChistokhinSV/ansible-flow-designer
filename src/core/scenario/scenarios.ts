@@ -445,11 +445,14 @@ export const scenarioBuild = (doc: FlowDocument, source: string): GenerateResult
 
 /**
  * The scenario build as a scenario key reads it: its files, or why there are none. A flow the
- * engine cannot read still has one: checking it again finds the same error.
+ * engine cannot read still has one: checking it again finds the same error. AFD-418: without the
+ * flow's version, which only the files' header says: an edit that bumps it and changes nothing
+ * the stubs run (a step's binding through the agents' tools) keeps the verdicts, as the same edit
+ * in the Binding tab does.
  */
 function scenarioBuildParts(doc: FlowDocument, source: string): unknown {
   try {
-    const generated = scenarioBuild(doc, source);
+    const generated = scenarioBuild({ ...doc, flow: { ...doc.flow, version: 0 } }, source);
     return generated.ok && generated.files.length > 0
       ? generated.files.map((f) => ({ name: f.name, text: f.text }))
       : { findings: generated.findings };

@@ -140,5 +140,10 @@ edges: []
       '"Step BPB" reads playbooks/gone.yml, which is not in the repository: a relative path is from the repository root when the flow runs',
       '"Step BPC" reads scripts/gone.py, which is not in the repository: a relative path is from the repository root when the flow runs',
     ]);
+    // AFD-418: the script's fix gives a script path as its example, not a template's.
+    expect(repoFileFindings(doc, root).map((f) => f.fix)).toEqual([
+      undefined,
+      'Write the path from the repository root (scripts/check.py), or add it there.',
+    ]);
   });
 });

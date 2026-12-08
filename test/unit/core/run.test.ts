@@ -167,7 +167,7 @@ describe('command lines', () => {
     expect(script).toContain('unset AFD_VAULT_PASSWORD');
     expect(script).toContain(`printf '#!/bin/sh\\ncat "%s"\\n' "$pw" > "$vp"`);
     expect(script).not.toContain('echo "$AFD_VAULT_PASSWORD"');
-    expect(script.startsWith(`trap 'rm -f "$pw" "$vp"' EXIT;`)).toBe(true);
+    expect(script.startsWith(`trap 'rm -rf "$pw" "$vp"' EXIT;`)).toBe(true);
     const local = resolveEnvironment(afd(), {}, 'linux');
     const plain = runProcess(
       local.ok ? local.env : (undefined as never),
@@ -175,11 +175,21 @@ describe('command lines', () => {
       { playbook: 'g/x.yml', check: false, runDir: '/tmp/r', vault: false, hasConfig: false },
       'n',
     );
+    // AFD-418: outside a container the run's temporary files (Ansible's local temp, a module's
+    // payload) go to a folder in the run, removed on every exit and after a stop.
     expect(plain).toMatchObject({
       command: 'sh',
-      args: ['-c', 'ansible-playbook -e @/tmp/r/vars.json g/x.yml'],
+      args: [
+        '-c',
+        `trap 'rm -rf "$TMPDIR"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; mkdir -p "$TMPDIR" && ansible-playbook -e @/tmp/r/vars.json g/x.yml`,
+      ],
       cwd: '/repo',
+      temp: '/tmp/r/tmp',
     });
+    expect(plain.env).toMatchObject({ TMPDIR: '/tmp/r/tmp', ANSIBLE_LOCAL_TEMP: '/tmp/r/tmp' });
+    // A container's go with it: nothing to remove, and its user may not write the run folder.
+    expect(spec.temp).toBeUndefined();
+    expect(spec.args.join(' ')).not.toContain('TMPDIR');
     expect(plain.env.ANSIBLE_CALLBACK_PLUGINS).toBe('/ext/probe/callback_plugins');
     // AFD-29: secret inputs never reach vars.json; a temporary file inside the run holds them.
     const secret = runProcess(
@@ -202,7 +212,7 @@ describe('command lines', () => {
     expect(both).toContain('-e @/afd-run/vars.json -e @"$sv" --vault-password-file "$vp" g/x.yml');
     // AFD-138: every exit removes the files, a stop included; the variables are gone after use.
     expect(both).toContain(
-      `trap 'rm -f "$pw" "$vp" "$sv"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM;`,
+      `trap 'rm -rf "$pw" "$vp" "$sv"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM;`,
     );
     expect(both).toContain('unset AFD_SECRET_VARS && export AFD_SECRETS_FILE="$sv"');
     expect(both).toContain('export AFD_VAULT_FILE="$pw"');

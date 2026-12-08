@@ -15,6 +15,7 @@ import {
   parseScenarios,
   type ScenarioFile,
   type ScenarioResult,
+  scenarioDesign,
   scenarioKey,
 } from '../../../src/core/scenario/scenarios';
 import type { Execution } from '../../../src/node/run/exec';
@@ -82,6 +83,12 @@ describe('scenarioKey (D1)', () => {
     const script = scripted.nodes.find((n) => n.key === 'handle');
     if (script) script.impl = { kind: 'script', ref: 'scripts/check.sh', params: { args: '-v' } };
     expect(scenarioKey(scripted, file(), IMAGE)).toBe(scenarioKey(unbound, file(), IMAGE));
+    // AFD-418: nor the version an edit through the agents' tools bumps (the Binding tab's same
+    // edit did not): only the generated files' header says it.
+    const bumped = doc();
+    bumped.flow.version = Number(bumped.flow.version ?? 1) + 1;
+    expect(scenarioKey(bumped, file(), IMAGE)).toBe(key);
+    expect(scenarioDesign(bumped)).toBe(scenarioDesign(doc()));
   });
 
   it('a key of one scenario is the key of a file holding it alone', () => {

@@ -33,6 +33,12 @@ export interface ProcessSpec {
    * each, in this order): ssh passes no environment to the host, and they are never arguments.
    */
   input?: string[];
+  /**
+   * AFD-418: the run's temporary folder on this machine (TMPDIR and Ansible's local temp point
+   * into it), removed after a stop ends the processes: Ansible removes its files only when a task
+   * ends, and they hold the module's arguments, a script step's inputs among them.
+   */
+  temp?: string;
 }
 
 const containerStop = (env: Extract<Environment, { kind: 'container' }>, name: string) => ({
@@ -47,10 +53,16 @@ const containerStop = (env: Extract<Environment, { kind: 'container' }>, name: s
  * shell's EXIT trap then removes the secret files). Not by process group: in WSL 1 the shells of
  * separate `wsl -e` sessions can share one, and this shell or another run would go with it. The
  * name is passed in two parts so the pattern never matches this shell.
+ * AFD-418: the trap also removes the run's temporary folder. Ansible's own temp folders the
+ * modules run from (`ansible-tmp-*`, which hold their arguments) are read from each process's
+ * command line before it is ended and removed once all are, as `endTree` does on this machine.
  */
 const WSL_STOP =
-  'k() { for c in $(pgrep -P "$1"); do k "$c"; done; kill -TERM "$1"; }; ' +
-  'for p in $(pgrep -f -- "$1$2"); do k "$p"; done 2>/dev/null; true';
+  'k() { for c in $(pgrep -P "$1"); do k "$c"; done; ' +
+  `d="$d $(tr '\\0' '\\n' </proc/$1/cmdline | sed -n 's#^\\(/.*/ansible-tmp-[^/ ]*\\)/[^ ]*$#\\1#p')"; ` +
+  'kill -TERM "$1"; }; d=; ' +
+  'for p in $(pgrep -f -- "$1$2"); do k "$p"; done 2>/dev/null; ' +
+  '[ "$(echo $d)" ] && { sleep 1; rm -rf $d; }; true';
 
 const wslStop = (env: Extract<Environment, { kind: 'wsl' }>, name: string) => {
   const half = Math.ceil(name.length / 2);
@@ -427,6 +439,13 @@ export function runProcess(
   const line = words.map((w) => (raw.has(w) ? w : q(w))).join(' ');
   const setup: string[] = [];
   const temps: string[] = [];
+  // AFD-418: outside a container (which a stop removes) the run's temporary files go to a folder
+  // of its own, removed on every exit, so a stopped run leaves none of them behind.
+  const own = !inContainer && !(env.kind === 'ssh' && env.container);
+  if (own) {
+    setup.push('mkdir -p "$TMPDIR"');
+    temps.push('"$TMPDIR"');
+  }
   if (request.vault) {
     setup.push(
       `pw=$(mktemp) && printf '%s\\n' "$AFD_VAULT_PASSWORD" > "$pw" && unset AFD_VAULT_PASSWORD`,
@@ -443,9 +462,10 @@ export function runProcess(
     temps.push('"$sv"');
   }
   // EXIT runs on every exit; the signal traps turn a stop into an exit, so EXIT runs then too.
-  const trap = `trap 'rm -f ${temps.join(' ')}' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
+  const trap = `trap 'rm -rf ${temps.join(' ')}' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
   const script = setup.length ? `${trap}; ${setup.join(' && ')} && ${line}` : line;
   const variables = runEnv(probeDir, runDir, root, request);
+  if (own) variables.TMPDIR = variables.ANSIBLE_LOCAL_TEMP = join(runDir, 'tmp');
   if (inContainer) {
     const args = containerBase(env, paths, name);
     args.push('-v', `${request.runDir}:${CONTAINER.run}`);
@@ -501,7 +521,14 @@ export function runProcess(
       args: [...wslArgs(env, root), 'env', ...vars, 'sh', '-c', `${WSL_PROFILE}; ${script}`, name],
       env: pass.length ? { WSLENV: pass.join(':') } : {},
       stop: wslStop(env, name),
+      temp: join(request.runDir, 'tmp'),
     };
   }
-  return { command: 'sh', args: ['-c', script], env: variables, cwd: paths.root };
+  return {
+    command: 'sh',
+    args: ['-c', script],
+    env: variables,
+    cwd: paths.root,
+    temp: join(request.runDir, 'tmp'),
+  };
 }

@@ -75,6 +75,8 @@ export function pastRunOf(run: RunView): PastRun | undefined {
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
     ...(run.step?.debug ? { debug: true } : {}),
+    // AFD-418: a run someone stopped says so, not "did not finish".
+    ...(run.errorCode === 'cancelled' ? { ended: 'stopped' } : {}),
     ...(run.awx
       ? { awx: { jobId: run.awx.jobId, ...(run.awx.workflow ? { workflow: true } : {}) } }
       : {}),

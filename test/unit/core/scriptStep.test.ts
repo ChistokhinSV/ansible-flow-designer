@@ -111,7 +111,7 @@ describe('script step code', () => {
       names.indexOf('[collect] keep output serial') - 1,
     );
     expect(tasks.find((t) => t.name === '[collect] check the script printed JSON')?.when).toBe(
-      `${printed} and not ((collect_result.stdout | trim).startswith('{') and (collect_result.stdout | trim).endswith('}'))`,
+      `${printed} and not ((collect_result.stdout | trim).startswith('{') and (collect_result.stdout | trim).endswith('}') and (collect_result.stdout | trim) is not search('}[ \\t\\r]*\\n[ \\t\\r]*{'))`,
     );
     expect(tasks.filter((t) => String(t.name).includes('keep output'))).toEqual([
       {

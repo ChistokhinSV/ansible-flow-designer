@@ -307,7 +307,11 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 
 - While a run goes, the Run button is **Stop** (or **Ansible Flow: Stop Run**, Shift+F5): it ends
   the run, which shows as stopped, not failed. Every Ansible process of the run ends with it, the
-  workers running a task included; one that does not end within a few seconds is killed.
+  workers running a task included; one that does not end within a few seconds is killed. The
+  step it was running reads "stopped while running". Ansible's temporary files of the run on the
+  machine that runs Ansible go with it: the run keeps them in a folder of its own, and the files
+  of the task that was running (its arguments, a script step's inputs among them) are removed
+  too. On the hosts a stopped task ran on, Ansible's own cleanup does not run.
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.

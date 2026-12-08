@@ -222,3 +222,12 @@ def test_a_secret_set_while_the_run_goes_is_masked_after(run):
     )
     cb.v2_runner_on_failed(_Result(host, task, {"msg": "token Tok-Fict-Run-90Ab refused"}))
     assert "Tok-Fict-Run-90Ab" not in out.read_text(encoding="utf-8")
+
+
+def test_a_host_a_step_started_on_is_named_once_per_play(run):
+    # AFD-418: a run stopped in a step's first task still knows the host ran there.
+    cb, host, task, out = run
+    cb.v2_runner_on_start(host, _Task("[login] second task"))
+    cb.v2_runner_on_start(_Host("sw-edge-01"), task)
+    started = [(e["host"], e["node"]) for e in _lines(out) if e["event"] == "host"]
+    assert started == [("fw-01", "n-login"), ("sw-edge-01", "n-login")]
