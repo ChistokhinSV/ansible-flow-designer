@@ -274,6 +274,8 @@ export function valueText(value: unknown): string {
       const v = value as Record<string, unknown>;
       if (marker === 'masked') return maskedText(String(v.masked ?? ''));
       if (marker === 'template') return `${String(v.text ?? '')}  (template, not rendered)`;
+      // AFD-418: an input read from a script's printed output that it did not print: why.
+      if (marker === 'unset') return `(${String(v.hint ?? 'unset')})`;
       if (marker === 'lazy') return '(not read while debugging)';
       if (marker === 'bytes') return `(bytes, ${String(v.size ?? 0)})`;
       if (marker === 'deep') return '(too deep to show)';

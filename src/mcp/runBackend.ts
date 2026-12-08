@@ -43,8 +43,10 @@ interface Context {
 
 const posix = (p: string) => p.replaceAll('\\', '/');
 
-// AFD-416: FsFlowIO.repoFindings loads the repository file checks from this bundle.
+// AFD-416: FsFlowIO.repoFindings loads the repository file checks from this bundle. AFD-418: and
+// its scenario checks in Ansible the scenario runner (with the process start and stop).
 export { repoFileFindings } from '../node/repoFiles';
+export { runScenarios } from '../node/scenario/runner';
 
 export interface HeadlessOptions {
   storage: string;

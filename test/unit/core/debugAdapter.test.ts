@@ -655,6 +655,13 @@ describe('ADR-0040: the debugger words and mappings', () => {
     expect(entryText({ type: 'template', value: { __afd__: 'template', text: '{{ x }}' } })).toBe(
       '{{ x }}  (template, not rendered)',
     );
+    // AFD-418: a script output the script did not print reads in words, not as its template.
+    expect(
+      entryText({
+        type: 'unset',
+        value: { __afd__: 'unset', hint: 'collect.serial_number is unset: the script did not run' },
+      }),
+    ).toBe('(collect.serial_number is unset: the script did not run)');
   });
 });
 

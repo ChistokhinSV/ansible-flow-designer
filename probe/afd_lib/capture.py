@@ -59,6 +59,11 @@ SECRET_MARK = "__afd_secret__"
 _MARKED = re.compile(r"'([A-Za-z_][A-Za-z0-9_]*)'\s*:\s*'" + SECRET_MARK + "'")
 # Every input the record inputs task names: `'devices': (('__afd_vault__' ...` or a secret's mark.
 _INPUT = re.compile(r"'([A-Za-z_][A-Za-z0-9_]*)'\s*:\s*(?:\(|'" + SECRET_MARK + "')")
+# AFD-418: an input read from what a script printed, as the generator writes it: its value when
+# the script printed it, else the generator's words for why it is unset, not the raw template.
+_UNSET = re.compile(
+    r"^\{\{ ([A-Za-z_][A-Za-z0-9_]*) \| default\(undef\(hint='((?:[^'\\]|\\.)*)'\)\) \}\}$"
+)
 
 
 def plain(value: object, depth: int = 0) -> object:
@@ -282,7 +287,15 @@ class HostView:
                 if scope == "host" and name in self._nolog:
                     out[name] = plain(Masked("no_log"))
                     continue
-                out[name] = plain(self._masker.mask(str(name), self._vars[name]))
+                value = self._vars[name]
+                read = _UNSET.match(str.__str__(value)) if isinstance(value, str) else None
+                if scope == "inputs" and read:
+                    if read[1] not in self._vars:
+                        hint = re.sub(r"\\(.)", r"\1", read[2])
+                        out[name] = {"__afd__": "unset", "hint": hint}
+                        continue
+                    value = self._vars[read[1]]
+                out[name] = plain(self._masker.mask(str(name), value))
         self._scopes[scope] = out
         return out
 

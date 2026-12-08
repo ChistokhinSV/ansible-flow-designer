@@ -30,7 +30,6 @@ import { flowFacts } from '../core/view/flowFacts';
 import { applyEdits } from '../core/yaml/edits';
 import { type LayoutDirection, layoutLevel, shownPositions } from '../node/autoLayout';
 import { canvasDirection, environmentSettings, runInventory } from '../node/env/userSettings';
-import { runScenarios } from '../node/scenario/runner';
 
 const MAX_BYTES = SOURCE_MAX_BYTES;
 const SKIP = new Set(SKIP_DIRS);
@@ -490,6 +489,8 @@ export class FsFlowIO implements FlowIO {
         .catch(() => '')) || '',
     );
     if (!parsed.file) return parsed.error ?? 'No scenarios';
+    // AFD-418: the runner comes with the run tools' bundle (dist/mcp-runs.js), as repoFindings.
+    const { runScenarios } = await import('./runBackend');
     const work = await fs.mkdtemp(join(tmpdir(), 'afd-mcp-scenarios-'));
     try {
       return await runScenarios({

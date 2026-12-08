@@ -113,8 +113,9 @@ Good to know:
   `regenerate` writes `generated/` again after the file was changed outside the tools.
   `flow_validate` says whether `generated/` matches the flow, and names a script or playbook file
   a step binds that is not in the repository.
-- **Arguments:** a tool refuses an argument it does not take by name (`expected` for `expect`,
-  `inputs` on `flow_new`) and changes nothing, rather than dropping it.
+- **Arguments:** every tool refuses an argument it does not take by name (`expected` for
+  `expect`, `inputs` on `flow_new`, `layuot` on `flow_describe`) and changes nothing, rather than
+  dropping it. `flow` stays another name for `path`.
 - **Answers:** a `flow_edit` answer lists the nodes created, the problems it added or solved
   (counted one by one), and what it did besides the ops: a node put on a wire, an output lifted
   into a subflow, the end node a pattern used.
@@ -185,7 +186,9 @@ registers.
    flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
    `flow_run_step` sends step, continue, retry or stop. Stop answers when the run has ended
    (within `wait_s`); a run still ending then reads "stopping", and one that has ended reads
-   "stopped". `flow_run_status` with `output_tail` shows the end of Ansible's output.
+   "stopped". `flow_run_status` with `output_tail` shows the end of Ansible's output. After a
+   stop it still lists the step a host failed at a failure pause, and the step the run was
+   stopped in ("stopped here").
 
 The run tools and the inventory tool refuse an argument they do not know and name it ("Unknown
 argument points[0].conditon: it takes node, condition, hits, log."), so a misspelt key never

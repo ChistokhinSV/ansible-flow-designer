@@ -905,12 +905,17 @@ const SCENARIOS: Scenario[] = [
           'unset.ok_hosts',
           'plain.failed_hosts',
           'noted.ok_hosts',
+          'twice.failed_hosts',
         ],
       },
     },
     also: (run) => {
       expect(failedMsg(run, 'h01', '[plain] check the script printed JSON')).toMatch(
         /must print one JSON object.*it printed: hello from h01/,
+      );
+      // AFD-418: two objects, one per line, get the same words, not from_json's "Extra data".
+      expect(failedMsg(run, 'h01', '[twice] check the script printed JSON')).toMatch(
+        /must print one JSON object; it printed: \{\\"word\\": \\"one/,
       );
     },
   },

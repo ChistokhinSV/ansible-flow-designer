@@ -613,6 +613,11 @@ const lines = hostOutcomes(doc, view.summary, {
   `handled` marks every host whose failure a wired fail port took on.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
+- The event callback also writes a `host` event (`host`, `node`) the first time a step's play
+  starts a task on a host, so `RunSummary.hosts` counts a host stopped in a step's first task. A
+  summarizer that does not know it skips it. A local run someone stopped sets `stoppedAt` to the
+  step that was running, which the canvas then reads as "stopped while running" (with no hosts
+  there yet) or "stopped · N hosts".
 
 ## Publishing
 

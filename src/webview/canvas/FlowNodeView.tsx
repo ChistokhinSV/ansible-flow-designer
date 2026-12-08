@@ -473,7 +473,10 @@ function RunLine({ node }: { node: FlowNode }) {
             ? `stopped ${shown?.step?.stopped?.after ? 'after' : 'before'} · ${before} host${before === 1 ? '' : 's'}`
             : r && r.hosts > 0
               ? `stopped · ${r.hosts} host${r.hosts === 1 ? '' : 's'}`
-              : 'stopped'}
+              : // AFD-418: a step stopped in its first task: it ran, it was not just "not reached".
+                node.type === 'approval' || stoppedInside
+                ? 'stopped'
+                : 'stopped while running'}
       </div>
     );
   const approval = approvalOf(shown, node.id);

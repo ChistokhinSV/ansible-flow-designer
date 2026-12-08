@@ -333,7 +333,7 @@ export async function runFlow(
         // AFD-415: the task's processes, Ansible's workers in sessions of their own included,
         // read before the window ends the task (an orphan is no longer under it), then ended.
         if (known) {
-          void endTree(known, { first: () => x.terminate() });
+          void endTree(known, { first: () => x.terminate(), temp: spec.temp });
           return;
         }
         x.terminate();

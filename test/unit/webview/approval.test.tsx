@@ -288,6 +288,29 @@ describe('approvals a host decides', () => {
     render(<TopBar />);
     expect(screen.getByText('Stopped')).toBeTruthy();
   });
+
+  it('a step stopped in its first task reads stopped while running, not not reached (AFD-418)', () => {
+    const after = doc.edges.find((e) => e.from.node === id('gate'))?.to.node as string;
+    act(() =>
+      useUi.getState().setRun({
+        ...served({}),
+        state: 'error',
+        errorCode: 'cancelled',
+        error: 'Stopped by the user',
+        stoppedAt: after,
+      }),
+    );
+    render(
+      <ReactFlowProvider>
+        <div style={{ width: 2400, height: 600 }}>
+          <FlowCanvas cull={false} />
+        </div>
+      </ReactFlowProvider>,
+    );
+    const line = document.querySelector<HTMLElement>(`[data-node-id="${after}"] .afd-node-run`);
+    expect(line?.dataset.runState).toBe('stopped');
+    expect(line?.textContent).toBe('stopped while running');
+  });
 });
 
 describe('AFS-224: an empty Approvers says who will be asked', () => {

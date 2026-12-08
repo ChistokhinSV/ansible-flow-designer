@@ -459,7 +459,9 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     : undefined;
   // A step-by-step run stopped at a step boundary exits 2: it was stopped, it did not fail.
   const stepStopped = step?.stopped;
-  const stoppedAt = stepStopped?.node;
+  // AFD-418: a run the user stopped was stopped in the step that was running then.
+  const stoppedAt =
+    stepStopped?.node ?? (stopped ? live.summary({ partial: true }).running : undefined);
   const title = stoppedAt ? (modelOf(doc).nodes.get(stoppedAt)?.node.title ?? stoppedAt) : '';
   if (step) delete step.paused;
   hooks.finished?.({ stopped: stopped || !!stepStopped, rc, events: !!text.trim(), summary });

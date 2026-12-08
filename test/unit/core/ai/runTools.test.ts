@@ -241,8 +241,15 @@ describe('AFD-398: before a run', () => {
     expect(text).toContain(
       'Warning: a check run skips scripts, so these steps fail reading their outputs: check reads py-ctl.greeting.',
     );
-    expect(text).toMatch(/Nothing in the way/);
+    // AFD-418: not "nothing" right under the warning.
+    expect(text).toContain('Nothing else in the way (mind the warning above): flow_run_launch');
+    expect(text).not.toMatch(/Nothing in the way/);
     expect(scriptOutputReads(model)).toEqual([]);
+    // AFD-418: a script with check_mode false runs in a check run: its outputs are set there.
+    const inCheck = structuredClone(scripted);
+    for (const n of inCheck.nodes)
+      if (n.key === 'py-ctl' && n.impl) n.impl.keywords = { check_mode: false };
+    expect(scriptOutputReads(modelOf(inCheck))).toEqual(reads.slice(2));
   });
 
   it('turns point keys into ids; a start node cannot pause', () => {
@@ -334,6 +341,30 @@ describe('AFD-398: answers', () => {
     const text = statusText(view, { run: 'R1', path: 'f', model, debug: false });
     expect(text.indexOf('- work: ok_hosts 1')).toBeGreaterThan(0);
     expect(text.indexOf('- work: ok_hosts 1')).toBeLessThan(text.indexOf('- probe: ok_hosts 1'));
+  });
+
+  // AFD-418: a stop at a failure pause takes the failed host off the fail port it was on while
+  // paused; the step stays listed with it. A step a stop ended in is listed too.
+  it('a stopped run keeps the failed step and names the step it stopped in', () => {
+    const summary = paused.summary as NonNullable<RunView['summary']>;
+    const stopped: RunView = {
+      ...paused,
+      state: 'error',
+      errorCode: 'cancelled',
+      step: undefined,
+      stoppedAt: WORK,
+      summary: {
+        ...summary,
+        nodes: {},
+        failures: [{ host: 'sw-edge-01', node: PROBE, task: 'Ping', msg: 'timed out' }],
+      },
+    };
+    const text = statusText(stopped, { run: 'R1', path: 'f', model, debug: true });
+    expect(text).toContain(
+      ['Steps (hosts by port):', '- probe: failed 1 (sw-edge-01)', '- work: stopped here'].join(
+        '\n',
+      ),
+    );
   });
 
   it('AFD-402: a failure not rescued is said once; stopping is not paused', () => {

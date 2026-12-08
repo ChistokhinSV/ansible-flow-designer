@@ -73,6 +73,9 @@ describe('kept runs (AFD-245)', () => {
     expect(part && pastRunLabel(part, 'en-GB')).toContain('· part of the flow ·');
     const stopped = pastRunOf(run({ state: 'error' }));
     expect(stopped && pastRunLabel(stopped, 'en-GB')).toMatch(/did not finish$/);
+    // AFD-418: a run the user stopped says so.
+    const byUser = pastRunOf(run({ state: 'error', errorCode: 'cancelled' }));
+    expect(byUser && pastRunLabel(byUser, 'en-GB')).toMatch(/· skeleton · 3 hosts, stopped$/);
   });
 
   it('a debug run is listed as a debug run, not a skeleton (AFD-385)', () => {

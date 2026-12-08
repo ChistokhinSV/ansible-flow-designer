@@ -818,13 +818,12 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
     args = { ...named, path: named.flow } as unknown as Record<string, never>;
   // AFD-398: the run tools read the flow themselves and answer with their own words.
   if (isRunTool(name)) return io.runs ? io.runs.call(name, args) : fail(NOT_HERE);
-  // AFD-416: a mistyped argument (expected for expect, inputs on flow_new) is refused by name,
-  // as the run tools do, rather than dropped while the call reports success.
-  if (name === 'flow_new' || name === 'flow_scenarios') {
-    const { flow: _f, ...rest } = args as Record<string, unknown>;
-    const unknown = unknownField(name, rest);
-    if (unknown) return fail(unknown);
-  }
+  // AFD-416, AFD-418: a mistyped argument (expected for expect, layuot for layout) is refused by
+  // name on every tool, as the run tools do, rather than dropped while the call reports success.
+  // `flow` is the tools' other name for `path`; flow_edit checks its ops by their own specs.
+  const { flow: _f, ops: _o, ...rest } = named;
+  const unknown = unknownField(name, rest);
+  if (unknown) return fail(unknown);
   switch (name) {
     case 'flow_list':
       return flowList(io);
@@ -846,13 +845,9 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
       return sourceOutlineTool(io, args);
     case 'flow_import':
       return flowImport(io, args);
-    case 'inventory': {
-      // AFD-405: add_host's `vars`, set_var's `name`: refused by name, not dropped.
-      const { flow: _f, ...rest } = args as Record<string, unknown>;
-      const unknown = unknownField(name, rest);
-      if (unknown) return fail(unknown);
+    case 'inventory':
+      // AFD-405: add_host's `vars`, set_var's `name`: refused by name above, not dropped.
       return inventoryTool(io.inventory, args as InventoryInput);
-    }
     case 'flow_scenarios': {
       const l = await load(io, (args as { path?: string }).path);
       if (isResult(l)) return l;

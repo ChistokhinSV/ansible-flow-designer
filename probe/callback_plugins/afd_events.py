@@ -333,6 +333,7 @@ class CallbackModule(CallbackBase):
         self._learner = _Learner(self._secrets)
         self._vm = None
         self._hosts_learned: set[str] = set()
+        self._hosts_started: set[str] = set()
         self._guard_display()
         # AFD-341: input values, unless the run turns them off; the run's budget left for them.
         self._record = os.environ.get("AFD_RECORD_INPUTS", "") != "0"
@@ -401,6 +402,7 @@ class CallbackModule(CallbackBase):
     def v2_playbook_on_play_start(self, play) -> None:
         node = (play.vars or {}).get("flow_node_id")
         self._node = str(node) if node else None
+        self._hosts_started = set()
         # AFD-401: the play's own variables (vars, vars_files, roles), once per play.
         get_vm = getattr(play, "get_variable_manager", None)
         self._vm = get_vm() if callable(get_vm) else None
@@ -412,6 +414,11 @@ class CallbackModule(CallbackBase):
         """AFD-401: a host's variables (inventory, group_vars, host_vars, facts), once per run,
         before its first task: the stdout callback prints a result before this callback sees it."""
         name = host.get_name()
+        # AFD-418: a host a step's play started on, once per play: a run stopped in the step's
+        # first task still counts the host, which has no result there yet.
+        if self._node and name not in self._hosts_started:
+            self._hosts_started.add(name)
+            self._emit(event="host", host=name, node=self._node)
         if name in self._hosts_learned or self._vm is None:
             return
         self._hosts_learned.add(name)

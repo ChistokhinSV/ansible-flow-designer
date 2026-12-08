@@ -864,6 +864,25 @@ describe('large flows and mechanical edits (AFD-189, AFD-191, AFD-196)', () => {
     expect(v).toMatch(/^- warning binding-file-missing at \S+: .* reads scripts\/gone\.py/m);
   });
 
+  // AFD-418: every tool refuses an argument it does not take by name, not only flow_new.
+  it('unknown arguments are refused by name on every tool', async () => {
+    const io = withOs();
+    for (const [tool, args] of [
+      ['flow_validate', { path: EDGE, bogus: 1 }],
+      ['flow_describe', { path: EDGE, layuot: true }],
+      ['flow_list', { filter: 'edge' }],
+      ['flow_export', { path: EDGE, fix: true }],
+      ['flow_complete_ids', { path: EDGE, bogus: 1 }],
+      ['source_outline', { path: 'site.yml', fix: true }],
+    ] as const) {
+      const r = await call(io, tool, args);
+      expect(r.isError, tool).toBe(true);
+      expect(r.text, tool).toMatch(/^Unknown argument (bogus|layuot|filter|fix): it takes /);
+    }
+    // `flow` stays the tools' other name for `path`.
+    expect((await call(io, 'flow_validate', { flow: EDGE })).isError).toBeFalsy();
+  });
+
   it('every answer stays under the cap, with a hint to ask for less', async () => {
     const io = withOs();
     const big = 'x'.repeat(50_000);
