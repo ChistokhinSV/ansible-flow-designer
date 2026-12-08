@@ -223,8 +223,15 @@
 /* AFD-275: the script path and its Use Script button share one row; the path takes the room. */
 .afd-script-path {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+}
+
+/* AFD-416: why a path cannot be used, under the row. */
+.afd-script-path > [data-script-problem] {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .afd-script-path .afd-input {

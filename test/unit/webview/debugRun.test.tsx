@@ -266,6 +266,7 @@ describe('AFD-372: a failure pause', () => {
     expect(document.querySelector('[data-failure-bar]')).toBeNull();
   });
 
+  // AFS-359 (R1E4-8): three hosts, one failed: two wait, not three.
   it('the paused step reads failed on the canvas', () => {
     act(() => useUi.getState().setRun(failed()));
     render(
@@ -278,7 +279,7 @@ describe('AFD-372: a failure pause', () => {
     const n = document.querySelector<HTMLElement>(`[data-node-id="${first.id}"]`);
     expect(n?.className).toContain('step-failure-paused');
     expect(n?.querySelector('.afd-node-run')?.textContent).toBe(
-      '1 host failed · paused · 3 waiting',
+      '1 host failed · paused · 2 waiting',
     );
   });
 
@@ -297,7 +298,7 @@ describe('AFD-372: a failure pause', () => {
     );
     const n = document.querySelector<HTMLElement>(`[data-node-id="${first.id}"]`);
     expect(n?.querySelector('.afd-node-run')?.textContent).toBe(
-      '1 host unreachable · paused · 3 waiting',
+      '1 host unreachable · paused · 2 waiting',
     );
   });
 

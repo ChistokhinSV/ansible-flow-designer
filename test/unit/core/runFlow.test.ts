@@ -13,7 +13,7 @@ import type { ProcessSpec } from '../../../src/core/run/command';
 import type { Environment } from '../../../src/core/run/environment';
 import { summarizeRun } from '../../../src/core/run/events';
 import { auditFile } from '../../../src/node/run/audit';
-import { type Execution, startProcess } from '../../../src/node/run/exec';
+import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
 import { listRuns, loadRun, runsDir } from '../../../src/node/run/pastRuns';
 import { type RunFlowRequest, runFlow } from '../../../src/node/run/runFlow';
@@ -248,4 +248,39 @@ describe('AFD-271: startProcess', () => {
     setTimeout(() => run.terminate(), 200);
     await expect(run.exit).resolves.not.toBe(0);
   });
+
+  // AFD-415: Ansible's task worker puts itself in a session of its own (setsid, here `detached`)
+  // and waits on its parent's pipe; a stop that signals only the run's process group misses it.
+  // This one also ignores SIGTERM, so on Linux only the kill after the grace period ends it.
+  it('terminate also ends a worker in a session of its own that ignores SIGTERM', async () => {
+    const worker =
+      "process.on('SIGTERM', () => {}); process.stdin.resume(); setInterval(() => {}, 1000)";
+    const parent = [
+      "const { spawn } = require('node:child_process');",
+      `const c = spawn(process.execPath, ['-e', ${JSON.stringify(worker)}], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });`,
+      "console.log('worker ' + c.pid);",
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    let pid = 0;
+    const seen = new Promise<void>((ready) => {
+      const run = startProcess(node(parent), {}, (line) => {
+        const m = /^worker (\d+)$/.exec(line);
+        if (!m) return;
+        pid = Number(m[1]);
+        ready();
+        // The worker must be under way before the stop, as Ansible's is.
+        setTimeout(() => run.terminate(), 300);
+      });
+    });
+    try {
+      await seen;
+      expect(processAlive(pid)).toBe(true);
+      const deadline = Date.now() + 9000;
+      while (processAlive(pid) && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 200));
+      expect(processAlive(pid)).toBe(false);
+    } finally {
+      if (pid && processAlive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  }, 15_000);
 });

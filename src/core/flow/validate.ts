@@ -29,7 +29,7 @@ import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from '
 import { refDesign } from './refs';
 import { rollingObstacles } from './rolling';
 import type { SchemaIssue } from './schema';
-import { scriptParamsProblem, scriptPathProblem } from './script';
+import { scriptCheck } from './script';
 import { planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
 import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
@@ -51,6 +51,8 @@ export interface Finding {
   subject?: string;
   /** AFD-336: what the node's own Details show: without its name, short, then what to do. */
   brief?: string;
+  /** AFD-416: what to do about this finding, where the code's own fix covers several cases. */
+  fix?: string;
 }
 
 export function pointerToPath(pointer: string): Path {
@@ -1831,12 +1833,18 @@ function checkScript(
 ): void {
   const impl = node.impl;
   if (impl?.kind !== 'script') return;
-  const problem =
+  const [problem, fix] =
     node.type !== 'task'
-      ? `${label(node)} is a ${node.type}: only a task runs a script`
+      ? [
+          `${label(node)} is a ${node.type}: only a task runs a script`,
+          'Bind the script on a task step.',
+        ]
       : formatOf(model.doc) < 2
-        ? `${label(node)} runs a script, which needs flow format 2: run Upgrade Flow Format`
-        : scriptPathProblem(impl.ref ?? '') || scriptParamsProblem(impl.params);
+        ? [
+            `${label(node)} runs a script, which needs flow format 2: run Upgrade Flow Format`,
+            'Run Upgrade Flow Format (flow_edit op upgrade_format).',
+          ]
+        : (scriptCheck(impl.ref ?? '', impl.params) ?? []);
   if (!problem) return;
   add({
     code: 'script-binding',
@@ -1844,6 +1852,7 @@ function checkScript(
     message: problem.startsWith(label(node)) ? problem : `${label(node)}: ${problem}`,
     path: [...path, 'impl'],
     node: node.id,
+    ...(fix ? { fix } : {}),
   });
 }
 

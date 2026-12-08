@@ -23,6 +23,7 @@ import { openFailPorts } from '../flow/openPorts';
 import type { SchemaValidator } from '../flow/schema';
 import { newFlowText } from '../flow/template';
 import { flowText } from '../flow/text';
+import type { FlowDocument } from '../flow/types';
 import { type Finding, validateFlow } from '../flow/validate';
 import { generatedDirOf, paged, sourceOutline } from '../import/outline';
 import { importPlaybook } from '../import/playbook';
@@ -97,6 +98,11 @@ export interface FlowIO {
    * notes for the answer. Absent where the host cannot.
    */
   generate?(path: string): Promise<string[]>;
+  /**
+   * AFD-416: problems only the repository shows (a script or playbook file a step names that is
+   * not there), as the editor reports them. Absent where the host cannot read the repository.
+   */
+  repoFindings?(path: string, doc: FlowDocument): Promise<Finding[]>;
   /** AFD-191: whether generated/ matches the flow ("current", "out of date: …"); undefined if unknown. */
   codeState?(path: string): Promise<string | undefined>;
   /**
@@ -264,8 +270,10 @@ export async function flowValidate(
     page?: number;
   },
 ): Promise<ToolResult> {
-  const l = await load(io, input.path);
-  if (isResult(l)) return l;
+  const loaded = await load(io, input.path);
+  if (isResult(loaded)) return loaded;
+  const repo = await io.repoFindings?.(loaded.path, loaded.model.doc).catch(() => []);
+  const l = repo?.length ? { ...loaded, findings: [...loaded.findings, ...repo] } : loaded;
   const gaps = l.findings.some((f) => f.code === 'missing-id');
   // AFD-117: the scenarios file's problems and the scenarios the simulation fails.
   const scenarios = gaps ? undefined : await scenarioCheckOf(io, l);
@@ -810,6 +818,13 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
     args = { ...named, path: named.flow } as unknown as Record<string, never>;
   // AFD-398: the run tools read the flow themselves and answer with their own words.
   if (isRunTool(name)) return io.runs ? io.runs.call(name, args) : fail(NOT_HERE);
+  // AFD-416: a mistyped argument (expected for expect, inputs on flow_new) is refused by name,
+  // as the run tools do, rather than dropped while the call reports success.
+  if (name === 'flow_new' || name === 'flow_scenarios') {
+    const { flow: _f, ...rest } = args as Record<string, unknown>;
+    const unknown = unknownField(name, rest);
+    if (unknown) return fail(unknown);
+  }
   switch (name) {
     case 'flow_list':
       return flowList(io);

@@ -21,9 +21,12 @@ import {
   readStatus,
   readStep,
   runConfirmation,
+  scriptOutputReads,
   statusText,
 } from '../../../../src/core/ai/runTools';
 import { TOOL_SPECS } from '../../../../src/core/ai/specs';
+import { completeIds } from '../../../../src/core/flow/completeIds';
+import { createIdFactory } from '../../../../src/core/flow/ids';
 import { modelOf } from '../../../../src/core/flow/model';
 import type { FlowDocument } from '../../../../src/core/flow/types';
 import type { RunView } from '../../../../src/core/protocol';
@@ -216,6 +219,32 @@ describe('AFD-398: before a run', () => {
     expect(checkText(preflight(), settings, false)).toMatch(/Nothing in the way/);
   });
 
+  // AFD-416: a check run skips scripts, so a step reading one's printed output fails there.
+  it('names the steps that read what a script prints, and warns in flow_run_check', () => {
+    const source = readFileSync(
+      join(__dirname, '../../../fixtures/engine/script-steps.flow.yaml'),
+      'utf8',
+    );
+    const scripted = parse(completeIds(source, createIdFactory()).text) as FlowDocument;
+    const reads = scriptOutputReads(modelOf(scripted));
+    // The register (py-ctl.result) is there whether the script ran or not.
+    expect(reads).toEqual([
+      'check reads py-ctl.greeting',
+      'check reads py-ctl.piped',
+      'check reads sh-ctl.words',
+      'check reads sh-ctl.same',
+      'check reads py-tgt.greeting',
+      'check reads sh-tgt.mode',
+      'check reads sh-tgt.words',
+    ]);
+    const text = checkText(preflight({ scriptReads: reads.slice(0, 1) }), settings, false);
+    expect(text).toContain(
+      'Warning: a check run skips scripts, so these steps fail reading their outputs: check reads py-ctl.greeting.',
+    );
+    expect(text).toMatch(/Nothing in the way/);
+    expect(scriptOutputReads(model)).toEqual([]);
+  });
+
   it('turns point keys into ids; a start node cannot pause', () => {
     expect(pointSpecs(model, ['probe', { node: 'work', condition: 'x' }])).toEqual({
       points: [PROBE, { node: WORK, condition: 'x' }],
@@ -288,6 +317,23 @@ describe('AFD-398: answers', () => {
       { run: 'R1', path: 'f', model, debug: true },
     );
     expect(refused).toContain('Retry is not offered here: A rolling subflow runs as one play.');
+  });
+
+  // AFD-416: the steps in the order the run reached them, not the file's.
+  it('lists the steps in run order', () => {
+    const summary = paused.summary as NonNullable<RunView['summary']>;
+    const view: RunView = {
+      ...paused,
+      state: 'done',
+      step: undefined,
+      summary: {
+        ...summary,
+        nodes: { [WORK]: { ok_hosts: ['fw-01'] }, [PROBE]: { ok_hosts: ['fw-01'] } },
+      },
+    };
+    const text = statusText(view, { run: 'R1', path: 'f', model, debug: false });
+    expect(text.indexOf('- work: ok_hosts 1')).toBeGreaterThan(0);
+    expect(text.indexOf('- work: ok_hosts 1')).toBeLessThan(text.indexOf('- probe: ok_hosts 1'));
   });
 
   it('AFD-402: a failure not rescued is said once; stopping is not paused', () => {

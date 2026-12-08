@@ -419,6 +419,12 @@ export type HostMessage =
        * Off by default (VS Code).
        */
       scenarios?: 'readonly';
+      /**
+       * AFD-416: `false`: the person cannot check scenarios here (the host would refuse), so the
+       * canvas offers no Verify in Ansible, Verify All in Ansible or Run Scenarios. Absent: offered
+       * (older hosts, VS Code).
+       */
+      mayCheckScenarios?: boolean;
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`

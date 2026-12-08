@@ -7,8 +7,18 @@ All notable changes to Ansible Flow Designer.
 ### Added
 
 - For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
-- For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them. Nothing there edits them. VS Code does not change.
-- **Script steps:** a step can run a shell or Python script from the repository, on each host or on the machine that runs Ansible. Choose **Script** in the **Binding** tab and type its path. The script gets the step's inputs as JSON in `AFD_INPUT`, prints a JSON object for the step's outputs, and an exit code other than 0 sends the host to `failed_hosts`. It runs through Ansible, so it behaves the same in VS Code, AWX and Ansible Flow Server; a check run skips it. Needs flow format 2.
+- For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
+- **Script steps:** a step can run a shell or Python script from the repository, on each host or on the machine that runs Ansible. Choose **Script** in the **Binding** tab and type its path. The script gets the step's inputs as JSON in `AFD_INPUT`, prints a JSON object for the step's outputs, and an exit code other than 0 sends the host to `failed_hosts`. It runs through Ansible, so it behaves the same in VS Code, AWX and Ansible Flow Server; a check run skips it, and a step that reads its output there fails naming that output (the AI tools' run check warns first). A script skipped because its `creates` path exists keeps the host going; one that prints something other than a JSON object fails the host saying so. A path the flow cannot run is refused at the path field, and a missing script or playbook file is also reported by the AI tools' `flow_validate`. Needs flow format 2.
+
+### Fixed
+
+- **Stop Run** ends every Ansible process of the run: the worker running a task (a long pause, say) no longer keeps running, and finishing its task on a host, after the run reads stopped.
+- A scenario's result from Ansible no longer reads out of date after a change only to a step's binding (its module, script or arguments), which the scenario runs never use.
+- The AI tools `flow_scenarios` and `flow_new` refuse an argument they do not take, by name, instead of dropping it: a mistyped `expected` no longer saves a scenario that expects every host at Done.
+- `flow_run_status` lists the steps in the order the run reached them.
+- The Scenarios tab says "1 host", not "1 hosts".
+- At a failure pause the step counts only the hosts that wait as waiting: three hosts with one failed read "1 host failed · paused · 2 waiting", not "3 waiting".
+- The Scenarios chip says "1 of 2 failing", as the Scenarios tab does.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

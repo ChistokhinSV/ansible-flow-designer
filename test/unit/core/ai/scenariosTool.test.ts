@@ -44,6 +44,27 @@ const tool = (io: FlowIO, input: Record<string, unknown>) =>
   runTool(io, 'flow_scenarios', { path: FLOW, ...input });
 
 describe('flow_scenarios (AFD-117)', () => {
+  // AFD-416: "expected" for "expect" used to be dropped: the scenario was saved expecting done.
+  it('refuses an unknown argument by name and writes nothing', async () => {
+    const io = memoryIO();
+    const r = await tool(io, {
+      action: 'add',
+      name: 'typo',
+      hosts: ['h01'],
+      expected: { h01: 'gate.failed_hosts' },
+    });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/^Unknown argument expected: it takes .*\bexpect\b/);
+    expect(io.files.has('routing-levels.scenarios.yaml')).toBe(false);
+    const n = await runTool(io, 'flow_new', {
+      path: 'flows/x/x.flow.yaml',
+      name: 'X',
+      inputs: { site: { type: 'string' } },
+    });
+    expect(n.isError).toBe(true);
+    expect(n.text).toMatch(/^Unknown argument inputs: it takes path, name, key, goal/);
+  });
+
   it('adds a scenario with the simulated ends, and lists it with what it plants', async () => {
     const io = memoryIO();
     expect((await tool(io, {})).text).toContain('no scenarios yet (routing-levels.scenarios.yaml');

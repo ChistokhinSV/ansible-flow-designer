@@ -1,0 +1,125 @@
+# Engine test flow (AFD-416; written by key): a script skipped because its creates path exists
+# keeps the host ok and its outputs unset, on the controller and on the targets; a script that
+# prints text rather than one JSON object fails the host saying so; a step that reads the output
+# of a script a check run skipped fails naming that output.
+schema_version: 2
+flow:
+  key: script-edges
+  name: Engine test · script edges
+  version: 1
+  owner: netops
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+    site:
+      type: string
+      default: lab
+nodes:
+  - key: start
+    type: start
+    title: Start
+  - key: skip-ctl
+    type: task
+    title: Skipped on the controller
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+    outputs:
+      greeting: {type: string}
+    impl:
+      kind: script
+      ref: scripts/greet.py
+      params:
+        run_on: controller
+        args: "{{ inventory_hostname }}"
+        creates: /
+  - key: skip-tgt
+    type: task
+    title: Skipped on the targets
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+    outputs:
+      greeting: {type: string}
+    impl:
+      kind: script
+      ref: scripts/greet.py
+      params:
+        args: "{{ inventory_hostname }}"
+        creates: /
+  - key: unset
+    type: task
+    title: Outputs stay unset
+    status: implemented
+    impl:
+      kind: module
+      ref: ansible.builtin.assert
+      params:
+        that:
+          - afd_skip_ctl__greeting is not defined
+          - afd_skip_tgt__greeting is not defined
+  - key: plain
+    type: task
+    title: Prints text
+    status: implemented
+    outputs:
+      word: {type: string}
+    impl:
+      kind: script
+      ref: scripts/plain.sh
+      params:
+        run_on: controller
+        args: "{{ inventory_hostname }}"
+  - key: noted
+    type: task
+    title: Note the text
+    status: implemented
+    impl:
+      kind: module
+      ref: ansible.builtin.debug
+      params:
+        msg: not JSON
+  - key: reader
+    type: task
+    title: Reads a skipped output
+    status: implemented
+    inputs:
+      greeting: {type: string, from: skip-ctl.greeting}
+    impl:
+      kind: module
+      ref: ansible.builtin.debug
+      params:
+        msg: "{{ greeting }}"
+  - key: handled
+    type: end
+    title: Text noted
+    outcome: success
+  - key: unread
+    type: end
+    title: Output unread
+    outcome: success
+  - key: done
+    type: end
+    title: Done
+    outcome: success
+edges:
+  - from: {node: start, port: ok_hosts}
+    to: {node: skip-ctl, port: in}
+  - from: {node: skip-ctl, port: ok_hosts}
+    to: {node: skip-tgt, port: in}
+  - from: {node: skip-tgt, port: ok_hosts}
+    to: {node: unset, port: in}
+  - from: {node: unset, port: ok_hosts}
+    to: {node: plain, port: in}
+  - from: {node: plain, port: failed_hosts}
+    to: {node: noted, port: in}
+  - from: {node: noted, port: ok_hosts}
+    to: {node: handled, port: in}
+  - from: {node: plain, port: ok_hosts}
+    to: {node: reader, port: in}
+  - from: {node: reader, port: failed_hosts}
+    to: {node: unread, port: in}
+  - from: {node: reader, port: ok_hosts}
+    to: {node: done, port: in}

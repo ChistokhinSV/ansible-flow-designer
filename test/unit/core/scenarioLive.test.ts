@@ -71,6 +71,12 @@ describe('the live scenario check (AFD-115)', () => {
     (moved.nodes[3] as { status?: string }).status = 'implemented';
     expect(routingDesign(moved)).toBe(routingDesign(DOC));
     expect(checkLive(moved, TEXT, stored).verified[FIRST.name]?.stale).toBe(false);
+    // AFD-416: nor is a binding, which the stubs never run (the 1.4 scenario key's reading).
+    const bound = structuredClone(DOC);
+    const step = bound.nodes.find((n) => n.type === 'task');
+    if (!step) throw new Error('no task');
+    step.impl = { kind: 'script', ref: 'scripts/check.sh', params: { args: '--site lab' } };
+    expect(checkLive(bound, TEXT, stored).verified[FIRST.name]?.stale).toBe(false);
     // A wire moved is.
     const rewired = structuredClone(DOC);
     const edge = rewired.edges?.find((e) => e.from.port === 'failed_hosts');

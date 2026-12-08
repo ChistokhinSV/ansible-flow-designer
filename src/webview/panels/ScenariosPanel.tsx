@@ -5,6 +5,7 @@
 // AFD-414: a host that checks scenarios itself (config.scenarios 'readonly') gets the read-only
 // panel: each scenario, where each host must end, and the host's latest result; nothing to change.
 import { type FormEvent, useState } from 'react';
+import { hostsWord } from '../../core/run/words';
 import {
   newHosts,
   newScenario,
@@ -171,6 +172,8 @@ function ReadonlyScenarios() {
   const keys = useUi((s) => s.scenarioKeys);
   const asked = useUi((s) => s.scenariosAsked);
   const run = useUi((s) => s.runScenarios);
+  // AFD-416: no Verify where the host would refuse it (this person cannot check scenarios).
+  const checks = useUi((s) => s.mayCheckScenarios);
   const shown = useUi((s) => s.scenarioShown);
   const show = useUi((s) => s.showScenario);
   if (!doc) return null;
@@ -189,10 +192,11 @@ function ReadonlyScenarios() {
         <CloseTab />
       </h2>
       <p className="muted">
-        Where each host must end when chosen steps fail, and how the latest check went. Verify runs
-        them in Ansible, every step as its stub; the scenarios change in the repository, not here.
+        Where each host must end when chosen steps fail, and how the latest check went.
+        {checks ? ' Verify runs them in Ansible, every step as its stub;' : ''} The scenarios change
+        in the repository, not here.
       </p>
-      {rows.length ? (
+      {rows.length && checks ? (
         <div className="afd-row-actions">
           <button
             type="button"
@@ -313,15 +317,17 @@ function ReadonlyScenarios() {
                     Show on Canvas
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={checking(r)}
-                  onClick={() => run([r.name])}
-                  title="Run this scenario in Ansible, every step as its stub"
-                >
-                  Verify in Ansible
-                </button>
+                {checks ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={checking(r)}
+                    onClick={() => run([r.name])}
+                    title="Run this scenario in Ansible, every step as its stub"
+                  >
+                    Verify in Ansible
+                  </button>
+                ) : null}
               </div>
             </li>
           );
@@ -342,6 +348,7 @@ function EditableScenarios() {
   const undo = useUi((s) => s.scenarioUndo);
   const editing = useUi((s) => s.scenarioEditing);
   const edit = useUi((s) => s.editScenario);
+  const checks = useUi((s) => s.mayCheckScenarios);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   if (!doc) return null;
@@ -362,7 +369,7 @@ function EditableScenarios() {
         <button type="button" onClick={() => setAdding(true)} disabled={adding}>
           <span className="codicon codicon-add" aria-hidden="true" /> New Scenario
         </button>
-        {rows.length ? (
+        {rows.length && checks ? (
           <button
             type="button"
             className="secondary"
@@ -447,7 +454,7 @@ function EditableScenarios() {
                   {r.verdict === 'pass' ? 'pass' : r.verdict === 'fail' ? 'fail' : 'cannot tell'}
                 </span>
                 <strong>{r.name}</strong>
-                <span className="muted"> · {r.hosts.length} hosts</span>
+                <span className="muted"> · {hostsWord(r.hosts.length)}</span>
               </div>
             )}
             {r.planted.length ? (
@@ -495,14 +502,16 @@ function EditableScenarios() {
                   Accept New Ends
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => send({ type: 'runScenarios', names: [r.name] })}
-                title="Run this scenario in the run environment, every step as its stub"
-              >
-                Verify in Ansible
-              </button>
+              {checks ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => send({ type: 'runScenarios', names: [r.name] })}
+                  title="Run this scenario in the run environment, every step as its stub"
+                >
+                  Verify in Ansible
+                </button>
+              ) : null}
               <button type="button" className="link" onClick={() => setRenaming(r.name)}>
                 Rename
               </button>

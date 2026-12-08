@@ -40,7 +40,8 @@ export function scenarioChip(check: ScenarioCheck | null): {
   const failing = check.results.filter((r) => !r.passed).length;
   if (failing)
     return {
-      label: `Scenarios · ${failing} failing`,
+      // AFS-359: "1 of 2 failing", as the Scenarios tab says it (the chip's name is its label).
+      label: `Scenarios · ${failing} of ${check.results.length} failing`,
       tone: 'warn',
       title: `${failing} of ${check.results.length} scenarios end elsewhere in the simulation`,
     };
@@ -287,7 +288,9 @@ export function readonlyChip(rows: ReadonlyRow[]): {
   }
   const failing = rows.filter((r) => r.simulated && r.simulated !== 'pass').length;
   return {
-    label: failing ? `Scenarios · ${failing} failing` : `Scenarios · ${rows.length}`,
+    label: failing
+      ? `Scenarios · ${failing} of ${rows.length} failing`
+      : `Scenarios · ${rows.length}`,
     tone: failing ? 'warn' : 'none',
     title: "Not checked yet: the verdicts are the simulation's",
   };

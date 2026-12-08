@@ -25,11 +25,19 @@ import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
 import { notifiersOf, reportsChange } from '../flow/notify';
 import { isFailPort, legalPorts, portsFor } from '../flow/ports';
 import { rollingObstacles } from '../flow/rolling';
+import { scriptParams } from '../flow/script';
 import { planSegments, type Segment } from '../flow/segments';
 import type { Edge, FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { Finding } from '../flow/validate';
 import { plainText } from '../view/markdown';
-import { bindingTask, inputVars, isIncludeTasks, scriptOutput, stubFacts } from './binding';
+import {
+  bindingTask,
+  inputVars,
+  isIncludeTasks,
+  scriptOutput,
+  scriptOutputCheck,
+  stubFacts,
+} from './binding';
 import { withoutDisabled } from './bypass';
 import { recordInputsTask } from './recordInputs';
 import { effectiveTargets } from './targets';
@@ -1032,9 +1040,10 @@ class Generator {
       node.impl?.kind === 'script' && node.impl.ref && !this.opts.stubAll
         ? registerName(node)
         : undefined;
-    return capturedOutputs(this.model, node).map(([out, name]) => {
+    const controller = !!script && scriptParams(node.impl ?? {}).run_on === 'controller';
+    const captures = capturedOutputs(this.model, node).map(([out, name]): Out => {
       const read = script
-        ? scriptOutput(script, out)
+        ? scriptOutput(script, out, controller)
         : { value: `{{ ${out} }}`, when: `${out} is defined` };
       return {
         name: captureTaskName(node.key, out),
@@ -1042,6 +1051,9 @@ class Generator {
         when: read.when,
       };
     });
+    return script && captures.length
+      ? [scriptOutputCheck(node.key, script, controller), ...captures]
+      : captures;
   }
 
   /**
@@ -1051,7 +1063,9 @@ class Generator {
    */
   private repoRoot(node: FlowNode): OutMap {
     const impl = node.impl;
-    if (!impl?.ref || impl.kind === 'playbook') return {};
+    // AFD-416: a scenario build runs no binding, so the binding leaves its code (and the
+    // scenario key) as it was.
+    if (!impl?.ref || impl.kind === 'playbook' || this.opts.stubAll) return {};
     const reads =
       impl.kind === 'role' ||
       // AFD-275: a script is read from the repository by path.

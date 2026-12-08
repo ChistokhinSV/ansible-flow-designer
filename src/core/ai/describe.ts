@@ -161,7 +161,7 @@ export function summarizeFindings(model: FlowModel, findings: readonly Finding[]
     }
     const top = [...byNode.entries()].sort((a, b) => b[1] - a[1]);
     const subjects = [...new Set(fs.map((f) => f.subject).filter(Boolean))];
-    const fix = FINDING_CODES[fs[0]?.code ?? '']?.fix;
+    const fix = fs[0]?.fix ?? FINDING_CODES[fs[0]?.code ?? '']?.fix;
     lines.push(
       `- ${k} ×${fs.length} at ${byNode.size} place(s): ${top
         .slice(0, 8)
@@ -181,7 +181,7 @@ export function formatFindings(model: FlowModel, findings: readonly Finding[], m
   const sorted = [...findings].sort((a, b) => order[a.severity] - order[b.severity]);
   const lines = sorted.slice(0, max).map((f) => {
     const where = f.node ? keyPath(model, f.node) : f.path.join('.');
-    const fix = FINDING_CODES[f.code]?.fix;
+    const fix = f.fix ?? FINDING_CODES[f.code]?.fix;
     // AFD-184: the exact finding an accept op takes, so a wrong key is never guessed.
     const key =
       f.severity === 'warning' && f.node && f.code !== 'open-fail-port' ? acceptKey(f) : '';

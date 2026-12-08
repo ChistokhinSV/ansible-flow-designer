@@ -66,40 +66,74 @@ export function scriptPath(ref: string): string {
 }
 
 /**
- * Why a script path cannot be used, or undefined: it must be a path inside the repository, as
- * the generated play reads it from `{{ afd_repo_root }}`.
+ * Why a script path cannot be used and what to do about it (AFD-416: a fix of its own for each
+ * problem), or undefined: it must be a path inside the repository, as the generated play reads it
+ * from `{{ afd_repo_root }}`.
  */
-export function scriptPathProblem(ref: string): string | undefined {
+function pathCheck(ref: string): [problem: string, fix: string] | undefined {
   const path = scriptPath(ref);
-  if (!path) return 'Name the script by its path in the repository (scripts/check.py)';
+  if (!path)
+    return [
+      'Name the script by its path in the repository (scripts/check.py)',
+      'Set the script path from the repository root.',
+    ];
   if (path.includes('{{') || path.includes('{%'))
-    return 'A script path is a repository path, without Jinja';
+    return [
+      'A script path is a repository path, without Jinja',
+      'Use a plain path; pass varying values as inputs or args.',
+    ];
+  const outside = 'Put the script in the repository and name it from the root.';
   if (/^([/~\\]|[A-Za-z]:)/.test(path))
-    return 'A script path is relative to the repository root, not absolute';
-  if (path.split(/[/\\]/).includes('..')) return 'A script path stays inside the repository';
-  if (path.includes("'")) return 'A script path cannot hold a single quote';
+    return ['A script path is relative to the repository root, not absolute', outside];
+  if (path.split(/[/\\]/).includes('..'))
+    return ['A script path stays inside the repository', outside];
+  if (path.includes("'"))
+    return ['A script path cannot hold a single quote', 'Remove the single quote from the path.'];
   return undefined;
 }
 
-/** Why the params cannot be used, or undefined. */
-export function scriptParamsProblem(params: unknown): string | undefined {
+/** Why the params cannot be used and what to do about it, or undefined. */
+function paramsCheck(params: unknown): [problem: string, fix: string] | undefined {
   if (params === undefined || params === null) return undefined;
   if (typeof params !== 'object' || Array.isArray(params))
-    return 'Script params are a mapping: run_on, interpreter, args, creates';
+    return [
+      'Script params are a mapping: run_on, interpreter, args, creates',
+      'Write params as a mapping.',
+    ];
   const p = params as Record<string, unknown>;
   const runOn = p.run_on;
   if (runOn !== undefined && !SCRIPT_RUN_ON.includes(runOn as ScriptRunOn))
-    return `run_on is targets or controller, not ${JSON.stringify(runOn)}`;
+    return [
+      `run_on is targets or controller, not ${JSON.stringify(runOn)}`,
+      'Set run_on to targets or controller.',
+    ];
   for (const name of ['interpreter', 'args', 'creates'] as const)
     if (p[name] !== undefined && typeof p[name] !== 'string')
-      return `${name} is text, as written on a command line`;
+      return [
+        `${name} is text, as written on a command line`,
+        'Write interpreter, args and creates as text.',
+      ];
   const unknown = Object.keys(p).filter(
     (k) => !(SCRIPT_PARAM_NAMES as readonly string[]).includes(k),
   );
   if (unknown.length)
-    return `A script step takes run_on, interpreter, args and creates, not ${unknown.join(', ')}: inputs reach the script as JSON in AFD_INPUT`;
+    return [
+      `A script step takes run_on, interpreter, args and creates, not ${unknown.join(', ')}: inputs reach the script as JSON in AFD_INPUT`,
+      'Remove the other params; pass values as inputs.',
+    ];
   return undefined;
 }
+
+/** Why a script path cannot be used, or undefined. */
+export const scriptPathProblem = (ref: string): string | undefined => pathCheck(ref)?.[0];
+
+/** Why the params cannot be used, or undefined. */
+export const scriptParamsProblem = (params: unknown): string | undefined =>
+  paramsCheck(params)?.[0];
+
+/** Why the path or the params cannot be used and what to do about it, or undefined. */
+export const scriptCheck = (ref: string, params: unknown): [string, string] | undefined =>
+  pathCheck(ref) ?? paramsCheck(params);
 
 /**
  * The program that runs the script on the controller when none is set: Ansible's own Python for

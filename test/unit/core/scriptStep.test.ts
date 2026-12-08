@@ -75,7 +75,8 @@ function stepTasks(text: string): Record<string, unknown>[] {
   return out;
 }
 
-const INPUT_JSON = " {{ {'site': site | default(none)} | to_json }}";
+// The JSON starts the value: no space before it (AFD-416).
+const INPUT_JSON = "{{ {'site': site | default(none)} | to_json }}";
 const CHECK_MODE = "{{ ansible_check_mode | ternary('true', 'false') }}";
 
 describe('script step code', () => {
@@ -100,13 +101,25 @@ describe('script step code', () => {
     });
     // An output without from is the key of its name in the printed JSON; one read from the
     // register is not copied.
+    // AFD-416: a command skipped by creates is an ok result with "skipped, since … exists" on
+    // stdout and no start time; its outputs stay unset. Text that is not one JSON object fails
+    // the host with a message that says so.
+    const printed =
+      "collect_result is not skipped and (collect_result.start | default(none)) is not none and collect_result.stdout | default('') | trim | length > 0";
+    const names = tasks.map((t) => String(t.name));
+    expect(names.indexOf('[collect] check the script printed JSON')).toBe(
+      names.indexOf('[collect] keep output serial') - 1,
+    );
+    expect(tasks.find((t) => t.name === '[collect] check the script printed JSON')?.when).toBe(
+      `${printed} and not ((collect_result.stdout | trim).startswith('{') and (collect_result.stdout | trim).endswith('}'))`,
+    );
     expect(tasks.filter((t) => String(t.name).includes('keep output'))).toEqual([
       {
         name: '[collect] keep output serial',
         'ansible.builtin.set_fact': {
           afd_collect__serial: "{{ (collect_result.stdout | from_json)['serial'] }}",
         },
-        when: "collect_result.stdout | default('') | trim | length > 0 and 'serial' in (collect_result.stdout | from_json)",
+        when: `${printed} and 'serial' in (collect_result.stdout | from_json)`,
       },
     ]);
   });
@@ -183,6 +196,29 @@ describe('script step checks', () => {
       'AFD_INPUT',
     );
     expect(codes(flowWith('{kind: script, ref: a.py}', 1))[0]).toContain('flow format 2');
+  });
+
+  // AFD-416: each problem says the one change it needs, not every change a script can need.
+  it('gives each refusal its own fix', () => {
+    const fixes = (impl: string, format = 2) =>
+      validateFlow(docOf(flowWith(impl, format)))
+        .findings.filter((f) => f.code === 'script-binding')
+        .map((f) => f.fix);
+    const all = [
+      fixes('{kind: script, ref: /usr/local/bin/a.py}'),
+      fixes('{kind: script, ref: "scripts/{{ name }}.sh"}'),
+      fixes('{kind: script, ref: a.py, params: {run_on: everywhere}}'),
+      fixes('{kind: script, ref: a.py, params: {args: [1]}}'),
+      fixes('{kind: script, ref: a.py, params: {site: x}}'),
+      fixes('{kind: script, ref: a.py}', 1),
+    ].map((f) => f[0]);
+    expect(all[0]).toMatch(/^Put the script in the repository/);
+    expect(all[1]).toMatch(/^Use a plain path/);
+    expect(all[2]).toMatch(/^Set run_on to targets/);
+    expect(all[3]).toMatch(/^Write interpreter, args and creates as text/);
+    expect(all[4]).toMatch(/^Remove the other params/);
+    expect(all[5]).toMatch(/^Run Upgrade Flow Format/);
+    expect(new Set(all).size).toBe(all.length);
   });
 
   it('Save binding refuses what the generator could not run', () => {

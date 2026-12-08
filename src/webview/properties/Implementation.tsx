@@ -28,7 +28,7 @@ import { registerName } from '../../core/flow/dataNames';
 import { isBareParam } from '../../core/flow/keywords';
 import type { FlowModel } from '../../core/flow/model';
 import { repoSetsName } from '../../core/flow/origin';
-import { SCRIPT_OPTIONS, SCRIPT_PARAM_NAMES } from '../../core/flow/script';
+import { SCRIPT_OPTIONS, SCRIPT_PARAM_NAMES, scriptPathProblem } from '../../core/flow/script';
 import type { ContractField, FlowNode } from '../../core/flow/types';
 import { sameValue, textOfValue, valueOfText } from '../../core/flow/valueText';
 import type { CatalogDoc, PlaybookInfo, RoleInfo } from '../../core/protocol';
@@ -231,9 +231,14 @@ function Find({
       ...extra,
     });
   // AFD-275: a script is named by its path; it is used on Enter or with the button, not per key.
+  // AFD-416: a path the flow cannot run is said here and never staged, so the field stays.
+  const [pathProblem, setPathProblem] = useState<string | undefined>();
   const pickScript = () => {
     const path = query.trim();
-    if (path) choose('script', path, path === draft.ref ? {} : { params: {} });
+    if (!path) return;
+    const problem = scriptPathProblem(path);
+    setPathProblem(problem);
+    if (!problem) choose('script', path, path === draft.ref ? {} : { params: {} });
   };
   const filter = query.trim().toLowerCase();
   return (
@@ -268,7 +273,12 @@ function Find({
             className="afd-input mono"
             value={query}
             placeholder={draft.ref || 'scripts/check.py'}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPathProblem(undefined);
+            }}
+            aria-invalid={pathProblem ? true : undefined}
+            aria-describedby={pathProblem ? `${id}-problem` : undefined}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return;
               e.preventDefault();
@@ -285,6 +295,11 @@ function Find({
           >
             Use Script
           </button>
+          {pathProblem ? (
+            <p id={`${id}-problem`} className="tone-error" role="alert" data-script-problem>
+              {pathProblem}
+            </p>
+          ) : null}
         </div>
       ) : (
         <input

@@ -100,6 +100,7 @@ function useHost() {
         ui.setHostToolbar(m.hostToolbar === true);
         ui.setSaveToLibrary(m.saveToLibrary === true);
         ui.setScenariosReadonly(m.scenarios === 'readonly');
+        ui.setMayCheckScenarios(m.mayCheckScenarios !== false);
         useUi.setState({
           impliedApprovers: Array.isArray(m.impliedApprovers)
             ? m.impliedApprovers.map(String)

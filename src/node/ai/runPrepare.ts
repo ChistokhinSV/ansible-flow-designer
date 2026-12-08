@@ -8,6 +8,7 @@ import {
   externalSteps,
   type PartialArg,
   type RunPreflight,
+  scriptOutputReads,
   stepId,
 } from '../../core/ai/runTools';
 import { engineFor } from '../../core/engine/engines';
@@ -99,6 +100,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     inputProblems: given.problems,
     checkModeFalse: [...checkModeSteps(runModel), ...external.found],
     unchecked: external.unchecked,
+    scriptReads: scriptOutputReads(runModel),
     ...(generateError ? { generateError } : {}),
     ...(partialError ? { partialError } : {}),
     ...(line ? { partialLine: line } : {}),

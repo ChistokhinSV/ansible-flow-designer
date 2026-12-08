@@ -306,7 +306,8 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 ## After a run
 
 - While a run goes, the Run button is **Stop** (or **Ansible Flow: Stop Run**, Shift+F5): it ends
-  the run, which shows as stopped, not failed.
+  the run, which shows as stopped, not failed. Every Ansible process of the run ends with it, the
+  workers running a task included; one that does not end within a few seconds is killed.
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
