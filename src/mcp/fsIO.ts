@@ -18,6 +18,8 @@ import type { IdFactory } from '../core/flow/ids';
 import { isFileKey } from '../core/flow/ids';
 import { planSave } from '../core/flow/save';
 import type { SchemaValidator } from '../core/flow/schema';
+import type { FlowDocument } from '../core/flow/types';
+import type { Finding } from '../core/flow/validate';
 import type { SourceIO } from '../core/import/read';
 import { type InventoryFs, readInventory } from '../core/inventory/files';
 import { buildVarIndex } from '../core/inventory/varIndex';
@@ -368,6 +370,17 @@ export class FsFlowIO implements FlowIO {
     const file = await this.locate(path);
     const notes = await this.writeGenerated(file, await fs.readFile(file, 'utf8'), true);
     return notes.length ? notes : ['generated/: already current'];
+  }
+
+  /**
+   * AFD-416: the script and playbook files the flow's steps name that are not in its root. The
+   * file checks come with the run tools' bundle (dist/mcp-runs.js), loaded on the first call, so
+   * the server's own bundle stays in its budget.
+   */
+  async repoFindings(path: string, doc: FlowDocument): Promise<Finding[]> {
+    const file = await this.locate(path);
+    const { repoFileFindings } = await import('./runBackend');
+    return repoFileFindings(doc, this.roots.find((r) => inside(r, file)) ?? dirname(file));
   }
 
   /** AFD-191: whether generated/ matches the flow (current, out of date, edited by hand, …). */

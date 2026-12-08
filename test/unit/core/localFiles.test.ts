@@ -116,4 +116,29 @@ edges: []
     ]);
     expect(repoFileFindings(doc)).toEqual([]);
   });
+
+  // AFD-416: a playbook binding's playbook and a script step's script are repository files too.
+  it('warns for a missing playbook and script; not for ones that are there', () => {
+    mkdirSync(join(root, 'playbooks'), { recursive: true });
+    writeFileSync(join(root, 'playbooks', 'site.yml'), '- hosts: all\n');
+    const step = (key: string, impl: string) => `- id: 01M6GPM979RJPCDJ0XFF22G${key}
+  key: s-${key.toLowerCase()}
+  type: task
+  title: Step ${key}
+  impl: ${impl}`;
+    const text = `schema_version: 2
+flow: {id: 01M6GPM95NZM7QW2BDFB073CNN, key: f, name: F, version: 1}
+nodes:
+${step('BPA', '{kind: playbook, ref: playbooks/site.yml}')}
+${step('BPB', '{kind: playbook, ref: ./playbooks/gone.yml}')}
+${step('BPC', '{kind: script, ref: scripts/gone.py}')}
+edges: []
+`;
+    const doc = parseFlow(text).doc;
+    if (!doc) throw new Error('does not parse');
+    expect(repoFileFindings(doc, root).map((f) => f.message)).toEqual([
+      '"Step BPB" reads playbooks/gone.yml, which is not in the repository: a relative path is from the repository root when the flow runs',
+      '"Step BPC" reads scripts/gone.py, which is not in the repository: a relative path is from the repository root when the flow runs',
+    ]);
+  });
 });

@@ -213,12 +213,15 @@ interface UiState {
    * only shows them, with the host's latest result per scenario; nothing edits or runs them here.
    */
   scenariosReadonly: boolean;
+  /** AFD-416: the person may check scenarios here (config.mayCheckScenarios is not false). */
+  mayCheckScenarios: boolean;
   /** AFD-414: the host's latest result per scenario, and each scenario's key now (by name). */
   scenarioResults: ScenarioHostResult[] | null;
   scenarioKeys: Record<string, string> | null;
   /** AFD-414: where the `scenarios` results come from, "at a1b2c3d, Ansible". */
   scenariosLabel: string | null;
   setScenariosReadonly(on: boolean): void;
+  setMayCheckScenarios(on: boolean): void;
   setScenarioResults(results: ScenarioHostResult[], keys?: Record<string, string>): void;
   /**
    * AFD-414: scenarios asked of the host (`runScenarios`) whose results have not come yet: a
@@ -515,6 +518,7 @@ export const useUi = create<UiState>((set, get) => ({
   hostToolbar: false,
   saveToLibrary: false,
   scenariosReadonly: false,
+  mayCheckScenarios: true,
   scenarioResults: null,
   scenarioKeys: null,
   scenariosLabel: null,
@@ -663,6 +667,7 @@ export const useUi = create<UiState>((set, get) => ({
     if (on && get().scenarioEditing) get().editScenario(null);
     set({ scenariosReadonly: on });
   },
+  setMayCheckScenarios: (mayCheckScenarios) => set({ mayCheckScenarios }),
   setScenarioResults(results, keys) {
     set({
       scenarioResults: Array.isArray(results) ? results : [],

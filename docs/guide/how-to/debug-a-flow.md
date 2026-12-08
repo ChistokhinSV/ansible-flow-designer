@@ -154,8 +154,8 @@ bar still names each host's task and message, says once why there is no Retry, a
 **Stop** remain; the run's terminal line then offers only Continue or Stop. Run the flow again from
 that step as a new run instead.
 
-The paused step reads "1 host failed · paused", and "1 host failed · paused · 3 waiting" when more
-hosts wait there than failed it.
+The paused step reads "1 host failed · paused", and "1 host failed · paused · 2 waiting" when
+other hosts wait there too (three hosts in all, one failed).
 
 On Ansible Flow Server's pages the Debug dialog names the page's debug toolbar keys: **F10**
 (Step), **F5** (Continue) and **Shift+F5** (Stop). Right-clicking a step for its menu there leaves

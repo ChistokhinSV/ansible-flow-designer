@@ -6,7 +6,7 @@
 import { parse } from 'yaml';
 import { engineFor } from '../engine/engines';
 import type { GenerateResult } from '../engine/types';
-import { sha256 } from '../engine/util';
+import { checksum, sha256 } from '../engine/util';
 import { flowFileKey } from '../flow/ids';
 import { modelOf } from '../flow/model';
 import { portsFor } from '../flow/ports';
@@ -443,6 +443,32 @@ export function scenarioTemplate(doc: FlowDocument): string {
 export const scenarioBuild = (doc: FlowDocument, source: string): GenerateResult =>
   engineFor(doc).generate(doc, { source, simulate: true, stubAll: true });
 
+/**
+ * The scenario build as a scenario key reads it: its files, or why there are none. A flow the
+ * engine cannot read still has one: checking it again finds the same error.
+ */
+function scenarioBuildParts(doc: FlowDocument, source: string): unknown {
+  try {
+    const generated = scenarioBuild(doc, source);
+    return generated.ok && generated.files.length > 0
+      ? generated.files.map((f) => ({ name: f.name, text: f.text }))
+      : { findings: generated.findings };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/**
+ * AFD-416: the flow's part of a scenario key, the scenario build alone: what a kept verdict from
+ * Ansible was made on. A change the stubs never run (a step's binding) leaves it as it was.
+ */
+export function scenarioDesign(doc: FlowDocument): string {
+  const source = `${String(doc.flow?.key ?? '')}.flow.yaml`;
+  // A local comparison, not a key: the short checksum keeps the full SHA-256 code out of bundles
+  // that never make a key (the MCP server).
+  return checksum(JSON.stringify(canonical(scenarioBuildParts(doc, source))));
+}
+
 /** AFD-413: what a scenario key is made of; a new version changes every key. */
 const KEY_VERSION = 'afd-scenario-key/1';
 
@@ -460,18 +486,11 @@ export function scenarioKey(
   image?: string,
   source = `${String(doc.flow?.key ?? '')}.flow.yaml`,
 ): string {
-  let build: unknown;
-  try {
-    const generated = scenarioBuild(doc, source);
-    build =
-      generated.ok && generated.files.length > 0
-        ? generated.files.map((f) => ({ name: f.name, text: f.text }))
-        : { findings: generated.findings };
-  } catch (e) {
-    // A flow the engine cannot read still has a key: checking it again finds the same error.
-    build = { error: (e as Error).message };
-  }
-  const parts = { build, file: canonical(file), image: image ?? null };
+  const parts = {
+    build: scenarioBuildParts(doc, source),
+    file: canonical(file),
+    image: image ?? null,
+  };
   return sha256(`${KEY_VERSION}
 ${JSON.stringify(canonical(parts))}`);
 }

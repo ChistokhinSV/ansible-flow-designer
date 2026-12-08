@@ -26,7 +26,7 @@ import {
 import { revealAfterRun } from '../../core/run/redact';
 import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/run/step';
 import type { DebugRunHooks } from '../../node/debug/adapter';
-import { type Execution, exitOrGone, processAlive } from '../../node/run/exec';
+import { type Execution, endTree, exitOrGone, processAlive } from '../../node/run/exec';
 import {
   launchFacts as factsOfLaunch,
   inventoryGroups as groupsOfInventory,
@@ -316,8 +316,12 @@ export async function runFlow(
       // AFD-406: the task's process, watched: with no window (a closed browser tab) the task's
       // end never comes, and a stopped run would never end.
       let pidOf: (pid: number | undefined) => void = () => undefined;
+      let known: number | undefined;
       const pid = new Promise<number | undefined>((r) => {
-        pidOf = r;
+        pidOf = (p) => {
+          known = p;
+          r(p);
+        };
       });
       const early = new Map<vscode.TaskExecution, number>();
       const starts = vscode.tasks.onDidStartTaskProcess((e) => {
@@ -326,6 +330,12 @@ export async function runFlow(
       });
       // A process the window cannot terminate (none there) is ended here.
       const terminate = (x: vscode.TaskExecution) => {
+        // AFD-415: the task's processes, Ansible's workers in sessions of their own included,
+        // read before the window ends the task (an orphan is no longer under it), then ended.
+        if (known) {
+          void endTree(known, { first: () => x.terminate() });
+          return;
+        }
         x.terminate();
         void pid.then((p) =>
           setTimeout(() => {

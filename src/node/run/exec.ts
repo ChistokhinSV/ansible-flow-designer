@@ -1,6 +1,7 @@
 // Starts the process of a run, a scenario or a check (AFD-271: one copy for the scenario runner
 // and for hosts that run flows without a terminal).
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
 import type { ProcessSpec } from '../../core/run/command';
 
 /** A process that was started: how it ended, and how to end it. */
@@ -53,14 +54,86 @@ export function startProcess(
   return {
     exit,
     terminate() {
-      try {
-        if (group && child.pid) process.kill(-child.pid, 'SIGTERM');
-        else child.kill();
-      } catch {
-        child.kill();
-      }
+      if (child.pid) void endTree(child.pid, { group });
+      else child.kill();
     },
   };
+}
+
+/** How long the processes of a stopped run get to end on SIGTERM before they are killed. */
+const KILL_AFTER_MS = 5000;
+
+/**
+ * The processes under `root`, children before their parents' parents (a snapshot): on Linux from
+ * /proc, elsewhere from ps. Empty when neither answers.
+ */
+export async function descendants(root: number): Promise<number[]> {
+  // [pid, parent pid] of every process.
+  const pairs: number[][] = [];
+  try {
+    for (const name of await readdir('/proc')) {
+      // "pid (comm) state ppid ...": the command name may hold spaces and parentheses. Entries
+      // that are not processes read as no parent.
+      const stat = await readFile(`/proc/${name}/stat`, 'utf8').catch(() => '');
+      pairs.push([Number(name), Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])]);
+    }
+  } catch {
+    const text = await new Promise<string>((done) =>
+      execFile('ps', ['-A', '-o', 'pid=', '-o', 'ppid='], { timeout: 5000 }, (_e, out) =>
+        done(String(out ?? '')),
+      ),
+    );
+    for (const line of text.split('\n')) pairs.push(line.trim().split(/\s+/).map(Number));
+  }
+  const found: number[] = [];
+  const walk = (parent: number) => {
+    for (const [pid, ppid] of pairs)
+      if (ppid === parent && pid) {
+        walk(pid);
+        found.push(pid);
+      }
+  };
+  walk(root);
+  return found;
+}
+
+const signal = (pid: number, sig: NodeJS.Signals) => {
+  try {
+    process.kill(pid, sig);
+  } catch {
+    // It ended already.
+  }
+};
+
+/**
+ * AFD-415: ends process `root` and every process under it. Ansible runs each task in a worker
+ * that puts itself in a session of its own, so a signal to the run's process group misses it;
+ * once ansible-playbook is gone the worker waits on its parent's pipe for good. The tree is read
+ * before anything is signalled (an orphan is no longer under the root), each process gets
+ * SIGTERM, and what is left after a grace period gets SIGKILL. `group`: `root` leads a process
+ * group of its own, signalled as a whole too. `first` runs once the tree is known (a VS Code
+ * task's own terminate). On Windows taskkill ends the tree.
+ */
+export async function endTree(
+  root: number,
+  options: { group?: boolean; graceMs?: number; first?: () => void } = {},
+): Promise<void> {
+  const { group = false, graceMs = KILL_AFTER_MS, first } = options;
+  if (process.platform === 'win32') {
+    await new Promise<void>((done) =>
+      execFile('taskkill', ['/PID', String(root), '/T', '/F'], { windowsHide: true }, () => done()),
+    );
+    first?.();
+    signal(root, 'SIGTERM');
+    return;
+  }
+  const all = [...(await descendants(root).catch(() => [] as number[])), root];
+  first?.();
+  if (group) signal(-root, 'SIGTERM');
+  for (const pid of all) signal(pid, 'SIGTERM');
+  await new Promise((r) => setTimeout(r, graceMs));
+  if (group) signal(-root, 'SIGKILL');
+  for (const pid of all) if (processAlive(pid)) signal(pid, 'SIGKILL');
 }
 
 /** Whether process `pid` runs (EPERM: it does, as another user's). */

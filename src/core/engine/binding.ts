@@ -101,23 +101,54 @@ export function bindingTask(node: FlowNode, impl: ImplBinding, timeout?: number 
 }
 
 /**
- * The node's inputs as one JSON object for a script (AFD-275). The leading space keeps Ansible
- * from turning the rendered text back into a dict (it reads text that starts with { or [ as a
- * Python literal), which would reach the script as Python's repr, not JSON; JSON allows it.
+ * The node's inputs as one JSON object for a script (AFD-275). A template that ends in to_json
+ * stays text in ansible-core 2.19 and later, so the script reads the JSON exactly as printed.
  */
 export function scriptInputJson(node: FlowNode): string {
   const names = Object.keys(node.inputs ?? {});
   const dict = names.map((n) => `${jinjaValue(n)}: ${n} | default(none)`).join(', ');
-  return ` {{ {${dict}} | to_json }}`;
+  return `{{ {${dict}} | to_json }}`;
+}
+
+/**
+ * Whether a script step's script ran and printed something. A skipped script prints nothing:
+ * `script` on the targets reports itself skipped (check mode, creates), while `command` on the
+ * controller (AFD-416) reports an existing creates path as an ok result whose stdout reads
+ * "skipped, since … exists"; only a command that ran has a start time.
+ */
+export function scriptPrinted(reg: string, controller: boolean): string {
+  const ran = controller
+    ? `${reg} is not skipped and (${reg}.start | default(none)) is not none`
+    : `${reg} is not skipped`;
+  return `${ran} and ${reg}.stdout | default('') | trim | length > 0`;
 }
 
 /** What a script step's output reads: the key of its name in the JSON the script printed. */
-export function scriptOutput(reg: string, output: string): { value: string; when: string } {
+export function scriptOutput(
+  reg: string,
+  output: string,
+  controller = false,
+): { value: string; when: string } {
   const parsed = `(${reg}.stdout | from_json)`;
   return {
     value: `{{ ${parsed}[${jinjaValue(output)}] }}`,
     // A skipped script (check mode, creates) printed nothing: its outputs stay unset.
-    when: `${reg}.stdout | default('') | trim | length > 0 and ${jinjaValue(output)} in ${parsed}`,
+    when: `${scriptPrinted(reg, controller)} and ${jinjaValue(output)} in ${parsed}`,
+  };
+}
+
+/**
+ * AFD-416: a script with outputs that printed something other than one JSON object fails its
+ * host with a message that says so, not with from_json's parse error inside a condition.
+ */
+export function scriptOutputCheck(key: string, reg: string, controller: boolean): OutMap {
+  const text = `(${reg}.stdout | trim)`;
+  return {
+    name: `[${key}] check the script printed JSON`,
+    'ansible.builtin.fail': {
+      msg: `The script must print one JSON object; it printed: {{ ${text} | truncate(120) }}`,
+    },
+    when: `${scriptPrinted(reg, controller)} and not (${text}.startswith('{') and ${text}.endswith('}'))`,
   };
 }
 
@@ -272,10 +303,48 @@ export function inputVars(model: FlowModel, level: string, node: FlowNode, via?:
           `{{ hostvars[inventory_hostname][${jinjaValue(name)}] | default(${jinjaValue(dflt)}) }}`;
       continue;
     }
+    const unset = fallback === undefined ? scriptOutputUnset(model, node, level, from) : undefined;
     vars[name] =
-      fallback === undefined ? `{{ ${expr} }}` : `{{ ${expr} | default(${jinjaValue(fallback)}) }}`;
+      fallback !== undefined
+        ? `{{ ${expr} | default(${jinjaValue(fallback)}) }}`
+        : unset
+          ? `{{ ${expr} | default(undef(hint=${jinjaValue(unset)})) }}`
+          : `{{ ${expr} }}`;
   }
   return vars;
+}
+
+/**
+ * AFD-416: why an input read from a script step's printed output may have no value, for the
+ * error its reader then fails with: a check run skips scripts, and Ansible alone would only name
+ * the generated variable (afd_collect__serial). Undefined for any other source.
+ */
+function scriptOutputUnset(
+  model: FlowModel,
+  node: FlowNode,
+  level: string,
+  from: string,
+): string | undefined {
+  const src = scriptOutputSource(model, node, level, from);
+  if (src)
+    return `${src.node.key}.${src.name} is unset: the script did not run (check runs skip scripts) or did not print it`;
+}
+
+/**
+ * AFD-416: the script step and output an input reads from what the script prints; undefined for
+ * any other source. A disabled step, or an output read from the register (there whether the
+ * script ran or not), does not count.
+ */
+export function scriptOutputSource(
+  model: FlowModel,
+  node: FlowNode,
+  level: string,
+  from: string,
+): { node: FlowNode; name: string } | undefined {
+  const src = resolveFrom(model, node, level, 'inputs', from);
+  if (src.kind !== 'output' || src.node.impl?.kind !== 'script' || src.node.disabled) return;
+  if (src.node.outputs?.[src.name]?.from?.trim().startsWith('impl.')) return;
+  return src;
 }
 
 /** A YAML value as a Jinja literal: strings quoted, null as none, lists and dicts element-wise. */

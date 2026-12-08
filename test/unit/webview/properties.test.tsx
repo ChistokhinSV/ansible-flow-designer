@@ -245,6 +245,39 @@ describe('Details: Binding (AFD-43)', () => {
     expect(commands()).toEqual([]);
   });
 
+  // AFD-416: a script path the flow cannot run is refused at the field, and one the host refuses
+  // is not left staged as if bound: the path field shows again.
+  it('a script path that cannot run stays in the field; a refused one is not staged', async () => {
+    open('post-checks');
+    await answer(catalog);
+    fireEvent.click(screen.getByRole('button', { name: 'Script' }));
+    const field = () => screen.getByLabelText('Script path in the repository') as HTMLInputElement;
+    fireEvent.change(field(), { target: { value: '/etc/hostname' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use Script' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'A script path is relative to the repository root, not absolute',
+    );
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.queryByRole('region', { name: 'Configure' })).toBeNull();
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(commands()).toEqual([]);
+    // A path the field takes, which the host then refuses (here: whatever its reason).
+    fireEvent.change(field(), { target: { value: 'scripts/check.sh' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use Script' }));
+    expect(screen.getByRole('region', { name: 'Configure' })).toBeTruthy();
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    const sent = posted.find((m) => (m as { type: string }).type === 'command') as {
+      reqId: number;
+    };
+    expect(commands()[0]).toMatchObject({ kind: 'setBinding', impl: { kind: 'script' } });
+    host({ type: 'ack', reqId: sent.reqId, ok: false, error: 'refused' });
+    await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'Configure' })).toBeNull();
+    expect(field()).toBeTruthy();
+    expect(commands()).toHaveLength(1);
+  });
+
   it('finds a module from the intent and binds an unbound node, with @ adding a flow input', async () => {
     const id = open('post-checks');
     await answer(catalog);

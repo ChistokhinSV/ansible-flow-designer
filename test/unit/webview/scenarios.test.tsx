@@ -45,6 +45,7 @@ beforeEach(() => {
     scenariosReadonly: false,
     scenarioResults: null,
     scenarioKeys: null,
+    mayCheckScenarios: true,
   });
   act(() =>
     useUi.getState().setSnapshot({
@@ -65,7 +66,7 @@ describe('scenarios in the designer (AFD-116)', () => {
     const chip = () => document.querySelector<HTMLElement>('[data-scenario-chip]');
     expect(chip()?.textContent).toContain('Add Scenarios');
     act(() => useUi.getState().setScenarioCheck(checkLive(doc, WRONG), 0));
-    expect(chip()?.textContent).toContain('Scenarios · 1 failing');
+    expect(chip()?.textContent).toContain('Scenarios · 1 of 3 failing');
     expect(chip()?.dataset.scenarioChip).toBe('warn');
     fireEvent.click(chip() as HTMLElement);
     expect(useUi.getState()).toMatchObject({ scenariosOpen: true, scenariosTab: true });
@@ -275,6 +276,34 @@ describe('read-only scenarios for web hosts (AFD-414)', () => {
     );
     expect(row(THIRD)?.dataset.state).toBe('passed');
     expect(row(FIRST)?.dataset.state).toBe('none');
+  });
+
+  // AFS-359 R1E4-1 and R1E4-6: a web page in edit mode keeps scenarios read-only (never Add
+  // Scenarios or New Scenario), and a person who cannot check them is offered no Verify.
+  it('an editor page in read-only mode never offers adding; no Verify without checks', () => {
+    act(() => {
+      useUi.getState().setScenariosReadonly(true);
+      useUi.getState().setMayCheckScenarios(false);
+      useUi.getState().setScenarioResults(hostResults, keys);
+    });
+    render(<TopBar />);
+    const chip = document.querySelector<HTMLElement>('[data-scenario-chip]');
+    expect(chip?.textContent).toContain('Scenarios · 2 of 3 failed');
+    expect(screen.queryByText(/Add Scenarios/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
+    expect(screen.getByRole('menuitem', { name: 'Launch in AWX' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Run Scenarios' })).toBeNull();
+    cleanup();
+    render(<ScenariosPanel />);
+    // What the host sent shows, without a check of its own (no scenarioCheck came).
+    expect(document.querySelector('[data-scenario="every host goes through"]')).not.toBeNull();
+    for (const word of ['New Scenario', 'Verify in Ansible', 'Verify All in Ansible'])
+      expect(screen.queryByText(word)).toBeNull();
+    // A host that says nothing about checks keeps offering them (older hosts).
+    cleanup();
+    act(() => useUi.getState().setMayCheckScenarios(true));
+    render(<ScenariosPanel />);
+    expect(screen.getByText('Verify All in Ansible')).toBeTruthy();
   });
 
   it('a viewer shows the chip only with the flag; the run menu keeps Run Scenarios', () => {

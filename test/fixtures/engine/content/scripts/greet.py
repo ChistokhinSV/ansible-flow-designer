@@ -5,7 +5,12 @@ import json
 import os
 import sys
 
-data = json.loads(os.environ["AFD_INPUT"])
+raw = os.environ["AFD_INPUT"]
+# AFD-416: the JSON starts the value, as a script that does not strip it expects.
+if not raw.startswith("{"):
+    print(f"AFD_INPUT starts with {raw[:1]!r}", file=sys.stderr)
+    sys.exit(5)
+data = json.loads(raw)
 args = sys.argv[1:]
 host = args[0] if args else "?"
 if data.get("fail_on") == host:

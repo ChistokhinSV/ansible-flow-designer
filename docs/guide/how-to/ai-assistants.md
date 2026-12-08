@@ -111,7 +111,10 @@ Good to know:
 - **Mechanical edits:** `rename` takes a key map, `replace_text` finds and replaces in bindings,
   `dissolve_subflow` moves a subflow's steps up (the reverse of `extract_subflow`), and
   `regenerate` writes `generated/` again after the file was changed outside the tools.
-  `flow_validate` says whether `generated/` matches the flow.
+  `flow_validate` says whether `generated/` matches the flow, and names a script or playbook file
+  a step binds that is not in the repository.
+- **Arguments:** a tool refuses an argument it does not take by name (`expected` for `expect`,
+  `inputs` on `flow_new`) and changes nothing, rather than dropping it.
 - **Answers:** a `flow_edit` answer lists the nodes created, the problems it added or solved
   (counted one by one), and what it did besides the ops: a node put on a wire, an output lifted
   into a subflow, the end node a pattern used.

@@ -40,7 +40,7 @@ describe('scenarios on the canvas (AFD-116)', () => {
       tone: 'ok',
     });
     expect(scenarioChip(checkLive(LEVELS, WRONG))).toMatchObject({
-      label: 'Scenarios · 1 failing',
+      label: 'Scenarios · 1 of 3 failing',
       tone: 'warn',
     });
     expect(scenarioChip(checkLive(LEVELS, TEXT.replace('gate:', 'nowhere:')))).toMatchObject({

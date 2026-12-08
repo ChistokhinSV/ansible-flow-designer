@@ -15,7 +15,7 @@ by hand.
 ## Add a scenario
 
 The **Scenarios** chip in the top bar says how the flow's scenarios stand ("Scenarios · 3 pass",
-"Scenarios · 1 failing"), or offers **Add Scenarios**. It opens the **Scenarios** tab in the side
+"Scenarios · 1 of 3 failing"), or offers **Add Scenarios**. It opens the **Scenarios** tab in the side
 panel.
 
 **New Scenario** asks for a name and a number of hosts (`host-01`, `host-02`, …: names only, they
@@ -51,7 +51,8 @@ now ends at Validate's open failed_hosts; expected Done").
 
 - **In the tab:** every row has its simulated verdict. Under it is the last run in Ansible
   ("Ansible: passed 5 min ago"), marked _out of date_ once the flow's routing or the scenario
-  changes. A status, a position or a note is no routing change.
+  changes. A status, a position, a note or a step's binding (its module, script or arguments,
+  which the stubs never run) is no routing change.
 - **In Problems:** the file is checked as you type, open or not. Steps, ports, hosts and ends that do
   not exist are errors. A host that runs but has no expectation is a warning: nothing checks where it
   ends. A host the simulation sends elsewhere gets a warning on its `expect` line, and the flow gets
@@ -181,8 +182,10 @@ end, and the latest check:
 
 **Show on Canvas** puts the scenario on the canvas as a run, as in VS Code. A scenario not checked
 yet shows the simulation's verdict and run. **Verify in Ansible** (one scenario) and **Verify All in
-Ansible** ask the server to check them; they read **being checked** until the results come.
-Nothing there changes the scenarios: change them in VS Code or with an AI assistant, and push.
+Ansible** ask the server to check them; they read **being checked** until the results come. They
+are not offered to someone who may not check scenarios on that flow. The tab stays read-only
+while you edit the flow in the pages too. Nothing there changes the scenarios: change them in VS
+Code or with an AI assistant, and push.
 
 ## In CI
 

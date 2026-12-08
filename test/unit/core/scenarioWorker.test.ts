@@ -73,6 +73,15 @@ describe('scenarioKey (D1)', () => {
     const bareHandle = bare.nodes.find((n) => n.key === 'handle');
     if (bareHandle) bareHandle.impl = { kind: 'module', ref: 'ansible.builtin.ping' };
     expect(scenarioKey(binding, file(), IMAGE)).toBe(scenarioKey(bare, file(), IMAGE));
+    // AFD-416: nor does binding a step at all, a script included (whose code reads the
+    // repository root in a real build only).
+    const unbound = doc();
+    const plain = unbound.nodes.find((n) => n.key === 'handle');
+    if (plain) delete plain.impl;
+    const scripted = doc();
+    const script = scripted.nodes.find((n) => n.key === 'handle');
+    if (script) script.impl = { kind: 'script', ref: 'scripts/check.sh', params: { args: '-v' } };
+    expect(scenarioKey(scripted, file(), IMAGE)).toBe(scenarioKey(unbound, file(), IMAGE));
   });
 
   it('a key of one scenario is the key of a file holding it alone', () => {

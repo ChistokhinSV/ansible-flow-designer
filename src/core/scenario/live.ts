@@ -1,7 +1,7 @@
 // The live scenario check (AFD-115): a flow and its scenarios file, checked and simulated, with
 // the last verdicts from Ansible and whether they still hold. The host runs it shortly after the
 // flow or the file changes; the designer, Problems and the tools read the same answer. Pure.
-import { canonical, fnv1a, routingDesign } from '../flow/semantic';
+import { canonical, fnv1a } from '../flow/semantic';
 import type { FlowDocument } from '../flow/types';
 import {
   blocking,
@@ -12,6 +12,7 @@ import {
   type Scenario,
   type ScenarioProblem,
   type ScenarioResult,
+  scenarioDesign,
   scenarioHosts,
 } from './scenarios';
 import { simulateRun, simulateScenario } from './simulate';
@@ -21,14 +22,17 @@ export interface StoredVerdict {
   result: ScenarioResult;
   /** When the run ran (ISO). */
   at: string;
-  /** `routingDesign` of the flow it ran on. */
+  /**
+   * `scenarioDesign` of the flow it ran on (AFD-416: the scenario build, as the scenario key
+   * reads it; a verdict kept before 1.4 holds a routing design and reads as out of date once).
+   */
   design: string;
   /** `scenarioHash` of the scenario as it ran. */
   scenario: string;
 }
 
 export interface VerifiedVerdict extends StoredVerdict {
-  /** The flow's routing or the scenario changed since the run. */
+  /** The flow's scenario build (its routing) or the scenario changed since the run. */
   stale: boolean;
 }
 
@@ -59,7 +63,7 @@ export function storedVerdict(
   result: ScenarioResult,
   at: string,
 ): StoredVerdict {
-  return { result, at, design: routingDesign(doc), scenario: scenarioHash(s) };
+  return { result, at, design: scenarioDesign(doc), scenario: scenarioHash(s) };
 }
 
 /** `text` undefined: there is no scenarios file. */
@@ -86,7 +90,7 @@ export function checkLive(
   );
   const problems = checkScenarios(doc, parsed.file);
   const results = blocking(problems).length ? [] : scenarios.map((s) => simulateScenario(doc, s));
-  const design = routingDesign(doc);
+  const design = scenarioDesign(doc);
   const verified: Record<string, VerifiedVerdict> = {};
   for (const s of scenarios) {
     const v = stored[s.name];

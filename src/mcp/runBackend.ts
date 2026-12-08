@@ -43,6 +43,9 @@ interface Context {
 
 const posix = (p: string) => p.replaceAll('\\', '/');
 
+// AFD-416: FsFlowIO.repoFindings loads the repository file checks from this bundle.
+export { repoFileFindings } from '../node/repoFiles';
+
 export interface HeadlessOptions {
   storage: string;
   /** The probe folder shipped beside mcp.js. */

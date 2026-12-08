@@ -40,7 +40,10 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
           : { param: '', path: scriptPath(impl.ref) }
         : impl.kind === 'module'
           ? repoPathOf(impl.ref, impl.params)
-          : undefined;
+          : // AFD-416: a playbook binding imports its playbook by repository path too.
+            impl.kind === 'playbook' && !/[{%]/.test(impl.ref)
+            ? { param: '', path: impl.ref.trim().replace(/^(\.\/)+/, '') }
+            : undefined;
     if (!file) continue;
     const full = normalize(join(root, file.path));
     // A path that climbs out of the repository is not checked here.

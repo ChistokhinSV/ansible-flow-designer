@@ -21,6 +21,7 @@ import { flowFacts } from '../../core/view/flowFacts';
 import { inventoryPath } from '../../core/view/inventorySources';
 import { diffEdits } from '../../core/yaml/edits';
 import { layoutLevel, shownPositions } from '../../node/autoLayout';
+import { repoFileFindings } from '../../node/repoFiles';
 import { generatedDir, generateFlow, rootFromGenerated } from '../codegen';
 import { CMD } from '../commands/ids';
 import {
@@ -282,6 +283,11 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
         out.kept.length ? `kept ${out.kept.map(name).join(', ')} (edited by hand)` : '',
       ].filter(Boolean);
       return [parts.length ? `generated/: ${parts.join('; ')}` : 'generated/: already current'];
+    },
+    // AFD-416: what the Problems panel also shows, a missing script or playbook file.
+    async repoFindings(path, doc) {
+      const folder = vscode.workspace.getWorkspaceFolder(await resolve(path));
+      return folder?.uri.scheme === 'file' ? repoFileFindings(doc, folder.uri.fsPath) : [];
     },
     async codeState(path) {
       const uri = await resolve(path);

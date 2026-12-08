@@ -220,7 +220,7 @@ const results = await runScenarios({
 
 - `scenarioKey(doc, file, image, source?)` is a SHA-256 of the flow's scenario build, the
   scenarios file and the image. Equal keys give equal verdicts, so a commit that changed only a
-  README, or a step's binding the stubs never run, reuses the verdict before. Key order and
+  README, or a step's binding the stubs never run (a script included), reuses the verdict before. Key order and
   comments in the file do not count. `source` is the flow file's name (default
   `<key>.flow.yaml`); give the same one each time. A key of one scenario is the key of a file
   holding it alone.
@@ -386,7 +386,14 @@ and the new message below.
   viewer shows the top bar's Scenarios chip when the flow has scenarios.
 - **Run:** Verify All in Ansible, each scenario's Verify in Ansible and Run ▾ › Run Scenarios send
   the existing `runScenarios` (`names`: the scenarios to run; none: all), as in VS Code. The canvas
-  runs nothing: the host checks them and answers with `scenarioResults`. Until that answer comes,
+  runs nothing: the host checks them and answers with `scenarioResults`. A host whose person may
+  not check scenarios (a read-only role) also sets `mayCheckScenarios: false` in `config`: then
+  none of the three is offered. Absent, they are (older hosts, VS Code); an older designer ignores
+  the field.
+- **Edit mode:** a page that edits the flow (a draft) and checks scenarios itself sends
+  `scenarios: 'readonly'` there too, with the `scenarioCheck` and `scenarioResults` of the
+  commit it edits from: the canvas then never offers Add Scenarios or New Scenario, and shows what
+  the host sent. Until that answer comes,
   the rows asked read **being checked** (the last result's words stay). A viewer may send
   `runScenarios` (it is in `VIEWER_MESSAGES`); the host decides who may run them. Ansible Flow
   Server's viewer passes it to its page as `afs-run-scenarios`.

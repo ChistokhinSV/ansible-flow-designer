@@ -8,6 +8,7 @@
 // hosts only with a user setting; the vault password only from a file named in a user setting,
 // read by the run; no secret input through a tool.
 
+import { scriptOutputSource } from '../engine/binding';
 import { pausableNode } from '../flow/canvasMenu';
 import type { FlowModel } from '../flow/model';
 import type { ContractField, FlowDocument, Ulid } from '../flow/types';
@@ -464,6 +465,26 @@ export function checkModeSteps(model: FlowModel): string[] {
   return out;
 }
 
+/**
+ * AFD-416: inputs read from what a script step prints, without a default. A check run skips
+ * scripts, so those outputs stay unset and the reading step fails there: `check reads
+ * collect.serial`.
+ */
+export function scriptOutputReads(model: FlowModel): string[] {
+  const out: string[] = [];
+  for (const { node, level } of model.nodes.values()) {
+    if (node.disabled) continue;
+    for (const field of Object.values(node.inputs ?? {})) {
+      const from = field?.from?.trim();
+      if (!from || field?.default !== undefined) continue;
+      const src = scriptOutputSource(model, node, level, from);
+      if (src)
+        out.push(`${keyPath(model, node.id)} reads ${keyPath(model, src.node.id)}.${src.name}`);
+    }
+  }
+  return out;
+}
+
 /** Role and playbook steps, whose own tasks the designer reads from the repository. */
 export function externalSteps(
   model: FlowModel,
@@ -527,6 +548,8 @@ export interface RunPreflight {
   checkModeFalse: string[];
   /** Role and playbook steps whose tasks could not be read for check_mode. */
   unchecked: string[];
+  /** AFD-416: steps that read what a script step prints, which a check run leaves unset. */
+  scriptReads?: string[];
   /** The code does not generate: why. */
   generateError?: string;
   /** The part of the flow a run ran, as its view says it after the run. */
@@ -607,6 +630,10 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
   if (p.unchecked.length)
     lines.push(
       `Not read for check_mode (their tasks are not in the repository): ${p.unchecked.join(', ')}`,
+    );
+  if (p.scriptReads?.length)
+    lines.push(
+      `Warning: a check run skips scripts, so these steps fail reading their outputs: ${p.scriptReads.join(', ')}. Give the input a default.`,
     );
   const stop = blockers(p, s, vaultReadable);
   lines.push(
@@ -714,9 +741,11 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
   const s = view.summary;
   if (s) {
     const steps: string[] = [];
-    for (const id of model.nodes.keys()) {
+    // AFD-416: in the order the run reached them (the summary keeps the first routing first),
+    // not the file's, where the first step after start may come last.
+    for (const id of Object.keys(s.nodes)) {
       const ports = s.nodes[id];
-      if (!ports) continue;
+      if (!ports || !model.nodes.has(id)) continue;
       const parts = Object.entries(ports)
         .filter(([, h]) => h.length)
         .map(([port, h]) => `${port} ${h.length} (${names(h)})`);

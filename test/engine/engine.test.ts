@@ -77,6 +77,15 @@ const SAME_FACT = 'test/fixtures/engine/same-fact.flow.yaml';
 const REPO_ROOT = 'test/fixtures/engine/repo-root-failures.flow.yaml';
 /** AFD-275: script steps on the controller and the targets. */
 const SCRIPTS = 'test/fixtures/engine/script-steps.flow.yaml';
+/** AFD-416: a script skipped by creates, text that is not JSON, a skipped script's output read. */
+const SCRIPT_EDGES = 'test/fixtures/engine/script-edges.flow.yaml';
+/** What a failed result of `task` on `host` said. */
+const failedMsg = (run: Run, host: string, task: string) =>
+  run.events
+    .filter((e) => e.event === 'result' && e.host === host && e.status === 'failed')
+    .filter((e) => String(e.task) === task)
+    .map((e) => JSON.stringify(e))
+    .join(' ');
 const SCRIPT_PORTS = [
   'py-ctl.ok_hosts',
   'sh-ctl.ok_hosts',
@@ -877,6 +886,57 @@ const SCENARIOS: Scenario[] = [
       );
       expect(scripts.length).toBe(8);
       for (const e of scripts) expect(e.status, String(e.task)).toBe('skipped');
+    },
+  },
+  // AFD-416: creates that exists skips the script and keeps the host ok, outputs unset, on the
+  // controller too; text that is not JSON fails the host saying the script must print JSON.
+  {
+    name: 'script steps: creates skips, text instead of JSON fails clearly',
+    flow: SCRIPT_EDGES,
+    transform: byKey,
+    vars: { devices: ['h01'], site: 'lab' },
+    root: '../../content',
+    rc: 0,
+    expect: {
+      h01: {
+        ports: [
+          'skip-ctl.ok_hosts',
+          'skip-tgt.ok_hosts',
+          'unset.ok_hosts',
+          'plain.failed_hosts',
+          'noted.ok_hosts',
+        ],
+      },
+    },
+    also: (run) => {
+      expect(failedMsg(run, 'h01', '[plain] check the script printed JSON')).toMatch(
+        /must print one JSON object.*it printed: hello from h01/,
+      );
+    },
+  },
+  {
+    name: "script steps in check mode: a skipped script's output read names it",
+    flow: SCRIPT_EDGES,
+    transform: byKey,
+    check: true,
+    vars: { devices: ['h01'], site: 'lab' },
+    root: '../../content',
+    rc: 0,
+    expect: {
+      h01: {
+        ports: [
+          'skip-ctl.ok_hosts',
+          'skip-tgt.ok_hosts',
+          'unset.ok_hosts',
+          'plain.ok_hosts',
+          'reader.failed_hosts',
+        ],
+      },
+    },
+    also: (run) => {
+      expect(failedMsg(run, 'h01', '[reader] Reads a skipped output')).toMatch(
+        /skip-ctl\.greeting is unset: the script did not run \(check runs skip scripts\)/,
+      );
     },
   },
   // AFD-341: the values each step's inputs had, per host: recorded, redacted, cut, limited, off.

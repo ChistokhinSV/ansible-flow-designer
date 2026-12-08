@@ -437,16 +437,19 @@ function RunLine({ node }: { node: FlowNode }) {
     if (p?.kind !== 'failure' || p.node !== node.id) return undefined;
     const list = p.failed ?? [];
     const unreachable = list.filter((f) => f.unreachable).length;
-    return `${list.length - unreachable}/${unreachable}`;
+    // AFS-359 (R1E4-8): the pause's hosts include the failed ones; only the others wait.
+    const failedNames = new Set(list.map((f) => f.host));
+    const waiting = p.hosts.filter((h) => !failedNames.has(h)).length;
+    return `${list.length - unreachable}/${unreachable}/${waiting}`;
   });
   if (failedHere !== undefined) {
-    // AFD-404: the waiting count only when more hosts wait than failed ("1 host failed · paused ·
-    // 1 waiting" said the one host twice).
-    const failedCount = failedHere.split('/').reduce((a, n) => a + Number(n), 0);
+    // AFD-404: no waiting count when no other host waits ("1 host failed · paused · 1 waiting"
+    // said the one host twice).
+    const waiting = Number(failedHere.split('/')[2]);
     return (
       <div className="afd-node-run tone-warn" data-run-state="failure-paused">
         {failureWords(failedHere)} · paused
-        {(paused ?? 0) > failedCount ? ` · ${paused} waiting` : ''}
+        {waiting > 0 ? ` · ${waiting} waiting` : ''}
       </div>
     );
   }

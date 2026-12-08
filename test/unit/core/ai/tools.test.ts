@@ -847,6 +847,23 @@ describe('large flows and mechanical edits (AFD-189, AFD-191, AFD-196)', () => {
     expect(sum.length).toBeLessThanOrEqual(all.length + 200);
   });
 
+  // AFD-416: a script or playbook file the repository lacks is a problem flow_validate names,
+  // as the editor's Problems panel does.
+  it('flow_validate adds the repository findings', async () => {
+    const io = memoryIO();
+    io.repoFindings = async (_path, doc) => [
+      {
+        code: 'binding-file-missing',
+        severity: 'warning',
+        message: `"${doc.nodes[1]?.title}" reads scripts/gone.py, which is not in the repository`,
+        path: ['nodes', 1, 'impl', 'ref'],
+        node: doc.nodes[1]?.id,
+      },
+    ];
+    const v = (await call(io, 'flow_validate', { path: EDGE })).text;
+    expect(v).toMatch(/^- warning binding-file-missing at \S+: .* reads scripts\/gone\.py/m);
+  });
+
   it('every answer stays under the cap, with a hint to ask for less', async () => {
     const io = withOs();
     const big = 'x'.repeat(50_000);

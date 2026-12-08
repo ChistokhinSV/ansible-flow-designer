@@ -7,8 +7,8 @@ behaves the same in VS Code, in AWX and on Ansible Flow Server.
 
 Select the step, open the **Binding** tab and choose **Script**. Type the script's path from the
 repository root (`scripts/collect.py`) and press Enter or **Use Script**. A path that is not in
-the repository is a warning; an absolute path, one that leaves the repository or one with Jinja
-is a problem.
+the repository is a warning (also in the AI tools' `flow_validate`); an absolute path, one that
+leaves the repository or one with Jinja is not taken: the field says why and stays open.
 
 **Configure** then shows:
 
@@ -18,7 +18,8 @@ is a problem.
   script's `#!` line runs it on the hosts; on the controller Ansible's own Python runs a `.py`
   file and `bash` a `.sh` file.
 - **args:** a command line, such as `--site {{ site }} --verbose`. It can read the step's inputs.
-- **creates:** a path; when it exists, the script is skipped.
+- **creates:** a path; when it exists, the script is skipped: the host goes on as `ok_hosts` and
+  the step's outputs stay unset, on the targets and on the controller alike.
 - **Register result as:** the variable that keeps the result (exit code, output). **Expose as
   node output** makes the whole result an output.
 
@@ -34,7 +35,8 @@ The **Generated task** at the bottom shows the Ansible task it becomes.
 | Failure            | An exit code other than 0 sends the host to `failed_hosts`.                                        |
 | Change             | The step reports no change, unless the `changed_when` task keyword says otherwise.                 |
 
-A step with the inputs `site` and `device` and the outputs `serial` and `uptime`:
+A step with the inputs `site` and `device` and the outputs `serial_number` and `uptime` (not
+`serial`, a name Ansible keeps for itself):
 
 ```python
 #!/usr/bin/env python3
@@ -46,7 +48,7 @@ data = json.loads(os.environ["AFD_INPUT"])  # {"site": "lab", "device": "fw-01"}
 if not data["device"]:
     print("no device", file=sys.stderr)
     sys.exit(2)  # the host takes failed_hosts
-print(json.dumps({"serial": "FX1234", "uptime": 3600}))
+print(json.dumps({"serial_number": "FX1234", "uptime": 3600}))
 ```
 
 The same in a shell script, with `jq` where it is installed:
@@ -54,20 +56,24 @@ The same in a shell script, with `jq` where it is installed:
 ```sh
 #!/bin/sh
 device=$(printf '%s' "$AFD_INPUT" | jq -r .device)
-printf '{"serial": "%s-0001", "uptime": %d}\n' "$device" 3600
+printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
 ```
 
 - **Outputs:** an output with a `from` of `impl.register` (or `impl.register.rc`,
   `impl.register.stderr`) reads the registered result instead of the printed JSON. When the
-  script prints nothing, its outputs stay unset; when it prints something that is not JSON while
-  the step has outputs, the host fails.
+  script prints nothing, its outputs stay unset; when it prints something that is not one JSON
+  object while the step has outputs, the host takes `failed_hosts` with the message "The script
+  must print one JSON object" and the start of what it printed.
+- **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
 - **Print only the JSON** on standard output; write messages to standard error.
 
 ## Check mode
 
 Ansible does not run scripts in check mode, so a check run (a skeleton run, the AI tools' runs)
-skips the step: every host goes on, and its outputs stay unset. Give the steps that read them a
-default, or `when: not ansible_check_mode` in their task keywords. A script that only reads can
+skips the step: every host goes on, and its outputs stay unset. A step that reads one then fails
+naming it: "collect.serial_number is unset: the script did not run (check runs skip scripts) or
+did not print it", and the AI tools' `flow_run_check` warns about it before the run. Give the
+steps that read them a default, or `when: not ansible_check_mode` in their task keywords. A script that only reads can
 run in check mode too: set the task keyword `check_mode: false` and let it look at
 `AFD_CHECK_MODE`. The AI tools refuse to run a flow with such a step, as they do for any
 `check_mode: false`.
@@ -83,7 +89,7 @@ A script step needs flow format 2 (**Ansible Flow: Upgrade Flow Format**).
   inputs:
     site: { type: string, from: flow.site }
   outputs:
-    serial: { type: string }
+    serial_number: { type: string }
   impl:
     kind: script
     ref: scripts/collect.py

@@ -148,6 +148,14 @@ export function Details({ id, context }: { id: string; context?: boolean }) {
     savedDraft.current = JSON.stringify(d);
     const ack = await run(bindingCommand(n, d));
     if (ack.ok) setRestageAfter(before);
+    // AFD-416: a refused new binding (a script path the flow cannot run) is not left staged as if
+    // bound: the tab goes back to the step's binding, and its search or path field shows again.
+    else if (
+      d.ref !== (n.impl?.ref ?? '') &&
+      JSON.stringify(latest.current.draft) === savedDraft.current
+    )
+      // An unbound step stays on the kind being chosen, with nothing chosen.
+      setDraft(n.impl ? draftOf(n) : { ...draftOf(n), kind: d.kind, ref: '' });
     return ack.ok;
   };
   const savable = dirty && !!draft?.ref.trim();
