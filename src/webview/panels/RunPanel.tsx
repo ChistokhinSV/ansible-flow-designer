@@ -357,6 +357,8 @@ function FailedSteps() {
  */
 function Scenarios() {
   const results = useUi((s) => s.scenarios);
+  // AFD-414: where the results come from, when the host says ("at a1b2c3d, Ansible").
+  const label = useUi((s) => s.scenariosLabel);
   const shown = useUi((s) => s.scenarioShown);
   const show = useUi((s) => s.showScenario);
   const doc = useUi((s) => s.snapshot?.doc);
@@ -367,6 +369,7 @@ function Scenarios() {
       <h3>
         Scenarios ·{' '}
         {failed ? `${failed} of ${results.length} failed` : `all ${results.length} pass`}
+        {label ? <span className="muted" data-scenarios-label>{` · ${label}`}</span> : null}
       </h3>
       {shown ? (
         <p data-scenario-shown={shown}>

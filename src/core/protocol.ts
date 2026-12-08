@@ -295,6 +295,32 @@ export interface ViewerEmbed {
   pastShown?: boolean;
 }
 
+/**
+ * AFD-414 (server ADR-0041 D3): one scenario's latest result from a host's own checks (Ansible Flow
+ * Server checks each commit), for the read-only Scenarios panel (config.scenarios 'readonly').
+ */
+export interface ScenarioHostResult {
+  /** The scenario's name in the scenarios file. */
+  name: string;
+  /**
+   * `scenarioKey` of a file holding this scenario alone, as it was checked. With the message's
+   * `keys` (each scenario's key now), a result made on another key reads as stale.
+   */
+  key?: string;
+  /** Where the check stands: `queued` and `running` have no result yet. */
+  state: 'passed' | 'failed' | 'error' | 'queued' | 'running';
+  /** The result: each host's expected and actual end; `summary` lets it show on the canvas. */
+  result?: ScenarioResult;
+  /** Words the host puts on it, shown as they are: "at a1b2c3d, Ansible". */
+  label?: string;
+  /** The commit it was checked at (shown short when there is no `label`). */
+  commit?: string;
+  /** When it ended (ISO), shown as "5 min ago". */
+  at?: string;
+  /** The host says it no longer holds (the flow or the scenario changed since). */
+  stale?: boolean;
+}
+
 export type HostMessage =
   | { type: 'snapshot'; snapshot: Snapshot }
   /**
@@ -385,6 +411,14 @@ export type HostMessage =
        * Details offer Save to Library…, which sends `saveToLibrary`. Off by default (VS Code).
        */
       saveToLibrary?: boolean;
+      /**
+       * AFD-414 (server ADR-0041 D3): `readonly`: the Scenarios panel only shows the flow's
+       * scenarios (from `scenarioCheck`), each host's expected end and the latest result per
+       * scenario (`scenarioResults`). No New Scenario, edits, Undo, Open File or Verify in Ansible,
+       * and Run Scenarios leaves the run menu; a viewer shows the top bar's Scenarios chip. Off by
+       * default (VS Code).
+       */
+      scenarios?: 'readonly';
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`
@@ -422,7 +456,19 @@ export type HostMessage =
       vault?: boolean;
     }
   /** AFD-84: the flow's scenario results; `show` puts that one on the canvas in Run mode. */
-  | { type: 'scenarios'; results: ScenarioResult[]; show?: string }
+  | {
+      type: 'scenarios';
+      results: ScenarioResult[];
+      show?: string;
+      /** AFD-414 (ADR-0041 D3): where the results come from, "at a1b2c3d, Ansible". */
+      label?: string;
+    }
+  /**
+   * AFD-414: the latest result of each scenario from the host's own checks, for the read-only
+   * Scenarios panel (config.scenarios 'readonly'); each message replaces the last. `keys`: each
+   * scenario's `scenarioKey` now, by name, so a result made on another key reads as stale.
+   */
+  | { type: 'scenarioResults'; results: ScenarioHostResult[]; keys?: Record<string, string> }
   /**
    * AFD-115: the live check of the flow's scenarios (simulated), with the last Ansible verdicts.
    * AFD-116: `undo`, how many scenario changes from the designer can be taken back.

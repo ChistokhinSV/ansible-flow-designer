@@ -13,6 +13,7 @@ import type {
   MergeView,
   PastVersion,
   RunView,
+  ScenarioHostResult,
   Snapshot,
   ViewerEmbed,
 } from '../core/protocol';
@@ -207,6 +208,18 @@ interface UiState {
   hostToolbar: boolean;
   /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
   saveToLibrary: boolean;
+  /**
+   * AFD-414: the host checks scenarios itself (config.scenarios 'readonly'): the Scenarios panel
+   * only shows them, with the host's latest result per scenario; nothing edits or runs them here.
+   */
+  scenariosReadonly: boolean;
+  /** AFD-414: the host's latest result per scenario, and each scenario's key now (by name). */
+  scenarioResults: ScenarioHostResult[] | null;
+  scenarioKeys: Record<string, string> | null;
+  /** AFD-414: where the `scenarios` results come from, "at a1b2c3d, Ansible". */
+  scenariosLabel: string | null;
+  setScenariosReadonly(on: boolean): void;
+  setScenarioResults(results: ScenarioHostResult[], keys?: Record<string, string>): void;
   /** AFD-381: the host picked on the host page; the canvas marks the steps it ran or waits at. */
   hostMark: string | null;
   setStepRuns(on: boolean): void;
@@ -387,7 +400,7 @@ interface UiState {
   setRun(r: RunView | null): void;
   setPastRuns(runs: PastRun[]): void;
   setRunAsked(on: boolean): void;
-  setScenarios(results: ScenarioResult[], show?: string): void;
+  setScenarios(results: ScenarioResult[], show?: string, label?: string): void;
   setScenarioCheck(check: ScenarioCheck, undo?: number): void;
   /** AFD-116: the Scenarios tab, opened and shown (false: back to the panel). */
   openScenarios(): void;
@@ -465,6 +478,24 @@ function driftOf(snapshot: Snapshot | null, scan: CodeScan | undefined): DriftRe
   return snapshot?.doc && scan ? computeDrift(snapshot.doc, scan) : null;
 }
 
+/**
+ * The scenario result Show on Canvas puts on the canvas. AFD-414: the host's latest result first
+ * (its run), then the `scenarios` results, and in a read-only panel the simulation; VS Code sends
+ * no host results and edits rather than shows simulations, so it reads `scenarios` as before.
+ */
+function scenarioToShow(
+  s: Pick<UiState, 'scenarios' | 'scenarioResults' | 'scenariosReadonly' | 'scenarioCheck'>,
+  name: string,
+): ScenarioResult | undefined {
+  const host = s.scenarioResults?.find((r) => r.name === name)?.result;
+  if (host?.summary) return host;
+  const given = s.scenarios?.find((r) => r.name === name);
+  if (given) return given;
+  if (!s.scenariosReadonly || !s.scenarioCheck) return undefined;
+  const i = s.scenarioCheck.names.indexOf(name);
+  return i >= 0 ? s.scenarioCheck.results[i] : undefined;
+}
+
 export const useUi = create<UiState>((set, get) => ({
   snapshot: null,
   testMode: false,
@@ -476,6 +507,10 @@ export const useUi = create<UiState>((set, get) => ({
   debugRuns: false,
   hostToolbar: false,
   saveToLibrary: false,
+  scenariosReadonly: false,
+  scenarioResults: null,
+  scenarioKeys: null,
+  scenariosLabel: null,
   hostMark: null,
   pointSettings: {},
   failureFilters: {},
@@ -615,6 +650,17 @@ export const useUi = create<UiState>((set, get) => ({
   setDebugRuns: (debugRuns) => set({ debugRuns }),
   setHostToolbar: (hostToolbar) => set({ hostToolbar }),
   setSaveToLibrary: (saveToLibrary) => set({ saveToLibrary }),
+  setScenariosReadonly(on) {
+    // Read-only takes back a scenario opened for editing: its what-if planting writes the file.
+    if (on && get().scenarioEditing) get().editScenario(null);
+    set({ scenariosReadonly: on });
+  },
+  setScenarioResults(results, keys) {
+    set({
+      scenarioResults: Array.isArray(results) ? results : [],
+      scenarioKeys: keys && typeof keys === 'object' ? keys : null,
+    });
+  },
   setHostMark: (hostMark) => set({ hostMark }),
   setPausePoints: (pausePoints, settings, failures) =>
     set((s) => ({
@@ -781,6 +827,8 @@ export const useUi = create<UiState>((set, get) => ({
     set({ scenariosOpen: false, scenariosTab: false });
   },
   editScenario(name) {
+    // AFD-414: a read-only panel never edits; it shows the scenario as a run instead.
+    if (name && get().scenariosReadonly) return get().showScenario(name);
     const { scenarioCheck, scenarioEditing, scenarioShown, snapshot, lens, lensFacts } = get();
     const i = name ? (scenarioCheck?.names.indexOf(name) ?? -1) : -1;
     const result = i >= 0 ? scenarioCheck?.results[i] : undefined;
@@ -799,13 +847,13 @@ export const useUi = create<UiState>((set, get) => ({
     if (result && !scenarioEditing) get().setMode('run');
   },
   setHostPick: (hostPick) => set({ hostPick }),
-  setScenarios(scenarios, show) {
-    set({ scenarios });
+  setScenarios(scenarios, show, label) {
+    set({ scenarios, scenariosLabel: typeof label === 'string' && label ? label : null });
     if (show) get().showScenario(show);
   },
   showScenario(name) {
-    const { scenarios, scenarioShown, scenarioEditing, snapshot, lens, lensFacts } = get();
-    const result = name ? scenarios?.find((r) => r.name === name) : undefined;
+    const { scenarioShown, scenarioEditing, snapshot, lens, lensFacts } = get();
+    const result = name ? scenarioToShow(get(), name) : undefined;
     // AFD-116: a scenario being edited on the canvas hides the last run the same way.
     const showing = scenarioShown !== null || scenarioEditing !== null;
     const run = result

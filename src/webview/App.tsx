@@ -77,7 +77,9 @@ function useHost() {
       } else if (m.type === 'launchFacts') {
         ui.setLaunchFacts(m.token, m.facts, m.error, m.vault);
       } else if (m.type === 'scenarios') {
-        ui.setScenarios(m.results, m.show);
+        ui.setScenarios(m.results, m.show, m.label);
+      } else if (m.type === 'scenarioResults') {
+        ui.setScenarioResults(m.results, m.keys);
       } else if (m.type === 'scenarioCheck') {
         ui.setScenarioCheck(m.check, m.undo);
       } else if (m.type === 'outsideMarks') {
@@ -97,6 +99,7 @@ function useHost() {
         ui.setDebugRuns(m.debugRuns === true);
         ui.setHostToolbar(m.hostToolbar === true);
         ui.setSaveToLibrary(m.saveToLibrary === true);
+        ui.setScenariosReadonly(m.scenarios === 'readonly');
         useUi.setState({
           impliedApprovers: Array.isArray(m.impliedApprovers)
             ? m.impliedApprovers.map(String)
@@ -404,7 +407,12 @@ function RightTabs({ label, lensTab }: { label: string; lensTab: boolean }) {
   const scenarios = useUi((s) => s.scenariosOpen);
   const scenariosTab = useUi((s) => s.scenariosTab);
   const showScenarios = useUi((s) => s.showScenariosTab);
-  const failing = useUi((s) => s.scenarioCheck?.results.filter((r) => !r.passed).length ?? 0);
+  // AFD-414: a read-only panel counts the host's failed checks when it sent any.
+  const failing = useUi((s) =>
+    s.scenariosReadonly && s.scenarioResults?.length
+      ? s.scenarioResults.filter((r) => r.state === 'failed' || r.state === 'error').length
+      : (s.scenarioCheck?.results.filter((r) => !r.passed).length ?? 0),
+  );
   const show = (on: boolean) => {
     showScenarios(false);
     showLens(on);

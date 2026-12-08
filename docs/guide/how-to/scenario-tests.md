@@ -166,6 +166,23 @@ host to the workspace settings, which the server ignores. For terminal agents, p
 `afd.environment.kind`, `sshHost` (and `sshDir`, `image`) in your user settings, or start the
 server with `AFD_MCP_WORKSPACE_ENVIRONMENT=1` in a repository you trust.
 
+## On Ansible Flow Server
+
+A server that checks each commit's scenarios shows them on the flow's canvas read-only: the
+**Scenarios** chip in the top bar opens a tab with each scenario, where each of its hosts must
+end, and the latest check:
+
+- **passed**, **failed**, **could not tell**, or **waiting to be checked** / **being checked**,
+  with where it was checked ("at a1b2c3d, Ansible") and when;
+- **stale** when the flow or that scenario changed after the check, so the verdict may no longer
+  hold;
+- for a failed one, each host that ended elsewhere: "sw-edge-02: ended at Failed; the scenario
+  expected Rolled back".
+
+**Show on Canvas** puts the scenario on the canvas as a run, as in VS Code. A scenario not checked
+yet shows the simulation's verdict and run. Nothing there changes the scenarios or runs them:
+change them in VS Code or with an AI assistant, and push.
+
 ## In CI
 
 **Ansible Flow: Copy Scenario Runner to Repository** puts the command-line runner into

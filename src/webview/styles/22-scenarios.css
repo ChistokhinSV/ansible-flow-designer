@@ -121,3 +121,32 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
 .afd-tab-close {
   float: right;
 }
+
+/* AFD-414: the read-only panel's badge for a result made before the flow or scenario changed. */
+.afd-scenario .afd-scenario-verdict.afd-scenario-stale {
+  color: var(--afd-muted);
+  border: 1px solid var(--afd-border);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+/* AFD-414: where each host must end; long host and end names wrap rather than widen the panel. */
+.afd-scenario-expects {
+  border-collapse: collapse;
+  margin: 4px 0;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.afd-scenario-expects th,
+.afd-scenario-expects td {
+  text-align: left;
+  padding: 1px 8px 1px 0;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.afd-scenario-expects th {
+  font-weight: normal;
+  color: var(--afd-muted);
+}

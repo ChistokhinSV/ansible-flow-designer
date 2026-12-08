@@ -3,6 +3,7 @@
 // the scenario being edited. Pure, so the webview renders it and tests read it without React.
 import type { ScenarioMenu } from '../flow/canvasMenu';
 import type { FlowDocument, Ulid } from '../flow/types';
+import type { ScenarioHostResult } from '../protocol';
 import type { ScenarioCheck, VerifiedVerdict } from './live';
 import {
   blocking,
@@ -13,7 +14,7 @@ import {
   scenarioHosts,
   targetsInput,
 } from './scenarios';
-import { endWords, scenarioMisses } from './view';
+import { endWords, missWords, scenarioMisses } from './view';
 
 export type ChipTone = 'none' | 'ok' | 'warn' | 'error';
 
@@ -171,4 +172,115 @@ export function newScenario(doc: FlowDocument, name: string, count: number): Sce
                 ? []
                 : 'example';
   return { name, inputs, expect: {} };
+}
+
+/** AFD-414: one row of the read-only Scenarios panel (config.scenarios 'readonly'). */
+export interface ReadonlyRow {
+  name: string;
+  /** What the scenario plants, in words: "Gate fails for h03". */
+  planted: string[];
+  /** Where each host must end, in words (end titles, never keys). */
+  expects: { host: string; end: string }[];
+  /** The simulation's verdict, when the host sent the live check. */
+  simulated?: 'pass' | 'fail' | 'error';
+  /** The host's latest result for this scenario. */
+  latest?: {
+    state: ScenarioHostResult['state'];
+    /** Made on another flow or scenario than the one now: it may no longer hold. */
+    stale: boolean;
+    /** The host's words, else "at <short commit>". */
+    label?: string;
+    at?: string;
+    /** "sw-edge-02: ended at Failed; the scenario expected Rolled back", per host that moved. */
+    misses: string[];
+    error?: string;
+  };
+  /** It has a run to show on the canvas (the host's result, else the simulation). */
+  showable: boolean;
+}
+
+/**
+ * The read-only panel's rows: the scenarios of the live check in file order, then any the host
+ * has a result for that the check does not name (the host knows the file the canvas does not).
+ * `keys` are each scenario's key now: a result made on another key is stale.
+ */
+export function readonlyRows(
+  doc: FlowDocument,
+  check: ScenarioCheck | null,
+  results: ScenarioHostResult[] | null,
+  keys: Record<string, string> | null,
+): ReadonlyRow[] {
+  const byName = new Map<string, ScenarioHostResult>();
+  for (const r of results ?? []) if (r && typeof r.name === 'string') byName.set(r.name, r);
+  const latest = (name: string): ReadonlyRow['latest'] => {
+    const r = byName.get(name);
+    if (!r) return undefined;
+    const now = keys?.[name];
+    const label = r.label ?? (r.commit ? `at ${r.commit.slice(0, 7)}` : undefined);
+    const misses = r.result ? scenarioMisses(r.result) : [];
+    return {
+      state: r.state,
+      stale: r.stale === true || (!!now && !!r.key && r.key !== now),
+      ...(label ? { label } : {}),
+      ...(r.at ? { at: r.at } : {}),
+      misses: misses.map((m) => `${m.host}: ${missWords(doc, m)}`),
+      ...(r.result?.error ? { error: r.result.error } : {}),
+    };
+  };
+  const rows: ReadonlyRow[] = (check?.scenarios ?? []).map((s, i) => {
+    const sim = check?.results[i];
+    return {
+      name: s.name,
+      planted: plantedWords(doc, s),
+      expects: Object.entries(s.expect ?? {}).map(([host, end]) => ({
+        host,
+        end: endWords(doc, String(end)),
+      })),
+      ...(sim ? { simulated: sim.error ? 'error' : sim.passed ? 'pass' : 'fail' } : {}),
+      latest: latest(s.name),
+      showable: !!byName.get(s.name)?.result?.summary || !!sim?.summary,
+    } satisfies ReadonlyRow;
+  });
+  const named = new Set(rows.map((r) => r.name));
+  for (const r of byName.values())
+    if (!named.has(r.name))
+      rows.push({
+        name: r.name,
+        planted: [],
+        expects: (r.result?.hosts ?? []).map((h) => ({
+          host: h.host,
+          end: endWords(doc, h.expected),
+        })),
+        latest: latest(r.name),
+        showable: !!r.result?.summary,
+      });
+  return rows;
+}
+
+/** AFD-414: the read-only chip: the host's results when it sent any, else the simulation's. */
+export function readonlyChip(rows: ReadonlyRow[]): {
+  label: string;
+  tone: ChipTone;
+  title: string;
+} {
+  const checked = rows.filter(
+    (r) => r.latest && r.latest.state !== 'queued' && r.latest.state !== 'running',
+  );
+  if (checked.length) {
+    const failed = checked.filter((r) => r.latest?.state !== 'passed').length;
+    const stale = checked.some((r) => r.latest?.stale);
+    return {
+      label: failed
+        ? `Scenarios · ${failed} of ${rows.length} failed`
+        : `Scenarios · ${checked.length} of ${rows.length} passed`,
+      tone: failed ? 'warn' : 'ok',
+      title: `The latest checks of this flow's scenarios${stale ? ', some made before the flow or the scenario changed' : ''}`,
+    };
+  }
+  const failing = rows.filter((r) => r.simulated && r.simulated !== 'pass').length;
+  return {
+    label: failing ? `Scenarios · ${failing} failing` : `Scenarios · ${rows.length}`,
+    tone: failing ? 'warn' : 'none',
+    title: "Not checked yet: the verdicts are the simulation's",
+  };
 }

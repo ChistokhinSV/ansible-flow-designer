@@ -8,6 +8,8 @@ import { parse } from 'yaml';
 import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
+import type { ScenarioHostResult } from '../../../src/core/protocol';
+import { readonlyRows } from '../../../src/core/scenario/authoring';
 import { checkLive } from '../../../src/core/scenario/live';
 import { HostPickDialog } from '../../../src/webview/panels/HostPickDialog';
 import { ScenariosPanel } from '../../../src/webview/panels/ScenariosPanel';
@@ -36,7 +38,13 @@ beforeEach(() => {
     scenariosOpen: false,
     scenariosTab: false,
     scenarioEditing: null,
+    scenarioShown: null,
+    scenarios: null,
     hostPick: null,
+    viewer: false,
+    scenariosReadonly: false,
+    scenarioResults: null,
+    scenarioKeys: null,
   });
   act(() =>
     useUi.getState().setSnapshot({
@@ -131,5 +139,131 @@ describe('scenarios in the designer (AFD-116)', () => {
     expect(useUi.getState().run?.scenario?.passed).toBe(false);
     act(() => useUi.getState().editScenario(null));
     expect(useUi.getState()).toMatchObject({ scenarioEditing: null, run: null });
+  });
+});
+
+describe('read-only scenarios for web hosts (AFD-414)', () => {
+  const FIRST = 'every host goes through';
+  // The host's latest checks: the third failed at a1b2c3d in Ansible; the first passed on a key
+  // the scenario no longer has, so it is stale.
+  const failed = checkLive(doc, WRONG).results[2];
+  const hostResults: ScenarioHostResult[] = [
+    {
+      name: FIRST,
+      key: 'k-old',
+      state: 'passed',
+      commit: 'a1b2c3d4e5f6',
+      at: '2026-12-01T10:00:00Z',
+    },
+    { name: THIRD, key: 'k3', state: 'failed', label: 'at a1b2c3d, Ansible', result: failed },
+    {
+      name: 'gone from the file',
+      state: 'error',
+      result: {
+        name: 'gone from the file',
+        passed: false,
+        hosts: [{ host: 'fw-01', expected: 'done', actual: 'not run' }],
+        error: 'The run stopped',
+      },
+    },
+  ];
+  const keys = { [FIRST]: 'k-new', [THIRD]: 'k3' };
+
+  it('rows: expected ends in words, the latest result, stale by key, unknown names last', () => {
+    const rows = readonlyRows(doc, checkLive(doc, TEXT), hostResults, keys);
+    expect(rows.map((r) => r.name)).toEqual([
+      FIRST,
+      'hosts as comma-separated text, as an AWX survey answers',
+      THIRD,
+      'gone from the file',
+    ]);
+    expect(rows[0]?.latest).toMatchObject({ state: 'passed', stale: true, label: 'at a1b2c3d' });
+    expect(rows[1]?.latest).toBeUndefined();
+    expect(rows[2]?.latest).toMatchObject({
+      state: 'failed',
+      stale: false,
+      label: 'at a1b2c3d, Ansible',
+    });
+    expect(rows[2]?.latest?.misses).toEqual([
+      "h03: ended at Gate's open failed_hosts; the scenario expected Done",
+    ]);
+    expect(rows[2]?.expects).toContainEqual({ host: 'h03', end: "Gate's open failed_hosts" });
+    expect(rows[3]).toMatchObject({
+      planted: [],
+      showable: false,
+      expects: [{ host: 'fw-01', end: 'Done' }],
+    });
+    // Without keys, only the host's own word makes a result stale.
+    expect(readonlyRows(doc, null, hostResults, null)[0]?.latest?.stale).toBe(false);
+  });
+
+  it('the panel shows, never edits or runs: no message leaves it', () => {
+    act(() => {
+      useUi.getState().setScenariosReadonly(true);
+      useUi.getState().setScenarioCheck(checkLive(doc, TEXT), 3);
+      useUi.getState().setScenarioResults(hostResults, keys);
+    });
+    render(<ScenariosPanel />);
+    const panel = document.querySelector<HTMLElement>('[data-scenarios-readonly]');
+    expect(panel?.dataset.scenariosPanel).toBe('4');
+    for (const word of [
+      'New Scenario',
+      'Undo',
+      'Open File',
+      'Verify All in Ansible',
+      'Verify in Ansible',
+      'Rename',
+      'Duplicate',
+      'Delete',
+      'Accept New Ends',
+    ])
+      expect(screen.queryByText(word)).toBeNull();
+    const row = (n: string) => document.querySelector<HTMLElement>(`[data-scenario="${n}"]`);
+    expect(row(FIRST)?.dataset).toMatchObject({ state: 'passed', stale: 'true' });
+    expect(row(THIRD)?.querySelector('[data-scenario-label]')?.textContent).toBe(
+      'at a1b2c3d, Ansible',
+    );
+    expect(row(THIRD)?.querySelector('[data-scenario-expects]')?.textContent).toContain('h04Done');
+    // Show on Canvas puts the host's result on the canvas, read-only: nothing is asked of the host.
+    fireEvent.click(row(THIRD)?.querySelector('[aria-pressed]') as HTMLElement);
+    expect(useUi.getState()).toMatchObject({
+      mode: 'run',
+      scenarioShown: THIRD,
+      scenarioEditing: null,
+    });
+    expect(useUi.getState().run?.scenario?.passed).toBe(false);
+    // A row the host has not checked shows the simulation's run.
+    fireEvent.click(
+      row('hosts as comma-separated text, as an AWX survey answers')?.querySelector(
+        '[aria-pressed]',
+      ) as HTMLElement,
+    );
+    expect(useUi.getState().run?.scenario?.passed).toBe(true);
+    // Editing is refused: it would let a step's menu plant outcomes in the file.
+    act(() => useUi.getState().editScenario(FIRST));
+    expect(useUi.getState().scenarioEditing).toBeNull();
+    expect(posted).toEqual([]);
+  });
+
+  it('a viewer shows the chip only with the flag; the run menu drops Run Scenarios', () => {
+    act(() => {
+      useUi.setState({ viewer: true });
+      useUi.getState().setScenarioCheck(checkLive(doc, TEXT), 0);
+    });
+    render(<TopBar />);
+    const chip = () => document.querySelector<HTMLElement>('[data-scenario-chip]');
+    expect(chip()).toBeNull();
+    act(() => useUi.getState().setScenariosReadonly(true));
+    expect(chip()?.textContent).toContain('Scenarios · 3');
+    act(() => useUi.getState().setScenarioResults(hostResults, keys));
+    expect(chip()?.textContent).toContain('Scenarios · 2 of 4 failed');
+    fireEvent.click(chip() as HTMLElement);
+    expect(useUi.getState()).toMatchObject({ scenariosOpen: true, scenariosTab: true });
+    cleanup();
+    act(() => useUi.setState({ viewer: false }));
+    render(<TopBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
+    expect(screen.queryByRole('menuitem', { name: 'Run Scenarios' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Launch in AWX' })).toBeTruthy();
   });
 });

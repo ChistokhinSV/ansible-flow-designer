@@ -375,6 +375,50 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
   changed since is refused, as is one that is already a copy. `source`, when given, is the library
   flow's subflow and must have the same key.
 
+A host that checks scenarios itself (Ansible Flow Server checks each commit) sets
+`scenarios: 'readonly'` in `config`. Off by default, as in VS Code; an older designer ignores it,
+and the new message below.
+
+- The Scenarios tab only shows: each scenario, what it plants, where each host must end, and the
+  host's latest result. No New Scenario, edits, Undo, Open File or Verify in Ansible, and Run ▾ has
+  no Run Scenarios, so the canvas sends no `scenarioEdit`, `scenarioUndo`, `openScenarios` or
+  `runScenarios`. A viewer shows the top bar's Scenarios chip when the flow has scenarios.
+- The scenarios come from `scenarioCheck` (`undo: 0`), made with `checkLive(doc, text)` from
+  `@ansible-flow/core/scenario/live` (`text` undefined: the flow has no scenarios file). Until a
+  scenario has a result, it shows the simulation's verdict.
+- The host's results come in `scenarioResults` (through the transport's listener, as every host
+  message); each message replaces the last:
+
+  ```ts
+  listener({
+    type: 'scenarioResults',
+    // each scenario's scenarioKey now, by name (a file holding that scenario alone)
+    keys: { 'Apply fails on one switch': 'b7e1…' },
+    results: [
+      {
+        name: 'Apply fails on one switch',
+        key: '9c4d…', // the key it was checked on: not the one now, so it reads stale
+        state: 'failed', // passed | failed | error | queued | running
+        label: 'at a1b2c3d, Ansible',
+        commit: 'a1b2c3d',
+        at: '2026-12-04T14:02:00Z',
+        result, // the ScenarioResult; with `summary` it can show on the canvas
+      },
+    ],
+  });
+  ```
+
+  A result is **stale** when the host says so (`stale: true`) or its `key` differs from the
+  scenario's in `keys`. `label` is shown as it is; without one, the commit's first 7 characters.
+  A failed result lists each host that ended elsewhere, from `result.hosts`. A result for a name
+  the check does not hold is listed after the others.
+- **Show on Canvas** shows the host's `result` as a run when it has a `summary`, else the
+  simulation's; it asks nothing of the host.
+- The `scenarios` message takes an optional `label` ("at a1b2c3d, Ansible"), shown beside the
+  Run panel's scenario results.
+- The server's page and its viewer may call this `afs-run-scenarios` between themselves; the
+  canvas reads `scenarioResults`.
+
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
 only where the person looking may decide.
@@ -420,6 +464,7 @@ can be imported and is internal: it changes without notice.
 | `protocol`                                               | `HostMessage`, `WebviewMessage`, `Snapshot`, `RunView`                                          |
 | `viewer`                                                 | `VIEWER_MESSAGES`, `viewerAllows`                                                               |
 | `scenario/scenarios`, `scenario/simulate`                | `parseScenarios`, `checkScenarios`, `scenarioKey`; `simulateScenario`                           |
+| `scenario/live`                                          | `checkLive`: a flow's scenarios checked and simulated, as `scenarioCheck` carries them          |
 | `awx/events`, `awx/workflow`, `awx/import`, `awx/survey` | `awxEventsToLines`; `workflowFromApi`; `importWorkflow`; `surveyFor`                            |
 | `ai/specs`, `ai/handlers`                                | `TOOL_SPECS`; `FlowIO`, `runTool`                                                               |
 | `inventory/files`, `inventory/edit`                      | `readInventory`, `InventoryFs`; `editInventory`, `InventoryOp`                                  |
