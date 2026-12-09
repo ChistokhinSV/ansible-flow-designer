@@ -25,6 +25,16 @@ All notable changes to Ansible Flow Designer.
 - The Scenarios tab says "1 host", not "1 hosts".
 - At a failure pause the step counts only the hosts that wait as waiting: three hosts with one failed read "1 host failed · paused · 2 waiting", not "3 waiting".
 - The Scenarios chip says "1 of 2 failing", as the Scenarios tab does.
+- After **Stop Run**, the Run tab of the step that was running lists its hosts as stopped there, instead of "This run did not reach this node".
+- Stopped at a failure pause, a host held there reads "stopped at the pause", not "stopped here (failed, no route)" when its failure has a route.
+- The run audit log records a stopped run as stopped, with who stopped it and the step it was in, instead of a clean finish.
+- An AI assistant's scenario verify in Ansible shows in the Scenarios tab, when it is newer than the last one there.
+- The AI inventory tool refuses changes sent without `action: "edit"`, and an op field it does not take (`vars`, `var`), by name; a change to a value already there says "no change" instead of "1 change".
+- An AI tool that takes no arguments says so when given one, instead of "it takes .".
+- Labels of fail wires that leave steps close together no longer sit on each other.
+- **Edit Pause Point…** is offered only on a step that has a pause point.
+- For Ansible Flow Server's pages: no Generate Code button, which did nothing there, and Code mode no longer says to Re-sync right under the note that the server does not compile code. A Scenarios chip on a row of its own is no longer cut short. VS Code does not change.
+- For hosts that list how each host of a run ended: a stopped host says "stopped before" (or after, or at) its step, as the run's summary does.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

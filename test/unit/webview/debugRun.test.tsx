@@ -98,8 +98,11 @@ describe('AFD-371: Edit Pause Point…', () => {
       canvasMenu(model, { kind: 'node', id: first.id }, { ...ctx, pausePoints: [], ...extra })
         .flatMap((e) => (e.type === 'item' ? [e] : []))
         .map((e) => e.action.do);
-    expect(items({ pointSettings: true })).toContain('editPausePoint');
+    expect(items({ pointSettings: true, pausePoints: [first.id] })).toContain('editPausePoint');
     expect(items({})).not.toContain('editPausePoint');
+    // AFS-369: no point on the step yet: Add Pause Point, nothing to edit.
+    expect(items({ pointSettings: true })).toEqual(expect.not.arrayContaining(['editPausePoint']));
+    expect(items({ pointSettings: true })).toContain('togglePausePoint');
   });
 
   it('saves a condition with a count, and the failure filters, through the host', () => {

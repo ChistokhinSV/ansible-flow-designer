@@ -181,6 +181,67 @@ describe('Run mode', () => {
     expect(stopped?.textContent).toBe('stopped here (failed, no route)');
   });
 
+  it('a step stopped while it ran lists its hosts as stopped here (AFD-419)', () => {
+    const stopped: RunView = {
+      ...job,
+      source: 'local',
+      awx: undefined,
+      state: 'error',
+      errorCode: 'cancelled',
+      error: 'Stopped by the user',
+      stoppedAt: id('work'),
+      summary: {
+        ...summary,
+        nodes: {},
+        failures: [],
+        outcome: {},
+        problems: {},
+        hosts: ['h01', 'h02'],
+      },
+    };
+    act(() => useUi.getState().setRun(stopped));
+    render(<NodeRunPanel id={id('work')} />);
+    expect(document.body.textContent).not.toMatch(/did not reach this node/);
+    expect(document.body.textContent).toMatch(/2 hosts · stopped while this step ran/);
+    expect(document.querySelector('[data-host="h01"] [data-stopped]')?.textContent).toBe(
+      'stopped here (the run was stopped)',
+    );
+    cleanup();
+    // No host known yet: the step still says it was stopped there.
+    act(() =>
+      useUi
+        .getState()
+        .setRun({ ...stopped, summary: { ...stopped.summary, hosts: [] } as RunView['summary'] }),
+    );
+    render(<NodeRunPanel id={id('work')} />);
+    expect(document.querySelector('[data-stopped-here]')?.textContent).toBe(
+      'The run was stopped while this step ran.',
+    );
+  });
+
+  it('Stop at a failure pause: a failed host reads stopped at the pause, not no route (AFD-419)', () => {
+    const ports = { ...summary.nodes[id('work')] };
+    delete ports.failed_hosts;
+    act(() =>
+      useUi.getState().setRun({
+        ...job,
+        state: 'error',
+        errorCode: 'cancelled',
+        stoppedAt: id('work'),
+        step: {
+          every: false,
+          pauses: 1,
+          stopped: { node: id('work'), hosts: [], reason: 'driver', after: true, failed: ['h02'] },
+        } as unknown as RunView['step'],
+        summary: { ...summary, nodes: { ...summary.nodes, [id('work')]: ports } },
+      }),
+    );
+    render(<NodeRunPanel id={id('work')} />);
+    expect(document.querySelector('[data-host="h02"] [data-stopped]')?.textContent).toBe(
+      'stopped at the pause (failed)',
+    );
+  });
+
   // AFD-388: a run a server shows may carry where each host went but not why it failed.
   it('a host that went to failed_hosts with no failure recorded reads failed, not ok', () => {
     const work = id('work');

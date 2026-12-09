@@ -326,7 +326,8 @@ function pauseItems(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasM
       { do: 'togglePausePoint', node: id },
       { icon: 'debug-breakpoint' },
     ),
-    ...(ctx.pointSettings
+    // AFS-369: there is a pause point to edit only once it is added.
+    ...(ctx.pointSettings && on
       ? [
           item(
             'Edit Pause Point…',

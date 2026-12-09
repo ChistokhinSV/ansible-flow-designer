@@ -163,7 +163,13 @@ async function edit(
 ): Promise<ToolResult> {
   const plan = planInventoryChanges(data, ops);
   if ('error' in plan) return fail(plan.error);
-  const notes = await io.write(plan.writes, plan.renames);
+  // AFD-419: a file the ops leave as it was is not written, and when none changes the answer says
+  // so (set_var with the value already written reported "1 change" and wrote nothing).
+  const before = new Map([...data.texts, ...data.varFiles].map((f) => [f.path, f.text]));
+  const writes = plan.writes.filter((w) => before.get(w.path) !== w.text);
+  if (!writes.length && !plan.renames.length)
+    return { text: `${label}: no change: it already reads as asked. Nothing was written.` };
+  const notes = await io.write(writes, plan.renames);
   return {
     text: [
       `${label}: ${plural(ops.length, 'change')}.`,
@@ -180,11 +186,22 @@ export async function inventoryTool(
   if (!io) return fail('The inventory is not available here');
   const action = input.action ?? 'list';
   if (action !== 'list' && action !== 'edit') return fail('action is list or edit');
+  // AFD-419: ops sent without action edit were answered with the list and nothing written.
+  if (action === 'list' && input.ops !== undefined)
+    return fail('ops are applied with action "edit"; nothing was changed. Send action: "edit".');
   const read = await io.read(input.inventory);
   if (typeof read === 'string') return fail(read);
   if (action === 'list') return list(read.data, read.label, input);
   if (!Array.isArray(input.ops) || input.ops.length === 0)
     return fail('edit needs ops: a list of at least one change');
+  // AFD-419: the variable's field is named, not only "Enter a variable name".
+  const keyless = input.ops.findIndex(
+    (o) => (o?.op === 'set_var' || o?.op === 'remove_var') && typeof o.key !== 'string',
+  );
+  if (keyless >= 0)
+    return fail(
+      `op ${keyless + 1} (${input.ops[keyless]?.op}): missing field "key" (the variable name). Nothing was changed.`,
+    );
   if (!read.data.texts.length && input.ops.some((o) => o.op !== 'set_var' && o.op !== 'remove_var'))
     return fail(
       `${read.label} has no YAML or INI file to change${read.data.sources.some((s) => !isStatic(s.kind as SourceKind)) ? ' (its sources are dynamic or not found: read-only)' : ''}. Only variables in host_vars/ and group_vars/ can be set.`,

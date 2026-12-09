@@ -1357,7 +1357,10 @@ function unknownIn(value: unknown, schema: Json | undefined, at: string): string
     const bad =
       list || k in props
         ? unknownIn(v, list ? (s.items as Json) : props[k], here)
-        : `Unknown argument ${here}: it takes ${Object.keys(props).join(', ')}.`;
+        : `Unknown argument ${here}: it takes ${
+            // AFD-419: "it takes ." said nothing of a tool without arguments.
+            Object.keys(props).length ? Object.keys(props).join(', ') : 'no arguments'
+          }.`;
     if (bad) return bad;
   }
   return undefined;

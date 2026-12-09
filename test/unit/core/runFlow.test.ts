@@ -202,6 +202,18 @@ describe('AFD-271: runFlow without VS Code', () => {
     });
     expect(done).toMatchObject({ errorCode: 'cancelled', stoppedAt: step });
     expect(done.summary?.hosts).toEqual(['h01']);
+    // AFD-419: the audit log says it was stopped, by whom and where, not a clean finish.
+    const finish = readFileSync(auditFile(storage), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+      .find((a) => a.event === 'finish');
+    expect(finish).toMatchObject({
+      stopped: 'user',
+      by: 'tester',
+      at: step,
+      error: 'Stopped by the user',
+    });
   });
 
   it('an abort signal stops the run the same way', async () => {

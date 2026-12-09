@@ -7,6 +7,13 @@
   color: var(--afd-fg);
 }
 
+/* AFS-369: a page with its own debug toolbar keeps the name and its chips left of the bar's middle,
+   where its toolbar floats. A scenario chip wrapped to a row of its own may use that row's room
+   (the toolbar is not on it) rather than end as "Scenari…" at 390 px. */
+.afd-topbar[data-host-toolbar] .afd-breadcrumb > .afd-scenario-chip {
+  max-width: calc(100vw - 32px);
+}
+
 /* Over `button:hover`, which would paint it as a primary button. */
 button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));

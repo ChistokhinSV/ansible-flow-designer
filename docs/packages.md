@@ -354,6 +354,11 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
   after it, an unclosed quote or bracket, two operators in a row, a lone `!`): it stays open and
   says why. `conditionProblem` in `@ansible-flow/core/run/condition` is that check.
 
+A host that neither writes the generated code nor compiles it (Ansible Flow Server's pages) sets
+`codegen: false` in `config`; `hostToolbar: true` implies it. The top bar then has no Generate
+Code, and Code mode does not offer Re-sync as the way to compile: the host's answer to `sync` is
+all it says. Absent, both are there, as in VS Code; an older designer ignores the field.
+
 A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrary: true` in
 `config`. Off by default, as in VS Code; an older designer ignores it.
 
@@ -582,10 +587,10 @@ const schedules = await schedulesFromApi(awx, 'job', page.templates[0].id);
 `run/outcome` says how each host of a finished run ended, from the flow and the run's summary,
 in the words a run page lists: one line per host.
 
-| Module        | Main exports                                                           |
-| ------------- | ---------------------------------------------------------------------- |
-| `run/outcome` | `hostOutcomes`, `HostOutcome`, `HostOutcomeKind`, `HostOutcomeOptions` |
-| `run/events`  | `RunSummary.changed`: per step, the hosts its tasks changed            |
+| Module        | Main exports                                                                          |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `run/outcome` | `hostOutcomes`, `outcomeText`, `HostOutcome`, `HostOutcomeKind`, `HostOutcomeOptions` |
+| `run/events`  | `RunSummary.changed`: per step, the hosts its tasks changed                           |
 
 ```ts
 import { hostOutcomes } from '@ansible-flow/core/run/outcome';
@@ -594,6 +599,8 @@ import { secretValues } from '@ansible-flow/core/run/redact';
 const lines = hostOutcomes(doc, view.summary, {
   hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-03'], // the run's hosts: one it never got to is "not reached"
   stopped: run.state === 'cancelled',
+  stoppedAt: view.stoppedAt, // the step a stopped run was in, when its summary names none running
+  stoppedAfter: !!view.step?.stopped?.after, // stopped at a failure pause, after the step
   secrets: secretValues(secretInputs),
 });
 // [{ name: 'sw-edge-04', outcome: 'failed', ok: true, putBack: true, handled: true,
@@ -604,7 +611,12 @@ const lines = hostOutcomes(doc, view.summary, {
   before the host reached an end) or `not reached`. A run whose events do not say what changed
   (kept from before 1.3, or read from AWX) has `went well` instead of changed or not changed.
 - **`step`** is where the host went wrong: its earliest failing step, the inner step of a
-  subflow, except in a rolling subflow, which is one play (the subflow).
+  subflow, except in a rolling subflow, which is one play (the subflow). For a stopped host it is
+  the step the run stopped it at, and `stoppedWhere` says how: `before` a step it had not
+  finished, `after` the step a failure pause was stopped at, `at` an approval it waited at.
+- **`outcomeText(line)`** says it in words without the name: "failed at Apply config", "stopped
+  before Hold the host", "changed". The words match a run header that says "3 stopped before the
+  end (before Hold the host)".
 - **`error`** is the first failed task's message for the host, on one line, with `secrets`
   masked and cut at 300 characters (`errorLength`).
 - **`putBack`** is true only when the host passed a step whose purpose is rollback, left it by

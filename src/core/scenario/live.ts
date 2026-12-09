@@ -66,6 +66,27 @@ export function storedVerdict(
   return { result, at, design: scenarioDesign(doc), scenario: scenarioHash(s) };
 }
 
+/**
+ * AFD-419 (R3E6-1): the verdicts from elsewhere (an assistant's verify, kept by the MCP server) to
+ * take in place of the host's own: newer than its own, and made on the scenario as it is written
+ * now (AFD-380: a new scenario with an old one's name has no verdict).
+ */
+export function newerVerdicts(
+  mine: Record<string, StoredVerdict>,
+  theirs: Record<string, StoredVerdict>,
+  scenarios: readonly Scenario[],
+): Record<string, StoredVerdict> {
+  const out: Record<string, StoredVerdict> = {};
+  for (const [name, v] of Object.entries(theirs)) {
+    const s = scenarios.find((x) => x.name === name);
+    if (!s || !v || v.scenario !== scenarioHash(s)) continue;
+    const own = mine[name];
+    if (own && (Date.parse(own.at) || 0) >= (Date.parse(v.at) || 0)) continue;
+    out[name] = v;
+  }
+  return out;
+}
+
 /** `text` undefined: there is no scenarios file. */
 export function checkLive(
   doc: FlowDocument,

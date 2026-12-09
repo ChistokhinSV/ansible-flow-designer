@@ -325,6 +325,34 @@ describe('inventory edit', () => {
     expect(disk.get('inventory.ini')).toContain('h11 ansible_host=192.0.2.11');
   });
 
+  it('ops without action edit, a set_var without key and a value already there (AFD-419)', async () => {
+    const { io, disk } = repo({
+      'ansible.cfg': CFG,
+      'inventory.ini': INI,
+      'host_vars/h01.yml': 'site: Lab A\n',
+    });
+    const before = new Map(disk);
+    const noAction = await inventoryTool(io, {
+      ops: [{ op: 'add_host', host: 'fw-01', group: 'lab' }],
+    });
+    expect(noAction.isError).toBe(true);
+    expect(noAction.text).toMatch(/action "edit"/);
+    const keyless = await inventoryTool(io, {
+      action: 'edit',
+      ops: [{ op: 'set_var', host: 'h01', value: 'x' } as never],
+    });
+    expect(keyless.text).toBe(
+      'op 1 (set_var): missing field "key" (the variable name). Nothing was changed.',
+    );
+    const same = await inventoryTool(io, {
+      action: 'edit',
+      ops: [{ op: 'set_var', host: 'h01', key: 'site', value: 'Lab A' }],
+    });
+    expect(same.isError).toBeFalsy();
+    expect(same.text).toMatch(/no change: it already reads as asked/);
+    expect(disk).toEqual(before);
+  });
+
   it("what is refused: Ansible's own groups, bad names, no ops, only a dynamic source", async () => {
     const { io } = repo({ 'ansible.cfg': CFG, 'inventory.ini': INI });
     const run = (ops: unknown[]) => inventoryTool(io, { action: 'edit', ops: ops as never });

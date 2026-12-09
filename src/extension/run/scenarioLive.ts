@@ -16,14 +16,16 @@ import {
 } from '../../core/scenario/edit';
 import {
   checkLive,
+  newerVerdicts,
   type ScenarioCheck,
   type StoredVerdict,
   simulatedEnds,
   storedVerdict,
 } from '../../core/scenario/live';
-import type { Scenario, ScenarioResult } from '../../core/scenario/scenarios';
+import { parseScenarios, type Scenario, type ScenarioResult } from '../../core/scenario/scenarios';
 import { missText, scenarioMisses } from '../../core/scenario/view';
 import { parseYaml } from '../../core/yaml/parse';
+import { agentVerdicts, VERDICT_FILE } from '../../node/scenario/verdictFile';
 import type { CommandOutcome } from '../flowSession';
 import type { Host } from '../host';
 import { markTourKey, SCENARIO_ADDED } from '../tour';
@@ -78,6 +80,14 @@ export class ScenarioLive implements vscode.Disposable {
 
   constructor(private readonly host: Host) {
     const watcher = vscode.workspace.createFileSystemWatcher(`**/*${SUFFIX}`);
+    // AFD-419: an assistant's verify (the MCP server) keeps its verdicts in this file; the flows
+    // checked are checked again, so their Scenarios tab shows it.
+    const agents = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(host.context.globalStorageUri, VERDICT_FILE),
+    );
+    const verified = () => {
+      for (const key of this.checks.keys()) this.schedule(vscode.Uri.parse(key));
+    };
     const touched = (uri: vscode.Uri) => {
       if (isScenarios(uri)) this.schedule(flowOf(uri));
       else if (isFlowUri(uri)) this.schedule(uri);
@@ -86,6 +96,9 @@ export class ScenarioLive implements vscode.Disposable {
       this.diagnostics,
       this.checked,
       watcher,
+      agents,
+      agents.onDidCreate(verified),
+      agents.onDidChange(verified),
       watcher.onDidCreate(touched),
       watcher.onDidChange(touched),
       watcher.onDidDelete(touched),
@@ -126,7 +139,22 @@ export class ScenarioLive implements vscode.Disposable {
     if (!doc || !isFileKey(doc.flow?.key)) return undefined;
     const uri = scenariosUri(flow, doc);
     const text = await textOf(uri);
-    const stored = this.verdicts(flow);
+    let stored = this.verdicts(flow);
+    // AFD-419: an assistant's verify newer than the last Run Scenarios here becomes the verdict.
+    const theirs =
+      text === undefined || flow.scheme !== 'file'
+        ? {}
+        : await agentVerdicts(this.host.context.globalStorageUri.fsPath, flow.fsPath);
+    if (text !== undefined && Object.keys(theirs).length) {
+      const written = (parseScenarios(text).file?.scenarios ?? []).filter(
+        (s): s is Scenario => !!s && typeof s === 'object',
+      );
+      const taken = newerVerdicts(stored, theirs, written);
+      if (Object.keys(taken).length) {
+        await this.keepVerdicts(flow, (v) => Object.assign(v, taken));
+        stored = this.verdicts(flow);
+      }
+    }
     const check = checkLive(doc, text, stored);
     // AFD-380: the verdicts of scenarios no longer in the file (deleted in the text) are dropped,
     // so a new scenario with that name does not show them.

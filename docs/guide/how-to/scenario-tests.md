@@ -163,6 +163,11 @@ keys there unless you start it with `AFD_MCP_WORKSPACE_ENVIRONMENT=1`. `AFD_USER
 the user settings file when it is not found. The repository's `ansible.cfg` never applies to a
 scenario run.
 
+A terminal agent's verify shows in VS Code's Scenarios tab too: the MCP server keeps its verdicts
+in the extension's storage it was installed in, and the tab takes one that is newer than its own
+for the scenario as it is written now ("passed just now"). A server started from another folder
+(`AFD_MCP_STORAGE`, or a copy outside VS Code's storage) keeps them where VS Code does not look.
+
 An SSH host works the same way, with one difference: **Set Up Ansible Environment…** writes an SSH
 host to the workspace settings, which the server ignores. For terminal agents, put
 `afd.environment.kind`, `sshHost` (and `sshDir`, `image`) in your user settings, or start the

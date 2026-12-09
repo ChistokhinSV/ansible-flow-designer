@@ -215,6 +215,11 @@ interface UiState {
   scenariosReadonly: boolean;
   /** AFD-416: the person may check scenarios here (config.mayCheckScenarios is not false). */
   mayCheckScenarios: boolean;
+  /**
+   * AFS-369: the host writes and compiles the generated code (config.codegen is not false and the
+   * host has no debug toolbar of its own): Generate Code shows, and Code mode tells how to Re-sync.
+   */
+  codegen: boolean;
   /** AFD-414: the host's latest result per scenario, and each scenario's key now (by name). */
   scenarioResults: ScenarioHostResult[] | null;
   scenarioKeys: Record<string, string> | null;
@@ -222,6 +227,7 @@ interface UiState {
   scenariosLabel: string | null;
   setScenariosReadonly(on: boolean): void;
   setMayCheckScenarios(on: boolean): void;
+  setCodegen(on: boolean): void;
   setScenarioResults(results: ScenarioHostResult[], keys?: Record<string, string>): void;
   /**
    * AFD-414: scenarios asked of the host (`runScenarios`) whose results have not come yet: a
@@ -519,6 +525,7 @@ export const useUi = create<UiState>((set, get) => ({
   saveToLibrary: false,
   scenariosReadonly: false,
   mayCheckScenarios: true,
+  codegen: true,
   scenarioResults: null,
   scenarioKeys: null,
   scenariosLabel: null,
@@ -668,6 +675,7 @@ export const useUi = create<UiState>((set, get) => ({
     set({ scenariosReadonly: on });
   },
   setMayCheckScenarios: (mayCheckScenarios) => set({ mayCheckScenarios }),
+  setCodegen: (codegen) => set({ codegen }),
   setScenarioResults(results, keys) {
     set({
       scenarioResults: Array.isArray(results) ? results : [],
