@@ -46,6 +46,8 @@ export function TopBar() {
   const mode = useUi((s) => s.mode);
   // AFD-270: a viewer shows the flow and runs it; what changes the flow or its files is not there.
   const viewer = useUi((s) => s.viewer);
+  const codegen = useUi((s) => s.codegen);
+  const hostToolbar = useUi((s) => s.hostToolbar);
   const readonly = useUi((s) => s.scenariosReadonly);
   const embed = useUi((s) => s.embed);
   const lens = useUi((s) => s.lens);
@@ -55,7 +57,7 @@ export function TopBar() {
     send({ type: 'lens', lens: id });
   };
   return (
-    <header className="afd-topbar">
+    <header className="afd-topbar" data-host-toolbar={hostToolbar ? '' : undefined}>
       <nav className="afd-breadcrumb" aria-label="Breadcrumb">
         {level !== ROOT ? (
           <button
@@ -135,7 +137,8 @@ export function TopBar() {
         {embed.runShown || (running ? !embed.mayStop : !embed.mayRun) ? null : (
           <RunActions running={running} viewer={viewer} />
         )}
-        {viewer ? null : (
+        {/* AFS-369: a web host writes no code: the button would do nothing there. */}
+        {viewer || !codegen ? null : (
           <ActionButton
             icon="file-code"
             label="Generate Code"

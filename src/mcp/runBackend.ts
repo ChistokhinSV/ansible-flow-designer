@@ -5,16 +5,19 @@
 // goes through the shared runFlow with a plain child process. Runs are kept in the extension's
 // storage the server was installed in, so VS Code lists them with its own.
 import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { PartialArg } from '../core/ai/runTools';
 import type { GenerateResult } from '../core/engine/types';
 import type { SchemaValidator } from '../core/flow/schema';
+import type { FlowDocument } from '../core/flow/types';
 import type { RunView } from '../core/protocol';
 import { stripAnsi } from '../core/run/ansi';
 import { insidePaths, type ProcessSpec, probeProcess } from '../core/run/command';
 import { type Environment, resolveEnvironment, settingsFromJson } from '../core/run/environment';
 import { targetsOf } from '../core/run/launch';
 import { REDACTED, secretValues } from '../core/run/redact';
+import type { Scenario, ScenarioResult } from '../core/scenario/scenarios';
 import {
   type AgentRunBackend,
   AgentRuns,
@@ -29,6 +32,7 @@ import { agentRunSettings, environmentSettings, runInventory } from '../node/env
 import type { Execution } from '../node/run/exec';
 import { launchFacts, type RunProbe, repositoryCallbacks } from '../node/run/facts';
 import { runFlow } from '../node/run/runFlow';
+import { keepAgentVerdicts } from '../node/scenario/verdictFile';
 import { syncWorkspace } from '../node/ssh/remote';
 import type { FsFlowIO } from './fsIO';
 
@@ -47,6 +51,22 @@ const posix = (p: string) => p.replaceAll('\\', '/');
 // its scenario checks in Ansible the scenario runner (with the process start and stop).
 export { repoFileFindings } from '../node/repoFiles';
 export { runScenarios } from '../node/scenario/runner';
+
+/**
+ * AFD-419: keeps a verify's verdicts where VS Code reads them (the storage the server was installed
+ * in), so its Scenarios tab shows the assistant's verify. Best effort: a verdict not kept is only
+ * missing from the tab.
+ */
+export async function keepScenarioVerdicts(
+  flowFile: string,
+  doc: FlowDocument,
+  scenarios: readonly Scenario[],
+  results: readonly ScenarioResult[],
+  at: string,
+): Promise<void> {
+  const storage = mcpStorage(__dirname, process.env, tmpdir());
+  await keepAgentVerdicts(storage, flowFile, doc, scenarios, results, at).catch(() => undefined);
+}
 
 export interface HeadlessOptions {
   storage: string;

@@ -7,6 +7,7 @@ import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
+import { hostOutcomes } from '../../core/run/outcome';
 import { pastRunLabel, runHosts } from '../../core/run/pastRuns';
 import {
   arrivals,
@@ -635,7 +636,7 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
     node.type !== 'start' &&
     node.type !== 'end';
   // Start and end nodes have no play: start sent every host, end lists the hosts that arrived.
-  const played: (HostResult & { ended?: string; waits?: boolean })[] = !s
+  const played: (HostResult & { ended?: string; waits?: boolean; stopped?: boolean })[] = !s
     ? []
     : node.type === 'start'
       ? s.hosts.map((host) => ({ host, ports: ['ok_hosts'] }))
@@ -655,13 +656,28 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
       shownOn(model, [pause.node], model.nodes.get(id)?.level ?? '').includes(id))
       ? pause
       : undefined;
+  // AFD-419: the step a run was stopped in while it ran: its play never finished, so it has no
+  // results; the hosts that were in it stopped here (not "did not reach this node").
+  const stoppedHere = !!run && run.state !== 'running' && run.stoppedAt === id;
+  const stoppedHosts =
+    stoppedHere && doc && s && played.length === 0
+      ? hostOutcomes(doc, s, { stopped: true, stoppedAt: id })
+          .filter((h) => h.outcome === 'stopped' && h.step?.id === id)
+          .map((h) => h.name)
+      : [];
   // AFD-329: hosts waiting at an approval have not left it: the host says which they are.
   const rows: typeof played =
     played.length === 0 && approval?.status === 'waiting' && approval.hosts?.length
       ? approval.hosts.map((host) => ({ host, ports: [] as string[], waits: true }))
       : played.length === 0 && pausedHere
         ? pausedHere.hosts.map((host) => ({ host, ports: [] as string[], waits: true }))
-        : played;
+        : stoppedHosts.length
+          ? stoppedHosts.map((host) => ({ host, ports: [] as string[], stopped: true }))
+          : played;
+  // AFD-419 (R3E6-2): Stop at a failure pause after this step: its hosts that went nowhere were
+  // held at the pause, not left without a route.
+  const stoppedAtPause =
+    run?.state !== 'running' && run?.step?.stopped?.after && run.step.stopped.node === id;
   // AFD-382: the hosts waiting at a pause are the page's to show when it has its own debug
   // toolbar; results of steps that ran stay.
   const waitsLeftToHost = hostToolbar && !!pausedHere && played.length === 0;
@@ -709,7 +725,11 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
         <p className="muted" data-waits-left-to-host>
           No results here yet.
         </p>
-      ) : r?.state === 'idle' && !pausedHere ? (
+      ) : stoppedHere && played.length === 0 && !stoppedHosts.length ? (
+        <p className="muted" data-stopped-here>
+          The run was stopped while this step ran.
+        </p>
+      ) : r?.state === 'idle' && !pausedHere && !stoppedHere ? (
         // AFD-358: the run shown, which on the server's run pages may be an older one.
         <p className="muted">This run did not reach this node.</p>
       ) : (
@@ -719,13 +739,15 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
               ? `${rows.length} host${rows.length === 1 ? '' : 's'} · paused before ${
                   pausedHere.node === id ? 'this step' : 'a step inside'
                 }`
-              : `${r?.hosts} host${r?.hosts === 1 ? '' : 's'} · ${
-                  approval?.status === 'waiting'
-                    ? 'waiting for a decision'
-                    : decided
-                      ? decided.label
-                      : `${r?.failed} failed`
-                }`}
+              : stoppedHosts.length
+                ? `${rows.length} host${rows.length === 1 ? '' : 's'} · stopped while this step ran`
+                : `${r?.hosts} host${r?.hosts === 1 ? '' : 's'} · ${
+                    approval?.status === 'waiting'
+                      ? 'waiting for a decision'
+                      : decided
+                        ? decided.label
+                        : `${r?.failed} failed`
+                  }`}
             {/* AFS-205: without the time a step-by-step run waited before it. */}
             {r?.seconds !== undefined && !(pausedHere && played.length === 0)
               ? ` · ${stepTime(r)}`
@@ -766,13 +788,21 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
                         <td className="mono afd-run-port">{h.ports.join(', ') || '-'}</td>
                       ) : (
                         <td className="tone-warn" data-stopped>
-                          {h.problem
-                            ? 'stopped here (failed, no route)'
-                            : 'stopped here (no route)'}
+                          {h.stopped
+                            ? 'stopped here (the run was stopped)'
+                            : stoppedAtPause
+                              ? h.problem
+                                ? 'stopped at the pause (failed)'
+                                : 'stopped at the pause'
+                              : h.problem
+                                ? 'stopped here (failed, no route)'
+                                : 'stopped here (no route)'}
                         </td>
                       )}
                       <td>
-                        {h.waits ? (
+                        {h.stopped ? (
+                          <span className="tone-warn">stopped</span>
+                        ) : h.waits ? (
                           <span className="tone-warn">
                             {pausedHere ? 'waiting for Step or Continue' : 'waiting for a decision'}
                           </span>

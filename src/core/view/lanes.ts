@@ -46,6 +46,17 @@ const SHARE = 2;
 const LANES = [1, -1, 2, -2, 3, -3];
 /** Label spots are tried this far apart along the wire. */
 const STEP = 4;
+/**
+ * AFD-417: room kept round a placed label: two fail wires' labels a few pixels apart read as one
+ * stack, and which wire each names could not be told.
+ */
+const LABEL_GAP = 4;
+const grown = (b: Box, by: number): Box => ({
+  x: b.x - by,
+  y: b.y - by,
+  width: b.width + 2 * by,
+  height: b.height + 2 * by,
+});
 
 interface Seg {
   wire: number;
@@ -367,8 +378,8 @@ export function spreadWires(level: readonly LaneWire[], boxes: readonly Box[]): 
     // AFD-351: but their labels do not stack on the shared stretch, where nobody could count the
     // wires: a label on another label moves along its own wire, off the bundle where it can.
     const mates = lines.filter((_, m) => m !== n && (wires[m] as LaneWire).to === w.to);
-    const onLabel = (at: Position) => {
-      const box = labelBox(text, at);
+    const onLabel = (at: Position, gap = LABEL_GAP) => {
+      const box = grown(labelBox(text, at), gap);
       return placed.some((r) => overlaps(box, r));
     };
     // AFD-360: nor on a node: a label beside a node's edge was cut by it ("iled_hosts").
@@ -380,22 +391,37 @@ export function spreadWires(level: readonly LaneWire[], boxes: readonly Box[]): 
     const own = lines[n] as Position[];
     const total = lengthOf(own);
     const from = arcOf(own, route.label);
-    const free = (at: Position, offBundle: boolean) =>
-      !labelOnWire(text, at, others) &&
+    // `strict`: off other wires too. Where no such spot is left, a label may lie on another wire,
+    // but never on a label or a node (AFD-417: crowded fail wires stacked their labels).
+    const free = (at: Position, offBundle: boolean, strict: boolean) =>
+      (!strict || !labelOnWire(text, at, others)) &&
       !(offBundle && labelOnWire(text, at, mates)) &&
       !boxes.some((r) => overlaps(labelBox(text, at), r)) &&
-      !onLabel(at);
-    for (const offBundle of mates.length ? [true, false] : [false])
+      !onLabel(at, strict ? LABEL_GAP : 0);
+    // Where it is: clear of labels and nodes, though on a wire, it stays when nothing is better.
+    const tries: [boolean, boolean][] = mates.length
+      ? [
+          [true, true],
+          [false, true],
+          [false, false],
+        ]
+      : [
+          [false, true],
+          [false, false],
+        ];
+    for (const [offBundle, strict] of tries) {
+      if (!strict && !onLabel(route.label, 0) && !onNode) break;
       for (let k = STEP; k <= total; k += STEP)
         for (const arc of [from - k, from + k]) {
           if (arc < 0 || arc > total) continue;
           const at = pointAt(own, arc);
-          if (!free(at, offBundle)) continue;
+          if (!free(at, offBundle, strict)) continue;
           const label = { x: Math.round(at.x * 100) / 100, y: Math.round(at.y * 100) / 100 };
           out.set(w.id, { ...route, label });
           placed.push(labelBox(text, label));
           return;
         }
+    }
     placed.push(labelBox(text, route.label));
   });
   return out;

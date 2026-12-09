@@ -192,7 +192,9 @@ registers.
 
 The run tools and the inventory tool refuse an argument they do not know and name it ("Unknown
 argument points[0].conditon: it takes node, condition, hits, log."), so a misspelt key never
-changes what runs.
+changes what runs. The inventory tool checks each op's fields the same way (`vars` on `add_host`,
+`var` for `key`), refuses `ops` sent without `action: "edit"` instead of listing the inventory, and
+says "no change" when the inventory already reads as asked.
 
 In VS Code, a debug run the agent starts is a debug session you see: Call Stack, Variables and the
 canvas follow it, and you can press Continue or Stop yourself. Its output is in the run's terminal.

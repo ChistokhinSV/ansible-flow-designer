@@ -101,6 +101,8 @@ function useHost() {
         ui.setSaveToLibrary(m.saveToLibrary === true);
         ui.setScenariosReadonly(m.scenarios === 'readonly');
         ui.setMayCheckScenarios(m.mayCheckScenarios !== false);
+        // AFS-369: a page with its own debug toolbar is a web host, which compiles no code either.
+        ui.setCodegen(m.codegen !== false && m.hostToolbar !== true);
         useUi.setState({
           impliedApprovers: Array.isArray(m.impliedApprovers)
             ? m.impliedApprovers.map(String)

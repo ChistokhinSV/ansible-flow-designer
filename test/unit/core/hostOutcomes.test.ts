@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Route } from '../../../src/core/engine/types';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
-import { hostOutcomes } from '../../../src/core/run/outcome';
+import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
 
 const ID = {
   start: '01JD0000000000000000000001',
@@ -155,6 +155,39 @@ describe('hostOutcomes', () => {
       'not changed',
       'stopped',
     ]);
+  });
+});
+
+describe('a stopped host says where it stopped as the run header does (AFS-362, AFD-419)', () => {
+  const stopped = base({
+    hosts: ['sw-edge-01', 'sw-edge-02'],
+    nodes: { [ID.apply]: { ok_hosts: ['sw-edge-01', 'sw-edge-02'] } },
+    changed: {},
+  });
+
+  it('a finished summary names no running step: the step the run was stopped in is used', () => {
+    const out = hostOutcomes(doc, stopped, { stopped: true, stoppedAt: ID.check });
+    expect(out.map((h) => [h.outcome, h.step?.title, h.stoppedWhere])).toEqual([
+      ['stopped', 'Check', 'before'],
+      ['stopped', 'Check', 'before'],
+    ]);
+    expect(outcomeText(out[0] as (typeof out)[number])).toBe('stopped before Check');
+  });
+
+  it('after the step at a failure pause; failed hosts there read failed at it', () => {
+    const out = hostOutcomes(doc, stopped, {
+      stopped: true,
+      stoppedAt: ID.check,
+      stoppedAfter: true,
+    });
+    expect(outcomeText(out[0] as (typeof out)[number])).toBe('stopped after Check');
+    expect(
+      outcomeText({
+        outcome: 'failed',
+        step: { id: ID.apply, key: 'apply', title: 'Apply config' },
+      }),
+    ).toBe('failed at Apply config');
+    expect(outcomeText({ outcome: 'changed' })).toBe('changed');
   });
 });
 

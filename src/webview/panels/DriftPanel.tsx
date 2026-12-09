@@ -124,6 +124,8 @@ export function DriftPanel() {
   const drift = useUi((s) => s.drift);
   const sync = useUi((s) => s.sync);
   const lastRun = useUi((s) => s.run);
+  // AFS-369: a web host compiles nothing: its answer to Re-sync says so, without this line under it.
+  const codegen = useUi((s) => s.codegen);
   const [showIgnored, setShowIgnored] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   // Drift first; notes (info: roles without specs, unexpanded includes) do not count as drift.
@@ -151,7 +153,7 @@ export function DriftPanel() {
         </button>
       </div>
       <SyncSource />
-      {!drift && sync.state !== 'syncing' ? (
+      {!drift && sync.state !== 'syncing' && codegen ? (
         <p className="muted">
           Re-sync to compile the generated code and every bound role and playbook in the
           environment, then compare them with the design.

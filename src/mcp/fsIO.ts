@@ -490,10 +490,11 @@ export class FsFlowIO implements FlowIO {
     );
     if (!parsed.file) return parsed.error ?? 'No scenarios';
     // AFD-418: the runner comes with the run tools' bundle (dist/mcp-runs.js), as repoFindings.
-    const { runScenarios } = await import('./runBackend');
+    const { runScenarios, keepScenarioVerdicts } = await import('./runBackend');
     const work = await fs.mkdtemp(join(tmpdir(), 'afd-mcp-scenarios-'));
+    const at = new Date().toISOString();
     try {
-      return await runScenarios({
+      const results = await runScenarios({
         env: env.env,
         root,
         probeDir: join(__dirname, 'probe'),
@@ -504,6 +505,9 @@ export class FsFlowIO implements FlowIO {
         only: names,
         timeoutMs: 180_000,
       });
+      // AFD-419: VS Code's Scenarios tab shows this verify too.
+      await keepScenarioVerdicts(file, doc, parsed.file.scenarios, results, at);
+      return results;
     } finally {
       await fs.rm(work, { recursive: true, force: true });
     }

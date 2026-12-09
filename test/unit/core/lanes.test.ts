@@ -97,6 +97,46 @@ describe('wire lanes (AFD-345)', () => {
     expect(stacked).toEqual([]);
   });
 
+  it('crowded fail wires: no label on another label, even where every spot is on a wire (AFD-417)', () => {
+    const across = (id: string, y: number, label?: string): LaneWire => {
+      const a = { x: 0, y };
+      const b = { x: 200, y };
+      return {
+        id,
+        a,
+        b,
+        from: `${id}.port`,
+        to: `${id}-end.in`,
+        route: routeWire(a, Side.Right, b, Side.Left, [], label),
+        ...(label ? { label } : {}),
+      };
+    };
+    // Two labelled wires 12 px apart, their labels in the middle of each, one on the other; a
+    // third wire runs right beside the second along its whole length, so no spot of its label is
+    // off every wire.
+    const ws = [across('f1', 0, 'failed_hosts'), across('f2', 12, 'failed_hosts'), across('w', 16)];
+    const out = spreadWires(ws, []);
+    const [one, two] = ['f1', 'f2'].map((id) =>
+      labelBox('failed_hosts', out.get(id)?.label as Position),
+    );
+    expect(overlaps(one as Box, two as Box)).toBe(false);
+  });
+
+  it('labels keep a few pixels apart, not edge to edge (AFD-417)', () => {
+    const ws = [0, 1].map((i) =>
+      wire(`f${i}`, { x: i * 82, y: 0 }, { x: i * 82, y: 300 }, `t${i}.in`, 'failed_hosts'),
+    );
+    const out = spreadWires(ws, []);
+    const [a, b] = ws.map((w) => labelBox('failed_hosts', out.get(w.id)?.label as Position));
+    const gap = Math.max(
+      (b as Box).x - ((a as Box).x + (a as Box).width),
+      (a as Box).x - ((b as Box).x + (b as Box).width),
+      (b as Box).y - ((a as Box).y + (a as Box).height),
+      (a as Box).y - ((b as Box).y + (b as Box).height),
+    );
+    expect(gap).toBeGreaterThanOrEqual(4);
+  });
+
   it('a label beside a node moves along its wire off the node (AFD-360)', () => {
     const l = wire('a', { x: 0, y: 0 }, { x: 0, y: 300 }, 'p.in', 'failed_hosts');
     // A node just left of the wire, under the label's middle spot.

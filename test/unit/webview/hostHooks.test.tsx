@@ -210,6 +210,32 @@ describe('AFD-381: config.hostToolbar', () => {
     expect(useUi.getState().hostToolbar).toBe(true);
     await settle();
   });
+
+  // AFS-369: Generate Code did nothing in a web host; Code mode said to Re-sync under the note
+  // that the host does not compile code.
+  it('a web host has no Generate Code, and Code mode no Re-sync help; VS Code keeps both', async () => {
+    act(() => useUi.getState().setRun(null));
+    render(<App />);
+    const generate = () =>
+      document.querySelector(
+        'button[aria-label="Generate Code"], button[title="Write the playbooks in generated/ now"]',
+      );
+    const help = () => document.body.textContent?.includes('Re-sync to compile the generated code');
+    fromHost({ type: 'config', testMode: false });
+    fromHost({ type: 'setMode', mode: 'code' });
+    await settle();
+    expect(generate()).not.toBeNull();
+    expect(help()).toBe(true);
+    for (const config of [{ hostToolbar: true }, { codegen: false }]) {
+      fromHost({ type: 'config', testMode: false, ...config });
+      await settle();
+      expect(generate(), JSON.stringify(config)).toBeNull();
+      expect(help(), JSON.stringify(config)).toBe(false);
+      fromHost({ type: 'config', testMode: false });
+      await settle();
+      expect(generate()).not.toBeNull();
+    }
+  });
 });
 
 describe('AFD-381: nodeSelected', () => {

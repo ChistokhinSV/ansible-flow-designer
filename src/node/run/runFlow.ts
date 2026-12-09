@@ -492,6 +492,17 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
       ms: Date.now() - t0,
       hosts: summary.hosts.length,
       failed: Object.keys(summary.outcome).length + summary.failures.length,
+      // AFD-419: a stopped run read as a clean finish: it says it was stopped, by whom and where.
+      ...(stopped || stepStopped
+        ? {
+            stopped: stepStopped?.reason === 'timeout' ? 'timeout' : 'user',
+            ...(stepStopped?.reason !== 'timeout' && request.audit.user
+              ? { by: request.audit.user }
+              : {}),
+            ...(stoppedAt ? { at: stoppedAt } : {}),
+          }
+        : {}),
+      ...(done.error ? { error: done.error } : {}),
     });
   // AFD-245: kept with its events, so the run can be shown again later.
   await keepRun(runDir, done);

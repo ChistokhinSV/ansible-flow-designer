@@ -821,7 +821,10 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
   // AFD-416, AFD-418: a mistyped argument (expected for expect, layuot for layout) is refused by
   // name on every tool, as the run tools do, rather than dropped while the call reports success.
   // `flow` is the tools' other name for `path`; flow_edit checks its ops by their own specs.
-  const { flow: _f, ops: _o, ...rest } = named;
+  // AFD-419: the inventory tool's ops are checked here, field by field ("vars" on add_host).
+  const { flow: _f, ...withOps } = named;
+  const { ops: _o, ...withoutOps } = withOps;
+  const rest = name === 'flow_edit' ? withoutOps : withOps;
   const unknown = unknownField(name, rest);
   if (unknown) return fail(unknown);
   switch (name) {

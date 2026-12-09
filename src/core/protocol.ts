@@ -425,6 +425,12 @@ export type HostMessage =
        * (older hosts, VS Code).
        */
       mayCheckScenarios?: boolean;
+      /**
+       * AFS-369: `false`: the host neither writes the generated code nor compiles it (Ansible Flow
+       * Server's pages): no Generate Code button, and Code mode does not offer Re-sync as the way
+       * to compile. `hostToolbar` implies it. Absent: it does (VS Code).
+       */
+      codegen?: boolean;
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`

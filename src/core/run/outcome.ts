@@ -38,6 +38,12 @@ export interface HostOutcome {
   /** Where it went wrong (or, for a stopped host, the step it stopped at). */
   step?: { id: Ulid; key: string; title: string };
   /**
+   * AFS-362: a stopped host's place against its `step`, in the words the run's header uses:
+   * `before` the step it had not finished, `after` the step a failure pause was stopped at (it ran
+   * it), `at` an approval it waited at. `outcomeText` says it.
+   */
+  stoppedWhere?: 'before' | 'after' | 'at';
+  /**
    * A rollback step put it back as it was (`outcome` is then `failed`; `ok` is true only when the
    * rollback led to an end that did not fail).
    */
@@ -53,6 +59,13 @@ export interface HostOutcomeOptions {
   hosts?: readonly string[];
   /** The run was stopped (cancelled), so hosts that did not reach an end stopped. */
   stopped?: boolean;
+  /**
+   * AFD-419: the step the run was stopped in (`RunView.stoppedAt`): a stopped host's step when the
+   * summary names none running (a finished run's summary does not).
+   */
+  stoppedAt?: Ulid;
+  /** AFS-362: the run was stopped at a failure pause, after the step (`step.stopped.after`). */
+  stoppedAfter?: boolean;
   /** Values to mask in errors (`secretValues` of the run's secret inputs). */
   secrets?: readonly string[];
   /** Longest error before it is cut. Default 300. */
@@ -188,12 +201,21 @@ export function hostOutcomes(
         continue;
       }
       if (!ends?.good.has(host)) {
-        const step = stepOf(s.running);
+        const at = s.running ?? options.stoppedAt;
+        const step = stepOf(at);
+        const where = !step
+          ? undefined
+          : steps.get(at as Ulid)?.node.type === 'approval'
+            ? 'at'
+            : options.stoppedAfter
+              ? 'after'
+              : 'before';
         out.set(host, {
           name: host,
           outcome: 'stopped',
           ok: false,
           ...(step ? { step } : {}),
+          ...(where ? { stoppedWhere: where } : {}),
           putBack: false,
         });
         continue;
@@ -226,4 +248,16 @@ export function hostOutcomes(
     if (!out.has(name) && !s.hosts.includes(name))
       list.push({ name, outcome: 'not reached', ok: false, putBack: false });
   return list;
+}
+
+/**
+ * AFS-362: a host's outcome in words, without its name: "failed at Apply config", "stopped before
+ * Hold the host", "changed". A stopped host says where as the run's header does ("3 stopped before
+ * the end (before Hold the host)"), so the host list and the header agree.
+ */
+export function outcomeText(h: Pick<HostOutcome, 'outcome' | 'step' | 'stoppedWhere'>): string {
+  if (!h.step) return h.outcome;
+  if (h.outcome === 'failed') return `failed at ${h.step.title}`;
+  if (h.outcome === 'stopped') return `stopped ${h.stoppedWhere ?? 'before'} ${h.step.title}`;
+  return h.outcome;
 }

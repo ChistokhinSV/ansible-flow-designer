@@ -308,7 +308,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 - While a run goes, the Run button is **Stop** (or **Ansible Flow: Stop Run**, Shift+F5): it ends
   the run, which shows as stopped, not failed. Every Ansible process of the run ends with it, the
   workers running a task included; one that does not end within a few seconds is killed. The
-  step it was running reads "stopped while running". Ansible's temporary files of the run on the
+  step it was running reads "stopped while running", and its **Run** tab lists the hosts that were
+  in it as "stopped here (the run was stopped)". Stopped at a failure pause, the hosts held there
+  read "stopped at the pause". Ansible's temporary files of the run on the
   machine that runs Ansible go with it: the run keeps them in a folder of its own, and the files
   of the task that was running (its arguments, a script step's inputs among them) are removed
   too. On the hosts a stopped task ran on, Ansible's own cleanup does not run.
@@ -327,7 +329,8 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   lists the **Failed steps** of every level; click one to open it where it is, and **‹ Run
   Results** at the top of its Details brings the list back.
 - Every launch goes to a local audit log (**Ansible Flow: Show Run Audit Log**): who, when, which
-  flow version, which targets, without input values. It rotates at 1 MB and keeps two older files;
+  flow version, which targets, without input values. A run that was stopped is logged as stopped,
+  with who stopped it (or that nobody answered a pause) and the step it was in. It rotates at 1 MB and keeps two older files;
   each flow keeps the event logs of its last 30 runs (`afd.runs.keep`).
 - **Earlier runs:** the Run panel lists the local runs kept of the flow, the newest first, each
   with its time, kind and result. Choose one and the canvas shows it again: where each host went,

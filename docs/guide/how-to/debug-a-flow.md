@@ -92,7 +92,8 @@ A pause point on the canvas is a function breakpoint in VS Code's **Breakpoints*
 change or remove one in either place. You can also set a breakpoint in the `.flow.yaml` text on a
 step's `key:` line; a breakpoint on another line stays hollow and says why.
 
-Right-click a step and choose **Edit Pause Point…** (or edit the breakpoint in VS Code):
+Right-click a step that has a pause point and choose **Edit Pause Point…** (or edit the breakpoint
+in VS Code); a step without one offers **Add Pause Point** first:
 
 - **Always pause**: as a plain pause point.
 - **Pause when** a condition: a Jinja condition checked per host before the step. All hosts wait

@@ -881,6 +881,16 @@ describe('large flows and mechanical edits (AFD-189, AFD-191, AFD-196)', () => {
     }
     // `flow` stays the tools' other name for `path`.
     expect((await call(io, 'flow_validate', { flow: EDGE })).isError).toBeFalsy();
+    // AFD-419: a tool without arguments says so; the inventory tool's ops are checked field by field.
+    expect((await call(io, 'flow_list', { filter: 'x' })).text).toBe(
+      'Unknown argument filter: it takes no arguments.',
+    );
+    const vars = await call(io, 'inventory', {
+      action: 'edit',
+      ops: [{ op: 'add_host', host: 'fw-01', group: 'lab', vars: { site: 'a' } }],
+    });
+    expect(vars.isError).toBe(true);
+    expect(vars.text).toMatch(/^Unknown argument ops\[0\]\.vars: it takes op, host/);
   });
 
   it('every answer stays under the cap, with a hint to ask for less', async () => {
