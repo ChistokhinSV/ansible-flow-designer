@@ -381,6 +381,37 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
   changed since is refused, as is one that is already a copy. `source`, when given, is the library
   flow's subflow and must have the same key.
 
+### Menu items the host carries out
+
+Most items of the canvas menu are edits: the designer sends a `command` and the host applies it
+with `planCommand`. A few need work only the host can do. Each sends its own message, and a host
+that drops the message leaves an item that does nothing.
+
+| Menu item                                 | Message                             | What the host does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Expand into Subflow, Update Expanded Role | `expandRole` (`node`)               | Reads the role with `expandRoleSource(io, step, newId)` from `@ansible-flow/core/import/expandRole` (`io` reads the repository's files; for an expanded subflow, `step` is the role step kept in its `expanded_from`). It applies the `expandRole` command with what that gave, using `planCommand`, sends the next `snapshot` and says the notes with `notify`. An `error` in the answer: `notify` with it, and no change. Before updating a subflow changed since it was expanded, ask the person: the update replaces its steps. |
+| Insert Shared Subflow…                    | `insertShared` (`level`, `at`)      | Lets the person pick a subflow of another flow, then applies the `addReference` command at `at` on `level`. Nothing to share: `notify`.                                                                                                                                                                                                                                                                                                                                                                                             |
+| Paste Here                                | `requestPaste` (`at`)               | Reads the clipboard and answers `clipboard` (`action: 'paste'`, the `text`, the same `at`). The designer then sends the paste as a `command`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Open in Text Editor                       | `openText` (`path`)                 | Shows the flow's text at the node's `path`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Peek Code                                 | `peekCode` (`node`)                 | Shows the node's generated play beside the canvas. Only offered in VS Code.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Run from Here, Run This Step (Skeleton)   | `runPartial` (`node`, `only`)       | Starts a skeleton run of part of the flow: `launch` with a plan, or a `run` at once.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Save to Library…                          | `saveToLibrary` (`node`)            | Opens its own dialog. Offered only with `saveToLibrary: true` in `config` (below).                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Add, Remove and Edit Pause Point          | `togglePausePoint`, `setPausePoint` | Keeps the flow's pause points. Offered only with `stepRuns` (and `debugRuns`) in `config`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+A host says which of the first six it handles with `hostActions` in `config`: a list of the message
+names (`HOST_ACTIONS` in `@ansible-flow/core/flow/canvasMenu`). The menu leaves out an item whose
+message is not listed.
+
+```ts
+listener({ type: 'config', /* … */ hostActions: ['expandRole', 'requestPaste'] });
+```
+
+- No `hostActions` at all: every item is offered, as in VS Code and for hosts written before the
+  list. An older designer ignores the field.
+- `hostActions: []`: none of the six is offered. Names the designer does not know are ignored.
+- Collapse to Role Step is a plain edit (`collapseRole`), so it stays without `expandRole`.
+- Ctrl+V still sends `requestPaste`; only the menu follows the list.
+
 A host that checks scenarios itself (Ansible Flow Server checks each commit) sets
 `scenarios: 'readonly'` in `config`. Off by default, as in VS Code; an older designer ignores it,
 and the new message below.

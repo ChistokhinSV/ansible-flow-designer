@@ -431,6 +431,13 @@ export type HostMessage =
        * to compile. `hostToolbar` implies it. Absent: it does (VS Code).
        */
       codegen?: boolean;
+      /**
+       * AFD-437: the canvas menu items this host carries out, by the message each sends
+       * (`HOST_ACTIONS` in flow/canvasMenu: expandRole, insertShared, openText, peekCode,
+       * requestPaste, runPartial). An item not listed is left out of the menu. Absent: all of
+       * them are offered (VS Code, older hosts); names it does not know are ignored.
+       */
+      hostActions?: string[];
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`

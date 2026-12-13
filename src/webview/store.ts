@@ -208,6 +208,8 @@ interface UiState {
   hostToolbar: boolean;
   /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
   saveToLibrary: boolean;
+  /** AFD-437: the menu items the host said it handles (config.hostActions); null: all of them. */
+  hostActions: string[] | null;
   /**
    * AFD-414: the host checks scenarios itself (config.scenarios 'readonly'): the Scenarios panel
    * only shows them, with the host's latest result per scenario; nothing edits or runs them here.
@@ -242,6 +244,7 @@ interface UiState {
   setDebugRuns(on: boolean): void;
   setHostToolbar(on: boolean): void;
   setSaveToLibrary(on: boolean): void;
+  setHostActions(actions: string[] | null): void;
   setHostMark(host: string | null): void;
   setPausePoints(points: Ulid[], settings?: PausePoint[], failures?: FailureFilters): void;
   setPointEdit(node: Ulid | null): void;
@@ -523,6 +526,7 @@ export const useUi = create<UiState>((set, get) => ({
   debugRuns: false,
   hostToolbar: false,
   saveToLibrary: false,
+  hostActions: null,
   scenariosReadonly: false,
   mayCheckScenarios: true,
   codegen: true,
@@ -669,6 +673,7 @@ export const useUi = create<UiState>((set, get) => ({
   setDebugRuns: (debugRuns) => set({ debugRuns }),
   setHostToolbar: (hostToolbar) => set({ hostToolbar }),
   setSaveToLibrary: (saveToLibrary) => set({ saveToLibrary }),
+  setHostActions: (hostActions) => set({ hostActions }),
   setScenariosReadonly(on) {
     // Read-only takes back a scenario opened for editing: its what-if planting writes the file.
     if (on && get().scenarioEditing) get().editScenario(null);

@@ -99,6 +99,7 @@ function useHost() {
         ui.setDebugRuns(m.debugRuns === true);
         ui.setHostToolbar(m.hostToolbar === true);
         ui.setSaveToLibrary(m.saveToLibrary === true);
+        ui.setHostActions(Array.isArray(m.hostActions) ? m.hostActions : null);
         ui.setScenariosReadonly(m.scenarios === 'readonly');
         ui.setMayCheckScenarios(m.mayCheckScenarios !== false);
         // AFS-369: a page with its own debug toolbar is a web host, which compiles no code either.
