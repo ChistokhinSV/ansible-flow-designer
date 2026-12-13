@@ -321,8 +321,116 @@ def catalog(root: str, cache: str, jobs: int = 8, only: list[str] | None = None)
     }
 
 
+def _role_entry(role_dir: str, name: str, path: str) -> dict:
+    """One role: its argument specs (meta/argument_specs.yml) and task files."""
+    spec_file = next(
+        (
+            os.path.join(role_dir, "meta", f)
+            for f in ("argument_specs.yml", "argument_specs.yaml")
+            if os.path.isfile(os.path.join(role_dir, "meta", f))
+        ),
+        None,
+    )
+    specs = _load_yaml(spec_file) if spec_file else None
+    entry_points = {}
+    for ep, spec in ((specs or {}).get("argument_specs") or {}).items():
+        if isinstance(spec, dict):
+            entry_points[ep] = {
+                "short_description": text(spec.get("short_description")),
+                "description": text(spec.get("description")),
+                "options": {
+                    k: _option(v)
+                    for k, v in (spec.get("options") or {}).items()
+                    if isinstance(v, dict)
+                },
+            }
+    tasks_dir = os.path.join(role_dir, "tasks")
+    files = sorted(f for f in os.listdir(tasks_dir) if f.endswith((".yml", ".yaml")))
+    tasks = [f.rsplit(".", 1)[0] for f in files]
+    return {
+        "name": name,
+        "path": path,
+        "entry_points": entry_points,
+        "tasks": tasks,
+        "includes": _task_includes(tasks_dir, files, set(tasks)),
+    }
+
+
+def _subdirs(path: str) -> list[str]:
+    try:
+        return sorted(n for n in os.listdir(path) if os.path.isdir(os.path.join(path, n)))
+    except OSError:
+        return []
+
+
+def _collection_bases(root: str) -> list[str]:
+    """Folders that hold `ansible_collections`, in Ansible's order: the first one wins.
+
+    Read from the folders, not from `ansible-galaxy collection list`: that is a process of a
+    second or more, and the role list is asked for every time the picker opens.
+    """
+    from ansible import constants as C
+
+    bases = [os.path.join(root, "collections")]
+    for p in C.COLLECTIONS_PATHS or []:
+        bases.append(p if os.path.isabs(p) else os.path.join(root, p))
+    # The collections that come with the `ansible` package.
+    bases.extend(p for p in sys.path if p)
+    seen: set[str] = set()
+    out = []
+    for base in bases:
+        full = os.path.normpath(base)
+        if full not in seen and os.path.isdir(os.path.join(full, "ansible_collections")):
+            seen.add(full)
+            out.append(full)
+    return out
+
+
+def _collection_version(coll_dir: str) -> str:
+    manifest = os.path.join(coll_dir, "MANIFEST.json")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f)["collection_info"]["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        galaxy = _load_yaml(os.path.join(coll_dir, "galaxy.yml"))
+        return str(galaxy.get("version") or "") if isinstance(galaxy, dict) else ""
+
+
+def collection_roles(root: str) -> list[dict]:
+    """AFD-427: the roles of the collections the environment sees, by full name (ns.coll.role)."""
+    found: dict[str, dict] = {}
+    seen: set[str] = set()
+    for base in _collection_bases(root):
+        top = os.path.join(base, "ansible_collections")
+        for ns in _subdirs(top):
+            for coll in _subdirs(os.path.join(top, ns)):
+                fqcn = f"{ns}.{coll}"
+                if fqcn in seen:
+                    continue
+                seen.add(fqcn)
+                coll_dir = os.path.join(top, ns, coll)
+                version = None
+                for role in _subdirs(os.path.join(coll_dir, "roles")):
+                    role_dir = os.path.join(coll_dir, "roles", role)
+                    if not os.path.isdir(os.path.join(role_dir, "tasks")):
+                        continue
+                    if version is None:
+                        version = _collection_version(coll_dir)
+                    rel = os.path.relpath(role_dir, root)
+                    # A role outside the repository keeps its full path: it is no file of the
+                    # repository (nothing there to open or to watch for changes).
+                    inside = not rel.startswith("..") and not os.path.isabs(rel)
+                    path = (rel if inside else role_dir).replace(os.sep, "/")
+                    entry = _role_entry(role_dir, f"{fqcn}.{role}", path)
+                    entry["collection"] = fqcn
+                    if version:
+                        entry["version"] = version
+                    found[entry["name"]] = entry
+    return sorted(found.values(), key=lambda r: r["name"])
+
+
 def roles(root: str) -> list[dict]:
-    """Roles of the repository (roles_path) with their argument specs (meta/argument_specs.yml)."""
+    """Roles of the repository (roles_path), then of the collections, with their argument specs."""
     from ansible import constants as C
 
     found: dict[str, dict] = {}
@@ -335,38 +443,9 @@ def roles(root: str) -> list[dict]:
             role_dir = os.path.join(base, name)
             if name in found or not os.path.isdir(os.path.join(role_dir, "tasks")):
                 continue
-            spec_file = next(
-                (
-                    os.path.join(role_dir, "meta", f)
-                    for f in ("argument_specs.yml", "argument_specs.yaml")
-                    if os.path.isfile(os.path.join(role_dir, "meta", f))
-                ),
-                None,
-            )
-            specs = _load_yaml(spec_file) if spec_file else None
-            entry_points = {}
-            for ep, spec in ((specs or {}).get("argument_specs") or {}).items():
-                if isinstance(spec, dict):
-                    entry_points[ep] = {
-                        "short_description": text(spec.get("short_description")),
-                        "description": text(spec.get("description")),
-                        "options": {
-                            k: _option(v)
-                            for k, v in (spec.get("options") or {}).items()
-                            if isinstance(v, dict)
-                        },
-                    }
-            tasks_dir = os.path.join(role_dir, "tasks")
-            files = sorted(f for f in os.listdir(tasks_dir) if f.endswith((".yml", ".yaml")))
-            tasks = [f.rsplit(".", 1)[0] for f in files]
-            found[name] = {
-                "name": name,
-                "path": os.path.relpath(role_dir, root).replace(os.sep, "/"),
-                "entry_points": entry_points,
-                "tasks": tasks,
-                "includes": _task_includes(tasks_dir, files, set(tasks)),
-            }
-    return sorted(found.values(), key=lambda r: r["name"])
+            path = os.path.relpath(role_dir, root).replace(os.sep, "/")
+            found[name] = _role_entry(role_dir, name, path)
+    return [*sorted(found.values(), key=lambda r: r["name"]), *collection_roles(root)]
 
 
 _TASK_INCLUDES = {

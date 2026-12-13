@@ -214,7 +214,12 @@ class PlaybookImporter {
       },
       top,
     );
-    return { doc, notes: this.notes, counts: this.counts(top.nodes) };
+    return {
+      doc,
+      notes: this.notes,
+      counts: this.counts(top.nodes),
+      ...(this.unknownReads.size ? { unknown: [...this.unknownReads].sort() } : {}),
+    };
   }
 
   // ---- variables ---------------------------------------------------------------------------------

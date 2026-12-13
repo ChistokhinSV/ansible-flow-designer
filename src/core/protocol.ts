@@ -220,6 +220,12 @@ export interface RoleInfo {
   tasks: string[];
   /** AFD-151: task file → the task files it includes by a literal name (probe 0.3.1+). */
   includes?: Record<string, string[]>;
+  /**
+   * AFD-427: set for a role of a collection (`name` is then `namespace.collection.role`): the
+   * collection and its version. `path` is inside the repository only for a collection kept there.
+   */
+  collection?: string;
+  version?: string;
 }
 
 /** Plugin docs plus the indexed version of its collection (stored as collection_version). */

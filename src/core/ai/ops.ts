@@ -857,7 +857,9 @@ async function commandsOf(
       if (!io) throw new RefError('The repository files are not available here');
       const read = await expandRoleSource(
         io,
-        { key: node.key, impl: was ? was.step.impl : node.impl },
+        was
+          ? { key: node.key, impl: was.step.impl, inputs: was.step.inputs }
+          : { key: node.key, impl: node.impl, inputs: node.inputs },
         ctx.newId,
       );
       if (!read.source || !read.expanded)
