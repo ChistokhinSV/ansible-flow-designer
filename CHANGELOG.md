@@ -12,6 +12,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- The launch dialog's inventory groups wrap onto more lines instead of running off to the right, and an inventory with more than a dozen groups offers the rest under **N more** (they could not be picked there).
+- Debugging: a list item asked for by an index sent as text (`"0"`, as some hosts and tool callers send it) is found, not answered with "no such variable"; a missing item is named as it is written (`cabling[3].tor`).
 - **Stop Run** ends every Ansible process of the run: the worker running a task (a long pause, say) no longer keeps running, and finishing its task on a host, after the run reads stopped.
 - **Stop Run** leaves none of Ansible's temporary files behind on the machine that runs Ansible: they hold the arguments of the task that was running, a script step's inputs among them.
 - A step stopped while it ran reads "stopped while running" on the canvas, not "not reached"; the run counts the hosts it ran on, and the list of runs says "stopped", not "did not finish".

@@ -215,6 +215,36 @@ describe('launch dialog', () => {
   });
 });
 
+describe('many inventory groups (AFD-434)', () => {
+  const many = Array.from({ length: 20 }, (_, i) => `rack-${String(i + 1).padStart(2, '0')}`);
+  const withMany = (text: string): LaunchPlan => ({
+    ...plan,
+    fields: plan.fields.map((f) => (f.type === 'host_list' ? { ...f, text } : f)),
+    groups: many,
+    groupHosts: {},
+  });
+  const hosts = (dialog: HTMLElement) =>
+    dialog.querySelector('[data-launch-field] fieldset.afd-launch-groups') as HTMLElement;
+
+  it('a dozen at first, the rest one press away and back', () => {
+    const groups = hosts(open(withMany('')));
+    expect(within(groups).queryByRole('button', { name: 'rack-13' })).toBeNull();
+    const more = within(groups).getByRole('button', { name: '8 more' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(within(groups).getByRole('button', { name: 'rack-20' })).toBeTruthy();
+    fireEvent.click(within(groups).getByRole('button', { name: 'Fewer' }));
+    expect(within(groups).queryByRole('button', { name: 'rack-20' })).toBeNull();
+  });
+
+  it('a chosen group past the dozen stays in view', () => {
+    const groups = hosts(open(withMany('rack-17')));
+    const chosen = within(groups).getByRole('button', { name: 'rack-17' });
+    expect(chosen.getAttribute('aria-pressed')).toBe('true');
+    expect(within(groups).getByRole('button', { name: '7 more' })).toBeTruthy();
+  });
+});
+
 describe('the Debug dialog in a web page (AFD-404)', () => {
   it("names F5, the key of the page's debug toolbar; a step-by-step run keeps F8", () => {
     const g = globalThis as { acquireVsCodeApi?: unknown };

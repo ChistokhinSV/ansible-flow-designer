@@ -375,6 +375,9 @@ function FlowErrors({ onGo }: { onGo: () => void }) {
 }
 
 /** "lab: 4 hosts: lab-rt-11, lab-rt-12, …" for a group's button (AFD-95). */
+/** AFD-434: the groups a host field offers before "N more". */
+const GROUPS_SHOWN = 12;
+
 function groupTitle(name: string, info: { count: number; hosts: string[] } | undefined): string {
   if (!info) return `Add the inventory group ${name}`;
   const more = info.count > info.hosts.length ? ', …' : '';
@@ -404,6 +407,13 @@ function Field({
   const hint = TYPE_HINT[type];
   const preview = field.type === 'list' || field.type === 'dict' ? parsedPreview(type, text) : '';
   const words = text.split(/[,\s]+/).filter(Boolean);
+  // AFD-434: a dozen groups at first, the chosen ones always among them; the rest one press away
+  // (they were cut off for good, and an inventory with 20 groups could not pick its 13th here).
+  const [allGroups, setAllGroups] = useState(false);
+  const shownGroups = allGroups
+    ? groups
+    : groups.filter((g, i) => i < GROUPS_SHOWN || words.includes(g));
+  const moreGroups = groups.length - shownGroups.length;
   // AFS-208: the host list's help says what it is; its origin line does not say it again.
   const told =
     type === 'host_list' ? origin?.replace(/^The hosts the run starts on(; |\.?$)/, '') : origin;
@@ -459,7 +469,7 @@ function Field({
           <legend className="muted afd-launch-groups-label">
             Inventory groups<span className="afd-sr-only"> for {field.name}</span>
           </legend>
-          {groups.slice(0, 12).map((g) => (
+          {shownGroups.map((g) => (
             <button
               key={g}
               type="button"
@@ -484,6 +494,17 @@ function Field({
               ) : null}
             </button>
           ))}
+          {moreGroups > 0 || (allGroups && groups.length > GROUPS_SHOWN) ? (
+            <button
+              type="button"
+              className="chip-button"
+              aria-expanded={allGroups}
+              data-launch-groups-more
+              onClick={() => setAllGroups(!allGroups)}
+            >
+              {allGroups ? 'Fewer' : `${moreGroups} more`}
+            </button>
+          ) : null}
         </fieldset>
       ) : null}
       <span className={`afd-help${problem ? ' tone-warn' : ''}`} data-launch-help>
