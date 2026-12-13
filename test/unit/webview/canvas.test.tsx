@@ -279,7 +279,7 @@ describe('port menu and open on purpose (M2)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('"Accept with Reason…" needs a reason, then sends setDecision without an author', () => {
+  it('"Accept with Reason…" takes a reason, then sends setDecision without an author', () => {
     mount();
     act(() =>
       useUi.getState().openPortMenu({ ref: { node: PRECHECK, port: 'failed_hosts' }, x: 0, y: 0 }),
@@ -287,8 +287,9 @@ describe('port menu and open on purpose (M2)', () => {
     act(() => screen.getByRole('menuitem', { name: 'Accept with Reason…' }).click());
     const dialog = screen.getByRole('dialog');
     const submit = within(dialog).getByRole('button', { name: 'Accept' });
-    expect((submit as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+    // AFD-440: the reason is optional unless the flow's policy requires reasons.
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
       target: { value: 'Read-only checks' },
     });
     act(() => submit.click());

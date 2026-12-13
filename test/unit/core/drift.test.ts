@@ -358,9 +358,20 @@ describe('drift commands', () => {
     expect(
       validateFlow(docOf(ignored)).findings.filter((f) => f.code.includes('decision')),
     ).toEqual([]);
+    // AFD-440: a reason is needed only where the flow's policy requires reasons.
+    const strict = planCommand(
+      FLOW,
+      { kind: 'updateFlow', patch: { policy: { reasons: 'required' } } },
+      ctx,
+    ).text;
     expect(() =>
-      planCommand(FLOW, { kind: 'ignoreDrift', node: sub, item: 'x', reason: ' ' }, ctx),
+      planCommand(strict, { kind: 'ignoreDrift', node: sub, item: 'x', reason: ' ' }, ctx),
     ).toThrow(/Say why/);
+    const bare = planCommand(FLOW, { kind: 'ignoreDrift', node: sub, item: 'x', reason: ' ' }, ctx);
+    expect(docOf(bare.text).decisions?.at(-1)).not.toHaveProperty('reason');
+    expect(
+      validateFlow(docOf(bare.text)).findings.filter((f) => f.code === 'decision-no-reason'),
+    ).toEqual([]);
     expect(
       apply(ignored, {
         kind: 'clearDriftIgnore',

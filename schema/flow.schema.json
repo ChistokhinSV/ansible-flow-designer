@@ -127,6 +127,21 @@
             "description": "Where the variable comes from (AWX extra vars, Kestra, inventory, a caller)."
           },
           "description": "Variables the flow reads that something outside it sets at run time (AWX or Kestra extra vars, inventory variables, the vars a caller passes): name -> where it comes from. Steps may read them without an input; they are not run inputs and get no survey question."
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "fail_ports": {
+              "enum": ["handle", "stop"],
+              "description": "What an unwired fail port of a step means. handle (the default): an open port to wire or accept. stop: Ansible's own behaviour is meant, the host stops there and fails the run, and no problem is reported. An approval's ports are always to be wired or accepted. Imported playbooks start with stop."
+            },
+            "reasons": {
+              "enum": ["optional", "required"],
+              "description": "Whether accepting something (an open port, a problem, a drift item, a lens finding) must give a reason. optional is the default."
+            }
+          },
+          "additionalProperties": false,
+          "description": "What the flow asks of its authors."
         }
       },
       "additionalProperties": false,

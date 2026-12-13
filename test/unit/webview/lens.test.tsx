@@ -188,7 +188,7 @@ describe('Lenses (M8)', () => {
       ) as HTMLElement,
     );
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
       target: { value: 'Spines drain by design' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept' }));

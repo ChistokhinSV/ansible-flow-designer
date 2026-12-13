@@ -142,8 +142,8 @@ describe('Design vs code panel', () => {
     fireEvent.click(within(card).getByText('Accept with Reason…'));
     const dialog = screen.getByRole('dialog', { name: 'Accept with Reason' });
     const submit = within(dialog).getByText('Accept', { selector: 'button' }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+    expect(submit.disabled).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
       target: { value: 'Runs from the role main' },
     });
     fireEvent.click(submit);

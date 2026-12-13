@@ -131,6 +131,39 @@ export function FlowDescription() {
                 : 'A duration like 4h, 90m or 2h30m'
             }
           />
+          {/* AFD-440: what the flow asks of its authors. */}
+          <div className="afd-field">
+            <label htmlFor="afd-policy-fail">Unwired fail ports</label>
+            <select
+              id="afd-policy-fail"
+              value={flow.policy?.fail_ports ?? 'handle'}
+              onChange={(e) =>
+                void run({
+                  kind: 'updateFlow',
+                  patch: {
+                    policy: { fail_ports: e.target.value === 'stop' ? 'stop' : null },
+                  },
+                })
+              }
+            >
+              <option value="handle">Must be wired or accepted</option>
+              <option value="stop">Stop the failed host (Ansible's default)</option>
+            </select>
+          </div>
+          <label className="afd-check" htmlFor="afd-policy-reasons">
+            <input
+              id="afd-policy-reasons"
+              type="checkbox"
+              checked={flow.policy?.reasons === 'required'}
+              onChange={(e) =>
+                void run({
+                  kind: 'updateFlow',
+                  patch: { policy: { reasons: e.target.checked ? 'required' : null } },
+                })
+              }
+            />
+            Accepting a problem or an open port requires a reason
+          </label>
         </Fold>
       </fieldset>
       {ready.total > 0 ? (

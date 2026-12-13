@@ -34,6 +34,7 @@ The flow itself: identity, version, goal, the inputs a run asks for and the outp
 - `inputs` (contract): Inputs a run asks for. A host_list input with targets: true seeds the hosts entering the start node.
 - `outputs` (contract): What a run gives back to whoever launched it (Ansible Flow Server, a calling flow): name -> a top-level step's output, from: <step_key>.<output>[.path]. Each host that has the value at the end of the run gives it; values from before an approval are not carried past it.
 - `external_vars` (map of string): Variables the flow reads that something outside it sets at run time (AWX or Kestra extra vars, inventory variables, the vars a caller passes): name -> where it comes from. Steps may read them without an input; they are not run inputs and get no survey question.
+- `policy` (object): What the flow asks of its authors.
 
 ### Node (nodes[], subflow.nodes[])
 
