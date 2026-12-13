@@ -136,6 +136,7 @@ One input or output field.
 - `optional` (boolean): Node inputs: the value may be undefined when the step runs, and the step checks it (x is defined, | default). The check that the producer ran on every path is skipped.
 - `targets` (boolean): Flow inputs only: this host_list input seeds the start node's host set.
 - `description` (string): Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it.
+- `secret` (boolean): Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault).
 
 ### Binding (impl, undo)
 

@@ -134,6 +134,30 @@ describe('input descriptions in the flow panel (AFD-95)', () => {
   });
 });
 
+// AFD-442: the Secret box of an input shows what the flow treats it as, and writes only a choice
+// that goes against the name.
+describe('the Secret box of a flow input (AFD-442)', () => {
+  it('is off for a plain name; ticking it writes secret: true', () => {
+    render(<FlowDescription />);
+    for (const row of [...document.querySelectorAll<HTMLButtonElement>('.afd-contract-row')])
+      if (row.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(row);
+        if (document.querySelector('[data-input-secret]')) break;
+      }
+    const box = document.querySelector('[data-input-secret]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    const sent = () =>
+      (
+        posted.filter((m) => (m as { type: string }).type === 'command').at(-1) as
+          | { command: { kind: string; field: { secret?: boolean } } }
+          | undefined
+      )?.command;
+    posted.length = 0;
+    fireEvent.click(box);
+    expect(sent()).toMatchObject({ kind: 'setContractField', field: { secret: true } });
+  });
+});
+
 // AFD-106 (round 3: R6, Y5): a flow input gets a default; a new one starts as required.
 describe('flow input defaults in the flow panel (AFD-106)', () => {
   const sentCommand = () =>

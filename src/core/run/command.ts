@@ -324,14 +324,20 @@ const REPO_FOLDERS: [folder: string, variable: string][] = [
 const CALLBACK_NAME = /^[\w.]+$/;
 const pluginPath = (p: string) => p !== '' && !/[:\n\r]/.test(p);
 
-/** Run inputs split by name, with the import's rule: secret-looking ones never reach vars.json. */
-export function splitInputs(inputs: Record<string, unknown>): {
+/**
+ * Run inputs split in two: secret ones never reach vars.json. AFD-442: `isSecret` is the flow's
+ * own word on each input (`flowInputSecret`); without it, the name decides (the import's rule).
+ */
+export function splitInputs(
+  inputs: Record<string, unknown>,
+  isSecret: (name: string) => boolean = (name) => SECRET.test(name),
+): {
   plain: Record<string, unknown>;
   secret: Record<string, unknown>;
 } {
   const plain: Record<string, unknown> = {};
   const secret: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(inputs)) (SECRET.test(k) ? secret : plain)[k] = v;
+  for (const [k, v] of Object.entries(inputs)) (isSecret(k) ? secret : plain)[k] = v;
   return { plain, secret };
 }
 

@@ -539,6 +539,8 @@ function contract(field: ContractField): YamlValue {
   // AFD-100: AFD-95 read descriptions everywhere but this writer never kept one, so the flow
   // panel's box and the flow tools' set_io lost it. An empty one is no description.
   if (field.description) out.description = field.description;
+  // AFD-442: false is kept too: it says a secret-looking name is not a secret.
+  if (typeof field.secret === 'boolean') out.secret = field.secret;
   return out;
 }
 

@@ -11,8 +11,8 @@
 import { scriptOutputSource } from '../engine/binding';
 import { pausableNode } from '../flow/canvasMenu';
 import type { FlowModel } from '../flow/model';
+import { fieldSecret, flowInputSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument, Ulid } from '../flow/types';
-import { SECRET } from '../import/secrets';
 import type { RunView } from '../protocol';
 import {
   failedLines,
@@ -159,7 +159,7 @@ export const checkOnlyText = (arg: string): string =>
 
 /** A secret input given to a tool. */
 export const secretInputsText = (names: string[]): string =>
-  `${names.join(', ')} look${names.length === 1 ? 's' : ''} like a secret: secrets never pass through the tools. Leave ${names.length === 1 ? 'it' : 'them'} out; a flow that needs one is run by a person in VS Code.`;
+  `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} secret: secrets never pass through the tools. Leave ${names.length === 1 ? 'it' : 'them'} out; a flow that needs one is run by a person in VS Code.`;
 
 // ---- arguments -------------------------------------------------------------------------------
 
@@ -217,8 +217,6 @@ function inputsOf(input: Input): Input | string {
   const v = input.inputs;
   if (!v || typeof v !== 'object' || Array.isArray(v))
     return 'inputs is an object: {input name: value}';
-  const secret = Object.keys(v).filter((k) => SECRET.test(k));
-  if (secret.length) return secretInputsText(secret);
   return v as Input;
 }
 
@@ -408,10 +406,15 @@ export function agentInputs(
   const missing: string[] = [];
   const secretNeeded: string[] = [];
   const problems: string[] = [];
+  // AFD-442: the flow's own word on each input (its `secret` flag), else the name's looks. No
+  // value of such an input is passed on, declared or not.
+  const secretGiven = Object.keys(given).filter((name) => flowInputSecret(doc, name));
+  if (secretGiven.length) problems.push(secretInputsText(secretGiven));
   for (const name of Object.keys(given))
     if (!(name in declared)) problems.push(`The flow has no input ${name}`);
   for (const [name, field] of Object.entries(declared) as [string, ContractField | undefined][]) {
     const needed = !!field?.required || field?.type === 'host_list';
+    if (secretGiven.includes(name)) continue;
     if (name in given) {
       const v = given[name];
       // A host list or a list may come as text, as the launch dialog takes it.
@@ -427,7 +430,7 @@ export function agentInputs(
       continue;
     }
     if (!needed) continue;
-    if (SECRET.test(name)) secretNeeded.push(name);
+    if (fieldSecret(name, field)) secretNeeded.push(name);
     else missing.push(name);
   }
   return { inputs, missing, secretNeeded, problems };

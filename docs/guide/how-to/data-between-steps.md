@@ -143,9 +143,10 @@ code
 - **Values:** a default or a literal is shown (`= 17.9.4`), cut in the middle when it is long. A
   `set_fact` value that is a template shows the template, and the variables it reads follow,
   indented. Nothing is rendered: only Ansible works out a template, when the run gets there.
-- **Secrets are never shown:** when a name on the way looks secret (password, token, key, vault),
-  a value is a vault value, or a step on the way has `no_log`, no value, default or template is
-  shown on any hop, only "secret: not shown".
+- **Secrets are never shown:** when an input on the way is marked **Secret** or a name on the way
+  looks secret (password, token, key, vault), a value is a vault value, or a step on the way has
+  `no_log`, no value, default or template is shown on any hop, only "secret: not shown". An input
+  whose **Secret** box is unticked is not a secret for its name.
 - **What the flow cannot know** says so: a name nothing in the flow sets reads "decided at run
   time (inventory, group_vars, facts or extra vars)", and an output a role sets reads "set by role
   … when it runs".
@@ -231,8 +232,10 @@ too: the flow input wins over it.
 
 What is never recorded, so it shows as **secret: not recorded**:
 
-- every input of a `no_log` step, an input with a secret-looking name (password, token, key,
-  vault, ...), and an input whose chain is secret;
+- every input of a `no_log` step, an input marked **Secret** or with a secret-looking name
+  (password, token, key, vault, ...), and an input whose chain is secret. A step input with a
+  secret-looking name still reads so after its **Secret** box is unticked; the flow's own value
+  under **In this run** is shown;
 - a value that holds a vaulted value anywhere inside it, or one of the run's secret inputs;
 - inside a recorded dictionary, the value of a secret-looking key shows as `********`.
 
