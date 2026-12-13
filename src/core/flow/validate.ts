@@ -401,12 +401,10 @@ function checkEdges(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 /**
- * AFD-309: a flow output reads a top-level step's output. A run with approvals carries only host
- * sets past each approval, so an output of a step before one has no value at the end.
+ * AFD-309: a flow output reads a top-level step's output. One of a step before an approval has
+ * its value at the end too: a run in parts carries the outputs that are read (AFD-420).
  */
 function checkFlowOutputs(model: FlowModel, add: (f: Finding) => void): void {
-  const root = model.levels.get(ROOT);
-  const gates = (root?.nodes ?? []).filter((n): n is FlowNode => n?.type === 'approval');
   for (const [name, field] of Object.entries(model.doc.flow?.outputs ?? {})) {
     const src = resolveFlowOutput(model, field?.from);
     if ('problem' in src) {
@@ -416,17 +414,7 @@ function checkFlowOutputs(model: FlowModel, add: (f: Finding) => void): void {
         message: `Flow output ${name} ${src.problem}`,
         path: ['flow', 'outputs', name, 'from'],
       });
-      continue;
     }
-    const before = gates.find((g) => upstreamNodes(model, g.id).some((u) => u.id === src.node.id));
-    if (before)
-      add({
-        code: 'flow-output-before-approval',
-        severity: 'warning',
-        message: `Flow output ${name} reads ${src.node.title}, which runs before the approval ${before.title}: a run carries only hosts past an approval, so the output has no value at the end. Take it from a step after the approval.`,
-        path: ['flow', 'outputs', name, 'from'],
-        node: src.node.id,
-      });
   }
 }
 

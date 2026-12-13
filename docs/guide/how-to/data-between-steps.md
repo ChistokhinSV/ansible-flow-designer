@@ -96,8 +96,10 @@ flow:
 - Each host that has the value at the end of the run gives it; a host without one is left out.
 - `from:` names a top-level step's output (`<step>.<output>[.path]`); it follows a renamed step or
   output.
-- A run with approvals carries only hosts past each approval, so an output of a step before one
-  has no value at the end (warning `flow-output-before-approval`).
+- A run that waits at an approval (Ansible Flow Server, an AWX workflow) runs in parts. The
+  outputs that a step input or a flow output reads are carried past each approval with the hosts,
+  so a step after the approval reads a value made before it. They are kept with the run while it
+  waits: do not pass secrets this way.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 

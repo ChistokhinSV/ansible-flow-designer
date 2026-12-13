@@ -123,11 +123,6 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A flow output (what a run gives back) reads nothing: its from: names no top-level step, or the step has no such output.',
     fix: "Point from: at a top-level step's output (<step>.<output>), or give the step that output first (set_io).",
   },
-  'flow-output-before-approval': {
-    meaning:
-      'A flow output reads a step that runs before an approval. A run with approvals carries only hosts past each approval, so the output has no value at the end of the run.',
-    fix: 'Take the output from a step after the approval (one that reads the value as an input, if need be).',
-  },
   'bad-name': {
     meaning:
       'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class).',

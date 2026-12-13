@@ -47,7 +47,7 @@ describe('flow outputs', () => {
     expect(doc(text).flow.outputs?.line?.from).toBe('make.text');
   });
 
-  it('are checked: a step and an output that exist; not taken before an approval', () => {
+  it('are checked: a step and an output that exist; one before an approval is carried', () => {
     expect(codes(withOutput(DATA, 'line', 'nobody.line'))).toContain('flow-output-unresolved');
     expect(codes(withOutput(DATA, 'line', 'produce.nothing'))).toContain('flow-output-unresolved');
     // check runs before the approval; change after it.
@@ -67,7 +67,12 @@ describe('flow outputs', () => {
         field: { type: 'string', from: 'check.window' },
       },
     );
-    expect(codes(before)).toContain('flow-output-before-approval');
+    // AFD-420: the value is carried past the approval, so this is no problem any more.
+    expect(codes(before).filter((c) => c.startsWith('flow-output'))).toEqual([]);
+    const code = optionA.generate(doc(before), { source: 'approval-segments.flow.yaml' });
+    expect(code.files.find((f) => f.name.endsWith('seg_start.yml'))?.text).toContain(
+      '(afd_check__window) | default(none)',
+    );
   });
 
   it('are recorded by one play before the outcome, on the hosts the run targets', () => {
