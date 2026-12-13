@@ -735,6 +735,33 @@ function RoleDoc({
             </tbody>
           </table>
         </>
+      ) : entry === 'main' && role.defaults && Object.keys(role.defaults).length ? (
+        <>
+          {/* AFD-432: no spec, so the role's defaults are what can be passed. */}
+          <p className="muted" data-role-defaults>
+            No argument spec (meta/argument_specs.yml): these are the variables of the role's
+            defaults, each optional.
+          </p>
+          <table className="afd-params">
+            <tbody>
+              {Object.entries(role.defaults).map(([name, o]) => (
+                <tr key={name}>
+                  <td className="mono">{name}</td>
+                  <td className="muted">{o.type}</td>
+                  <td>
+                    {o.description.split('\n')[0]}
+                    <OptionFacts option={o} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {role.vars?.length ? (
+            <p className="muted" data-role-vars>
+              Set by the role itself (vars), not to be passed: {role.vars.join(', ')}.
+            </p>
+          ) : null}
+        </>
       ) : (
         <p className="muted">
           This entry point has no argument spec (meta/argument_specs.yml): its variables are
@@ -858,7 +885,7 @@ function Configure({
     draft.kind === 'module'
       ? documentedOptions(draft.ref, doc?.options)
       : draft.kind === 'role'
-        ? role?.entry_points[entry]?.options
+        ? (role?.entry_points[entry]?.options ?? (entry === 'main' ? role?.defaults : undefined))
         : draft.kind === 'script'
           ? SCRIPT_OPTIONS
           : undefined;

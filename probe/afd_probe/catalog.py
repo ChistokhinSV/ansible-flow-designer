@@ -347,13 +347,100 @@ def _role_entry(role_dir: str, name: str, path: str) -> dict:
     tasks_dir = os.path.join(role_dir, "tasks")
     files = sorted(f for f in os.listdir(tasks_dir) if f.endswith((".yml", ".yaml")))
     tasks = [f.rsplit(".", 1)[0] for f in files]
-    return {
+    out = {
         "name": name,
         "path": path,
         "entry_points": entry_points,
         "tasks": tasks,
         "includes": _task_includes(tasks_dir, files, set(tasks)),
     }
+    # AFD-432: without a spec for main, the role's defaults are what can be passed to it.
+    if "main" not in entry_points:
+        defaults = _role_vars(role_dir, "defaults")
+        if defaults:
+            out["defaults"] = defaults
+        fixed = sorted(_role_vars(role_dir, "vars"))
+        if fixed:
+            out["vars"] = fixed
+    return out
+
+
+_SECRET_NAME = re.compile(r"pass(word|wd)?|secret|token|(^|_)key($|_)|credential", re.I)
+_TOP_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:")
+
+
+def _var_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    return "str" if isinstance(value, str) else "raw"
+
+
+def _comments(path: str) -> dict[str, str]:
+    """The comment lines right above each top-level key of a YAML file, as its description."""
+    out: dict[str, str] = {}
+    pending: list[str] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return out
+    for line in lines:
+        if line.startswith("#"):
+            pending.append(line.lstrip("#").strip())
+            continue
+        key = _TOP_KEY.match(line)
+        if key and pending:
+            out[key.group(1)] = " ".join(p for p in pending if p)
+        # A blank line or any other top-level line ends the comment block.
+        if not line.startswith(" "):
+            pending = []
+    return out
+
+
+def _role_vars(role_dir: str, part: str) -> dict[str, dict]:
+    """A role's defaults (or vars) as parameters: main.yml, or the files of a main/ folder.
+
+    A value is given as the default to show, never for a secret-looking name; a later file of the
+    folder wins, as Ansible reads them.
+    """
+    base = os.path.join(role_dir, part)
+    files = [os.path.join(base, f) for f in ("main.yml", "main.yaml")]
+    folder = os.path.join(base, "main")
+    if os.path.isdir(folder):
+        files += [
+            os.path.join(folder, f)
+            for f in sorted(os.listdir(folder))
+            if f.endswith((".yml", ".yaml"))
+        ]
+    found: dict[str, dict] = {}
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        data = _load_yaml(path)
+        if not isinstance(data, dict):
+            continue
+        notes = _comments(path)
+        for name, value in data.items():
+            if not isinstance(name, str):
+                continue
+            option: dict[str, Any] = {
+                "type": _var_type(value),
+                "description": notes.get(name, ""),
+            }
+            if _SECRET_NAME.search(name):
+                option["no_log"] = True
+            elif value not in (None, ""):
+                option["default"] = value
+            found[name] = option
+    return found
 
 
 def _subdirs(path: str) -> list[str]:

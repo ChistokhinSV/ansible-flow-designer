@@ -226,6 +226,13 @@ export interface RoleInfo {
    */
   collection?: string;
   version?: string;
+  /**
+   * AFD-432: for a role without an argument spec for `main`: the variables of its defaults as
+   * optional parameters (type guessed from the value, the comment above as the description, no
+   * default for a secret-looking name), and the names its vars set (which cannot be passed).
+   */
+  defaults?: Record<string, CatalogOption>;
+  vars?: string[];
 }
 
 /** Plugin docs plus the indexed version of its collection (stored as collection_version). */

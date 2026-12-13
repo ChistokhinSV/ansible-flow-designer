@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from afd_probe import catalog
 
@@ -58,3 +59,53 @@ def test_collection_roles_by_full_name_first_path_wins(tmp_path, monkeypatch):
     report = roles["acme.tools.report"]
     assert report["path"] == str(far).replace("\\", "/")
     assert "version" not in report
+
+
+def test_a_role_without_a_spec_offers_its_defaults(tmp_path, monkeypatch):
+    """AFD-432: type from the value, the comment above as the description, no secret default."""
+    role = tmp_path / "roles" / "worker"
+    (role / "tasks").mkdir(parents=True)
+    (role / "tasks" / "main.yml").write_text("- ansible.builtin.debug: {}\n")
+    (role / "defaults").mkdir()
+    (role / "defaults" / "main.yml").write_text(
+        "# The image the worker runs.\n"
+        "# Pinned by tag.\n"
+        "worker_image: registry.example.com/afs:1.4\n"
+        "\n"
+        "# Left over from above? No: a blank line ends a comment.\n"
+        "\n"
+        "worker_slots: 4\n"
+        "worker_registration_token: abc\n"
+        "worker_tags:\n"
+        "  - lab\n"
+    )
+    (role / "vars").mkdir()
+    (role / "vars" / "main.yml").write_text("worker_unit: afs-worker\n")
+    values = {
+        "defaults": {
+            "worker_image": "registry.example.com/afs:1.4",
+            "worker_slots": 4,
+            "worker_registration_token": "abc",
+            "worker_tags": ["lab"],
+        },
+        "vars": {"worker_unit": "afs-worker"},
+    }
+    monkeypatch.setattr(
+        catalog,
+        "_load_yaml",
+        lambda path: values.get(os.path.basename(os.path.dirname(path))),
+    )
+
+    entry = catalog._role_entry(str(role), "worker", "roles/worker")
+
+    assert entry["defaults"] == {
+        "worker_image": {
+            "type": "str",
+            "description": "The image the worker runs. Pinned by tag.",
+            "default": "registry.example.com/afs:1.4",
+        },
+        "worker_slots": {"type": "int", "description": "", "default": 4},
+        "worker_registration_token": {"type": "str", "description": "", "no_log": True},
+        "worker_tags": {"type": "list", "description": "", "default": ["lab"]},
+    }
+    assert entry["vars"] == ["worker_unit"]

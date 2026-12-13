@@ -34,6 +34,9 @@ the subflow's input takes it from where the step's input does. Defaults and vars
 (`defaults/main/*.yml`) are read like `main.yml`. Variables the tasks read that neither the role
 nor the step sets are named when the expansion is done: those your inventory or group_vars set are
 said with their file, and only the rest are unknown variables.
+A role default that holds a template (`seed_hosts: "{{ groups['lab'] }}"`) stays a template: the
+generated code renders it. An input of the subflow marked required with no source and no default
+is a warning: pick its source, give it a default, or clear Required when your inventory sets it.
 
 A copy is no longer the role: inventory and group_vars can now set the role's `vars`, which they
 could not before, and a change to the role does not reach the copy by itself. The designer shows a

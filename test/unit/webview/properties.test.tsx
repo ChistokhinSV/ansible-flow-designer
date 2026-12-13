@@ -285,6 +285,40 @@ describe('Details: Binding (AFD-43)', () => {
     });
   });
 
+  // AFD-432: a role with no argument spec says its defaults, which are what can be passed to it.
+  it('a role without an argument spec shows its defaults and what its vars set', async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    fireEvent.click(
+      await unfold('Change module').then((r) => within(r).getByRole('button', { name: 'Role' })),
+    );
+    const worker = {
+      name: 'worker',
+      path: 'roles/worker',
+      entry_points: {},
+      tasks: ['main'],
+      defaults: {
+        worker_image: {
+          type: 'str',
+          description: 'The image the worker runs.',
+          default: 'registry.example.com/afs:1.4',
+        },
+        worker_slots: { type: 'int', description: '', default: 4 },
+      },
+      vars: ['worker_unit'],
+    };
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    fireEvent.click(
+      within(screen.getByRole('list', { name: 'Roles' })).getByRole('button', { name: /^worker/ }),
+    );
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    const doc = document.querySelector('[data-doc="worker"]') as HTMLElement;
+    expect(doc.querySelector('[data-role-defaults]')).toBeTruthy();
+    expect(within(doc).getByText('worker_image')).toBeTruthy();
+    expect(within(doc).getByText('The image the worker runs.')).toBeTruthy();
+    expect(doc.querySelector('[data-role-vars]')?.textContent).toContain('worker_unit');
+  });
+
   // AFD-416: a script path the flow cannot run is refused at the field, and one the host refuses
   // is not left staged as if bound: the path field shows again.
   it('a script path that cannot run stays in the field; a refused one is not staged', async () => {

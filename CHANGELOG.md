@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Binding › Role:** a role without an argument spec offers the variables of its `defaults/main.yml` as optional parameters, each with the type of its value, its default and the comment above it as its description; the variables its `vars` set are named as not to be passed.
 - **Binding › Role** lists the roles of collections by full name (`acme.network.lab`) with their collection, version and argument specs: those the environment sees and those of a `collections/` folder in the repository. A full name that is not listed can be typed and used with `Enter`.
 - For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
 - For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
@@ -13,6 +14,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- An input's default that holds a template (`{{ groups['lab'] }}`, `registry.example.com/app:{{ version }}`) is rendered in the generated code; it reached the step as the template's text, so a role expanded into a subflow broke its templated defaults.
+- A subflow's required input that nothing gives a value (no source, no default) is a warning that says how to feed it; its steps failed at run time on an undefined variable.
 - **Expand into Subflow:** a value the step passed that is one of its own inputs (`'{{ token }}'`) stays wired to that input's source; it became a text default that was never rendered, or a required input with no source for a secret-looking name.
 - **Expand into Subflow** reads a role's defaults and vars kept as a folder (`defaults/main/*.yml`).
 - After **Expand into Subflow**, variables your inventory or group_vars set are said with their file, not listed as unknown variables.
