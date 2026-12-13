@@ -114,8 +114,13 @@ The same by hand:
   set `afd.runner.project` to `<workspace>/<project>`.
 - **The launch configuration:** the server runs a flow through a launch configuration of its
   project (inventory, image, credentials, start values). The one whose flow file is this flow is
-  used; with several, you pick one, and the pick is remembered for this workspace. Without one,
-  someone with edit access on the server adds it. Nothing is written to the flow file.
+  used. Nothing is written to the flow file.
+  - **With several,** you pick one at each run. The one used last comes first, so Enter repeats
+    it; **New launch configuration…** makes another.
+  - **Without one,** Run on Server offers to make it: "<flow name> (check)", in check mode. You
+    pick the inventory when the repository has several and `ansible.cfg` names none, and the
+    credentials when the workspace has some. This needs edit access to the flow on the server;
+    without it, someone with edit access adds the configuration there.
 
 ## Run
 

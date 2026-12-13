@@ -18,6 +18,7 @@ import {
   RunnerError,
   type RunnerRun,
 } from '../../node/runner/client';
+import { configChoices, freeConfigName, inventoryQuestion } from '../../node/runner/configChoice';
 import { devBundle } from '../../node/runner/devBundle';
 import { TIMEOUTS } from '../../node/timeouts';
 import type { AwxDeps } from '../awx/awxRun';
@@ -162,30 +163,100 @@ export async function projectOf(
   return project ? { id: project.id, workspace, key, commit: project.commit } : undefined;
 }
 
-/** The launch configuration of this flow: the remembered one, the only one, or the one picked. */
-async function configOf(
+/**
+ * AFD-441: a first launch configuration made from here, so a new flow reaches a server check
+ * without the browser: Check mode, the inventory ansible.cfg names (or the one picked), the
+ * credentials picked. Undefined when the person cancels.
+ */
+async function makeConfig(
   client: Client,
   project: string,
   flowFile: string,
+  flowName: string,
+  taken: string[],
+  ask: boolean,
+): Promise<RunnerConfig | undefined> {
+  const name = freeConfigName(flowName, taken);
+  let inventory: string | undefined;
+  let credentials: string[] = [];
+  if (ask) {
+    const make = 'Make';
+    const go = await vscode.window.showInformationMessage(
+      `No launch configuration yet. Make "${name}" (check mode)?`,
+      { modal: true },
+      make,
+    );
+    if (go !== make) return undefined;
+    const offer = await client.configOffer(project);
+    const question = inventoryQuestion(offer);
+    inventory = question.inventory;
+    if (question.pick) {
+      inventory = await vscode.window.showQuickPick(question.pick, { title: 'Inventory' });
+      if (!inventory) return undefined;
+    }
+    if (offer?.credentials.length) {
+      const picked = await vscode.window.showQuickPick(
+        [...offer.credentials.map((c) => ({ label: c.name, id: c.id })), { label: 'None', id: '' }],
+        { title: 'Credentials' },
+      );
+      if (!picked) return undefined;
+      credentials = picked.id ? [picked.id] : [];
+    }
+  }
+  try {
+    return await client.createConfig(project, {
+      name,
+      flowFile,
+      mode: 'check',
+      ...(inventory ? { inventory } : {}),
+      ...(credentials.length ? { credentials } : {}),
+    });
+  } catch (e) {
+    throw new Error(
+      `${flowFile} has no launch configuration, and none was made: ${(e as Error).message}`,
+    );
+  }
+}
+
+/**
+ * The launch configuration of this flow: the only one; with several, the one picked (the one used
+ * last comes first, so Enter repeats it, and New… makes another); with none, one made here.
+ */
+async function configOf(
+  client: Client,
+  project: string,
+  flow: { file: string; name: string },
   state: vscode.Memento,
-  named?: string,
-): Promise<RunnerConfig | undefined | null> {
-  const all = (await client.configs(project)).filter((c) => c.flowFile === flowFile);
-  if (named) return all.find((c) => c.name === named || c.id === named) ?? null;
-  const remembered = all.find((c) => c.id === state.get<string>(configKey(client.base, flowFile)));
-  if (remembered) return remembered;
-  if (all.length <= 1) return all[0] ?? null;
+  options: { named?: string; ask: boolean },
+): Promise<RunnerConfig | undefined> {
+  const every = await client.configs(project);
+  const all = every.filter((c) => c.flowFile === flow.file);
+  const taken = every.map((c) => c.name);
+  if (options.named) {
+    const found = all.find((c) => c.name === options.named || c.id === options.named);
+    if (!found) throw new Error(`No launch configuration ${options.named}`);
+    return found;
+  }
+  const key = configKey(client.base, flow.file);
+  if (all.length === 0)
+    return makeConfig(client, project, flow.file, flow.name, taken, options.ask);
+  if (all.length === 1 || !options.ask) return all.find((c) => c.id === state.get(key)) ?? all[0];
   const pick = await vscode.window.showQuickPick(
-    all.map((c) => ({
-      label: c.name,
-      description: `${c.mode}${c.inventory ? `, ${c.inventory}` : ''}`,
-      config: c,
-    })),
+    [
+      ...configChoices(all, state.get<string>(key)).map(({ config, lastUsed }) => ({
+        label: config.name,
+        description: `${config.mode}${config.inventory ? `, ${config.inventory}` : ''}${lastUsed ? ', used last' : ''}`,
+        config: config as RunnerConfig | undefined,
+      })),
+      { label: '$(add) New launch configuration…', config: undefined },
+    ],
     { title: `Launch configuration on ${client.base}`, ignoreFocusOut: true },
   );
   if (!pick) return undefined;
-  await state.update(configKey(client.base, flowFile), pick.config.id);
-  return pick.config;
+  const config =
+    pick.config ?? (await makeConfig(client, project, flow.file, flow.name, taken, true));
+  if (config) await state.update(key, config.id);
+  return config;
 }
 
 const ENDED = new Set(['succeeded', 'failed', 'cancelled', 'lost']);
@@ -292,13 +363,17 @@ export async function launchOnServer(
         `Ansible Flow Server ${client.base} has no project for this repository: clone it from the server, or set afd.runner.project to <workspace>/<project>`,
         'runner-project',
       );
-    const found = await configOf(client, project.id, flowFile, deps.state, options.config);
-    if (found === undefined) return fail(CANCELLED, 'cancelled');
-    if (found === null)
-      return fail(
-        `The project ${project.workspace}/${project.key} has no launch configuration for ${flowFile}: someone with edit access adds one on the server`,
-        'runner-project',
-      );
+    const found = await configOf(
+      client,
+      project.id,
+      { file: flowFile, name: doc.flow.name },
+      deps.state,
+      {
+        ...(options.config ? { named: options.config } : {}),
+        ask: !(deps.testMode && options.yes),
+      },
+    );
+    if (!found) return fail(CANCELLED, 'cancelled');
     config = found;
     projectId = project.id;
   } catch (e) {

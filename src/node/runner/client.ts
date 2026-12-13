@@ -51,6 +51,23 @@ export interface RunnerConfig {
   commit?: string;
 }
 
+/** What a new launch configuration is made of; the server fills in the rest. */
+export interface NewRunnerConfig {
+  name: string;
+  flowFile: string;
+  mode: 'check' | 'real';
+  inventory?: string;
+  credentials?: string[];
+}
+
+/** What the server offers for a first configuration (its first-check offer; AFD-441). */
+export interface RunnerConfigOffer {
+  inventories: string[];
+  /** The inventory ansible.cfg names: what a configuration without one runs with. */
+  cfgInventory?: string;
+  credentials: { id: string; name: string; kind: string }[];
+}
+
 /** What a launch would run (the server's PreparedLaunch, without its inputs). */
 export interface RunnerLaunch {
   commit: string;
@@ -345,6 +362,22 @@ export class RunnerClient {
   project = (id: string) => this.request<RunnerProject>('GET', `/api/v1/projects/${enc(id)}`);
   configs = (project: string) =>
     this.request<RunnerConfig[]>('GET', `/api/v1/projects/${enc(project)}/launch-configs`);
+  /** AFD-441: a launch configuration made from here (edit access on the flow). */
+  createConfig = (project: string, config: NewRunnerConfig) =>
+    this.request<RunnerConfig>('POST', `/api/v1/projects/${enc(project)}/launch-configs`, config);
+  /**
+   * AFD-441: the repository's inventories and the workspace's machine credentials, to make a
+   * first configuration; undefined when the server does not say (no edit access on the
+   * workspace, an older server): the configuration is then made with the server's defaults.
+   */
+  configOffer = (project: string) =>
+    this.request<RunnerConfigOffer>('GET', `/api/v1/projects/${enc(project)}/first-check`).catch(
+      (e: unknown) => {
+        if ((e as RunnerError).status && ((e as RunnerError).status as number) < 500)
+          return undefined;
+        throw e;
+      },
+    );
   check = async (config: string, req: LaunchRequest) =>
     (
       await this.request<{ launch: RunnerLaunch }>(

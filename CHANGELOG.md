@@ -10,6 +10,10 @@ All notable changes to Ansible Flow Designer.
 - For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
 - **Script steps:** a step can run a shell or Python script from the repository, on each host or on the machine that runs Ansible. Choose **Script** in the **Binding** tab and type its path. The script gets the step's inputs as JSON in `AFD_INPUT`, prints a JSON object for the step's outputs, and an exit code other than 0 sends the host to `failed_hosts`. It runs through Ansible, so it behaves the same in VS Code, AWX and Ansible Flow Server; a check run skips it, and a step that reads its output there fails naming that output (the AI tools' run check warns first). A script skipped because its `creates` path exists keeps the host going; one that prints something other than a JSON object fails the host saying so. A path the flow cannot run is refused at the path field, and a missing script or playbook file is also reported by the AI tools' `flow_validate`. Needs flow format 2.
 
+### Changed
+
+- **Run on Server** no longer stops at a flow with no launch configuration: it offers to make one in check mode, asking the inventory and credentials only when there is a choice. With several configurations it asks which at each run, the one used last first, and **New launch configuration…** makes another.
+
 ### Fixed
 
 - **Stop Run** ends every Ansible process of the run: the worker running a task (a long pause, say) no longer keeps running, and finishing its task on a host, after the run reads stopped.
