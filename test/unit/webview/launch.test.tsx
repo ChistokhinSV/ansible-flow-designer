@@ -315,3 +315,23 @@ describe('a flow with errors', () => {
     expect(sent('launchCancel')).toHaveLength(1);
   });
 });
+
+describe('what a check run cannot promise (AFD-445)', () => {
+  const realInCheck = {
+    steps: ['reload (role netops.os_upgrade: check_mode: false)'],
+    unchecked: ['audit (role acme.audit.report)'],
+  };
+
+  it('a check run names the steps that change hosts anyway, and the ones not read', () => {
+    const dialog = open({ ...plan, mode: 'check', realInCheck });
+    const box = dialog.querySelector('[data-launch-real="1"]');
+    expect(box?.textContent).toContain('This step changes hosts in this check run too:');
+    expect(box?.textContent).toContain('reload (role netops.os_upgrade: check_mode: false)');
+    expect(box?.querySelector('[data-launch-unread="1"]')?.textContent).toContain('acme.audit');
+  });
+
+  it('a real run does not say it', () => {
+    const dialog = open({ ...plan, realInCheck });
+    expect(dialog.querySelector('[data-launch-real]')).toBeNull();
+  });
+});

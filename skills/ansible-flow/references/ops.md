@@ -267,6 +267,7 @@ Move connected nodes of one level into a new subflow node; wires across the edge
 - `title` (string, required): Human name shown on the canvas.
 - `key` (string): Key of the new subflow; default: from the title.
 - `position` (object): Where the new subflow node goes; leave it out for automatic placement. Where the node goes: {x, y}, or exactly one of below / above / right_of / left_of naming a node of the same level (key, or subflow/step), with an optional gap in pixels (default 56 below/above, 48 beside); a relative place steps aside until it is free. Positions are per level (the top level, or the inside of one subflow): x,y is the top-left corner of the node box in canvas pixels, y grows down; start and end nodes are 136x40, all others 208x76; flows read top-down. A node without a position is placed by the canvas (auto-layout next to its neighbours) until the first move or tidy_up stores it, so positions can be left out. Placing a node on a level that is still auto-laid out also stores where the canvas shows the others, so nothing else moves.
+- `rolling` (integer | string): Run them in batches: hosts per batch (2) or a percentage ("25%"). Refused when a step needs plays of its own.
 
 ```json
 {"op":"extract_subflow","nodes":["backup","push-config","verify"],"title":"Fix NTP"}

@@ -152,7 +152,14 @@ export type Op =
   | { op: 'set_entry'; subflow: string; node: string | null }
   | { op: 'add_exit'; from: string; port: string; reason?: string }
   | { op: 'remove_exit'; from: string; port: string }
-  | { op: 'extract_subflow'; nodes: string[]; title: string; key?: string; position?: Place }
+  | {
+      op: 'extract_subflow';
+      nodes: string[];
+      title: string;
+      key?: string;
+      position?: Place;
+      rolling?: string | number;
+    }
   | { op: 'dissolve_subflow'; subflow: string }
   /** AFD-293: a role step into a subflow of the role's work, or an expanded one read again. */
   | { op: 'expand_role'; node: string; replace_changes?: boolean }
@@ -826,6 +833,7 @@ async function commandsOf(
           nodes: nodes.map((n) => n.id),
           title: op.title,
           ...(op.key ? { key: op.key } : {}),
+          ...(op.rolling !== undefined ? { rolling: op.rolling } : {}),
           // The extracted nodes leave the level: their positions are not frozen there.
           ...(where.freeze
             ? {

@@ -257,6 +257,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
             </div>
           ) : null}
           <Facts plan={plan} />
+          <RealInCheck plan={plan} />
           {/* AFD-376: the tick stays in view with Run (it hid under the footer below a vault field). */}
           <div className="afd-launch-footer">
             {plan.steps ? (
@@ -509,6 +510,49 @@ function Field({
 }
 
 /** What the run will touch, as the inventory says now; a real run's confirmation, in words. */
+/**
+ * AFD-445: the steps a check run cannot promise for: they, or tasks of their role or playbook, run
+ * for real in a check. Named here, beside Run, so a dry run that changes hosts is no surprise.
+ */
+function RealInCheck({ plan }: { plan: LaunchPlan }) {
+  const r = plan.realInCheck;
+  if (plan.mode !== 'check' || !r || r.steps.length + r.unchecked.length === 0) return null;
+  return (
+    <div className="afd-launch-facts tone-warn" role="status" data-launch-real={r.steps.length}>
+      {r.steps.length ? (
+        <>
+          <strong>
+            {r.steps.length === 1 ? 'This step changes' : 'These steps change'} hosts in this check
+            run too:
+          </strong>
+          <ul>
+            {r.steps.map((s) => (
+              <li key={s} className="mono">
+                {s}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {r.unchecked.length ? (
+        <>
+          <span>
+            Not read (their tasks are not in this repository), so they may change hosts in a check
+            run:
+          </span>
+          <ul data-launch-unread={r.unchecked.length}>
+            {r.unchecked.map((s) => (
+              <li key={s} className="mono">
+                {s}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function Facts({ plan }: { plan: LaunchPlan }) {
   if (plan.factsError)
     return (

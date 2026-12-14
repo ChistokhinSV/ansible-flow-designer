@@ -84,7 +84,9 @@ A step with no binding yet (no module, role or playbook) becomes a play that pri
 **Run as Skeleton** runs the generated playbook with `ansible-playbook --check` in your Ansible
 environment. Steps without code print their TODO, and bound modules run in check mode: they report
 what they would change, and only a task set to run even in a check (`check_mode: false`) changes the
-hosts. **Run mode** then shows how many hosts took each wire. Hello's steps are
+hosts. The launch dialog names those steps before you run: the steps set so in the flow, the role
+and playbook steps with such a task inside, and the role and playbook steps whose tasks are not in
+the repository (a collection's role), which it could not read. **Run mode** then shows how many hosts took each wire. Hello's steps are
 already bound to builtin modules, so its skeleton run on `localhost` says hello for real.
 
 ## Design and code stay apart

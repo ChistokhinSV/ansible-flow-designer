@@ -29,6 +29,36 @@ export function rollingObstacle(node: FlowNode): string | undefined {
   }
 }
 
+/** A batch size as `rolling` takes it: a number of hosts or a percentage. */
+export const isBatchSize = (text: string) => /^[1-9][0-9]*%?$/.test(text.trim());
+
+/**
+ * AFD-445: what keeps steps of one level from becoming a rolling subflow (Run in batches), before
+ * the subflow exists: the steps that need plays of their own, and what is around them.
+ */
+export function batchObstacles(
+  model: FlowModel,
+  ids: readonly string[],
+): { node: FlowNode; why: string }[] {
+  const out: { node: FlowNode; why: string }[] = [];
+  const picked = ids.map((id) => model.nodes.get(id)).filter((e) => !!e);
+  const level = picked[0]?.level;
+  for (const around of level ? enclosing(model, level) : []) {
+    if (around.settings?.inventory_target?.trim())
+      out.push({ node: around, why: 'the steps inside run on its inventory_target' });
+    if (around.settings?.rolling !== undefined)
+      out.push({ node: around, why: 'it runs in batches already, and holds these steps' });
+  }
+  for (const { node } of picked) {
+    const why =
+      node.type === 'start' || node.type === 'end'
+        ? 'start and end nodes stay on their level'
+        : rollingObstacle(node);
+    if (why) out.push({ node, why });
+  }
+  return out;
+}
+
 /** The steps that keep a rolling subflow from compiling into one play, and why. */
 export function rollingObstacles(
   model: FlowModel,

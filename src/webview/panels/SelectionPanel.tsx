@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { slugify } from '../../core/flow/ids';
 import { modelOf } from '../../core/flow/model';
+import { batchObstacles, isBatchSize } from '../../core/flow/rolling';
 import type { FlowNode, Ulid } from '../../core/flow/types';
 import { alignSelection, distributeSelection, resetPositions } from '../arrangeActions';
 import { command } from '../bus';
@@ -20,6 +21,7 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [batch, setBatch] = useState('1');
   const titleField = useRef<HTMLInputElement>(null);
   useFocusRequest('extractTitle', titleField);
   const editable = useEditable();
@@ -32,7 +34,8 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
   const at = nodes
     .map((n) => doc.layout?.[n.id] ?? snapshot?.autoPositions[n.id])
     .filter((p): p is { x: number; y: number } => !!p);
-  const extract = async () => {
+  const stops = batchObstacles(model, ids);
+  const extract = async (rolling?: string) => {
     setBusy(true);
     setError(null);
     // Nodes still at auto-layout positions are written too, so the rest of the level stays put.
@@ -44,6 +47,7 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
       kind: 'extractSubflow',
       nodes: ids,
       title: name,
+      ...(rolling ? { rolling } : {}),
       ...(at.length > 0
         ? { position: { x: Math.min(...at.map((p) => p.x)), y: Math.min(...at.map((p) => p.y)) } }
         : {}),
@@ -141,6 +145,53 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
           <span className="codicon codicon-type-hierarchy-sub" aria-hidden="true" /> Extract into
           Subflow
         </button>
+        {editable && mode === 'design' ? (
+          <div className="afd-batches" data-batches={stops.length}>
+            <h3>Run in Batches</h3>
+            <p className="muted">
+              The same subflow, set to rolling: a batch of hosts finishes every step inside before
+              the next batch starts.
+            </p>
+            {stops.length > 0 ? (
+              <>
+                <p className="muted">
+                  These steps need plays of their own, so they cannot be in it:
+                </p>
+                <ul className="afd-selection-list" data-batch-stops>
+                  {stops.map((o) => (
+                    <li key={`${o.node.id}:${o.why}`}>
+                      {o.node.title}: {o.why}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <>
+                <label className="afd-field">
+                  <span className="afd-label">Hosts per batch</span>
+                  <input
+                    type="text"
+                    value={batch}
+                    placeholder="1 or 25%"
+                    aria-invalid={!isBatchSize(batch)}
+                    onChange={(e) => setBatch(e.target.value)}
+                  />
+                  {isBatchSize(batch) ? null : (
+                    <span className="afd-help">A number of hosts, or a percentage like 25%</span>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy || !isBatchSize(batch)}
+                  onClick={() => void extract(batch.trim())}
+                >
+                  Extract and Run in Batches
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
         {error ? (
           <p className="afd-run-warning" role="alert" data-extract-error>
             <span className="codicon codicon-warning" aria-hidden="true" /> {error}
