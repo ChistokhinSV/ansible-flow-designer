@@ -249,6 +249,12 @@ export async function launchOnServer(
     config?: string;
     /** AFD-282: send the local work and check it (a dev run), without asking. */
     dev?: boolean;
+    /**
+     * AFD-438: for a dev run: the server environment (its name) and the inventory (a path in the
+     * repository) the work runs in, in place of the launch configuration's.
+     */
+    environment?: string;
+    inventory?: string;
   } = {},
 ): Promise<RunView> {
   const id = stamp();
@@ -281,6 +287,9 @@ export async function launchOnServer(
   let config: RunnerConfig;
   let projectId: string;
   let features: string[] = [];
+  // AFD-438: what a dev run names beyond its configuration, and what the confirmation says of it.
+  const chosen: { environment?: string; inventory?: string } = {};
+  let chosenLine: string | undefined;
   try {
     const meta = await client.meta();
     const why = incompatible(meta, formatOf(doc));
@@ -301,6 +310,34 @@ export async function launchOnServer(
       );
     config = found;
     projectId = project.id;
+    const inventory = (options.inventory ?? '').trim().replaceAll('\\', '/');
+    const relative = inventory && !/^([a-zA-Z]:|\/|~)/.test(inventory) ? inventory : '';
+    if (options.environment || relative) {
+      if (!features.includes('environments'))
+        chosenLine =
+          "This server runs your work in the launch configuration's environment and inventory (a newer server takes the ones chosen here)";
+      else {
+        if (options.environment) {
+          const env = (await client.environments(project.workspace)).find(
+            (e) => e.name === options.environment,
+          );
+          if (!env)
+            return fail(
+              `The server has no environment ${options.environment}: choose another with Switch Ansible Environment…`,
+              'runner-project',
+              'check',
+            );
+          chosen.environment = env.id;
+        }
+        if (relative) chosen.inventory = relative;
+        chosenLine = `Your work runs in: ${[
+          options.environment ? `environment ${options.environment}` : '',
+          relative ? `inventory ${relative}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ')}`;
+      }
+    }
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -359,6 +396,7 @@ export async function launchOnServer(
       ...(mayDev
         ? [
             'Check My Work on Server sends your work, committed or not, and checks it there (check mode: bound steps report what they would change).',
+            ...(chosenLine ? [chosenLine] : []),
           ]
         : []),
     ];
@@ -390,7 +428,11 @@ export async function launchOnServer(
 
   let run: RunnerRun;
   try {
-    run = await client.launch(config.id, { mode, inputs: asText, ...(dev ? { dev } : {}) });
+    run = await client.launch(config.id, {
+      mode,
+      inputs: asText,
+      ...(dev ? { dev, ...chosen } : {}),
+    });
   } catch (e) {
     return fail((e as Error).message, undefined, mode);
   }

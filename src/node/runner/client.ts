@@ -89,6 +89,29 @@ export interface LaunchRequest {
   limit?: string;
   /** The flow's inputs as typed text, by name. */
   inputs?: Record<string, string>;
+  /** AFD-438: a dev run only: the server environment (its id) and the inventory (a path) it uses. */
+  environment?: string;
+  inventory?: string;
+}
+
+/** AFD-438: an execution environment of a workspace, as much as the designer uses of it. */
+export interface RunnerEnvironment {
+  id: string;
+  name: string;
+  kind: 'spec' | 'image';
+  /** The image a run on the server gets now. */
+  current?: string;
+  /** The image as this machine pulls it, or why it cannot. */
+  pull?: { image?: string; why?: string };
+  catalog?: { ansibleCore?: string; collections?: Record<string, string> };
+}
+
+/** AFD-438: the collections whose plugin docs the server read from an environment's image. */
+export interface RunnerEnvCatalog {
+  state: 'ready' | 'loading' | 'error';
+  image?: string;
+  error?: string;
+  collections?: { name: string; version: string }[];
 }
 
 /** The REST API this client speaks. */
@@ -355,6 +378,16 @@ export class RunnerClient {
     ).launch;
   launch = (config: string, req: LaunchRequest) =>
     this.request<RunnerRun>('POST', `/api/v1/launch-configs/${enc(config)}/launch`, req);
+  /** AFD-438: the workspace's environments (servers with the `environments` feature say `pull`). */
+  environments = (workspace: string) =>
+    this.request<RunnerEnvironment[]>('GET', `/api/v1/workspaces/${enc(workspace)}/environments`);
+  environmentCatalog = (id: string) =>
+    this.request<RunnerEnvCatalog>('GET', `/api/v1/environments/${enc(id)}/catalog`);
+  collectionDocs = (id: string, name: string) =>
+    this.request<unknown>(
+      'GET',
+      `/api/v1/environments/${enc(id)}/catalog/collections/${enc(name)}`,
+    );
   run = (id: string) => this.request<RunnerRun>('GET', `/api/v1/runs/${enc(id)}`);
   /** How the run went, as the designer shows it (the server's RunView); 404 until it has one. */
   view = async (id: string) => {

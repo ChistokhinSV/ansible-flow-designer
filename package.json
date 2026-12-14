@@ -1338,6 +1338,12 @@
           "scope": "resource",
           "markdownDescription": "The server's project for this repository, as `<workspace>/<project>`. Not needed when the repository was cloned from the server: its git address names the project."
         },
+        "afd.runner.environment": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The name of an execution environment of the connected Ansible Flow Server. Module pickers and checks use its collections, read from the server without pulling its image, and _Check My Work on Server_ runs in it. Set by _Switch Ansible Environment…_. Empty: the local environment's."
+        },
         "afd.runner.verifyTls": {
           "type": "boolean",
           "default": true,

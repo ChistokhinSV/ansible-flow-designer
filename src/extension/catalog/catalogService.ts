@@ -25,6 +25,7 @@ import {
 } from '../../node/catalog/catalogIndex';
 import type { BuildJob, BuildResult } from '../../node/catalog/catalogWorker';
 import { checkedManifest } from '../../node/catalog/dumpFiles';
+import { type ServerCatalogSource, serverDumps } from '../../node/catalog/serverCatalog';
 import type { ProbeClient } from '../../node/env/probeClient';
 import { TIMEOUTS } from '../../node/timeouts';
 import type { ProbeManager } from '../env/environment';
@@ -52,7 +53,15 @@ export interface CatalogDeps {
   extensionUri: vscode.Uri;
   /** Remembers each folder's last index, so validation can use it without starting the probe. */
   state?: vscode.Memento;
+  /**
+   * AFD-438: the folder's Ansible Flow Server environment, when one is in use: its plugin docs
+   * come from the server, and no local environment is asked.
+   */
+  server?: (folder: vscode.Uri) => Promise<ServerCatalogSource | undefined>;
 }
+
+/** AFD-438: how often the server is asked again while it reads an image. */
+const SERVER_POLL_MS = 10_000;
 
 const stateKey = (folder: vscode.WorkspaceFolder) => `afd.catalog.index:${folder.uri.toString()}`;
 
@@ -144,6 +153,8 @@ export class CatalogService implements vscode.Disposable {
     const e = this.entry(folder);
     // AFD-171: an editor on Node before 22.13 has no SQLite; no probe is started for nothing.
     if (!sqliteAvailable()) throw new Error(sqliteMissing());
+    const server = await this.deps.server?.(folder.uri);
+    if (server) return this.loadFromServer(folder, server, rebuild, report, e);
     // Dumps run on a probe of their own, stopped when done (AFD-32).
     const probe = this.deps.probes.forFolder(folder.uri, 'catalog');
     if ('error' in probe) throw new Error(probe.error);
@@ -195,6 +206,56 @@ export class CatalogService implements vscode.Disposable {
       step('Reading plugin docs again…');
       manifest = checkedManifest(await call(), cache);
     }
+    return this.indexOf(folder, manifest, cache, probe.label, step, e);
+  }
+
+  /**
+   * AFD-438: the catalog of the server's environment: the server reads the image's plugin docs
+   * (minutes, the first time), they are fetched into the cache, and the index is built from them
+   * as from the probe's.
+   */
+  private async loadFromServer(
+    folder: vscode.WorkspaceFolder,
+    server: ServerCatalogSource,
+    rebuild: boolean,
+    report: (message: string) => void,
+    e: Entry,
+  ): Promise<CatalogIndex> {
+    await this.context(folder);
+    const label = `Ansible Flow Server: ${server.name}`;
+    const step = (message: string) => {
+      report(message);
+      this.set(folder, { state: 'loading', message, environment: label });
+    };
+    const cache = cacheDir(this.deps.storage);
+    step('Asking the server for the plugin docs of its environment…');
+    const until = Date.now() + TIMEOUTS.catalogDump;
+    let dumps = await serverDumps(server, cache, step);
+    while (dumps.state === 'loading') {
+      if (Date.now() > until) throw new Error('The server is still reading the image: try again');
+      step("The server is reading the image's plugin docs (a few minutes the first time)…");
+      await new Promise((r) => setTimeout(r, SERVER_POLL_MS));
+      dumps = await serverDumps(server, cache, step);
+    }
+    if (dumps.state === 'error') throw new Error(dumps.error);
+    const manifest = checkedManifest(dumps.manifest, cache);
+    if (rebuild) {
+      e.index?.close();
+      e.index = undefined;
+      rmSync(join(cache, indexName(manifest)), { force: true });
+    }
+    return this.indexOf(folder, manifest, cache, label, step, e);
+  }
+
+  /** The index of a manifest's dumps: opened when this exact set was indexed before, else built. */
+  private async indexOf(
+    folder: vscode.WorkspaceFolder,
+    manifest: Manifest,
+    cache: string,
+    label: string,
+    step: (message: string) => void,
+    e: Entry,
+  ): Promise<CatalogIndex> {
     const failed = manifest.collections.filter((c) => c.error).map((c) => c.name);
     const path = join(cache, indexName(manifest));
     let index = existsSync(path) ? CatalogIndex.open(path) : undefined;
@@ -210,10 +271,10 @@ export class CatalogService implements vscode.Disposable {
     e.index?.close();
     e.index = index;
     e.stale = false;
-    void this.deps.state?.update(stateKey(folder), { path, environment: probe.label });
+    void this.deps.state?.update(stateKey(folder), { path, environment: label });
     this.set(folder, {
       state: 'ready',
-      environment: probe.label,
+      environment: label,
       core: manifest.core,
       failed,
       ...index.stats(),

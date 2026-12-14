@@ -582,6 +582,11 @@ export type WebviewMessage =
     }
   | { type: 'launchCancel'; token: string }
   /**
+   * AFD-438: Check My Work on Server in the launch dialog (only when the plan has `server`): the
+   * working copy runs on Ansible Flow Server in check mode, with these inputs.
+   */
+  | { type: 'launchServer'; token: string; inputs: Record<string, unknown> }
+  /**
    * AFD-300: Save as Launch Configuration in the launch dialog (only when the plan's `canSave`):
    * the inputs as typed, secret ones left out. The dialog stays open.
    */

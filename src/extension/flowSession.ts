@@ -1050,6 +1050,11 @@ export class FlowSession implements vscode.Disposable {
       case 'launchCancel':
         dropLaunch(m.token);
         break;
+      case 'launchServer':
+        // AFD-438: the dialog's inputs go with the work; the server asks nothing again.
+        dropLaunch(m.token);
+        await vscode.commands.executeCommand(CMD.runnerLaunch, this.uri, m.inputs);
+        break;
       case 'launchSave':
         // AFD-300: offered by Ansible Flow Server only; VS Code's plans never have canSave.
         break;

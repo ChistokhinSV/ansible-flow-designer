@@ -219,6 +219,12 @@ export interface LaunchPlan {
     /** ADR-0040: Run ▾ › Debug: the run is a debug run (Run says Debug). */
     debug?: boolean;
   };
+  /**
+   * AFD-438: the host is connected to Ansible Flow Server: a check dialog offers Check My Work on
+   * Server. `environment`: the server environment the work runs in (absent: the launch
+   * configuration's).
+   */
+  server?: { environment?: string };
 }
 
 /**

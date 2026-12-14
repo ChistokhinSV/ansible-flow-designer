@@ -13,6 +13,8 @@ import {
   readFields,
 } from '../../core/run/launch';
 import { environmentFor } from '../env/environment';
+import { runnerConfigured } from '../runner/runnerRun';
+import { serverEnvironment } from '../runner/serverEnvironments';
 import { inputsKey } from './inputs';
 import { inventoryGroups, launchFacts, type RunDeps } from './runner';
 
@@ -93,6 +95,13 @@ export async function planLaunch(
       groupHosts,
       ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
+      ...(mode === 'check' && runnerConfigured(document.uri)
+        ? {
+            server: serverEnvironment(folder.uri)
+              ? { environment: serverEnvironment(folder.uri) }
+              : {},
+          }
+        : {}),
       environment: env.env.label,
       // AFD-379: with none set, Ansible's own default. AFD-385: or what ansible.cfg names.
       inventory: inventoryLine(

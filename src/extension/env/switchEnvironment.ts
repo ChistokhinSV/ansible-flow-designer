@@ -2,15 +2,24 @@
 // Palette. The environments the settings already describe are one click away; anything else is
 // Set Up Ansible Environment…. A switch is this workspace's (the user settings without a folder).
 import * as vscode from 'vscode';
+import { type ServerChoice, serverChoices } from '../../core/run/serverEnvironment';
 import { environmentSwitches, type SwitchChoice, switchWrites } from '../../core/run/switch';
 import { programsOnPath } from '../ai/launcher';
+import { runnerConfigured } from '../runner/runnerRun';
+import { serverEnvironment, serverEnvironments } from '../runner/serverEnvironments';
 import { environmentFor } from './environment';
 import { setUpEnvironment, wslDistros } from './setupEnvironment';
 
-type Pick = vscode.QuickPickItem & { choice?: SwitchChoice; setup?: true };
+type Pick = vscode.QuickPickItem & { choice?: SwitchChoice; server?: ServerChoice; setup?: true };
 
-/** Resolves true when the environment was changed. */
-export async function switchEnvironment(scope?: vscode.Uri): Promise<boolean> {
+/**
+ * Resolves true when the environment was changed. `secrets` (AFD-438): the connected Ansible Flow
+ * Server's environments are offered too.
+ */
+export async function switchEnvironment(
+  scope?: vscode.Uri,
+  secrets?: vscode.SecretStorage,
+): Promise<boolean> {
   const folder =
     (scope && vscode.workspace.getWorkspaceFolder(scope)) ?? vscode.workspace.workspaceFolders?.[0];
   const afd = vscode.workspace.getConfiguration('afd', folder?.uri);
@@ -45,6 +54,32 @@ export async function switchEnvironment(scope?: vscode.Uri): Promise<boolean> {
     },
     now.ok ? now.env : undefined,
   );
+  // AFD-438: the server's environments: their modules for pickers and checks, and their image
+  // for local runs when this machine can pull it.
+  const serverItems: Pick[] = [];
+  if (folder && secrets && runnerConfigured(folder.uri)) {
+    const listed = await serverEnvironments(folder.uri, secrets);
+    serverItems.push({ label: 'Ansible Flow Server', kind: vscode.QuickPickItemKind.Separator });
+    if ('error' in listed)
+      serverItems.push({
+        label: "The server's environments are not offered",
+        detail: listed.error,
+        iconPath: new vscode.ThemeIcon('warning'),
+      });
+    else
+      for (const server of serverChoices(
+        listed.environments,
+        { environment: serverEnvironment(folder.uri), image },
+        found.has('docker') || found.has('podman'),
+      ))
+        serverItems.push({
+          label: server.label,
+          detail: server.detail,
+          description: server.current ? 'in use' : undefined,
+          iconPath: new vscode.ThemeIcon(server.current ? 'check' : 'blank'),
+          server,
+        });
+  }
   const items: Pick[] = [
     ...choices.map(
       (choice): Pick => ({
@@ -55,6 +90,7 @@ export async function switchEnvironment(scope?: vscode.Uri): Promise<boolean> {
         choice,
       }),
     ),
+    ...serverItems,
     { label: '', kind: vscode.QuickPickItemKind.Separator },
     {
       label: 'Set Up Another…',
@@ -69,6 +105,29 @@ export async function switchEnvironment(scope?: vscode.Uri): Promise<boolean> {
   });
   if (!picked) return false;
   if (picked.setup) return setUpEnvironment();
+  if (picked.server) {
+    if (picked.server.current) return false;
+    await afd.update(
+      'runner.environment',
+      picked.server.environment || undefined,
+      vscode.ConfigurationTarget.Workspace,
+    );
+    if (picked.server.image) {
+      await afd.update('environment.kind', 'container', vscode.ConfigurationTarget.Workspace);
+      await afd.update(
+        'environment.image',
+        picked.server.image,
+        vscode.ConfigurationTarget.Workspace,
+      );
+    }
+    vscode.window.setStatusBarMessage(
+      picked.server.environment
+        ? `Modules of the server environment ${picked.server.environment}`
+        : 'Modules of the local environment',
+      5000,
+    );
+    return true;
+  }
   const choice = picked.choice;
   if (!choice || choice.current) return false;
   const target = folder ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;

@@ -143,6 +143,17 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     setVault('');
     useUi.getState().setLaunch(null);
   };
+  // AFD-438: the working copy, checked on Ansible Flow Server with what the dialog holds.
+  const onServer = () => {
+    const r = readFields(plan.fields, texts);
+    if ('error' in r) {
+      setProblem({ field: r.field, text: r.error });
+      document.getElementById(`afd-launch-${r.field}`)?.focus();
+      return;
+    }
+    send({ type: 'launchServer', token: plan.token, inputs: r.inputs });
+    useUi.getState().setLaunch(null);
+  };
   // AFD-300: the inputs as typed, kept by the host as a launch configuration; secrets never are.
   const save = () => {
     const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
@@ -299,6 +310,21 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
               {plan.canSave ? (
                 <button type="button" className="secondary" onClick={save} data-launch-save>
                   Save as Launch Configuration…
+                </button>
+              ) : null}
+              {plan.server && !real && !debug ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={onServer}
+                  data-launch-server
+                  title={
+                    plan.server.environment
+                      ? `Sends your work and checks it on Ansible Flow Server, in its environment ${plan.server.environment}`
+                      : 'Sends your work and checks it on Ansible Flow Server'
+                  }
+                >
+                  Check My Work on Server
                 </button>
               ) : null}
               <button type="button" className="secondary" onClick={close}>
