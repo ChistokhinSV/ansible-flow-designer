@@ -730,6 +730,56 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     });
   });
 
+  // AFD-454: what reverses a step could only be written in the YAML.
+  describe('Undo: what reverses this step (AFD-454)', () => {
+    const undo = {
+      kind: 'module' as const,
+      ref: 'cisco.ios.ios_config',
+      params: { lines: ['no ntp'] },
+    };
+    const section = () => document.querySelector('[data-section="undo"]') as HTMLElement;
+
+    it('a step without one offers Set Undo…, which opens the binding picker', async () => {
+      withSettings({});
+      await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.querySelector('summary')?.textContent).toBe('Undo: what reverses this step');
+      expect(section().textContent).toContain('Nothing runs it by itself.');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Set Undo…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      // Nothing chosen yet: the picker's search, and nothing to save.
+      expect(editor.querySelector('.afd-impl-find')).toBeTruthy();
+      expect(
+        (within(editor).getByRole('button', { name: 'Save Undo' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      expect(section().querySelector('[data-undo-editor]')).toBeNull();
+      expect(commands()).toEqual([]);
+    });
+
+    it('one that is set is named in the summary; Change… saves it as the undo, Remove clears it', async () => {
+      withSettings({}, (_copy, n) => {
+        n.undo = undo;
+      });
+      const id = await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.open).toBe(true);
+      expect(fold.querySelector('summary')?.textContent).toBe(
+        'Undo: what reverses this step · module: cisco.ios.ios_config',
+      );
+      expect(section().querySelector('[data-undo]')?.textContent).toContain('1 parameter');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Change…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Save Undo' }));
+      // The undo, not the step's binding; and no result registered for it by default.
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo } }]);
+      posted.length = 0;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(within(section()).getByRole('button', { name: 'Remove' }));
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo: null } }]);
+    });
+  });
+
   // AFD-453: more keywords as fields, in the fold that asks their question.
   describe('keyword fields in their folds (AFD-453)', () => {
     const withKeywords = (keywords: Record<string, unknown>, settings: FlowNode['settings'] = {}) =>

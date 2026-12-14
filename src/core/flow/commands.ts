@@ -93,6 +93,8 @@ export type FlowCommand =
       inputs?: Record<string, ContractField>;
       /** Bound from the start (M6 "Add to subflow": a role task file becomes a step). */
       impl?: ImplBinding;
+      /** AFD-454: what reverses the step, from the start. */
+      undo?: ImplBinding;
       position?: Position;
       /** Wire this output port to the new node's `in`. */
       connectFrom?: PortRef;
@@ -366,6 +368,11 @@ export interface NodePatch {
   notify?: string[] | null;
   /** AFD-292: marks a handler (with the topics it listens to); null makes it a plain step. */
   notified?: NotifiedFields | null;
+  /**
+   * AFD-454: what reverses the step (a binding), replacing it; null removes it. The Rollback
+   * pattern builds its steps from these; nothing runs one by itself.
+   */
+  undo?: ImplBinding | null;
 }
 
 /** An approval's fields as written: names trimmed, empty and repeated ones left out. */
@@ -739,6 +746,7 @@ interface NodeSpec {
   inputs?: Record<string, ContractField>;
   settings?: NodeSettings;
   impl?: ImplBinding;
+  undo?: ImplBinding;
 }
 
 /** A new node's YAML; `taken` holds the level's keys and receives the new one. */
@@ -771,6 +779,8 @@ function nodeItem(
     // AFD-232: born bound, so implemented (AFD-31); format 2 settles the status itself.
     if (node.status) node.status = 'implemented';
   }
+  if (spec.undo?.ref?.trim() && (spec.type === 'task' || spec.type === 'subflow'))
+    node.undo = implValue(spec.undo);
   return { id, item: node };
 }
 
@@ -1350,6 +1360,7 @@ function updateNode(
     setField(tx, path, k, patch[k] as YamlValue | undefined, NODE_ORDER);
   }
   if (patch.disabled !== undefined) setDisabled(tx, [cmd.id], patch.disabled === true);
+  if (patch.undo !== undefined) setUndo(tx, cmd.id, patch.undo);
   // Format 1 calls it handler (AFD-52); a format 1 name left in a format 2 node goes with the edit.
   if (patch.purpose !== undefined) {
     const key = purposeKey(state(tx).doc);
@@ -1730,6 +1741,28 @@ function implValue(impl: ImplBinding): YamlValue {
   if (impl.keywords && Object.keys(impl.keywords).length > 0)
     out.keywords = impl.keywords as YamlValue;
   return out;
+}
+
+/** AFD-454: what reverses a step. The same rules as its binding; it takes no task keywords. */
+function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void {
+  const { node, path } = nodeAt(state(tx), id);
+  if (!undo) {
+    setField(tx, path, 'undo', null, NODE_ORDER);
+    return;
+  }
+  if (node.type !== 'task' && node.type !== 'subflow')
+    throw new CommandError('bad-type', `A ${node.type} node has nothing to undo`);
+  if (!undo.ref?.trim())
+    throw new CommandError('bad-ref', 'Choose the module, role, playbook or script that undoes it');
+  const bad = undo.register ? varNameProblem(undo.register) : undefined;
+  if (bad) throw new CommandError('bad-name', bad);
+  if (undo.kind === 'script') {
+    requireFormat(state(tx).doc, 2, 'A script step');
+    const problem = scriptPathProblem(undo.ref) ?? scriptParamsProblem(undo.params);
+    if (problem) throw new CommandError('bad-ref', problem);
+  }
+  const { keywords: _none, ...binding } = undo;
+  setField(tx, path, 'undo', implValue({ ...binding, ref: undo.ref.trim() }), NODE_ORDER);
 }
 
 function setBinding(

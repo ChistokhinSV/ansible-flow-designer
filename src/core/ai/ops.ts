@@ -87,6 +87,8 @@ export type Op =
       outputs?: Record<string, ContractField>;
       settings?: NodeSettings;
       impl?: ImplBinding;
+      /** AFD-454: what reverses the step. */
+      undo?: ImplBinding;
       position?: Place;
     }
   | {
@@ -105,6 +107,8 @@ export type Op =
       branches?: number | null;
       /** AFD-242 */
       disabled?: boolean | null;
+      /** AFD-454: what reverses the step; null removes it. */
+      undo?: ImplBinding | null;
       settings?: { [K in keyof NodeSettings]?: NodeSettings[K] | null };
       keywords?: Record<string, unknown> | null;
       /** AFD-273 */
@@ -198,7 +202,8 @@ export type Op =
       key?: string;
     }
   | { op: 'unplace'; nodes?: string[]; level?: string }
-  | { op: 'bind'; node: string; impl: ImplBinding | null }
+  /** `as: undo` (AFD-454): the binding is what reverses the step, not what it runs. */
+  | { op: 'bind'; node: string; impl: ImplBinding | null; as?: 'step' | 'undo' }
   | { op: 'tidy_up'; level?: string }
   | { op: 'upgrade_format' };
 
@@ -606,6 +611,7 @@ async function commandsOf(
         ...(op.outcome ? { outcome: op.outcome } : {}),
         ...(op.inputs ? { inputs: op.inputs } : {}),
         ...(op.impl ? { impl: op.impl } : {}),
+        ...(op.undo ? { undo: op.undo } : {}),
         ...(after ? { connectFrom: { node: after.node.id, port: after.port } } : {}),
         ...(wire ? { insertOn: wire.edge } : {}),
         ...(failed ? { wireFailedTo: failed.id } : {}),
@@ -840,6 +846,7 @@ async function commandsOf(
     }
     case 'bind': {
       const node = resolveNode(st.model, op.node);
+      if (op.as === 'undo') return [{ kind: 'updateNode', id: node.id, patch: { undo: op.impl } }];
       return [{ kind: 'setBinding', id: node.id, impl: op.impl }];
     }
     case 'dissolve_subflow':

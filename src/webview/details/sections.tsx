@@ -62,6 +62,7 @@ import {
 } from './KeywordFields';
 import { DetailsReadOnly, useDetailsReadOnly } from './readOnly';
 import { TimingField } from './TimingField';
+import { UndoFold } from './UndoFold';
 import { otherKeywords, WhenLoop } from './WhenLoop';
 
 const HANDLERS: (HandlerKind | '')[] = ['', 'rollback', 'notify', 'retry', 'exclude'];
@@ -1174,6 +1175,7 @@ export function BehaviorSection({
   // failure handling only read there.
   const outer = useDetailsReadOnly();
   const graphOnly = useUi((s) => s.mode === 'code');
+  const flowDoc = useUi((s) => s.snapshot?.doc);
   return (
     <div className="afd-details-page">
       <DetailsReadOnly.Provider value={outer || graphOnly}>
@@ -1187,6 +1189,7 @@ export function BehaviorSection({
           ) : null}
         </fieldset>
       </DetailsReadOnly.Provider>
+      {handled && flowDoc ? <UndoFold node={node} model={modelOf(flowDoc)} /> : null}
       {designable ? (
         <section className="afd-section" data-section="execution">
           <h3>How it runs</h3>

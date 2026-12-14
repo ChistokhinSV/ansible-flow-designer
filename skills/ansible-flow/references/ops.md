@@ -28,6 +28,7 @@ Add a node. after continues from an output port: a free port is wired to the new
 - `outputs` (map of object): Values the node produces for later nodes.
 - `settings` (object): How the node runs (play keywords).
 - `impl` (object | null): What the node runs: a module, a role or a playbook. Absent: a TODO stub.
+- `undo` (object | null): What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.
 - `position` (object): Where the new node goes; leave it out for automatic placement. Where the node goes: {x, y}, or exactly one of below / above / right_of / left_of naming a node of the same level (key, or subflow/step), with an optional gap in pixels (default 56 below/above, 48 beside); a relative place steps aside until it is free. Positions are per level (the top level, or the inside of one subflow): x,y is the top-left corner of the node box in canvas pixels, y grows down; start and end nodes are 136x40, all others 208x76; flows read top-down. A node without a position is placed by the canvas (auto-layout next to its neighbours) until the first move or tidy_up stores it, so positions can be left out. Placing a node on a level that is still auto-laid out also stores where the canvas shows the others, so nothing else moves.
 
 ```json
@@ -49,6 +50,7 @@ Change fields of a node; null removes a field. A new key renames the node: from:
 - `join_mode` (all | any | null): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `branches` (integer | null): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
 - `disabled` (boolean | null): true: the node is switched off. Hosts that reach it pass straight on to where its one wired main output leads, and its tasks are not generated. Not for start and end nodes.
+- `undo` (object | null): What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.
 - `approval` (object | null): Approval nodes only: who may decide (approvers: user logins or group names), who is told (notify), what they read (message), replacing what it has; null removes them. Read by runners that wait for a person (Ansible Flow Server); AWX sets approvers in AWX.
 - `notify` (array | null): Handlers this step notifies when it changes something (Ansible notify): a handler step key on this level, or a topic handlers listen to; replaces the list, null removes it. Only a step bound to a module reports a change.
 - `notified` (object | null): Marks a step as a handler (Ansible handlers): it runs at its place for the hosts on which a step notifying it changed something; listen: topics it answers to besides its key. Null makes it a plain step. Put the handler after the steps that notify it, on the same level.
@@ -343,6 +345,7 @@ Bind what the node runs (a module, role, playbook or script), or null for a TODO
 
 - `node` (string, required): A node by key (check-ntp), or subflow/step for a step inside a subflow (fix-ntp/push-config).
 - `impl` (object | null, required): The binding; null removes it.
+- `as` (step | undo): undo: the binding is what reverses the step (the Rollback pattern builds its undo steps from these), not what it runs. Default: step.
 
 ```json
 {"op":"bind","node":"check-ntp","impl":{"kind":"module","ref":"cisco.ios.ios_command","params":{"commands":["show ntp associations"]},"register":"ntp"}}

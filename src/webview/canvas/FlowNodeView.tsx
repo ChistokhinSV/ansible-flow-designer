@@ -697,6 +697,16 @@ const NodeBody = memo(function NodeBody({
         <StatusMark status={status} gap={gap} hurt={hurt} />
       )}
       <Title node={node} />
+      {/* AFD-454: the step says what reverses it; the hover card shows what. */}
+      {node.undo?.ref ? (
+        <span
+          className="afd-node-undo codicon codicon-discard"
+          role="img"
+          aria-label={`Has an undo: ${node.undo.kind}: ${node.undo.ref}`}
+          title={`Undo: ${node.undo.kind}: ${node.undo.ref}`}
+          data-node-undo
+        />
+      ) : null}
     </div>
   );
   if (near)

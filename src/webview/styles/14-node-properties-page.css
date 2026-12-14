@@ -958,6 +958,14 @@
   min-width: 0;
 }
 
+/* AFD-454: the undo's own Save and Cancel, under the binding picker it borrows. */
+.afd-undo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 /* The common task keywords, one click each (AFD-103, round 3: R3). */
 .afd-keyword-chips {
   display: flex;

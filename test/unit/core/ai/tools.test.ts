@@ -103,6 +103,70 @@ describe('AI tools', () => {
     expect((await call(io, 'flow_validate', { flow: EDGE })).text).toContain('open-fail-port');
   });
 
+  it('AFD-454: an undo set by the ops is what Rollback builds its step from; a step without one gets a note', async () => {
+    const io = memoryIO();
+    const path = 'flows/hello.flow.yaml';
+    io.files.set(path, read('samples/hello.flow.yaml'));
+    const edit = async (ops: unknown[]) => {
+      const r = await call(io, 'flow_edit', { path, ops });
+      expect(r.isError, r.text).toBeUndefined();
+      return parse(io.files.get(path) as string) as FlowDocument;
+    };
+    const step = (doc: FlowDocument, key: string) => doc.nodes.find((n) => n.key === key);
+    const restore = {
+      kind: 'module' as const,
+      ref: 'ansible.builtin.debug',
+      params: { msg: 'facts cache cleared' },
+    };
+    // bind as undo leaves what the step runs alone; update_node sets and removes one.
+    let doc = await edit([
+      { op: 'bind', node: 'facts', as: 'undo', impl: restore },
+      {
+        op: 'update_node',
+        node: 'ping',
+        undo: { kind: 'role', ref: 'netops.unping', keywords: { when: 'never' } },
+      },
+    ]);
+    expect(step(doc, 'facts')?.impl?.ref).toBe('ansible.builtin.setup');
+    expect(step(doc, 'facts')?.undo).toEqual(restore);
+    // An undo takes no task keywords: it becomes a step of its own, with its own.
+    expect(step(doc, 'ping')?.undo).toEqual({ kind: 'role', ref: 'netops.unping' });
+    doc = await edit([{ op: 'update_node', node: 'ping', undo: null }]);
+    expect(step(doc, 'ping')?.undo).toBeUndefined();
+    // A new node is born with one.
+    doc = await edit([
+      {
+        op: 'add_node',
+        type: 'task',
+        title: 'Tag hosts',
+        on_wire: 'facts.ok_hosts',
+        impl: { kind: 'module', ref: 'ansible.builtin.set_fact', params: { tagged: true } },
+        undo: { kind: 'module', ref: 'ansible.builtin.set_fact', params: { tagged: false } },
+      },
+    ]);
+    expect(step(doc, 'tag-hosts')?.undo?.params).toEqual({ tagged: false });
+
+    // Rollback from the last step: "Undo …" for each step before it, bound where one has an undo.
+    doc = await edit([
+      { op: 'disconnect', from: 'say-hello.failed_hosts' },
+      { op: 'apply_pattern', at: 'say-hello.failed_hosts', pattern: 'rollback' },
+    ]);
+    const inner = step(doc, 'rollback')?.subflow?.nodes ?? [];
+    const made = Object.fromEntries(inner.map((n) => [n.title, n.impl]));
+    expect(made['Undo Gather facts'] ?? made[`Undo ${step(doc, 'facts')?.title}`]).toEqual(restore);
+    expect(made[`Undo ${step(doc, 'tag-hosts')?.title}`]?.params).toEqual({ tagged: false });
+    expect(made[`Undo ${step(doc, 'ping')?.title}`]).toBeUndefined();
+
+    // Check Flow names the bound steps Rollback reverses that do not say how, as notes.
+    const checked = validateFlow(doc, schema(doc)).findings.filter(
+      (f) => f.code === 'undo-missing',
+    );
+    expect(checked.map((f) => [f.severity, f.node]).sort()).toEqual(
+      [step(doc, 'ping')?.id, step(doc, 'say-hello')?.id].map((id) => ['info', id]).sort(),
+    );
+    expect(checked[0]?.message).toContain('does not say what undoes it');
+  });
+
   it('AFD-219: an edit that grows a level past 8 steps hints at a subflow; other edits do not', async () => {
     const io = memoryIO();
     const edit = async (ops: unknown[]) => {
