@@ -275,7 +275,7 @@ export function readOnlyReason(mode: Mode): string | undefined {
   return mode === 'run'
     ? 'Run mode only reads: switch to Design to change the flow'
     : mode === 'code'
-      ? 'The graph is read-only in Code mode (bindings stay editable): switch to Design'
+      ? 'The graph is read-only in Code mode (bindings and how a step runs stay editable): switch to Design'
       : undefined;
 }
 

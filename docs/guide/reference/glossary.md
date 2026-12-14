@@ -79,7 +79,7 @@ the Command Palette and these pages are checked against the **Not** column. Back
 | Legend               | the "?" popover in the palette: what the port and wire styles mean, and each port                                                               |                                                                                                               |
 | Quick Add            | the dialog that adds a node: its type, title (which also finds a module or role to bind), intent and extra ports                                |                                                                                                               |
 | readiness            | the flow panel's count of steps per status and of open fail ports                                                                               |                                                                                                               |
-| Behavior tab         | the Details tab of a step's ports, failures and handlers, and how it runs: Targeting, Privilege, Timing, Tags, Task keywords                    |                                                                                                               |
+| Behavior tab         | the Details tab of a step's ports, failures and handlers, and how it runs: When and loop, Targeting, Privilege, Timing, Tags, Other keywords    |                                                                                                               |
 
 ## Actions
 

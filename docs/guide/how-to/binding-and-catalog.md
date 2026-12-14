@@ -85,7 +85,7 @@ While the flow file has YAML errors or missing IDs, the Details are read-only; f
 
 ## Jinja in fields
 
-Parameter values, list items, variables and facts, the Timing fields, the Task keywords box, a
+Parameter values, list items, variables and facts, the Timing fields, the When and loop fields, the Other keywords box, a
 decision's Condition and Until show their Jinja in VS Code's default colours: delimiters,
 variables, functions and filters, strings, numbers and keywords, and the `%` codes of a date
 format.
@@ -120,14 +120,34 @@ Inside `{{ }}`, `{% %}`, or a field that is a test without braces, a list opens 
 
 ## Task keywords
 
-The **Behavior** tab's **How it runs** part has a fold of its own, **Task keywords**: a YAML map written on the generated
-task as is, for what a playbook task would say. Examples: `when`, `loop` (or `with_items`),
-`ignore_errors`, `changed_when`, `failed_when`, `delegate_to`, `run_once`, `no_log`,
-`become_user`, `environment`. Imported playbooks keep their tasks' keywords here.
+A step's task keywords are what a playbook task would say beside its module: `when`, `loop`,
+`ignore_errors`, `delegate_to` and the like. They are written on the generated task as they are,
+and imported playbooks keep their tasks' keywords. The **Behavior** tab's **How it runs** part
+edits them in two folds.
 
-- **One click for the common ones:** `+ no_log`, `+ ignore_errors` and `+ run_once` add their line
-  and save it; `+ when`, `+ loop`, `+ delegate_to` and `+ changed_when` add theirs and put the
-  cursor where the value goes. A keyword already set has its button greyed out.
+**When and loop**, the first fold, has a field for each of the ones most steps use:
+
+| Field           | Keyword         | What to type                                                             |
+| --------------- | --------------- | ------------------------------------------------------------------------ |
+| Run when        | `when`          | a test without braces: `ansible_network_os == "ios"`                     |
+| Repeat for each | `loop`          | a list, as a template: `{{ uplinks }}`; parameters read `{{ item }}`     |
+| Changed when    | `changed_when`  | a test; `false` for a step that only reads                               |
+| Failed when     | `failed_when`   | a test                                                                   |
+| On failure      | `ignore_errors` | the host stops and takes the failed port, or carries on through ok_hosts |
+- An emptied field removes its keyword. The tests complete as [Jinja in fields](#jinja-in-fields)
+  does, with the step's inputs and its own result.
+- A value a field cannot hold (several conditions as a list, a loop written as a list, a
+  `with_items` loop) stays as YAML under **Other keywords**, and the field says so. A `with_list`
+  loop offers **Change to loop**.
+- These fields, like the rest of **How it runs**, can also be changed in Code mode: they change
+  what the step's task says, not the graph.
+
+**Other keywords** is a YAML map for the rest: `delegate_to`, `run_once`, `no_log`, `check_mode`,
+`environment`, `vars` (module steps) and any other task keyword.
+
+- **One click for the common ones:** `+ no_log` and `+ run_once` add their line and save it;
+  `+ delegate_to` and `+ check_mode` add theirs and select the value to replace. A keyword already
+  set has its button greyed out.
 - **The box helps as an editor does:** keys, strings, values and comments are coloured, and the
   Jinja in values too (`when`, `changed_when` and `failed_when` as tests), with the completion list
   of [Jinja in fields](#jinja-in-fields); the line a YAML error names is underlined while you type
@@ -135,8 +155,8 @@ task as is, for what a playbook task would say. Examples: `when`, `loop` (or `wi
   continues a list after `- item`, and ends the list on an empty item.
 
 ```yaml
-when: version_check.stdout is version('17.9', '<')
-loop: "{{ uplinks }}"
+delegate_to: localhost
+run_once: true
 ```
 
 - **Hosts a condition skips**, and hosts whose failure `ignore_errors` lets pass, leave through

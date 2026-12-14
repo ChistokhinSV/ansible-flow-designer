@@ -191,8 +191,10 @@ export function Details({ id, context }: { id: string; context?: boolean }) {
   const errors = problems.filter((p) => p.finding.severity === 'error').length;
   // AFD-351: the word Lifecycle shows (specified while a required parameter is missing).
   const shown = shownStatus(node.status ?? 'draft', gap);
-  // Design edits everything; Code mode only the binding (AFD-45); Run mode reads.
-  const readOnly = !editable || mode === 'run' || (mode === 'code' && tab !== 'binding');
+  // Design edits everything; Run mode reads. Code mode edits what the step's task says: the
+  // binding (AFD-45) and how it runs (AFD-452; the Behavior tab keeps its graph part read-only).
+  const readOnly =
+    !editable || mode === 'run' || (mode === 'code' && tab !== 'binding' && tab !== 'ports');
 
   return (
     <div className="afd-details" data-details={id} data-inspector={id}>

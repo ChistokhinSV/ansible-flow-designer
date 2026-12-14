@@ -406,7 +406,7 @@ describe('Details: Execution (AFD-26)', () => {
 
   it('edits task keywords as YAML and refuses what the flow models itself', () => {
     const id = openExecution('set-boot-variable');
-    const box = screen.getByLabelText(/Task keywords/) as HTMLTextAreaElement;
+    const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'tags: [x]' } });
     fireEvent.blur(box);
     expect(screen.getByText('tags is modelled by the flow: use settings.tags')).toBeTruthy();
@@ -428,7 +428,8 @@ describe('Details: Execution (AFD-26)', () => {
     const bound = doc.nodes.find((n) => n.impl?.kind === 'playbook');
     if (bound) {
       openExecution(bound.key);
-      expect(screen.getByText(/takes no task keywords/)).toBeTruthy();
+      // Said in both keyword folds.
+      expect(screen.getAllByText(/takes no task keywords/)).toHaveLength(2);
       cleanup();
     }
     const unbound = [...buildModel(doc).nodes.values()].find(
@@ -436,10 +437,11 @@ describe('Details: Execution (AFD-26)', () => {
     )?.node;
     expect(unbound).toBeTruthy();
     openExecution(unbound?.key as string);
-    const box = screen.getByLabelText('Task keywords') as HTMLTextAreaElement;
+    const box = screen.getByLabelText('Other keywords') as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
     expect(box.getAttribute('aria-describedby')).toBeTruthy();
-    expect(screen.getByText(/Bind a module or role first/)).toBeTruthy();
+    expect(screen.getAllByText(/Bind a module or role first/)).toHaveLength(2);
+    expect(screen.queryByRole('textbox', { name: /^Run when/ })).toBeNull();
     // Grouped as an operator reads a play.
     expect(
       [...document.querySelectorAll('[data-setting-group]')].map((g) =>
@@ -559,7 +561,7 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     expect([fold('Timing').open, fold('Targeting').open]).toEqual([true, false]);
     const keywords = document.querySelector('[data-keywords] > details') as HTMLDetailsElement;
     expect(keywords.querySelector('summary')?.textContent).toBe(
-      'Task keywords: when, loop, no_log…',
+      'Other keywords: no_log, delegate_to, run_once…',
     );
     // Open by default, not held open: the person can close it.
     act(() => {
@@ -596,6 +598,127 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     timeout.textContent = '15 sec';
     fireEvent.input(timeout);
     expect(screen.getByText('A duration: 30s, 15m, 1h30m, or an input with @')).toBeTruthy();
+  });
+
+  // AFD-452: when, loop, changed_when, failed_when and ignore_errors are fields; they stay in
+  // impl.keywords, beside what the YAML box holds.
+  describe('When and loop (AFD-452)', () => {
+    const withKeywords = (keywords: Record<string, unknown>) =>
+      withSettings({}, (_copy, n) => {
+        if (n.impl) n.impl.keywords = keywords;
+      });
+    const whenFold = () =>
+      document.querySelector('[data-when-loop] > details') as HTMLDetailsElement;
+
+    it('is the first fold, closed until one is set, and edits each keyword in place', async () => {
+      const id = await openExecution();
+      const sections = [...document.querySelectorAll('[data-section="execution"] > div > section')];
+      expect(sections[0]?.hasAttribute('data-when-loop')).toBe(true);
+      expect(whenFold().querySelector('summary')?.textContent).toBe('When and loop');
+      whenFold().open = true;
+      const when = screen.getByRole('textbox', { name: /^Run when/ });
+      typeInto(when, 'ansible_network_os == "ios"');
+      fireEvent.blur(when);
+      expect(commands()).toEqual([
+        { kind: 'updateNode', id, patch: { keywords: { when: 'ansible_network_os == "ios"' } } },
+      ]);
+    });
+
+    it('keeps the other keywords and their order; an emptied field removes its keyword', async () => {
+      withKeywords({ no_log: true, when: 'x is defined', loop: '{{ images }}', run_once: true });
+      const id = await openExecution();
+      expect(whenFold().open).toBe(true);
+      expect(whenFold().querySelector('summary')?.textContent).toBe('When and loop · 2 set');
+      // The YAML box holds only what has no field.
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toBe('no_log: true\nrun_once: true');
+      const loop = screen.getByRole('textbox', { name: /^Repeat for each/ }) as HTMLInputElement;
+      expect(loop.value).toBe('{{ images }}');
+      fireEvent.change(loop, { target: { value: '' } });
+      fireEvent.blur(loop);
+      const changed = screen.getByRole('textbox', { name: /^Changed when/ });
+      typeInto(changed, 'false');
+      fireEvent.blur(changed);
+      fireEvent.change(screen.getByLabelText('On failure'), { target: { value: 'on' } });
+      expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
+        { keywords: { no_log: true, when: 'x is defined', run_once: true } },
+        {
+          keywords: {
+            no_log: true,
+            when: 'x is defined',
+            loop: '{{ images }}',
+            run_once: true,
+            changed_when: false,
+          },
+        },
+        {
+          keywords: {
+            no_log: true,
+            when: 'x is defined',
+            loop: '{{ images }}',
+            run_once: true,
+            ignore_errors: true,
+          },
+        },
+      ]);
+    });
+
+    it("the YAML box keeps the fields' keywords when it saves", async () => {
+      withKeywords({ when: 'x is defined', no_log: true });
+      const id = await openExecution();
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: 'run_once: true' } });
+      fireEvent.blur(box);
+      expect(commands()).toEqual([
+        { kind: 'updateNode', id, patch: { keywords: { when: 'x is defined', run_once: true } } },
+      ]);
+    });
+
+    it('a value a field cannot hold stays in the YAML box, and the field says so', async () => {
+      withKeywords({ when: ['a is defined', 'b'], with_list: ['x', 'y'] });
+      const id = await openExecution();
+      expect(screen.queryByRole('textbox', { name: /^Run when/ })).toBeNull();
+      expect(document.querySelector('[data-keyword-elsewhere="when"]')?.textContent).toMatch(
+        /edit it under Other keywords/,
+      );
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toContain('with_list:');
+      fireEvent.click(document.querySelector('[data-to-loop]') as HTMLElement);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: { keywords: { when: ['a is defined', 'b'], loop: ['x', 'y'] } },
+        },
+      ]);
+    });
+
+    it('braces are refused where Ansible reads an expression', async () => {
+      await openExecution();
+      whenFold().open = true;
+      const when = screen.getByRole('textbox', { name: /^Run when/ });
+      typeInto(when, '{{ x }}');
+      expect(screen.getByText(/No braces here/)).toBeTruthy();
+      fireEvent.blur(when);
+      expect(commands()).toEqual([]);
+    });
+
+    it('in Code mode these fields edit; ports and failure handling only read', async () => {
+      act(() => useUi.getState().setMode('code'));
+      const id = await openExecution();
+      expect((document.querySelector('[data-graph-part]') as HTMLFieldSetElement).disabled).toBe(
+        true,
+      );
+      expect(
+        document.querySelector('[data-when-loop]')?.closest('fieldset:disabled') ?? null,
+      ).toBeNull();
+      whenFold().open = true;
+      fireEvent.change(screen.getByLabelText('On failure'), { target: { value: 'on' } });
+      expect(commands()).toEqual([
+        { kind: 'updateNode', id, patch: { keywords: { ignore_errors: true } } },
+      ]);
+      act(() => useUi.getState().setMode('design'));
+    });
   });
 
   // AFD-111 (round 4: Q2): `10s` was refused with "A whole number"; Timeout beside it takes `30s`.
@@ -694,10 +817,15 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     fireEvent.click(document.querySelector('[data-keyword-chip="no_log"]') as HTMLElement);
     expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { keywords: { no_log: true } } }]);
     // A keyword that needs a value puts the caret where it goes.
-    fireEvent.click(document.querySelector('[data-keyword-chip="when"]') as HTMLElement);
-    const box = screen.getByLabelText(/Task keywords/) as HTMLTextAreaElement;
+    fireEvent.click(document.querySelector('[data-keyword-chip="delegate_to"]') as HTMLElement);
+    const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
     // (No host here to echo the saved no_log back: the box keeps it and adds the new line.)
-    expect([box.value, document.activeElement === box]).toEqual(['no_log: true\nwhen: ', true]);
+    expect([box.value, document.activeElement === box]).toEqual([
+      'no_log: true\ndelegate_to: localhost',
+      true,
+    ]);
+    // AFD-452: the keywords with a field have no chip.
+    expect(document.querySelector('[data-keyword-chip="when"]')).toBeNull();
     // Enter after `loop:` indents the list's first item.
     fireEvent.change(box, { target: { value: 'loop:' } });
     box.setSelectionRange(5, 5);
