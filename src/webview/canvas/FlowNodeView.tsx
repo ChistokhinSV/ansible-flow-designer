@@ -383,16 +383,17 @@ function CodeLines({
   );
   // AFD-450: the file this step's play is in was edited by hand; it comes before the environment.
   const edited = useUi((s) => handEditOf(s.handEdits, node.id)?.name);
+  const keptEdit = useUi((s) => !!handEditOf(s.handEdits, node.id)?.accepted);
   if (!code) return <div className="afd-node-sub muted">not synced</div>;
   const { count, state, tone } = codeState(node, code, issue, ran);
   const artifact = `${code.artifact}${mark.version ? ` ${mark.version}` : ''}`;
   const problem = edited ? (
     <span
-      className="afd-chip afd-code-problem tone-warn"
+      className={`afd-chip afd-code-problem tone-${keptEdit ? 'muted' : 'warn'}`}
       data-hand-edited={edited}
-      title={`generated/${edited} was edited by hand: saving the flow leaves it alone`}
+      title={`generated/${edited} was edited by hand${keptEdit ? ' and is kept with a reason' : ''}: saving the flow leaves it alone`}
     >
-      edited by hand
+      {keptEdit ? 'hand edit kept' : 'edited by hand'}
     </span>
   ) : mark.problem ? (
     <span className="afd-chip afd-code-problem tone-warn" data-code-problem title={mark.why}>

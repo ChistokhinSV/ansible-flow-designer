@@ -80,6 +80,15 @@ describe('top bar', () => {
     const marked = screen.getByRole('button', { name: /^Generate Code: Edited by hand/ });
     expect(marked.hasAttribute('data-marked')).toBe(true);
     expect(marked.title).toContain('edge-baseline.yml');
+    // AFD-451: a file kept with a reason needs no look.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [
+          { name: 'edge-baseline.yml', nodes: [], finding: 'f', accepted: { reason: 'r' } },
+        ]),
+    );
+    expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
     act(() => useUi.getState().setRepo(null));
     expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
   });

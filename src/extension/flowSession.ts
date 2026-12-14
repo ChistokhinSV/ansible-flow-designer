@@ -191,6 +191,9 @@ export class FlowSession implements vscode.Disposable {
   private outsideEdit = false;
   /** AFD-449: Code mode asked for the environment's facts once; a later sync reads them again. */
   private codeAsked = false;
+  /** AFD-451: the workspace state last posted, and whether this flow had files edited by hand. */
+  private repo?: RepoState;
+  private edited = false;
   private shownDoc?: FlowDocument;
   /**
    * AFD-104: the flow before its outside changes, kept from when the marks began: the Changes
@@ -453,6 +456,8 @@ export class FlowSession implements vscode.Disposable {
     this.broadcast({ type: 'snapshot', snapshot });
     if (snapshot.doc && !snapshot.stale) {
       this.lens.followed(snapshot.doc);
+      // AFD-451: Keep and Reopen change the flow, not the files: the cards follow the flow too.
+      if (this.edited && this.repo) void this.postRepo(this.repo, [...this.readyPanels]);
       this.mark(snapshot.doc);
       void this.updateVars(snapshot.doc).catch(() => undefined);
     }
@@ -733,6 +738,8 @@ export class FlowSession implements vscode.Disposable {
   /** AFD-450: with this flow's generated files edited by hand, read with the workspace's state. */
   private async postRepo(state: RepoState, panels: vscode.WebviewPanel[]): Promise<void> {
     const handEdits = await handEditsOf(this.document, this.deps.schema).catch(() => []);
+    this.repo = state;
+    this.edited = handEdits.length > 0;
     for (const p of panels)
       if (this.readyPanels.has(p)) this.post(p, { type: 'repoState', state, handEdits });
   }

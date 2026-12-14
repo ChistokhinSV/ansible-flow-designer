@@ -101,7 +101,22 @@ const params = new URLSearchParams(location.search);
 function harnessHandEdits() {
   const doc = parseFlow(text).doc;
   const steps = (doc?.nodes ?? []).filter((n) => n.type !== 'start' && n.type !== 'end');
-  return [{ name: `${doc?.flow.key ?? 'flow'}.yml`, nodes: steps.slice(0, 2).map((n) => n.id) }];
+  return [
+    {
+      name: `${doc?.flow.key ?? 'flow'}.yml`,
+      nodes: steps.slice(0, 2).map((n) => n.id),
+      finding: 'code:hand-edit:harness',
+      // AFD-451: `?edited=kept` shows it kept with a reason.
+      ...(params.get('edited') === 'kept'
+        ? {
+            accepted: {
+              reason: 'A vendor workaround until the role handles it',
+              by: 'Dana Whitfield',
+            },
+          }
+        : {}),
+    },
+  ];
 }
 
 let text = FLOWS[params.get('flow') ?? 'edge-baseline'] ?? edgeBaseline;

@@ -19,6 +19,7 @@ import {
   unreachableFailed,
 } from '../../core/run/words';
 import { readonlyChip, readonlyRows, scenarioChip } from '../../core/scenario/authoring';
+import { openHandEdits } from '../../core/view/handEdits';
 import { chooseMode } from '../actions';
 import { send } from '../bus';
 import type { UiMenuEntry } from '../menu/Menu';
@@ -51,7 +52,7 @@ export function TopBar() {
   const readonly = useUi((s) => s.scenariosReadonly);
   const embed = useUi((s) => s.embed);
   const lens = useUi((s) => s.lens);
-  const handEdits = useUi((s) => s.handEdits);
+  const handEdits = openHandEdits(useUi((s) => s.handEdits));
   const setLens = useUi((s) => s.setLens);
   const pickLens = (id: (typeof LENSES)[number]['id'] | null) => {
     setLens(id);

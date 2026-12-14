@@ -42,8 +42,8 @@ These need an Ansible environment with ansible-core 2.19 or later
 ## Generated code
 
 - **A generated file was edited by hand:** the extension leaves it alone and asks before
-  overwriting it. Code mode's Design vs code panel lists the file with **Show Changes** and
-  **Overwrite…** ([Code mode](how-to/code-mode.md#code-edited-by-hand)). Keep your change in a
+  overwriting it. Code mode's Design vs code panel lists the file with **Show Changes**,
+  **Overwrite…** and **Keep, with Reason…** ([Code mode](how-to/code-mode.md#code-edited-by-hand)). Keep your change in a
   role you bind, then let it regenerate.
 - **Nothing is generated on save:** the flow has errors (Problems panel), or `afd.codegen.onSave` is
   off.

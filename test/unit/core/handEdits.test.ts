@@ -2,13 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { planGenerated } from '../../../src/core/engine/writePlan';
+import { handEditFinding, planGenerated } from '../../../src/core/engine/writePlan';
+import { planCommand } from '../../../src/core/flow/commands';
 import { parseFlow } from '../../../src/core/flow/document';
+import { createIdFactory } from '../../../src/core/flow/ids';
 import { createSchemaValidator } from '../../../src/core/flow/schema';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { messageProblem } from '../../../src/core/messageCheck';
 import type { WebviewMessage } from '../../../src/core/protocol';
-import { handEditOf, handEdits } from '../../../src/core/view/handEdits';
+import { factsLine, flowFacts, repoState } from '../../../src/core/view/flowFacts';
+import { handEditOf, handEdits, openHandEdits } from '../../../src/core/view/handEdits';
 
 const schema = createSchemaValidator();
 // A flow with a subflow level: its code is two files.
@@ -65,6 +68,72 @@ describe('generated files edited by hand (AFD-450)', () => {
     expect(one.kept).toEqual([level]);
     const all = await plan(both, true);
     expect([all.write.length, all.kept]).toEqual([2, []]);
+  });
+
+  // AFD-451
+  describe('kept with a reason', () => {
+    const planOf = (flow: string, entries: Record<string, string>) =>
+      planGenerated(flow, schema, dirOf(entries), { source: 'edge-drift.flow.yaml' });
+    const factsOf = (flow: string, entries: Record<string, string>) =>
+      flowFacts(flow, schema, dirOf(entries), { source: 'edge-drift.flow.yaml' });
+    /** The flow with the decision an Accept command writes for `finding`. */
+    const keeping = (finding: string) => {
+      return planCommand(
+        text,
+        { kind: 'acceptFinding', finding, reason: 'A vendor workaround', by: 'Dana Whitfield' },
+        { newId: createIdFactory() },
+      ).text;
+    };
+
+    it('a kept file stops warning and no longer counts; saving still leaves it alone', async () => {
+      const clean = await plan({});
+      const current = Object.fromEntries(clean.write.map((f) => [f.name, f.text]));
+      const [root] = Object.keys(current) as [string];
+      const edited = { ...current, [root]: edit(current[root] as string) };
+      const before = await planOf(text, edited);
+      expect(before.edits).toHaveLength(1);
+      const finding = before.edits[0]?.finding as string;
+      expect(finding).toMatch(new RegExp(`^code:hand-edit:${root.replace('.', '\\.')}:`));
+      expect((await factsOf(text, edited)).code).toBe('edited by hand');
+
+      const kept = keeping(finding);
+      // The decision changes the flow's text, not what the file is checked against.
+      const after = await planOf(kept, edited);
+      expect(after.kept).toEqual([root]);
+      expect(after.write.map((f) => f.name)).not.toContain(root);
+      expect(after.edits[0]).toMatchObject({
+        name: root,
+        finding,
+        accepted: { reason: 'A vendor workaround', by: 'Dana Whitfield' },
+      });
+      expect(openHandEdits(handEdits(after))).toEqual([]);
+      const facts = await factsOf(kept, edited);
+      expect(facts).toMatchObject({ kept: [], keptOk: [root] });
+      expect(facts.code).not.toBe('edited by hand');
+      expect(factsLine(facts)).toContain('code edited by hand, kept');
+      expect(repoState([facts]).editedByHand).toBe(0);
+    });
+
+    it('a later edit to the file brings the card back; so does a change to its steps', async () => {
+      const clean = await plan({});
+      const current = Object.fromEntries(clean.write.map((f) => [f.name, f.text]));
+      const [root] = Object.keys(current) as [string];
+      const once = edit(current[root] as string);
+      const nodes = (await planOf(text, { ...current, [root]: once })).edits[0]?.nodes ?? [];
+      const kept = keeping(handEditFinding(root, once, nodes));
+      expect((await planOf(kept, { ...current, [root]: once })).edits[0]?.accepted).toBeTruthy();
+      const again = await planOf(kept, { ...current, [root]: edit(once) });
+      expect(again.edits[0]?.accepted).toBeUndefined();
+      expect((await factsOf(kept, { ...current, [root]: edit(once) })).code).toBe('edited by hand');
+      // The same text with another set of steps is another finding.
+      expect(handEditFinding(root, once, nodes.slice(1))).not.toBe(
+        handEditFinding(root, once, nodes),
+      );
+      // Line endings alone are not an edit (a checkout on Windows).
+      expect(handEditFinding(root, once.replaceAll('\n', '\r\n'), nodes)).toBe(
+        handEditFinding(root, once, nodes),
+      );
+    });
   });
 
   it('the designer names a file of generated/, never a path', () => {

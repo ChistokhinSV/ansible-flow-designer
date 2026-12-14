@@ -14,6 +14,7 @@ import { lensView } from '../../../src/core/lens';
 import type { CodeFacts } from '../../../src/core/lens/types';
 import { ago } from '../../../src/webview/constants';
 import { DriftPanel, IgnoreDialog, NodeCodePanel } from '../../../src/webview/panels/DriftPanel';
+import { RunPanel } from '../../../src/webview/panels/RunPanel';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
 
@@ -137,9 +138,62 @@ describe('Design vs code panel', () => {
       { type: 'handEdit', action: 'diff', file: 'edge-drift.yml' },
       { type: 'handEdit', action: 'overwrite', file: 'edge-drift.yml' },
     ]);
+    // AFD-451: Keep, with Reason… records the choice as an accepted finding of the file as it is.
+    const finding = 'code:hand-edit:edge-drift.yml:1a2b3c';
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 1, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-drift.yml', nodes: steps, finding },
+        ]),
+    );
+    fireEvent.click(within(card).getByRole('button', { name: 'Keep, with Reason…' }));
+    expect(useUi.getState().accept).toMatchObject({ id: finding, keep: true });
+    act(() => useUi.getState().setAccept(null));
+    // Kept: no longer counted, the reason shown, Reopen takes it back; the file can still be
+    // compared and overwritten.
+    act(() =>
+      useUi.getState().setRepo({ flows: 1, withErrors: 0, editedByHand: 0, outOfDate: 0 }, [
+        {
+          name: 'edge-drift.yml',
+          nodes: steps,
+          finding,
+          accepted: { reason: 'A vendor workaround', by: 'Dana Whitfield' },
+        },
+      ]),
+    );
+    expect((document.querySelector('[data-hand-edits]') as HTMLElement).dataset.handEdits).toBe(
+      '0',
+    );
+    const kept = document.querySelector('[data-hand-edit][data-kept]') as HTMLElement;
+    expect(kept.querySelector('[data-hand-edit-kept]')?.textContent).toContain(
+      'Kept by Dana Whitfield: A vendor workaround.',
+    );
+    expect(within(kept).queryByRole('button', { name: 'Keep, with Reason…' })).toBeNull();
+    expect(within(kept).getByRole('button', { name: 'Show Changes' })).toBeTruthy();
+    fireEvent.click(within(kept).getByRole('button', { name: 'Reopen' }));
+    expect(commands().at(-1)).toEqual({ kind: 'clearFindingAccept', finding });
     // An older host sends no list: the card goes, nothing else changes.
     act(() => useUi.getState().setRepo({ flows: 1, withErrors: 0, editedByHand: 0, outOfDate: 0 }));
     expect(document.querySelector('[data-hand-edits]')).toBeNull();
+  });
+
+  it('a run that used a kept hand edit says so, with the file (AFD-451)', () => {
+    act(() =>
+      useUi.getState().setRun({
+        id: 'run-1',
+        mode: 'check',
+        state: 'done',
+        startedAt: new Date().toISOString(),
+        source: 'local',
+        keptCode: ['edge-drift.yml'],
+      }),
+    );
+    render(<RunPanel />);
+    expect(document.body.textContent).toContain(
+      'ran generated code kept as edited by hand: edge-drift.yml',
+    );
+    act(() => useUi.getState().setRun(null));
   });
 
   // AFD-449: the Code lens's findings live here; none is lost on the way.

@@ -123,6 +123,10 @@ export function registerFlowsView(host: Host): vscode.Disposable[] {
         );
         tip.appendMarkdown(`**Code:** ${CODE_MEANING[f.code]}`);
         if (f.kept.length) tip.appendMarkdown(` Edited by hand: ${f.kept.join(', ')}.`);
+        if (f.keptOk?.length)
+          tip.appendMarkdown(
+            ` Edited by hand and kept with a reason, so a save leaves ${f.keptOk.length === 1 ? 'it' : 'them'} alone and a run uses ${f.keptOk.length === 1 ? 'it' : 'them'}: ${f.keptOk.join(', ')}.`,
+          );
       }
       if (onServer) tip.appendMarkdown(`\n\n**Server:** ${SERVER_STATE_WORDS[onServer].long}`);
       t.tooltip = tip;
