@@ -186,11 +186,10 @@ them, with what the steps read from the flow without going through the subflow's
 
 With **Use the library's copy here** ticked, the subflow here becomes the library's copy: it keeps
 its key, wires, steps and pause points, and gains the `afs://` source. Ctrl+Z takes that back. The
-item is disabled on a copy ("Already from the library") and on a subflow with an error. VS Code
-does not offer it.
+item is disabled on a copy ("Already from the library") and on a subflow with an error.
 
-**Save to Library…** on a subflow (its menu on the canvas, or its Details) saves it to a library
-project of that server, for people with edit access (`rw`) to the library project's workspace:
+**In VS Code,** with a server set for the folder, **Save to Library…** on a subflow (its menu on
+the canvas, or its Details) saves it to a library project of that server, for people with edit access (`rw`) to the library project's workspace:
 
 1. Pick the library project (when there are several), the name and the key: the flow is saved as
    `flows/<key>/<key>.flow.yaml`, one commit by you. A key already taken asks to replace it (the
