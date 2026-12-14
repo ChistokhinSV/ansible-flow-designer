@@ -143,6 +143,61 @@ export interface RunnerEnvCatalog {
   collections?: { name: string; version: string }[];
 }
 
+/** AFD-446: a library project of the server; `mayWrite`: this token may save a subflow to it. */
+export interface RunnerLibraryProject {
+  workspace: string;
+  project: string;
+  name: string;
+  mayWrite?: boolean;
+}
+
+/** AFD-446: a subflow of the flow sent, to save to a library project. */
+export interface LibrarySaveRequest {
+  flow: string;
+  file: string;
+  /** What this side calls where the flow is (the folder's name). */
+  source?: string;
+  node: string;
+  /** `<workspace>/<project>`. */
+  library: string;
+  key?: string;
+  name?: string;
+  replace?: boolean;
+  /** Copy what the steps run, from `files`, where the library lacks it. */
+  copy?: boolean;
+  files?: { path: string; base64: string; executable?: boolean }[];
+}
+
+/** AFD-446: what a save would do; nothing is saved. */
+export interface LibraryPlan {
+  library: string;
+  file: string;
+  key: string;
+  name: string;
+  version: number;
+  taken?: { version: number; by?: string; at?: string };
+  needs: {
+    step: string;
+    title: string;
+    kind: 'playbook' | 'role' | 'file';
+    path: string;
+    missing: boolean;
+  }[];
+}
+
+export interface LibrarySaved {
+  library: {
+    project: string;
+    file: string;
+    commit: string;
+    from: string;
+    version: number;
+    copied?: number;
+  };
+  /** What makes the step here the library's copy (`adoptReference`). */
+  adopt?: { design: string; source: FlowNode };
+}
+
 /** The REST API this client speaks. */
 export const RUNNER_API = 'v1';
 
@@ -424,7 +479,17 @@ export class RunnerClient {
 
   meta = () => this.request<RunnerMeta>('GET', '/api/v1/meta');
   /** AFD-295: the subflows of the server's library this token may read. */
-  library = () => this.request<{ subflows: LibrarySubflow[] }>('GET', '/api/v1/library/subflows');
+  library = () =>
+    this.request<{ subflows: LibrarySubflow[]; projects?: RunnerLibraryProject[] }>(
+      'GET',
+      '/api/v1/library/subflows',
+    );
+  /** AFD-446: what saving a subflow to a library would do (servers with `library-save`). */
+  libraryPlan = (req: LibrarySaveRequest) =>
+    this.request<LibraryPlan>('POST', '/api/v1/library/save', { ...req, preview: true });
+  /** AFD-446: saves it: one commit in the library project. */
+  librarySave = (req: LibrarySaveRequest) =>
+    this.request<LibrarySaved>('POST', '/api/v1/library/save', req);
   /** AFD-295: one library subflow as it is now, to copy. */
   librarySubflow = (from: string) =>
     this.request<LibrarySubflow & { node: FlowNode }>(
