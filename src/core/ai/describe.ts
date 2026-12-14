@@ -65,6 +65,7 @@ function nodeLine(node: FlowNode, layout?: ShownLayout): string {
     node.intent ? `intent: ${node.intent}` : '',
     node.condition ? `condition: ${node.condition}` : '',
     node.outcome ? `outcome: ${node.outcome}` : '',
+    node.summary ? `summary: ${node.summary.replace(/\s+/g, ' ').trim()}` : '',
     purposeOf(node) ? `purpose: ${purposeOf(node)}` : '',
     node.type === 'parallel' && node.branches ? `branches: ${node.branches}` : '',
     node.join_mode ? `join: ${node.join_mode}` : '',

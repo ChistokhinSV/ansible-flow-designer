@@ -34,6 +34,7 @@ import {
   bindingTask,
   inputVars,
   isIncludeTasks,
+  jinjaValue,
   scriptOutput,
   scriptOutputCheck,
   stubFacts,
@@ -415,6 +416,8 @@ class Generator {
       if (this.segment && !ctx.parent && !this.segment.seg.nodes.has(node.id)) continue;
       if (node.type === 'start') continue;
       if (node.type === 'end') {
+        const summary = this.endSummary(ctx, node, edges);
+        if (summary) file.chunks.push({ node: node.id, lines: writeBlock([summary], 0) });
         this.endNode(ctx, node, edges);
         continue;
       }
@@ -995,15 +998,18 @@ class Generator {
         tasks = this.decisionTasks(ctx, node);
         break;
       case 'approval':
-        tasks =
-          this.segment?.seg.gate === node.id && !ctx.parent
+        tasks = [
+          // Before the gate: a runner that waits for a person shows it with the question.
+          ...this.summaryTasks(node),
+          ...(this.segment?.seg.gate === node.id && !ctx.parent
             ? [
                 {
                   name: `[${node.key}] wait for a decision`,
                   'ansible.builtin.group_by': { key: this.group([], node.key, 'waiting') },
                 },
               ]
-            : this.approvalTasks(ctx, node, vars);
+            : this.approvalTasks(ctx, node, vars)),
+        ];
         break;
       case 'parallel':
         tasks = legalPorts(node)
@@ -1330,6 +1336,67 @@ class Generator {
       },
       choose(node, choices, { group: this.target(ctx, node, 'approved'), port: 'approved' }),
     ];
+  }
+
+  /**
+   * AFD-439: an approval's or an end's summary, rendered once for the hosts that reached the step
+   * and recorded with the run's stats (afd_summaries, by node id), as the flow's outputs are. The
+   * template reads the node's inputs as the first host has them, `afd_hosts` (who is there),
+   * `afd_each` (each host's inputs) and `hostvars`. A summary that cannot be rendered never fails
+   * a host: the run goes on without it.
+   */
+  private summaryTasks(node: FlowNode): Out[] {
+    if (!node.summary?.trim() || this.opts.stubAll) return [];
+    const inputs = Object.keys(node.inputs ?? {});
+    const there = 'ansible_play_hosts';
+    return [
+      {
+        name: `[${node.key}] summary: what each host has`,
+        'ansible.builtin.set_fact': {
+          // One expression: a templated dict keeps each value's type.
+          afd_summary_in: `{{ {${inputs
+            .map((n) => `${jinjaValue(n)}: (${n} | default(none))`)
+            .join(', ')}} }}`,
+        },
+        ignore_errors: true,
+      },
+      {
+        name: `[${node.key}] summary`,
+        'ansible.builtin.set_stats': {
+          data: { afd_summaries: { [node.id]: node.summary } },
+          per_host: false,
+          aggregate: true,
+        },
+        vars: {
+          afd_hosts: `{{ ${there} }}`,
+          afd_each: `{{ dict(${there} | zip(${there} | map('extract', hostvars, 'afd_summary_in'))) }}`,
+        },
+        run_once: true,
+        ignore_errors: true,
+      },
+    ];
+  }
+
+  /** AFD-439: the play that renders a top-level end's summary for the hosts that end there. */
+  private endSummary(ctx: LevelCtx, node: FlowNode, edges: Edge[]): OutMap | undefined {
+    if (ctx.parent) return undefined;
+    const tasks = this.summaryTasks(node);
+    if (tasks.length === 0) return undefined;
+    const groups = new Set<string>();
+    for (const e of edges) {
+      const from = e.to.node === node.id ? this.model.nodes.get(e.from.node)?.node : undefined;
+      const group = from && from.type !== 'start' ? this.target(ctx, from, e.from.port) : '';
+      if (group) groups.add(group);
+    }
+    if (groups.size === 0) return undefined;
+    return {
+      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: summary`,
+      hosts: [...groups].join(':'),
+      gather_facts: false,
+      tags: flow([`node_${node.id}`]),
+      vars: { flow_node_id: node.id, ...inputVars(this.model, ctx.level.id, node) },
+      tasks,
+    };
   }
 
   private joinTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[]): Out[] {

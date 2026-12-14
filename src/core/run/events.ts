@@ -46,6 +46,11 @@ export interface RunSummary {
   /** AFD-309: the outputs were larger than a run keeps (OUTPUTS_MAX), and are left out. */
   outputsTooLarge?: boolean;
   /**
+   * AFD-439: per approval or end node, its summary as the run rendered it (Markdown, HTML
+   * allowed: whoever shows it sanitises it). Absent when no step with a summary was reached.
+   */
+  summaries?: Record<Ulid, string>;
+  /**
    * AFD-341: per node, per host, per input: the value the step had (the afd_events `inputs`
    * events). A run without any has none: the run did not record them.
    */
@@ -68,6 +73,26 @@ export interface RecordedInput {
   missing?: 'secret' | 'undefined' | 'limit';
   /** The value was this many characters long as JSON; `value` is the cut text. */
   cut?: number;
+}
+
+/** AFD-439: how long one rendered summary may be; a longer one is cut there. */
+export const SUMMARY_MAX = 20_000;
+
+/**
+ * AFD-439: the summaries a playbook recorded (set_stats `afd_summaries`: node id -> text), from
+ * its stats' custom data. A runner that reads a segment's stats itself uses it too. A value
+ * Ansible turned into something else than text (a template that renders a number, a list) is
+ * given as its JSON; a blank one is left out.
+ */
+export function recordedSummaries(custom: unknown): Record<Ulid, string> {
+  const said = (custom as { afd_summaries?: unknown } | null | undefined)?.afd_summaries;
+  const out: Record<Ulid, string> = {};
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return out;
+  for (const [node, value] of Object.entries(said)) {
+    const text = (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).trim();
+    if (text) out[node] = text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX)}…` : text;
+  }
+  return out;
 }
 
 /** AFD-309: how large the flow's outputs of one run may be, as JSON. */
@@ -93,7 +118,7 @@ interface Event {
   hosts?: Record<string, unknown>;
   ts?: number;
   /** set_stats data (per_host: false) of the run, on the stats event. */
-  custom?: { afd_outputs?: unknown };
+  custom?: { afd_outputs?: unknown; afd_summaries?: unknown };
   /** AFD-341: an inputs event's values; the start event's switch. */
   inputs?: Record<string, RecordedInput>;
   record_inputs?: boolean;
@@ -220,6 +245,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let finished = false;
   let outputs: RunSummary['outputs'];
   let outputsTooLarge = false;
+  let summaries: RunSummary['summaries'];
   const inputs: NonNullable<RunSummary['inputs']> = {};
   let inputsOff = false;
   /** AFD-397: undefined until a result says whether it changed its host. */
@@ -296,6 +322,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         if (text.length > OUTPUTS_MAX) outputsTooLarge = true;
         else outputs = JSON.parse(text) as RunSummary['outputs'];
       }
+      const said = recordedSummaries(e.custom);
+      if (Object.keys(said).length) summaries = { ...summaries, ...said };
     }
     if (e.event === 'play') {
       settle();
@@ -380,6 +408,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(partial && playNode && !finished && !outcomePlay ? { running: playNode } : {}),
       ...(outputs ? { outputs } : {}),
       ...(outputsTooLarge ? { outputsTooLarge: true } : {}),
+      ...(summaries ? { summaries } : {}),
       ...(Object.keys(inputs).length
         ? {
             inputs: Object.fromEntries(

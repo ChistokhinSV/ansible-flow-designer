@@ -431,3 +431,15 @@
   align-items: center;
   gap: 4px;
 }
+
+/* AFD-439: a step's rendered summary: text the flow computed, set apart from the run's own words. */
+.afd-run-summary {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--afd-border, currentColor);
+  overflow-wrap: anywhere;
+}
+.afd-run-summary p,
+.afd-run-summary ul {
+  margin: 0 0 4px;
+}

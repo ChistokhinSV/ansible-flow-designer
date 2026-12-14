@@ -288,6 +288,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       "A binding parameter (assert that included) uses a variable no input provides. In an assert's that, x is defined is the test itself, not a fallback: a warning, since the assert fails wherever nothing sets x.",
     fix: 'Add the input the message names (set_io) or fix the name. A variable set outside the flow at run time (AWX or Kestra extra vars, inventory, a caller) goes into flow.external_vars (update_flow).',
   },
+  'summary-not-shown': {
+    meaning:
+      'A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it.',
+    fix: 'Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null).',
+  },
   'condition-braces': {
     meaning:
       'A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error.',
