@@ -231,6 +231,7 @@ Press `?` for the sheet. Ctrl means ⌘ on macOS.
 | Enter                    | Open the selected subflow, or go to the node's Details                                         |
 | Alt+↑                    | Back to the parent level                                                                       |
 | Alt+1 / Alt+2 / Alt+3    | Design / Code / Run mode                                                                       |
+| Alt+L                    | Choose a lens                                                                                  |
 | Ctrl+A                   | Select every node of the level                                                                 |
 | Shift+Alt+A              | Line the selected steps up on the flow line (Align Centers)                                    |
 | Shift+Alt+D              | Space three or more selected steps evenly, top to bottom                                       |

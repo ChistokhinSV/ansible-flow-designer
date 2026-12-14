@@ -1,10 +1,13 @@
 # Lenses
 
-A lens looks at the whole flow from one angle. It fills the node chips and opens a **Lens** tab in
-the right panel, with its list and its findings; the panel you had (the flow, a node's Details, the
-mode's panel) stays in the tab beside it, and selecting a node switches to it. Pick a lens in the top
-bar's **Lens** dropdown; ✕ clears it. Lenses work in every mode and never edit the flow. Hover a row
-to highlight its nodes.
+A lens looks at the whole flow from one angle. It adds its chips to the nodes, under what the mode
+says of each step (what it runs in Design, its code state in Code, its hosts in Run), and opens a
+**Lens** tab in the right panel, with its list and its findings; the panel you had (the flow, a
+node's Details, the mode's panel) stays in the tab beside it, and selecting a node switches to it.
+Pick a lens in the top bar's **Lens** dropdown (Alt+L opens it); ✕ clears it. Lenses work in every
+mode and never edit the flow. Hover a row to highlight its nodes.
+
+A flow opens in the mode (Design or Code) and with the lens you left it in.
 
 A line over the canvas says which lens is on and what it shows. A chip appears only where a step
 has something for the lens. When no step on the level has one, the line says why: no step reads or

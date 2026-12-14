@@ -1,6 +1,7 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef } from 'react';
-import { LENSES } from '../core/lens/types';
+import { LENSES, type LensId } from '../core/lens/types';
+import { chooseMode } from './actions';
 import { loadState, onHostMessage, onInFlight, saveState, send } from './bus';
 import { FlowCanvas } from './canvas/FlowCanvas';
 import { copySelection, installClipboard, pasteText } from './clipboard';
@@ -42,7 +43,7 @@ import { TopBar } from './panels/TopBar';
 import { WirePanel } from './panels/WirePanel';
 import { svgToPng } from './rasterize';
 import { type RightPanel, rightPanelFor, rightPanelLabel } from './rightPanel';
-import { PANEL_WIDTH, useUi } from './store';
+import { type Mode, PANEL_WIDTH, useUi } from './store';
 import { applyTheme, themeKindOf } from './theme/tokens';
 import { inVsCode } from './transport';
 import { enterPast, enterViewer } from './viewer';
@@ -103,6 +104,7 @@ function useHost() {
         ui.setMayCheckScenarios(m.mayCheckScenarios !== false);
         // AFS-369: a page with its own debug toolbar is a web host, which compiles no code either.
         ui.setCodegen(m.codegen !== false && m.hostToolbar !== true);
+        restoreView(m.viewer === true || !!m.past || m.hostToolbar === true);
         useUi.setState({
           impliedApprovers: Array.isArray(m.impliedApprovers)
             ? m.impliedApprovers.map(String)
@@ -236,6 +238,34 @@ interface PanelState {
   paletteCollapsed?: boolean;
   panelCollapsed?: boolean;
   annotationsHidden?: boolean;
+  /** AFD-448: the mode and the lens the flow was left in. */
+  mode?: Mode;
+  lens?: LensId | null;
+}
+
+// Not Run: a flow opened again has no run to show there.
+const MODES: readonly Mode[] = ['design', 'code'];
+let viewRestored = false;
+/**
+ * AFD-448: the mode and the lens as the flow was left, once the host has said what this canvas
+ * is. Not where the host decides them: a viewer (held in Run), a past version (Design with the
+ * Changes lens), a page with its own run toolbar.
+ */
+export function restoreView(held: boolean): void {
+  if (viewRestored) return;
+  viewRestored = true;
+  if (held) return;
+  const saved = loadState<PanelState>();
+  const ui = useUi.getState();
+  if (saved.mode && MODES.includes(saved.mode) && saved.mode !== ui.mode) chooseMode(saved.mode);
+  if (saved.lens && LENSES.some((l) => l.id === saved.lens) && !ui.lens) {
+    ui.setLens(saved.lens);
+    send({ type: 'lens', lens: saved.lens });
+  }
+}
+/** For tests: a canvas opened again restores again. */
+export function forgetViewRestored(): void {
+  viewRestored = false;
 }
 
 /**
@@ -321,7 +351,9 @@ function usePanelState() {
         s.expanded === before.expanded &&
         s.paletteCollapsed === before.paletteCollapsed &&
         s.panelCollapsed === before.panelCollapsed &&
-        s.annotationsHidden === before.annotationsHidden
+        s.annotationsHidden === before.annotationsHidden &&
+        s.mode === before.mode &&
+        s.lens === before.lens
       )
         return;
       const kept = loadState<PanelState>();
@@ -332,6 +364,8 @@ function usePanelState() {
         paletteCollapsed: paletteFolded ? !!kept.paletteCollapsed : s.paletteCollapsed,
         panelCollapsed: panelFolded ? !!kept.panelCollapsed : s.panelCollapsed,
         annotationsHidden: s.annotationsHidden,
+        // AFD-448: as the person left them; what a viewer or a past version holds is not theirs.
+        ...(s.viewer || s.past || !viewRestored ? {} : { mode: s.mode, lens: s.lens }),
       });
     });
     return () => {

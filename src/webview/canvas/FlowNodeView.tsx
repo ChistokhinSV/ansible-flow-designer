@@ -361,7 +361,14 @@ function TitleInput({ node }: { node: FlowNode }) {
 }
 
 /** Implementation mode (mockup 04): what the node runs and how it stands against the code. */
-function CodeLines({ node }: { node: FlowNode }) {
+function CodeLines({
+  node,
+  brief,
+}: {
+  node: FlowNode;
+  /** One line: the state, with what the step runs in its tooltip (a lens's chips come under). */
+  brief?: boolean;
+}) {
   const code = useUi((s) => s.drift?.nodes[node.id]);
   const issue = useUi((s) =>
     s.drift?.items.find((i) => i.node === node.id && !i.ignored && i.severity === 'warning'),
@@ -369,6 +376,12 @@ function CodeLines({ node }: { node: FlowNode }) {
   const ran = useUi((s) => (s.run?.state === 'done' ? s.run.summary : undefined));
   if (!code) return <div className="afd-node-sub muted">not synced</div>;
   const { count, state, tone } = codeState(node, code, issue, ran);
+  if (brief)
+    return (
+      <div className={`afd-node-code tone-${tone}`} data-code-state={state} title={code.artifact}>
+        {count ? `${count} · ${state}` : state}
+      </div>
+    );
   return (
     <>
       <div className="afd-node-sub mono afd-node-artifact" title={code.artifact}>
@@ -707,14 +720,30 @@ const NodeBody = memo(function NodeBody({
         <SummaryRows node={node} max={lens ? 1 : 3} className="afd-node-summary" />
       </>
     );
-  // A lens decides what the chips show, in every mode (D-18).
-  if (lens)
+  // AFD-448: a lens adds its chips under what the mode says of the step; it used to replace it,
+  // so Code mode lost its drift state and Run mode its hosts while a lens was on. The node keeps
+  // its height: one line of the mode, then the chips.
+  if (lens) {
+    const sub = subLine(node);
     return (
       <>
         {head}
+        {runMode ? (
+          <RunLine node={node} />
+        ) : implementation ? (
+          <CodeLines node={node} brief />
+        ) : sub ? (
+          <div
+            className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`}
+            title={sub}
+          >
+            {sub}
+          </div>
+        ) : null}
         <LensChips id={node.id} />
       </>
     );
+  }
   if (runMode)
     return (
       <>

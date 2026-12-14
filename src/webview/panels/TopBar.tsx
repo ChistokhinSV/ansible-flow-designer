@@ -230,13 +230,13 @@ function LensPick({
       <MenuButton
         label={current ? `Lens: ${current.label}` : 'Lens: none'}
         className={`secondary${current ? ' afd-lens-on' : ''}`}
-        title="Lenses show chips, wires and findings across the flow"
+        title={`Lenses add chips, wires and findings across the flow, beside what the mode shows (${IS_MAC ? '⌥L' : 'Alt+L'})`}
         items={() => [
           {
             type: 'item',
             label: 'None',
             checked: lens === null,
-            title: 'No lens: the mode decides what nodes show',
+            title: 'No lens: nodes show what the mode says of them',
             onSelect: () => pick(null),
           },
           { type: 'separator' },

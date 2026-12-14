@@ -137,6 +137,48 @@ describe('Lenses (M8)', () => {
     expect(document.querySelectorAll('.afd-data-handle').length).toBe(0);
   });
 
+  // AFD-448: a lens used to replace what the mode says of a step.
+  it('a lens adds its chips under the line of the mode: the step, the code state', () => {
+    canvas();
+    const node = () => document.querySelector(`[data-node-id="${id('drain')}"]`) as HTMLElement;
+    const design = node().querySelector('.afd-node-sub')?.textContent;
+    expect(design).toBeTruthy();
+    act(() => {
+      useUi.getState().setLens('inventory');
+      useUi
+        .getState()
+        .setLensFacts({ inventory: { state: 'ready', facts, targets: 'edge_switches' } });
+    });
+    expect(node().querySelector('.afd-node-sub')?.textContent).toBe(design);
+    expect(chips('drain')).toEqual(['edge_switches · 6', '+ core_spines · 2']);
+    act(() =>
+      useUi.setState({
+        mode: 'code',
+        drift: {
+          nodes: {
+            [id('drain')]: {
+              node: id('drain'),
+              artifact: 'role: netops.drain',
+              tasks: [],
+              dynamic: 0,
+              matched: true,
+            },
+          },
+          items: [],
+        } as unknown as ReturnType<typeof useUi.getState>['drift'],
+      }),
+    );
+    const code = node().querySelector('[data-code-state]') as HTMLElement;
+    expect(code.dataset.codeState).toBeTruthy();
+    // One line: what the step runs is in its tooltip.
+    expect(code.title).toBe('role: netops.drain');
+    expect(node().querySelector('.afd-node-artifact')).toBeNull();
+    expect(chips('drain')).toEqual(['edge_switches · 6', '+ core_spines · 2']);
+    act(() => useUi.getState().setLens(null));
+    expect(node().querySelector('.afd-node-artifact')?.textContent).toBe('role: netops.drain');
+    act(() => useUi.setState({ mode: 'design', drift: null }));
+  });
+
   it('hovering a group highlights exactly its nodes and dims the rest', () => {
     act(() => {
       useUi.getState().setLens('inventory');
