@@ -13,6 +13,7 @@ All notable changes to Ansible Flow Designer.
 ### Changed
 
 - **When and loop:** a step's `when`, `loop`, `changed_when`, `failed_when` and `ignore_errors` are fields in the **Behavior** tab, in a first fold of **How it runs**, instead of YAML in the last one. Nothing changes in the flow file or the generated code. A value a field cannot hold stays in the YAML box, now named **Other keywords**, and the field says so; a `with_list` loop offers **Change to loop**.
+- More task keywords are fields in the **Behavior** tab: **Delegate to** and **Run once** in Targeting, **Become method** and **Hide output** (`no_log`) in Privilege, a new **Check and diff** fold (what the step does in a check run, and whether it shows what changed), and a new **Variables and environment** fold with rows of a name and a value. A `become_user` written as a keyword can be moved to its field. The flow file and the generated code do not change.
 - In Code mode, **How it runs** in a step's **Behavior** tab can be changed, as its binding can: it changes what the step's task says, not the graph. Ports and failure handling still only read there.
 
 ### Fixed

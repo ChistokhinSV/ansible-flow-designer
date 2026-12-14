@@ -556,12 +556,12 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       'Timing: timeout, retries, until, delay',
     );
     expect(fold('Targeting').querySelector('summary')?.textContent).toBe(
-      'Targeting: serial, max fail percentage, inventory target',
+      'Targeting: serial, max fail percentage, inventory target, delegate to, run once',
     );
     expect([fold('Timing').open, fold('Targeting').open]).toEqual([true, false]);
     const keywords = document.querySelector('[data-keywords] > details') as HTMLDetailsElement;
     expect(keywords.querySelector('summary')?.textContent).toBe(
-      'Other keywords: no_log, delegate_to, run_once…',
+      'Other keywords: throttle, async, connection…',
     );
     // Open by default, not held open: the person can close it.
     act(() => {
@@ -625,13 +625,18 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     });
 
     it('keeps the other keywords and their order; an emptied field removes its keyword', async () => {
-      withKeywords({ no_log: true, when: 'x is defined', loop: '{{ images }}', run_once: true });
-      const id = await openExecution();
+      withKeywords({
+        throttle: 1,
+        when: 'x is defined',
+        loop: '{{ images }}',
+        connection: 'local',
+      });
+      await openExecution();
       expect(whenFold().open).toBe(true);
       expect(whenFold().querySelector('summary')?.textContent).toBe('When and loop · 2 set');
       // The YAML box holds only what has no field.
       const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
-      expect(box.value).toBe('no_log: true\nrun_once: true');
+      expect(box.value).toBe('throttle: 1\nconnection: local');
       const loop = screen.getByRole('textbox', { name: /^Repeat for each/ }) as HTMLInputElement;
       expect(loop.value).toBe('{{ images }}');
       fireEvent.change(loop, { target: { value: '' } });
@@ -641,22 +646,22 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       fireEvent.blur(changed);
       fireEvent.change(screen.getByLabelText('On failure'), { target: { value: 'on' } });
       expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
-        { keywords: { no_log: true, when: 'x is defined', run_once: true } },
+        { keywords: { throttle: 1, when: 'x is defined', connection: 'local' } },
         {
           keywords: {
-            no_log: true,
+            throttle: 1,
             when: 'x is defined',
             loop: '{{ images }}',
-            run_once: true,
+            connection: 'local',
             changed_when: false,
           },
         },
         {
           keywords: {
-            no_log: true,
+            throttle: 1,
             when: 'x is defined',
             loop: '{{ images }}',
-            run_once: true,
+            connection: 'local',
             ignore_errors: true,
           },
         },
@@ -664,13 +669,17 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     });
 
     it("the YAML box keeps the fields' keywords when it saves", async () => {
-      withKeywords({ when: 'x is defined', no_log: true });
+      withKeywords({ when: 'x is defined', throttle: 1 });
       const id = await openExecution();
       const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
-      fireEvent.change(box, { target: { value: 'run_once: true' } });
+      fireEvent.change(box, { target: { value: 'connection: local' } });
       fireEvent.blur(box);
       expect(commands()).toEqual([
-        { kind: 'updateNode', id, patch: { keywords: { when: 'x is defined', run_once: true } } },
+        {
+          kind: 'updateNode',
+          id,
+          patch: { keywords: { when: 'x is defined', connection: 'local' } },
+        },
       ]);
     });
 
@@ -718,6 +727,111 @@ describe('Details: Execution explains itself (AFD-103)', () => {
         { kind: 'updateNode', id, patch: { keywords: { ignore_errors: true } } },
       ]);
       act(() => useUi.getState().setMode('design'));
+    });
+  });
+
+  // AFD-453: more keywords as fields, in the fold that asks their question.
+  describe('keyword fields in their folds (AFD-453)', () => {
+    const withKeywords = (keywords: Record<string, unknown>, settings: FlowNode['settings'] = {}) =>
+      withSettings(settings, (_copy, n) => {
+        if (n.impl) n.impl.keywords = keywords;
+      });
+    const patches = () => commands().map((c) => (c as { patch: unknown }).patch);
+    const field = (name: string) =>
+      document.querySelector(`[data-keyword-field="${name}"]`) as HTMLElement;
+
+    it('Targeting and Privilege hold theirs, open when set, and count them', async () => {
+      withKeywords({ delegate_to: 'localhost', no_log: true, throttle: 2 });
+      await openExecution();
+      expect(fold('Targeting').open).toBe(true);
+      expect(fold('Targeting').querySelector('summary')?.textContent).toMatch(/ · 1 set$/);
+      expect(fold('Privilege').querySelector('summary')?.textContent).toMatch(
+        /become method, hide output · 1 set$/,
+      );
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toBe('throttle: 2');
+      fireEvent.click(within(field('run_once')).getByRole('checkbox'));
+      fireEvent.click(within(field('no_log')).getByRole('checkbox'));
+      const delegate = screen.getByRole('textbox', { name: /^Delegate to/ }) as HTMLInputElement;
+      expect(delegate.value).toBe('localhost');
+      fireEvent.change(delegate, { target: { value: '' } });
+      fireEvent.blur(delegate);
+      expect(patches()).toEqual([
+        { keywords: { delegate_to: 'localhost', no_log: true, throttle: 2, run_once: true } },
+        { keywords: { delegate_to: 'localhost', throttle: 2 } },
+        { keywords: { no_log: true, throttle: 2 } },
+      ]);
+    });
+
+    it('Check and diff say what unset, true and false mean', async () => {
+      withKeywords({ check_mode: false });
+      await openExecution();
+      const check = screen.getByLabelText('In a check run') as HTMLSelectElement;
+      expect(check.value).toBe('no');
+      expect(check.selectedOptions[0]?.textContent).toMatch(/it changes hosts/);
+      fireEvent.change(check, { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Show what changed'), { target: { value: 'yes' } });
+      expect(patches()).toEqual([
+        { keywords: null },
+        { keywords: { check_mode: false, diff: true } },
+      ]);
+    });
+
+    it('variables and environment are rows: change, remove, add; a name twice is not added', async () => {
+      withKeywords({ environment: { HTTPS_PROXY: 'http://proxy.example.com:3128', NO_COLOR: 1 } });
+      await openExecution();
+      const env = field('environment');
+      const proxy = within(env).getByRole('textbox', { name: 'HTTPS_PROXY' }) as HTMLInputElement;
+      fireEvent.change(proxy, { target: { value: 'http://192.0.2.10:3128' } });
+      fireEvent.blur(proxy);
+      fireEvent.click(within(env).getByRole('button', { name: 'Remove NO_COLOR' }));
+      const add = within(env).getByRole('button', { name: 'Add' }) as HTMLButtonElement;
+      fireEvent.change(within(env).getByLabelText('Name'), { target: { value: 'NO_COLOR' } });
+      expect(add.disabled).toBe(true);
+      fireEvent.change(within(env).getByLabelText('Name'), { target: { value: 'LANG' } });
+      fireEvent.change(within(env).getByLabelText('Value'), { target: { value: 'C' } });
+      fireEvent.click(add);
+      const vars = field('vars');
+      fireEvent.change(within(vars).getByLabelText('Name'), {
+        target: { value: 'ansible_command_timeout' },
+      });
+      fireEvent.change(within(vars).getByLabelText('Value'), { target: { value: '120' } });
+      fireEvent.click(within(vars).getByRole('button', { name: 'Add' }));
+      const before = { HTTPS_PROXY: 'http://proxy.example.com:3128', NO_COLOR: 1 };
+      expect(patches()).toEqual([
+        { keywords: { environment: { ...before, HTTPS_PROXY: 'http://192.0.2.10:3128' } } },
+        { keywords: { environment: { HTTPS_PROXY: 'http://proxy.example.com:3128' } } },
+        { keywords: { environment: { ...before, LANG: 'C' } } },
+        { keywords: { environment: before, vars: { ansible_command_timeout: '120' } } },
+      ]);
+    });
+
+    it('a value the rows cannot hold stays in the YAML box, and the rows say so', async () => {
+      withKeywords({ environment: '{{ proxy_env }}', vars: { ports: [80, 443] } });
+      await openExecution();
+      expect(document.querySelector('[data-keyword-elsewhere="environment"]')).toBeTruthy();
+      expect(document.querySelector('[data-keyword-elsewhere="vars"]')).toBeTruthy();
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toContain('environment:');
+      expect(box.value).toContain('vars:');
+    });
+
+    it('become_user written as a keyword moves to its field', async () => {
+      // Format 2 has the Become user setting to move it to.
+      withSettings({ become: true }, (copy, n) => {
+        copy.schema_version = 2;
+        if (n.impl) n.impl.keywords = { become_user: 'netops', no_log: true };
+      });
+      const id = await openExecution();
+      const note = document.querySelector('[data-become-user-keyword]') as HTMLElement;
+      fireEvent.click(within(note).getByRole('button', { name: 'Move to Become user' }));
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: { settings: { become_user: 'netops' }, keywords: { no_log: true } },
+        },
+      ]);
     });
   });
 
@@ -814,16 +928,20 @@ describe('Details: Execution explains itself (AFD-103)', () => {
 
   it('adds a common keyword in one click; the YAML box marks a wrong line and indents', async () => {
     const id = await openExecution();
-    fireEvent.click(document.querySelector('[data-keyword-chip="no_log"]') as HTMLElement);
-    expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { keywords: { no_log: true } } }]);
+    fireEvent.click(document.querySelector('[data-keyword-chip="delegate_facts"]') as HTMLElement);
+    expect(commands()).toEqual([
+      { kind: 'updateNode', id, patch: { keywords: { delegate_facts: true } } },
+    ]);
     // A keyword that needs a value puts the caret where it goes.
-    fireEvent.click(document.querySelector('[data-keyword-chip="delegate_to"]') as HTMLElement);
+    fireEvent.click(document.querySelector('[data-keyword-chip="throttle"]') as HTMLElement);
     const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
-    // (No host here to echo the saved no_log back: the box keeps it and adds the new line.)
+    // (No host here to echo the saved line back: the box keeps it and adds the new one.)
     expect([box.value, document.activeElement === box]).toEqual([
-      'no_log: true\ndelegate_to: localhost',
+      'delegate_facts: true\nthrottle: 1',
       true,
     ]);
+    // AFD-453: nor the ones with a field in another fold.
+    expect(document.querySelector('[data-keyword-chip="no_log"]')).toBeNull();
     // AFD-452: the keywords with a field have no chip.
     expect(document.querySelector('[data-keyword-chip="when"]')).toBeNull();
     // Enter after `loop:` indents the list's first item.

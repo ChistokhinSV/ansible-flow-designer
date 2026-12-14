@@ -22,15 +22,32 @@ type FieldKeyword = (typeof FIELD_KEYWORDS)[number];
 const simple = (v: unknown): v is string | number | boolean =>
   typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
-/** Whether a field here shows the keyword's value (the YAML box shows the rest). */
-export function inField(key: string, value: unknown): boolean {
+/** AFD-453: keywords with a field in another fold, by the value the field holds. */
+const SWITCHES: ReadonlySet<string> = new Set(['run_once', 'no_log', 'check_mode', 'diff']);
+const TEXTS: ReadonlySet<string> = new Set(['delegate_to', 'become_method']);
+const MAPS: ReadonlySet<string> = new Set(['vars', 'environment']);
+
+/** A map of names to plain values: what the name and value rows hold. */
+const plainMap = (v: unknown): boolean =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(simple);
+
+/**
+ * Whether a field shows the keyword's value (the YAML box shows the rest). `kind`: the binding;
+ * a role step's `vars` has no field (role variables are its parameters).
+ */
+export function inField(key: string, value: unknown, kind?: string): boolean {
+  if (SWITCHES.has(key)) return typeof value === 'boolean';
+  if (TEXTS.has(key)) return typeof value === 'string';
+  if (MAPS.has(key)) return plainMap(value) && !(key === 'vars' && kind === 'role');
   if (!(FIELD_KEYWORDS as readonly string[]).includes(key)) return false;
   return key === 'ignore_errors' ? typeof value === 'boolean' : simple(value);
 }
 
 /** The keywords the YAML box edits: all but the ones a field shows. */
-export function otherKeywords(keywords: Record<string, unknown> | undefined) {
-  return Object.fromEntries(Object.entries(keywords ?? {}).filter(([k, v]) => !inField(k, v)));
+export function otherKeywords(keywords: Record<string, unknown> | undefined, kind?: string) {
+  return Object.fromEntries(
+    Object.entries(keywords ?? {}).filter(([k, v]) => !inField(k, v, kind)),
+  );
 }
 
 /** A bare expression as stored: true and false as YAML reads them, empty as unset. */
