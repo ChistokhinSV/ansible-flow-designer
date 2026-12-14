@@ -198,6 +198,15 @@ describe('Lenses (M8)', () => {
     );
     expect(node().querySelector('[data-code-version]')?.textContent).toBe('1.4.0');
     expect(node().querySelector('[data-code-problem]')?.textContent).toBe('not in environment');
+    // AFD-450: a step whose file was edited by hand says that first.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [{ name: 'lens-e2e.yml', nodes: [id('drain'), id('upgrade')] }]),
+    );
+    expect(node().querySelector('[data-hand-edited]')?.textContent).toBe('edited by hand');
+    expect(node().querySelector('[data-code-problem]')).toBeNull();
+    act(() => useUi.getState().setRepo(null));
     act(() => useUi.setState({ mode: 'design', drift: null }));
   });
 

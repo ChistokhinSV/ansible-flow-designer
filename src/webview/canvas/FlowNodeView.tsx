@@ -38,6 +38,7 @@ import { pointDot, pointWords } from '../../core/run/debug';
 import { stepTime } from '../../core/run/view';
 import { codeState } from '../../core/view/codeState';
 import { shownOn } from '../../core/view/find';
+import { handEditOf } from '../../core/view/handEdits';
 import { subLine } from '../../core/view/nodeFace';
 import { changeWords } from '../../core/view/outsideChanges';
 import { portHint } from '../../core/view/portHints';
@@ -380,10 +381,20 @@ function CodeLines({
     useUi((s) => s.lensFacts.code),
     node.id,
   );
+  // AFD-450: the file this step's play is in was edited by hand; it comes before the environment.
+  const edited = useUi((s) => handEditOf(s.handEdits, node.id)?.name);
   if (!code) return <div className="afd-node-sub muted">not synced</div>;
   const { count, state, tone } = codeState(node, code, issue, ran);
   const artifact = `${code.artifact}${mark.version ? ` ${mark.version}` : ''}`;
-  const problem = mark.problem ? (
+  const problem = edited ? (
+    <span
+      className="afd-chip afd-code-problem tone-warn"
+      data-hand-edited={edited}
+      title={`generated/${edited} was edited by hand: saving the flow leaves it alone`}
+    >
+      edited by hand
+    </span>
+  ) : mark.problem ? (
     <span className="afd-chip afd-code-problem tone-warn" data-code-problem title={mark.why}>
       {mark.problem}
     </span>

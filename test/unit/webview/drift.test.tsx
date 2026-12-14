@@ -56,6 +56,7 @@ beforeEach(() => {
     snapshot: null,
     sync: { state: 'idle' },
     drift: null,
+    handEdits: [],
     lensFacts: {},
     lensView: null,
     ignore: null,
@@ -99,6 +100,46 @@ describe('Design vs code panel', () => {
     expect(document.querySelector('[data-drift-notes]')?.getAttribute('data-drift-notes')).toBe(
       '3',
     );
+  });
+
+  // AFD-450: the panel said nothing of a generated file changed in an editor.
+  it('a file edited by hand is a card, first: its steps, Show Changes and Overwrite for it', () => {
+    render(<DriftPanel />);
+    expect(document.querySelector('[data-hand-edits]')).toBeNull();
+    const steps = [idOf('precheck'), idOf('backup-config')];
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 1, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-drift.yml', nodes: [...steps, 'node_gone'] },
+        ]),
+    );
+    const section = document.querySelector('[data-hand-edits]') as HTMLElement;
+    // Before the drift items and the environment.
+    const panel = document.querySelector('[data-drift-panel]') as HTMLElement;
+    expect(
+      section.compareDocumentPosition(panel.querySelector('.afd-matched') as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const card = section.querySelector('[data-hand-edit="edge-drift.yml"]') as HTMLElement;
+    expect(card.textContent).toContain('generated/edge-drift.yml');
+    expect(card.textContent).toContain('Saving the flow leaves this file alone');
+    // Both steps of the file, each a way to it; a step the flow no longer has is not named.
+    const links = within(card.querySelector('[data-hand-edit-steps]') as HTMLElement).getAllByRole(
+      'button',
+    );
+    expect(links.map((b) => b.textContent)).toEqual(['Pre-checks', 'Backup config']);
+    fireEvent.click(links[1] as HTMLElement);
+    expect(useUi.getState().selection.node).toBe(steps[1]);
+    fireEvent.click(within(card).getByRole('button', { name: 'Show Changes' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Overwrite…' }));
+    expect(posted.filter((m) => (m as { type: string }).type === 'handEdit')).toEqual([
+      { type: 'handEdit', action: 'diff', file: 'edge-drift.yml' },
+      { type: 'handEdit', action: 'overwrite', file: 'edge-drift.yml' },
+    ]);
+    // An older host sends no list: the card goes, nothing else changes.
+    act(() => useUi.getState().setRepo({ flows: 1, withErrors: 0, editedByHand: 0, outOfDate: 0 }));
+    expect(document.querySelector('[data-hand-edits]')).toBeNull();
   });
 
   // AFD-449: the Code lens's findings live here; none is lost on the way.

@@ -27,6 +27,21 @@ A step your environment cannot run as bound says so beside the summary: **not in
 **removed** or **deprecated**. Select a node to see its tasks with file and line; click one to open
 it.
 
+## Code edited by hand
+
+A generated playbook changed in a text editor is left alone by every save from then on, so it no
+longer follows the design. The Design vs code panel lists each such file of this flow first, under
+**Edited by hand**, with the steps whose code it holds (click one to go to it):
+
+- **Show Changes** opens the file beside what Generate Code would write now: your edits on the
+  right, still editable.
+- **Overwrite…** writes that one file again from the flow, after asking. Other edited files are left
+  alone.
+
+Until then, each of those steps says **edited by hand** on the canvas in Code mode, **Generate
+Code** in the top bar has a dot (its tooltip names the files), and the flow panel says so at its
+top with a link here. Keep a change you need in a role or playbook you bind, then overwrite.
+
 ## Environment
 
 **Environment**, at the top of the Design vs code panel, names the execution environment and lists

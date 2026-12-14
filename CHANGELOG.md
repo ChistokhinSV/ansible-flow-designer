@@ -12,6 +12,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- A generated playbook edited by hand shows where the flow is drawn. Code mode's Design vs code panel lists each such file first, with the steps whose code it holds, **Show Changes** (the file beside what Generate Code would write) and **Overwrite…** for that one file. Those steps say "edited by hand" on the canvas, **Generate Code** has a dot, and the flow panel names this flow's files with a link to them.
 - A lens adds its chips to a node under what the mode says of the step. It used to replace that line, so Code mode lost each step's code state and Run mode its hosts while a lens was on.
 - A flow opens in the mode (Design or Code) and with the lens it was left in.
 - Alt+L opens the lens menu.

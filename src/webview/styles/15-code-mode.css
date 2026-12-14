@@ -68,6 +68,15 @@
   border-left-color: var(--afd-neutral);
 }
 
+/* AFD-450: the steps whose code an edited file holds, each a link to it. */
+.afd-hand-edit-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0 0 6px;
+  font-size: var(--afd-fs-12);
+}
+
 .afd-drift-head {
   font-size: var(--afd-fs-12);
 }

@@ -3,7 +3,7 @@
 // is decided by the core write plan, shared with the MCP server (AFD-19).
 import * as vscode from 'vscode';
 import type { GenerateResult } from '../core/engine/types';
-import { planGenerated } from '../core/engine/writePlan';
+import { planGenerated, type WritePlan } from '../core/engine/writePlan';
 import type { SchemaValidator } from '../core/flow/schema';
 
 export interface CodegenOutcome {
@@ -41,11 +41,12 @@ export function rootFromGenerated(flow: vscode.Uri): string | undefined {
   return depth > 0 ? Array.from({ length: depth }, () => '..').join('/') : '.';
 }
 
-export async function generateFlow(
+/** What a save or Generate Code would write for the flow as its editor has it; writes nothing. */
+export async function planFlow(
   document: vscode.TextDocument,
   schema: SchemaValidator,
-  options: { force?: boolean } = {},
-): Promise<CodegenOutcome> {
+  options: { force?: boolean | readonly string[] } = {},
+): Promise<{ plan: WritePlan; dir: vscode.Uri }> {
   const dir = generatedDir(document.uri);
   const plan = await planGenerated(
     document.getText(),
@@ -68,6 +69,15 @@ export async function generateFlow(
       force: options.force,
     },
   );
+  return { plan, dir };
+}
+
+export async function generateFlow(
+  document: vscode.TextDocument,
+  schema: SchemaValidator,
+  options: { force?: boolean | readonly string[] } = {},
+): Promise<CodegenOutcome> {
+  const { plan, dir } = await planFlow(document, schema, options);
   const at = (name: string) => vscode.Uri.joinPath(dir, name);
   if (!plan.ok)
     return {

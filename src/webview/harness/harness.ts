@@ -97,6 +97,13 @@ let lensOpen: LensId | null = null;
 /** AFD-340: the fake repository's variables, once sent. */
 let vars: VarIndex | undefined;
 const params = new URLSearchParams(location.search);
+/** The root playbook with the level's first two steps in it, as an edited file would list them. */
+function harnessHandEdits() {
+  const doc = parseFlow(text).doc;
+  const steps = (doc?.nodes ?? []).filter((n) => n.type !== 'start' && n.type !== 'end');
+  return [{ name: `${doc?.flow.key ?? 'flow'}.yml`, nodes: steps.slice(0, 2).map((n) => n.id) }];
+}
+
 let text = FLOWS[params.get('flow') ?? 'edge-baseline'] ?? edgeBaseline;
 /** The flow as loaded: the Changes lens's "HEAD" (AFD-57). */
 const committed = text;
@@ -356,6 +363,9 @@ async function onMessage(m: WebviewMessage) {
       toWebview({ type: 'lensFacts', facts: { code: lensFixture.code as unknown as CodeFacts } });
       setTimeout(() => toWebview({ type: 'sync', state: 'done', scan: fakeScan() }), 300);
       break;
+    case 'handEdit':
+      console.info('[host] hand edit', m.action, m.file);
+      break;
     case 'driftAction':
       console.info('[host] drift action', m.action);
       toWebview({ type: 'ack', reqId: m.reqId, ok: true });
@@ -436,6 +446,8 @@ async function onMessage(m: WebviewMessage) {
           params.get('repo') === 'problems'
             ? { flows: 7, withErrors: 1, editedByHand: 1, outOfDate: 2 }
             : { flows: 7, withErrors: 0, editedByHand: 0, outOfDate: 0 },
+        // AFD-450: `?edited` shows the flow's root playbook as edited by hand.
+        ...(params.has('edited') ? { handEdits: harnessHandEdits() } : {}),
       });
       break;
     case 'completeIds': {

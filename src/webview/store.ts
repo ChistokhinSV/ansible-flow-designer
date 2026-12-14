@@ -25,6 +25,7 @@ import type { ScenarioCheck } from '../core/scenario/live';
 import type { Forced, ScenarioResult } from '../core/scenario/scenarios';
 import { scenarioRun } from '../core/scenario/view';
 import type { RepoState } from '../core/view/flowFacts';
+import type { HandEdit } from '../core/view/handEdits';
 import { markedAround, type OutsideMarks } from '../core/view/outsideChanges';
 import type { ServerChange } from '../core/view/serverChange';
 import { send } from './bus';
@@ -329,6 +330,8 @@ interface UiState {
   serverChange: ServerChange | null;
   /** AFD-93: the workspace's flows at a glance (the host's index). */
   repo: RepoState | null;
+  /** AFD-450: this flow's generated files edited by hand (none from a host that sends none). */
+  handEdits: HandEdit[];
   /** Run mode read-out per node for the current document and run (computed, never stored). */
   runNodes: Record<Ulid, NodeRun> | null;
   /** Level on the canvas: ROOT or the subflow node whose inner graph is open (D-23). */
@@ -428,7 +431,7 @@ interface UiState {
   setOutside(marks: OutsideMarks | null): void;
   setMerge(merge: MergeView | null): void;
   setServerChange(change: ServerChange | null): void;
-  setRepo(state: RepoState | null): void;
+  setRepo(state: RepoState | null, handEdits?: HandEdit[]): void;
   /** Shows a scenario on the canvas in Run mode; null goes back to the last run. */
   showScenario(name: string | null): void;
   setLaunch(plan: LaunchPlan | null, notice?: string): void;
@@ -581,6 +584,7 @@ export const useUi = create<UiState>((set, get) => ({
   serverChange: null,
   outsideAround: [],
   repo: null,
+  handEdits: [],
   runNodes: null,
   level: ROOT,
   preview: null,
@@ -826,7 +830,7 @@ export const useUi = create<UiState>((set, get) => ({
   },
   setRunAsked: (runAsked) => set({ runAsked }),
   setPastRuns: (pastRuns) => set({ pastRuns, pastRunsKnown: true }),
-  setRepo: (repo) => set({ repo }),
+  setRepo: (repo, handEdits) => set({ repo, handEdits: handEdits ?? [] }),
   setMerge(merge) {
     set({ merge });
   },

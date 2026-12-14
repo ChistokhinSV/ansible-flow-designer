@@ -29,7 +29,8 @@ export async function planGenerated(
   text: string,
   schema: (doc: unknown) => SchemaIssue[],
   dir: GeneratedDir,
-  options: { source: string; root?: string; force?: boolean },
+  /** `force`: over hand edits too; a list of file names forces only those (AFD-450). */
+  options: { source: string; root?: string; force?: boolean | readonly string[] },
 ): Promise<WritePlan> {
   const empty = { write: [], kept: [], remove: [] };
   const parsed = parseFlow(text);
@@ -60,7 +61,8 @@ export async function planGenerated(
   for (const file of result.files) {
     const existing = await dir.read(file.name);
     if (existing === file.text) continue;
-    if (existing !== undefined && !options.force) {
+    const forced = Array.isArray(options.force) ? options.force.includes(file.name) : options.force;
+    if (existing !== undefined && !forced) {
       const state = generatedState(existing);
       if (!state.ours || state.edited) {
         plan.kept.push(file.name);

@@ -51,6 +51,7 @@ export function TopBar() {
   const readonly = useUi((s) => s.scenariosReadonly);
   const embed = useUi((s) => s.embed);
   const lens = useUi((s) => s.lens);
+  const handEdits = useUi((s) => s.handEdits);
   const setLens = useUi((s) => s.setLens);
   const pickLens = (id: (typeof LENSES)[number]['id'] | null) => {
     setLens(id);
@@ -142,6 +143,12 @@ export function TopBar() {
           <ActionButton
             icon="file-code"
             label="Generate Code"
+            // AFD-450: a dot while a generated file is edited by hand; the title says which.
+            mark={
+              handEdits.length
+                ? `Edited by hand, so a save leaves ${handEdits.length === 1 ? 'it' : 'them'} alone: ${handEdits.map((e) => e.name).join(', ')}. Generate Code asks before it overwrites.`
+                : undefined
+            }
             title="Write the playbooks in generated/ now"
             unavailable={
               errors > 0
@@ -440,23 +447,29 @@ function ActionButton({
   label,
   title,
   unavailable,
+  mark,
   onClick,
 }: {
   icon: string;
   label: string;
   title: string;
   unavailable?: string;
+  /** Something about the action needs a look: a dot, and these words in the tooltip and name. */
+  mark?: string;
   onClick(): void;
 }) {
   return (
     <button
       type="button"
-      className="secondary"
+      className={`secondary${mark ? ' afd-marked' : ''}`}
       aria-disabled={unavailable ? true : undefined}
-      title={unavailable ?? title}
+      aria-label={mark ? `${label}: ${mark}` : undefined}
+      data-marked={mark ? '' : undefined}
+      title={unavailable ?? (mark ? `${title}. ${mark}` : title)}
       onClick={() => !unavailable && onClick()}
     >
       <span className={`codicon codicon-${icon}`} aria-hidden="true" /> {label}
+      {mark ? <span className="afd-mark-dot" aria-hidden="true" /> : null}
     </button>
   );
 }

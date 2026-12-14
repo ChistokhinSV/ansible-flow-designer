@@ -90,7 +90,7 @@ function useHost() {
       } else if (m.type === 'serverChange') {
         ui.setServerChange(m.change);
       } else if (m.type === 'repoState') {
-        ui.setRepo(m.state);
+        ui.setRepo(m.state, Array.isArray(m.handEdits) ? m.handEdits : []);
       } else if (m.type === 'pausePoints') {
         ui.setPausePoints(m.points, m.settings, m.failures);
       } else if (m.type === 'config') {

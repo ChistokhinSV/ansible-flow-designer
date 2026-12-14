@@ -359,6 +359,13 @@ A host that neither writes the generated code nor compiles it (Ansible Flow Serv
 Code, and Code mode does not offer Re-sync as the way to compile: the host's answer to `sync` is
 all it says. Absent, both are there, as in VS Code; an older designer ignores the field.
 
+A host that writes code can tell the canvas which generated files were edited by hand: the
+optional `handEdits` of the `repoState` message, a list of `{ name, nodes }` (the file's name in
+`generated/` and the ids of the steps whose plays it holds). The canvas then lists them in Code
+mode and sends `{ type: 'handEdit', action: 'diff' | 'overwrite', file }` from their buttons. A
+host that sends no list shows nothing more, and one that ignores the message loses only the
+buttons' effect.
+
 A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrary: true` in
 `config`. Off by default, as in VS Code; an older designer ignores it.
 
