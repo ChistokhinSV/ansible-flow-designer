@@ -274,7 +274,7 @@ describe('shortcuts', () => {
     expect(picker.title).toMatch(/\((Alt\+|⌥)L\)$/);
     key(document.body, 'l', { altKey: true, code: 'KeyL' });
     expect(picker.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('menuitemradio', { name: 'Inventory' })).toBeTruthy();
+    expect(screen.getByRole('menuitemradio', { name: 'Hosts' })).toBeTruthy();
     // Pressed again it stays open: the key opens, Escape closes.
     key(document.body, 'l', { altKey: true, code: 'KeyL' });
     expect(picker.getAttribute('aria-expanded')).toBe('true');

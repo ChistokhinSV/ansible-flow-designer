@@ -7,7 +7,7 @@ import { modelOf, ROOT } from '../core/flow/model';
 import type { NodeType, PortRef, Position, Ulid } from '../core/flow/types';
 import type { VarIndex } from '../core/inventory/varIndex';
 import { lensView } from '../core/lens';
-import type { LensFacts, LensId, LensView } from '../core/lens/types';
+import { type LensFacts, type LensId, type LensView, pickedLens } from '../core/lens/types';
 import type {
   CatalogStatus,
   MergeView,
@@ -914,7 +914,9 @@ export const useUi = create<UiState>((set, get) => ({
       },
     });
   },
-  setLens(lens) {
+  setLens(asked) {
+    // AFD-449: an id that is no lens of the picker (`code`, from older state or a host) is none.
+    const lens = pickedLens(asked);
     set({
       lens,
       // A lens opens on its tab; the mode's panel stays one click away (AFD-45). With a binding

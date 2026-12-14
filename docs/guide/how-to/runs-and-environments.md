@@ -254,7 +254,7 @@ change them:
   file at the root, the `inventory/` folder and its files, one folder or file for each environment
   under `inventories/`), **The default of ansible.cfg**, and **Browse…** for one kept elsewhere in
   the repository. The pick is this workspace's `afd.run.inventory`: runs, the launch dialog and the
-  Inventory lens use it from then on.
+  Hosts lens use it from then on.
 
 The launch dialog shows both too ("Runs in: … · Inventory: …"), each with **Change**. With no
 inventory picked, it names the one the folder's `ansible.cfg` names ("Inventory: inventory.ini

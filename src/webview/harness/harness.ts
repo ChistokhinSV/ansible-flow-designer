@@ -353,6 +353,7 @@ async function onMessage(m: WebviewMessage) {
   switch (m.type) {
     case 'sync':
       toWebview({ type: 'sync', state: 'syncing' });
+      toWebview({ type: 'lensFacts', facts: { code: lensFixture.code as unknown as CodeFacts } });
       setTimeout(() => toWebview({ type: 'sync', state: 'done', scan: fakeScan() }), 300);
       break;
     case 'driftAction':

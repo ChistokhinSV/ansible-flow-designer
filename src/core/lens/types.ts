@@ -5,24 +5,29 @@ import type { FlowCommand } from '../flow/commands';
 import type { FlowDocument, NodeType, Position, Ulid } from '../flow/types';
 import type { VarIndex } from '../inventory/varIndex';
 
+/**
+ * AFD-449: `code` is no lens to pick any more (Code mode shows what it showed); the id stays for
+ * its findings (`code:…`, in accepted decisions too) and for state stored by older versions.
+ * `inventory` is the id of the lens named Hosts.
+ */
 export type LensId = 'inventory' | 'data' | 'code' | 'access' | 'timing' | 'changes';
 
-/** Each lens with what it shows, in a newcomer's words (AFD-71: its tooltip). */
+/** The lens to show for an id from stored state or a host: none for `code` and for an unknown id. */
+export function pickedLens(id: unknown): LensId | null {
+  return LENSES.find((l) => l.id === id)?.id ?? null;
+}
+
+/** The lenses of the picker, with what each shows in a newcomer's words (AFD-71: its tooltip). */
 export const LENSES: readonly { id: LensId; label: string; hint: string }[] = [
   {
     id: 'inventory',
-    label: 'Inventory',
+    label: 'Hosts',
     hint: 'Which hosts each step runs on, counted in your inventory',
   },
   {
     id: 'data',
     label: 'Data',
     hint: 'What each step reads and sets, with dotted wires from where each input comes',
-  },
-  {
-    id: 'code',
-    label: 'Code',
-    hint: 'What each step runs (module, role or playbook) and whether your environment has it',
   },
   {
     id: 'access',

@@ -68,7 +68,7 @@ describe('top bar', () => {
     const lens = (name: string) =>
       screen.getByRole('menuitemradio', { name }).getAttribute('title') ??
       screen.getByRole('menuitemradio', { name }).closest('[title]')?.getAttribute('title');
-    expect(lens('Inventory')).toBe('Which hosts each step runs on, counted in your inventory');
+    expect(lens('Hosts')).toBe('Which hosts each step runs on, counted in your inventory');
     expect(lens('Changes')).toMatch(/^What changed since another version/);
   });
 

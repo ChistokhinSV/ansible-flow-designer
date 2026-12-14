@@ -10,6 +10,8 @@ import type { FlowCommand } from '../../../src/core/flow/commands';
 import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
+import { lensView } from '../../../src/core/lens';
+import type { CodeFacts } from '../../../src/core/lens/types';
 import { ago } from '../../../src/webview/constants';
 import { DriftPanel, IgnoreDialog, NodeCodePanel } from '../../../src/webview/panels/DriftPanel';
 import { useUi } from '../../../src/webview/store';
@@ -54,6 +56,8 @@ beforeEach(() => {
     snapshot: null,
     sync: { state: 'idle' },
     drift: null,
+    lensFacts: {},
+    lensView: null,
     ignore: null,
     detailsTab: 'general',
     pendingBinding: null,
@@ -95,6 +99,34 @@ describe('Design vs code panel', () => {
     expect(document.querySelector('[data-drift-notes]')?.getAttribute('data-drift-notes')).toBe(
       '3',
     );
+  });
+
+  // AFD-449: the Code lens's findings live here; none is lost on the way.
+  it('Environment lists what the environment cannot run as bound, with Accept with Reason', () => {
+    const backup = idOf('backup-config');
+    const code: CodeFacts = {
+      ready: true,
+      environment: 'docker: afd-ee:2.19',
+      collections: {},
+      nodes: {
+        [backup]: { kind: 'role', ref: 'netops_backup', state: 'not-in-ee' },
+      },
+    };
+    render(<DriftPanel />);
+    // No facts yet (a host without a catalog): no section, and nothing said about it.
+    expect(document.querySelector('[data-environment]')).toBeNull();
+    act(() => useUi.getState().setLensFacts({ code }));
+    const section = document.querySelector('[data-environment]') as HTMLElement;
+    const expected = lensView('code', doc, { code }, null).findings.map((f) => f.id);
+    expect(expected).toEqual([`code:not-in-ee:${backup}`]);
+    expect(
+      [...section.querySelectorAll<HTMLElement>('[data-finding]')].map((r) => r.dataset.finding),
+    ).toEqual(expected);
+    expect(section.dataset.environment).toBe('1');
+    expect(section.querySelector('h3')?.textContent).toBe('Environment · afd-ee:2.19');
+    expect(within(section).getByRole('button', { name: 'Accept with Reason…' })).toBeTruthy();
+    act(() => useUi.getState().setLensFacts({ code: { ...code, nodes: {} } }));
+    expect(section.textContent).toContain('The environment has everything the steps are bound to.');
   });
 
   it('design-side actions are flow commands; code-side ones go to the host', async () => {

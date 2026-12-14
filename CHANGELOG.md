@@ -15,6 +15,8 @@ All notable changes to Ansible Flow Designer.
 - A lens adds its chips to a node under what the mode says of the step. It used to replace that line, so Code mode lost each step's code state and Run mode its hosts while a lens was on.
 - A flow opens in the mode (Design or Code) and with the lens it was left in.
 - Alt+L opens the lens menu.
+- The Code lens is part of **Code** mode, so nothing is named Code twice. In Code mode a node shows the version of what it runs and says where your environment cannot run it (not in environment, removed, deprecated); the lens's findings are under **Environment** in the Design vs code panel, with **Accept with Reason…** as before. Findings already accepted stay accepted.
+- The Inventory lens is named **Hosts**. After a run its chips say the plan against what happened, such as "6 planned · 3 ran".
 
 ### Fixed
 

@@ -292,8 +292,42 @@
 .afd-node.expanded .afd-node-sub,
 .afd-node.expanded .afd-chips,
 .afd-node.expanded .afd-node-run,
-.afd-node.expanded .afd-node-code {
+.afd-node.expanded .afd-node-code,
+.afd-node.expanded .afd-node-code-row {
   display: none;
+}
+
+/* AFD-449: what the step runs, with its version kept whole while the name shortens. */
+.afd-node-artifact {
+  display: flex;
+  gap: 0.6ch;
+}
+.afd-node-artifact-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.afd-node-artifact-version {
+  flex: none;
+}
+
+/* AFD-449: the code state, and beside it a word where the environment lacks the binding. */
+.afd-node-code-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.afd-node-code-row > .afd-node-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.afd-node-code-row > .afd-code-problem {
+  flex: none;
 }
 
 .afd-expand {

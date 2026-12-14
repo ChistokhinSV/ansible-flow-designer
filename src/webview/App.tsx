@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef } from 'react';
-import { LENSES, type LensId } from '../core/lens/types';
+import { LENSES, type LensId, pickedLens } from '../core/lens/types';
 import { chooseMode } from './actions';
 import { loadState, onHostMessage, onInFlight, saveState, send } from './bus';
 import { FlowCanvas } from './canvas/FlowCanvas';
@@ -258,7 +258,7 @@ export function restoreView(held: boolean): void {
   const saved = loadState<PanelState>();
   const ui = useUi.getState();
   if (saved.mode && MODES.includes(saved.mode) && saved.mode !== ui.mode) chooseMode(saved.mode);
-  if (saved.lens && LENSES.some((l) => l.id === saved.lens) && !ui.lens) {
+  if (pickedLens(saved.lens) && saved.lens && !ui.lens) {
     ui.setLens(saved.lens);
     send({ type: 'lens', lens: saved.lens });
   }

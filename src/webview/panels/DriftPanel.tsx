@@ -1,16 +1,20 @@
 // "Design vs code" (M6, mockup 04, D-29): where the code was read from, how many nodes the
 // generated code matches by ID, drift items with an action on each side, the last run; for a
 // selected node, the tasks it runs with their file and line. Nothing here resolves anything.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { DriftItem, NodeCode } from '../../core/drift/types';
 import { modelOf } from '../../core/flow/model';
+import { lensView } from '../../core/lens';
 import type { RunView } from '../../core/protocol';
 import { run } from '../actions';
 import { send } from '../bus';
 import { ago } from '../constants';
 import { runDriftAction } from '../driftActions';
 import { useUi } from '../store';
+import { Fold } from './Fold';
 import { HelpLink } from './HelpLink';
+import { findingNodes, LensFindingRow, listNamesPlaces } from './LensFinding';
+import { LensItemRow } from './LensPanel';
 import { ReasonDialog } from './ReasonDialog';
 
 function SyncSource() {
@@ -120,6 +124,61 @@ function LastRun({ run: last, nodes }: { run: RunView | null; nodes: NodeCode[] 
   );
 }
 
+/**
+ * AFD-449: what the environment cannot run as bound (the Code lens's findings and its lists),
+ * beside the drift it belongs with. Shown before a sync too: it needs the catalog, not a compile.
+ */
+function Environment() {
+  const doc = useUi((s) => s.snapshot?.doc);
+  const facts = useUi((s) => s.lensFacts);
+  const run = useUi((s) => s.run);
+  const view = useMemo(() => (doc ? lensView('code', doc, facts, run) : null), [doc, facts, run]);
+  if (!view || !facts.code) return null;
+  const open = view.findings.filter((f) => !f.accepted);
+  const places = listNamesPlaces(
+    doc,
+    view.findings.map((f) => findingNodes(f)),
+  );
+  const environment = view.stats.find((s) => s.label === 'environment')?.value;
+  return (
+    <section className="afd-section" data-environment={open.length}>
+      <h3>
+        Environment
+        {environment ? <span className="muted"> · {environment}</span> : null}
+      </h3>
+      {view.notes.map((n) => (
+        <p className="muted" key={n}>
+          {n}
+        </p>
+      ))}
+      {view.findings.length > 0 ? (
+        <ul className="afd-findings">
+          {view.findings.map((f) => (
+            <LensFindingRow key={f.id} f={f} places={places} />
+          ))}
+        </ul>
+      ) : facts.code.ready ? (
+        <p className="muted">The environment has everything the steps are bound to.</p>
+      ) : null}
+      {view.sections
+        .filter((s) => s.items.length > 0)
+        .map((s) => (
+          <Fold
+            key={s.title}
+            id={`environment-${s.title}`}
+            summary={`${s.title} · ${s.items.length}`}
+          >
+            <ul className="afd-lens-items">
+              {s.items.map((i) => (
+                <LensItemRow key={i.key} item={i} places={places} />
+              ))}
+            </ul>
+          </Fold>
+        ))}
+    </section>
+  );
+}
+
 export function DriftPanel() {
   const drift = useUi((s) => s.drift);
   const sync = useUi((s) => s.sync);
@@ -159,6 +218,7 @@ export function DriftPanel() {
           environment, then compare them with the design.
         </p>
       ) : null}
+      <Environment />
       {drift ? (
         <>
           <p className="afd-matched" data-matched={`${drift.matched}/${drift.matchable}`}>

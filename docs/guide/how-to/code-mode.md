@@ -21,9 +21,28 @@ save.
 
 ## Reading the nodes
 
-Nodes show what they run (`role: netops_validate`, `module: …`, `playbook: …`) and a summary such
-as "3 tasks · drift: outputs differ". Select one to see its tasks with file and line; click one to
-open it.
+Nodes show what they run (`role: netops_validate`, `module: …`, `playbook: …`) with its version
+(the collection's, from your environment) and a summary such as "3 tasks · drift: outputs differ".
+A step your environment cannot run as bound says so beside the summary: **not in environment**,
+**removed** or **deprecated**. Select a node to see its tasks with file and line; click one to open
+it.
+
+## Environment
+
+**Environment**, at the top of the Design vs code panel, names the execution environment and lists
+what it cannot run as the steps are bound:
+
+- a module, role or playbook that is not in the environment;
+- one the catalog marks removed or deprecated;
+- a collection whose installed version does not meet `collections/requirements.yml`;
+- a step that runs in another environment than the flow's (a note: the checks describe the
+  flow's).
+
+Each has **Open Details** where a binding can fix it and **Accept with Reason…** to keep it, with
+the reason recorded in the flow; **Reopen** removes that. Below them, **Collections in use** and
+**Execution environments** fold open to the versions installed and the steps that use each. The
+section reads the environment's catalog, so it is there before the first sync finishes; a host
+without a catalog shows none.
 
 ## Drift items
 

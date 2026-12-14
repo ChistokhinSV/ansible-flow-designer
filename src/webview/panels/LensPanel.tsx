@@ -20,7 +20,7 @@ const NONE_LEFT = '#none-left';
 
 const labelOf = (id: string) => LENSES.find((l) => l.id === id)?.label ?? id;
 
-function Item({ item, places }: { item: LensItem; places: boolean }) {
+export function LensItemRow({ item, places }: { item: LensItem; places: boolean }) {
   const reveal = useUi((s) => s.reveal);
   const one = item.nodes.length === 1 ? item.nodes[0] : undefined;
   // AFD-87: a row names its step's subflow (round 1: P19); AFD-91: on every level alike.
@@ -131,7 +131,7 @@ export function LensBrowser() {
             ) : (
               <ul className="afd-lens-items">
                 {s.items.map((i) => (
-                  <Item key={i.key} item={i} places={places} />
+                  <LensItemRow key={i.key} item={i} places={places} />
                 ))}
               </ul>
             )}

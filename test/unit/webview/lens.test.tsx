@@ -93,19 +93,21 @@ describe('Lenses (M8)', () => {
         .map((b) => [b.textContent, b.getAttribute('aria-checked')]),
     ).toEqual([
       ['None', 'true'],
-      ['Inventory', 'false'],
+      ['Hosts', 'false'],
       ['Data', 'false'],
-      ['Code', 'false'],
       ['Access', 'false'],
       ['Timing', 'false'],
       ['Changes', 'false'],
     ]);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Inventory' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Hosts' }));
     expect(useUi.getState().lens).toBe('inventory');
     expect(messages('lens').at(-1)).toEqual({ type: 'lens', lens: 'inventory' });
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Lens: Inventory' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Lens: Hosts' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear lens' }));
+    expect(useUi.getState().lens).toBeNull();
+    // AFD-449: the Code lens is gone from the picker; an older state or host that names it gets none.
+    act(() => useUi.getState().setLens('code'));
     expect(useUi.getState().lens).toBeNull();
   });
 
@@ -176,6 +178,26 @@ describe('Lenses (M8)', () => {
     expect(chips('drain')).toEqual(['edge_switches · 6', '+ core_spines · 2']);
     act(() => useUi.getState().setLens(null));
     expect(node().querySelector('.afd-node-artifact')?.textContent).toBe('role: netops.drain');
+    // AFD-449: Code mode says what the Code lens did: the version, and what the environment lacks.
+    act(() =>
+      useUi.getState().setLensFacts({
+        code: {
+          ready: true,
+          environment: 'docker: afd-ee:2.19',
+          collections: {},
+          nodes: {
+            [id('drain')]: {
+              kind: 'role',
+              ref: 'netops.drain',
+              version: '1.4.0',
+              state: 'not-in-ee',
+            },
+          },
+        },
+      }),
+    );
+    expect(node().querySelector('[data-code-version]')?.textContent).toBe('1.4.0');
+    expect(node().querySelector('[data-code-problem]')?.textContent).toBe('not in environment');
     act(() => useUi.setState({ mode: 'design', drift: null }));
   });
 

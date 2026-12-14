@@ -188,6 +188,8 @@ export class FlowSession implements vscode.Disposable {
    */
   private ownText?: string;
   private outsideEdit = false;
+  /** AFD-449: Code mode asked for the environment's facts once; a later sync reads them again. */
+  private codeAsked = false;
   private shownDoc?: FlowDocument;
   /**
    * AFD-104: the flow before its outside changes, kept from when the marks began: the Changes
@@ -898,6 +900,9 @@ export class FlowSession implements vscode.Disposable {
         break;
       case 'sync':
         void this.sync();
+        // The first sync is Code mode opening; a later one is Re-sync, which reads again.
+        void this.lens.wantCode(this.codeAsked);
+        this.codeAsked = true;
         break;
       case 'openCode':
         await openCode(this.uri, m.path, m.line, scanPaths(this.lastScan)).catch((e: Error) =>

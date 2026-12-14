@@ -11,20 +11,24 @@ A flow opens in the mode (Design or Code) and with the lens you left it in.
 
 A line over the canvas says which lens is on and what it shows. A chip appears only where a step
 has something for the lens. When no step on the level has one, the line says why: no step reads or
-sets data, none is bound yet, or, for the Inventory lens, the flow targets are not set (with **Set
+sets data, none is bound yet, or, for the Hosts lens, the flow targets are not set (with **Set
 Targets…** beside it).
 
-![The inventory lens](../images/inventory-lens-light.png)
+![The Hosts lens](../images/inventory-lens-light.png)
 
-| Lens          | Shows                                                                                                             | Finds                                                                                                                                             |
-| ------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Inventory** | each node's target and host count from your inventory; groups added beyond the flow targets (`+ core_spines · 2`) | a handler that targets more than it receives (Rollback on `all`), groups that are not flow inputs, patterns that match nothing, production groups |
-| **Data**      | inputs and outputs, dotted data wires from `from:`                                                                | inputs that resolve to nothing, outputs nothing reads                                                                                             |
-| **Code**      | each binding with its collection version and the execution environment                                            | not in the environment, removed or deprecated, versions that miss `collections/requirements.yml`                                                  |
-| **Access**    | credentials, the connection user, become, vaulted variables (by name and file, never the value)                   | a credential unlike its neighbours', become alone, node credentials outside AWX                                                                   |
-| **Timing**    | serial, timeout and average durations from the last 20 real runs                                                  | the slowest path does not fit `flow.maintenance_window`, a node close to its timeout                                                              |
-| **Changes**   | what changed since HEAD, a branch or a commit: chips on changed and added nodes, ghosts where removed nodes stood | nothing to fix: it lists every change for a review                                                                                                |
-- **Inventory** and **Access** read your inventory through your Ansible environment when you open
+| Lens        | Shows                                                                                                             | Finds                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Hosts**   | each node's target and host count from your inventory; groups added beyond the flow targets (`+ core_spines · 2`) | a handler that targets more than it receives (Rollback on `all`), groups that are not flow inputs, patterns that match nothing, production groups |
+| **Data**    | inputs and outputs, dotted data wires from `from:`                                                                | inputs that resolve to nothing, outputs nothing reads                                                                                             |
+| **Access**  | credentials, the connection user, become, vaulted variables (by name and file, never the value)                   | a credential unlike its neighbours', become alone, node credentials outside AWX                                                                   |
+| **Timing**  | serial, timeout and average durations from the last 20 real runs                                                  | the slowest path does not fit `flow.maintenance_window`, a node close to its timeout                                                              |
+| **Changes** | what changed since HEAD, a branch or a commit: chips on changed and added nodes, ghosts where removed nodes stood | nothing to fix: it lists every change for a review                                                                                                |
+- **Hosts** was named Inventory. After a run its chips say the plan against what happened:
+  `6 planned · 3 ran` (the inventory has 6 hosts for the step, 3 reached it).
+- What each step runs, its version and whether your environment has it is no lens: it is on the
+  nodes in **Code** mode, with its findings under **Environment** in the Design vs code panel
+  ([Code mode](code-mode.md#environment)).
+- **Hosts** and **Access** read your inventory through your Ansible environment when you open
   them. **Set targets…** chooses the flow targets (remembered for runs too).
 - A finding's button fixes it where it can. **Accept with Reason…** keeps it, with a reason recorded in
   the flow (an `accepted` decision with `finding: lens:<id>`; `finding_accepted` in a format 1 flow);
