@@ -111,6 +111,7 @@ function useHost() {
             : null,
         });
         ui.setExpandSubflows(m.expandSubflows === true);
+        if (m.expandSubflows === true) restoreExpanded();
         if (m.wireStyle) ui.setWireStyle(m.wireStyle);
         if (m.past) enterPast(m.past);
         else if (m.viewer) enterViewer();
@@ -241,6 +242,8 @@ interface PanelState {
   /** AFD-448: the mode and the lens the flow was left in. */
   mode?: Mode;
   lens?: LensId | null;
+  /** AFD-455: the subflows left expanded in place. */
+  expandedSubflows?: string[];
 }
 
 // Not Run: a flow opened again has no run to show there.
@@ -254,18 +257,31 @@ let viewRestored = false;
 export function restoreView(held: boolean): void {
   if (viewRestored) return;
   viewRestored = true;
-  if (held) return;
   const saved = loadState<PanelState>();
   const ui = useUi.getState();
+  if (held) return;
   if (saved.mode && MODES.includes(saved.mode) && saved.mode !== ui.mode) chooseMode(saved.mode);
   if (pickedLens(saved.lens) && saved.lens && !ui.lens) {
     ui.setLens(saved.lens);
     send({ type: 'lens', lens: saved.lens });
   }
 }
+let expansionsRestored = false;
+/**
+ * AFD-455: the subflows left expanded, once the host says subflows expand here (a host that says
+ * no first and yes later would otherwise have cleared them). The reader's own in a viewer too.
+ */
+function restoreExpanded(): void {
+  if (expansionsRestored) return;
+  expansionsRestored = true;
+  const saved = loadState<PanelState>().expandedSubflows;
+  if (Array.isArray(saved) && saved.length > 0)
+    useUi.setState({ expandedSubflows: saved.map(String) });
+}
 /** For tests: a canvas opened again restores again. */
 export function forgetViewRestored(): void {
   viewRestored = false;
+  expansionsRestored = false;
 }
 
 /**
@@ -353,7 +369,8 @@ function usePanelState() {
         s.panelCollapsed === before.panelCollapsed &&
         s.annotationsHidden === before.annotationsHidden &&
         s.mode === before.mode &&
-        s.lens === before.lens
+        s.lens === before.lens &&
+        s.expandedSubflows === before.expandedSubflows
       )
         return;
       const kept = loadState<PanelState>();
@@ -366,6 +383,8 @@ function usePanelState() {
         annotationsHidden: s.annotationsHidden,
         // AFD-448: as the person left them; what a viewer or a past version holds is not theirs.
         ...(s.viewer || s.past || !viewRestored ? {} : { mode: s.mode, lens: s.lens }),
+        // AFD-455: not the empty list a host with expanding switched off leaves behind.
+        ...(expansionsRestored && s.expandSubflows ? { expandedSubflows: s.expandedSubflows } : {}),
       });
     });
     return () => {

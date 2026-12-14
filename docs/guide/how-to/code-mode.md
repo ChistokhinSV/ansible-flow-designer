@@ -1,9 +1,9 @@
 # Code mode: design vs code
 
 Switch the top bar to **Code** to see the same graph against the code it runs. Nothing
-is changed for you; every difference comes with actions for both sides. The graph is read-only here
-(no moving, wiring or deleting); bindings stay editable in a node's Details and through the drift
-actions.
+is changed for you; every difference comes with actions for both sides. The graph only reads here
+(no moving, wiring or deleting). Bindings and task settings can be changed, in a node's Details and
+through the drift actions.
 
 ![Code mode](../images/implementation-light.png)
 

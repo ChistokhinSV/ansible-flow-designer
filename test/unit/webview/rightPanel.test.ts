@@ -26,9 +26,9 @@ describe('right panel', () => {
     [{ mode: 'code' }, { kind: 'drift' }, 'Design vs code'],
     // A node shows its Details in every mode; Code and Run add their tab (AFD-43).
     [{ mode: 'code', selection: { node: 'A' } }, { kind: 'details', id: 'A' }, 'Details'],
-    [{ mode: 'run' }, { kind: 'run' }, 'Run results'],
-    [{ mode: 'run', selection: { edge: 'E1' } }, { kind: 'wireRun', edge: 'E1' }, 'Run results'],
-    [{ mode: 'run', selection: { edge: 'exit:S|a|ok|ok' } }, { kind: 'run' }, 'Run results'],
+    [{ mode: 'run' }, { kind: 'run' }, 'Run'],
+    [{ mode: 'run', selection: { edge: 'E1' } }, { kind: 'wireRun', edge: 'E1' }, 'Run'],
+    [{ mode: 'run', selection: { edge: 'exit:S|a|ok|ok' } }, { kind: 'run' }, 'Run'],
     [{ mode: 'run', selection: { node: 'A' } }, { kind: 'details', id: 'A' }, 'Details'],
   ] as const)('%o → %o', (over, panel, label) => {
     const p = rightPanelFor({ ...base, ...over } as Parameters<typeof rightPanelFor>[0]);
