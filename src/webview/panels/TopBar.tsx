@@ -577,6 +577,19 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
                           disabled: busy,
                           onSelect: () => send({ type: 'launchRunner' }),
                         },
+                        ...(stepRuns && debugRuns
+                          ? [
+                              {
+                                type: 'item' as const,
+                                label: 'Debug on Server',
+                                icon: 'debug-alt',
+                                title:
+                                  'Debug the flow on Ansible Flow Server, in check mode: your work is sent when it differs, and the run pauses at pause points and where a host fails',
+                                disabled: busy,
+                                onSelect: () => send({ type: 'debugRunner' }),
+                              },
+                            ]
+                          : []),
                       ]
                     : []),
                 ] as UiMenuEntry[])),

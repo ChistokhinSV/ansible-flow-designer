@@ -36,6 +36,7 @@ import type {
 } from '../../../src/core/run/step';
 import {
   type DebugHost,
+  type DebugLaunchArgs,
   type DebugRunHooks,
   FlowDebugAdapter,
 } from '../../../src/node/debug/adapter';
@@ -87,13 +88,16 @@ function setup() {
   let hooks: DebugRunHooks | undefined;
   let finish: (v: RunView) => void = () => undefined;
   let stopped = 0;
+  let detached = 0;
+  let startArgs: DebugLaunchArgs | undefined;
   const saved: PointSpec[] = [];
   const kept: FailureFilters[] = [];
   let flowFailures: Required<FailureFilters> | undefined;
   let seenView: FailureFilters | undefined;
   const host: DebugHost = {
     load: async () => ({ path: FLOW, text, doc }),
-    start: (_args, h) => {
+    start: (args, h) => {
+      startArgs = args;
       hooks = h;
       h.started(driver);
       return new Promise<RunView>((r) => {
@@ -103,6 +107,9 @@ function setup() {
     stop: async () => {
       stopped += 1;
       finish({ ...view(), state: 'error', error: 'Stopped', rc: 2 });
+    },
+    detach: () => {
+      detached += 1;
     },
     samePath: (a, b) => a.toLowerCase() === b.toLowerCase(),
     savedPoints: () => saved,
@@ -134,6 +141,8 @@ function setup() {
     hooks: () => hooks as DebugRunHooks,
     finish: (v: RunView) => finish(v),
     stopped: () => stopped,
+    detached: () => detached,
+    startArgs: () => startArgs,
     saved,
     kept,
     host,
@@ -188,6 +197,67 @@ async function launched(stopOnEntry = false) {
   expect(t.events('initialized')).toHaveLength(1);
   return t;
 }
+
+describe('AFD-446: a run on Ansible Flow Server', () => {
+  it('a launch names its target to the host; attach is a session of its own', async () => {
+    const t = setup();
+    await t.req('initialize', { adapterID: 'ansible-flow' });
+    expect((await t.req('launch', { flow: FLOW, target: 'server', config: 'edge' })).success).toBe(
+      true,
+    );
+    await t.req('configurationDone');
+    expect(t.startArgs()).toMatchObject({ target: 'server', config: 'edge', attach: false });
+
+    const u = setup();
+    const init = await u.req('initialize', { adapterID: 'ansible-flow' });
+    expect(init.body.supportTerminateDebuggee).toBe(true);
+    expect((await u.req('attach', { flow: FLOW, run: 'r-12' })).success).toBe(true);
+    expect(u.events('initialized')).toHaveLength(1);
+    await u.req('configurationDone');
+    expect(u.startArgs()).toMatchObject({ run: 'r-12', attach: true });
+  });
+
+  it('Disconnect from an attached run leaves it going; Stop ends it', async () => {
+    const t = setup();
+    await t.req('initialize', { adapterID: 'ansible-flow' });
+    await t.req('attach', { flow: FLOW });
+    await t.req('configurationDone');
+    t.driver.pause = failure;
+    t.hooks().report(view(failure));
+    expect((await t.req('disconnect', { terminateDebuggee: false })).success).toBe(true);
+    expect(t.detached()).toBe(1);
+    expect(t.driver.sent).toEqual([]);
+    expect(t.stopped()).toBe(0);
+    expect(t.events('terminated')).toHaveLength(1);
+    // The run's later end is not this session's any more.
+    t.finish(view(undefined, { state: 'done', rc: 0 }));
+    await Promise.resolve();
+    expect(t.events('exited')).toHaveLength(0);
+
+    const u = setup();
+    await u.req('initialize', { adapterID: 'ansible-flow' });
+    await u.req('attach', { flow: FLOW });
+    await u.req('configurationDone');
+    u.driver.pause = failure;
+    u.hooks().report(view(failure));
+    const ending = u.req('terminate');
+    await Promise.resolve();
+    u.finish(view(undefined, { state: 'error', error: 'Stopped', rc: 2 }));
+    await ending;
+    expect(u.detached()).toBe(0);
+    expect(u.driver.sent).toEqual(['stop']);
+  });
+
+  it('a launched run is stopped by Disconnect, as a local one', async () => {
+    const t = setup();
+    await t.req('initialize', { adapterID: 'ansible-flow' });
+    await t.req('launch', { flow: FLOW, target: 'server' });
+    await t.req('configurationDone');
+    await t.req('disconnect');
+    expect(t.detached()).toBe(0);
+    expect(t.stopped()).toBe(1);
+  });
+});
 
 describe('AFD-369: the debug adapter', () => {
   let t: Awaited<ReturnType<typeof launched>>;

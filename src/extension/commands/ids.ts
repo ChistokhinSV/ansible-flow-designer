@@ -62,6 +62,7 @@ export const CMD = {
   awxSetToken: 'afd.awx.setToken',
   awxClearToken: 'afd.awx.clearToken',
   runnerLaunch: 'afd.runner.launch',
+  runnerDebug: 'afd.runner.debug',
   runnerSetToken: 'afd.runner.setToken',
   runnerClearToken: 'afd.runner.clearToken',
   /** AFD-301: connect the folder to Ansible Flow Server, the server button's menu, disconnect. */

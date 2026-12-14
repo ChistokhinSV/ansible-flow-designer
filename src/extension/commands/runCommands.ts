@@ -412,6 +412,12 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
       else if (result.state === 'done') void announceRun(result);
       return result;
     }),
+    // AFD-446: a debug run on the server, in VS Code's debugger.
+    vscode.commands.registerCommand(CMD.runnerDebug, async (uri?: vscode.Uri) => {
+      const doc = await host.resolveTargetFlow(uri);
+      if (!doc) return false;
+      return debugFlow(doc.uri, { mode: 'check' }, false, 'server');
+    }),
     vscode.commands.registerCommand(CMD.runnerSetToken, async (uri?: vscode.Uri) => {
       const scope = host.scopeUri(uri);
       if (!scope) return;

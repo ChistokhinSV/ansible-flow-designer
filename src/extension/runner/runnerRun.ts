@@ -9,7 +9,9 @@ import { formatOf } from '../../core/flow/migrate';
 import { nodeDesigns } from '../../core/flow/semantic';
 import type { RunApproval, RunErrorCode, RunView } from '../../core/protocol';
 import { inputText } from '../../core/run/launch';
+import type { RunStep } from '../../core/run/step';
 import { followLimit } from '../../node/awx/client';
+import type { DebugRunHooks } from '../../node/debug/adapter';
 import {
   type RunnerClient as Client,
   incompatible,
@@ -19,6 +21,7 @@ import {
   type RunnerRun,
 } from '../../node/runner/client';
 import { devBundle } from '../../node/runner/devBundle';
+import { remoteStepDriver } from '../../node/runner/remoteStep';
 import { TIMEOUTS } from '../../node/timeouts';
 import type { AwxDeps } from '../awx/awxRun';
 import { generatedDir } from '../codegen';
@@ -27,6 +30,7 @@ import { gitState, remoteUrls } from '../gitHead';
 import { appendAudit } from '../run/audit';
 import { collectInputs, targetsOf } from '../run/inputs';
 import { auditHeader, prepareRun, stamp } from '../run/prepare';
+import { stepReported, stepStarted } from '../run/stepRun';
 import { runStarted } from '../run/stop';
 import { relativeTo } from '../sync/codeSync';
 
@@ -190,6 +194,252 @@ async function configOf(
 
 const ENDED = new Set(['succeeded', 'failed', 'cancelled', 'lost']);
 
+/** AFD-446: a debug session's side of a run on the server; `signal` aborts to leave it going. */
+export type ServerDebug = DebugRunHooks & { signal?: AbortSignal };
+
+/** AFD-446: a flow's debug run on a server, kept so a session can attach to it again. */
+interface KeptDebug {
+  run: string;
+  number: number;
+  /** The server it runs on. */
+  base: string;
+  config: string;
+  /** The local run id, start and mode its views carry. */
+  id: string;
+  startedAt: string;
+  mode: 'check' | 'real';
+  dev?: boolean;
+  /** A session follows it now: one that a window reload ended attaches again. */
+  attached: boolean;
+}
+const KEPT_DEBUG = 'afd.runner.debugRuns';
+const keptDebug = (state: vscode.Memento): Record<string, KeptDebug> =>
+  state.get<Record<string, KeptDebug>>(KEPT_DEBUG) ?? {};
+async function keepDebug(state: vscode.Memento, flow: vscode.Uri, kept?: KeptDebug) {
+  const all = { ...keptDebug(state) };
+  if (kept) all[flow.fsPath] = kept;
+  else delete all[flow.fsPath];
+  await state.update(KEPT_DEBUG, all);
+}
+
+/**
+ * AFD-446: follows a debug run on the server for a debug session: the run's event stream feeds
+ * the session and the canvas, and a driver sends the session's commands to the server. Resolves
+ * when the run ends, the session detaches, or the stream is gone for good.
+ */
+async function followDebug(f: {
+  document: vscode.TextDocument;
+  deps: RunnerDeps;
+  client: Client;
+  run: RunnerRun;
+  base: Pick<RunView, 'id' | 'mode' | 'startedAt' | 'flowVersion' | 'design'>;
+  info: { url: string; config: string; drift?: string; dev?: boolean };
+  debug: ServerDebug;
+  /** An attach: the session's points become the run's. */
+  attach?: boolean;
+}): Promise<RunView> {
+  const { document, deps, client, debug } = f;
+  let run = f.run;
+  let served: Record<string, unknown> | undefined;
+  let mayDecide = new Set<string>();
+  const stepOf = () => served?.step as RunStep | undefined;
+  const compose = (): RunView => {
+    const view = viewOf(f.base, run, f.info, served, mayDecide);
+    const step = stepOf();
+    return step ? { ...view, step } : view;
+  };
+  let last = compose();
+  const tell = () => {
+    last = compose();
+    stepReported(document.uri, last);
+    debug.report(last);
+    deps.report(last);
+  };
+  const driver = remoteStepDriver(client, run.id, stepOf);
+  const stopping = runStarted(document.uri, async () => {
+    if (driver.paused() && !(await driver.send('stop'))) return;
+    await client.cancel(run.id);
+  });
+  const stepping = stepStarted(document.uri, driver, true);
+  debug.started(driver);
+  const kept: KeptDebug = {
+    run: run.id,
+    number: run.number,
+    base: client.base,
+    config: f.info.config,
+    id: f.base.id,
+    startedAt: f.base.startedAt,
+    mode: f.base.mode,
+    ...(f.info.dev ? { dev: true } : {}),
+    attached: true,
+  };
+  await keepDebug(deps.state, document.uri, kept);
+  if (f.attach) {
+    const refused = await driver.setPoints(debug.points);
+    if (refused) void vscode.window.showWarningMessage(refused);
+  }
+  tell();
+  let endState: string | undefined;
+  const outcome = await new Promise<'ended' | 'detached' | Error>((resolve) => {
+    let asking = false;
+    const stop = client.watch(run.id, (e) => {
+      if (e.type === 'run') {
+        run = e.run;
+        // An approval the run waits at: who may decide comes from its own route.
+        if (run.state === 'waiting' && !asking) {
+          asking = true;
+          client.gates(run.id).then(
+            (gates) => {
+              asking = false;
+              mayDecide = new Set(gates.filter((g) => g.mayDecide).map((g) => g.node.id));
+              tell();
+            },
+            () => {
+              asking = false;
+            },
+          );
+        }
+        tell();
+      } else if (e.type === 'view') {
+        served = e.view;
+        tell();
+      } else if (e.type === 'end') {
+        endState = e.state;
+        resolve('ended');
+      } else
+        resolve(
+          new Error(
+            e.status === 404
+              ? 'the run is not on the server any more'
+              : 'the server does not take the token for it',
+          ),
+        );
+    });
+    debug.signal?.addEventListener(
+      'abort',
+      () => {
+        stop();
+        resolve('detached');
+      },
+      { once: true },
+    );
+  });
+  stopping.dispose();
+  stepping.dispose();
+  if (outcome === 'detached') {
+    await keepDebug(deps.state, document.uri, { ...kept, attached: false });
+    return last;
+  }
+  if (outcome instanceof Error) {
+    await keepDebug(deps.state, document.uri, { ...kept, attached: false });
+    const view: RunView = {
+      ...last,
+      state: 'error',
+      error: `Stopped following run ${run.number}: ${outcome.message}. It goes on on the server.`,
+    };
+    stepReported(document.uri, view);
+    deps.report(view);
+    return view;
+  }
+  await keepDebug(deps.state, document.uri);
+  try {
+    run = await client.run(run.id);
+    served = (await client.view(run.id)) ?? served;
+  } catch {
+    // The stream said it ended: its state is enough when the record cannot be read again.
+    if (endState && !ENDED.has(run.state)) run = { ...run, state: endState as RunnerRun['state'] };
+  }
+  last = compose();
+  stepReported(document.uri, last);
+  deps.report(last);
+  await appendAudit(deps.storage, {
+    event: 'finish',
+    run: f.base.id,
+    source: 'runner',
+    runner: { run: run.id, state: run.state },
+    hosts: last.summary?.hosts.length ?? 0,
+  });
+  return last;
+}
+
+/** AFD-446: the flows whose debug run on a server was being followed when the window closed. */
+export function debugRunsToAttach(state: vscode.Memento): { flow: string; run: string }[] {
+  return Object.entries(keptDebug(state))
+    .filter(([, k]) => k.attached)
+    .map(([flow, k]) => ({ flow, run: k.run }));
+}
+
+/**
+ * AFD-446: attaches a debug session to a debug run going on the server: `run`, or the flow's
+ * last one started from here. The session's pause points become the run's.
+ */
+export async function attachOnServer(
+  document: vscode.TextDocument,
+  deps: RunnerDeps,
+  options: { run?: string; debug: ServerDebug; quiet?: boolean },
+): Promise<RunView> {
+  const kept = keptDebug(deps.state)[document.uri.fsPath];
+  const startedAt = kept?.startedAt ?? new Date().toISOString();
+  const id = kept?.id ?? stamp();
+  const fail = (error: string, errorCode?: RunErrorCode): RunView => {
+    const run: RunView = {
+      id,
+      mode: kept?.mode ?? 'check',
+      state: 'error',
+      startedAt,
+      error,
+      source: 'runner',
+      ...(errorCode ? { errorCode } : {}),
+    };
+    if (!options.quiet) deps.report(run);
+    return run;
+  };
+  const prepared = await prepareRun(document, deps.schema);
+  if (!prepared.ok) return fail(prepared.error);
+  if (!vscode.workspace.isTrusted) return fail(RUNNER_UNTRUSTED, 'environment');
+  const client = await runnerClient(document.uri, deps.secrets);
+  if ('error' in client) return fail(client.error, client.code);
+  const runId = options.run ?? (kept?.base === client.base ? kept.run : undefined);
+  if (!runId)
+    return fail(
+      'No debug run of this flow on the server to attach to: start one with Debug on Server, or name it (run) in the configuration',
+    );
+  let run: RunnerRun;
+  try {
+    run = await client.run(runId);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+  const flowFile = relativeTo(prepared.folder.uri, document.uri);
+  if (run.flow.file !== flowFile)
+    return fail(`Run ${run.number} on the server is a run of ${run.flow.file}, not of this flow`);
+  if (ENDED.has(run.state)) {
+    if (kept?.run === run.id) await keepDebug(deps.state, document.uri);
+    return fail(`Run ${run.number} on the server has ended (${run.state})`);
+  }
+  const mine = kept?.run === run.id ? kept : undefined;
+  return followDebug({
+    document,
+    deps,
+    client,
+    run,
+    base: {
+      id: mine?.id ?? stamp(),
+      mode: run.mode,
+      startedAt: mine?.startedAt ?? new Date().toISOString(),
+      flowVersion: prepared.doc.flow.version,
+      design: nodeDesigns(prepared.doc),
+    },
+    info: {
+      url: client.runUrl(run.id),
+      config: mine?.config ?? 'attached',
+      ...(run.dev ? { dev: true } : {}),
+    },
+    debug: options.debug,
+    attach: true,
+  });
+}
+
 /** A run on the server as the canvas shows it. */
 function viewOf(
   base: Pick<RunView, 'id' | 'mode' | 'startedAt' | 'flowVersion' | 'design'>,
@@ -255,6 +505,11 @@ export async function launchOnServer(
      */
     environment?: string;
     inventory?: string;
+    /**
+     * AFD-446: a debug run for a debug session: the work is sent when it differs from the
+     * server's (check mode), without the question a plain run asks; a real run still asks.
+     */
+    debug?: ServerDebug;
   } = {},
 ): Promise<RunView> {
   const id = stamp();
@@ -385,7 +640,30 @@ export async function launchOnServer(
       undefined,
       'check',
     );
-  if (!(deps.testMode && options.yes)) {
+  if (options.debug && mode === 'check') devRun = devRun || mayDev;
+  else if (options.debug && drift)
+    return fail(
+      `A real run on the server runs its commit: ${drift}. Push the work first, or debug in check mode`,
+      undefined,
+      mode,
+    );
+  else if (options.debug && !(deps.testMode && options.yes)) {
+    const real = 'Debug for Real on Server';
+    const choice = await vscode.window.showWarningMessage(
+      `Debug "${doc.flow.name}" for real on Ansible Flow Server?`,
+      {
+        modal: true,
+        detail: [
+          `Server: ${client.base}`,
+          `Launch configuration: ${config.name}`,
+          `Commit: ${launch.commit.slice(0, 12)}`,
+          `Targets: ${launch.targets.length} (${launch.targets.slice(0, 8).join(', ')}${launch.targets.length > 8 ? ', …' : ''})`,
+        ].join('\n'),
+      },
+      real,
+    );
+    if (choice !== real) return fail(CANCELLED, 'cancelled', mode);
+  } else if (!(deps.testMode && options.yes)) {
     const detail = [
       `Server: ${client.base}`,
       `Launch configuration: ${config.name}`,
@@ -432,6 +710,17 @@ export async function launchOnServer(
       mode,
       inputs: asText,
       ...(dev ? { dev, ...chosen } : {}),
+      // With no pause point the server pauses before every step: `every` is left to it then.
+      ...(options.debug
+        ? {
+            step: {
+              ...(options.debug.every ? { every: true } : {}),
+              points: options.debug.points,
+              debug: true,
+              failures: options.debug.failures,
+            },
+          }
+        : {}),
     });
   } catch (e) {
     return fail((e as Error).message, undefined, mode);
@@ -452,10 +741,13 @@ export async function launchOnServer(
       ...(dev ? { dev: true } : {}),
     },
     hosts: launch.targets.length,
+    ...(options.debug ? { stepByStep: true, debug: true } : {}),
   });
   const base = { id, mode, startedAt, flowVersion: doc.flow.version, design: nodeDesigns(doc) };
   // A dev run runs the local work: nothing drifted from it.
   const info = { url, config: config.name, ...(dev ? { dev: true } : drift ? { drift } : {}) };
+  if (options.debug)
+    return followDebug({ document, deps, client, run, base, info, debug: options.debug });
   deps.report(viewOf(base, run, info, undefined, new Set()));
   // Stop Run (AFD-39) stops it on the server; following then ends with it.
   const stopping = runStarted(document.uri, async () => {

@@ -1095,6 +1095,9 @@ export class FlowSession implements vscode.Disposable {
       case 'launchRunner':
         await vscode.commands.executeCommand(CMD.runnerLaunch, this.uri);
         break;
+      case 'debugRunner':
+        await vscode.commands.executeCommand(CMD.runnerDebug, this.uri);
+        break;
       case 'stopRun':
         await vscode.commands.executeCommand(CMD.stopRun, this.uri);
         break;
