@@ -213,3 +213,54 @@ describe('Add as input for a fact set inside an earlier subflow (AFD-343)', () =
     expect(unknown(after).filter((f) => f.node === SHOW)).toEqual([]);
   });
 });
+
+// AFD-443: `{{ ver.stdout }}` typed by hand, where an earlier step registers `ver`: the problem's
+// fix does what choosing the result in the @ list does.
+const REGISTERED = FLOW.replace(
+  `    ref: ansible.builtin.set_fact
+    params:
+      test_message: hello`,
+  `    ref: ansible.builtin.command
+    register: ver
+    params:
+      cmd: show version`,
+).replace("msg: '{{ test_message }}'", "msg: '{{ ver.stdout }}'");
+
+describe('a registered result typed by hand (AFD-443)', () => {
+  it('Wire it makes the result an output there and an input here; the problem is gone', () => {
+    const d = doc(REGISTERED);
+    const finding = unknown(d).find((f) => f.subject === 'ver');
+    expect(finding?.severity).toBe('warning');
+    const fix = problemFix(buildModel(d), finding as NonNullable<typeof finding>);
+    expect(fix).toMatchObject({
+      label: 'Wire it',
+      command: { kind: 'useFact', reader: SHOW, setter: SAVE, name: 'ver' },
+    });
+    const plan = planCommand(REGISTERED, fix?.command as never, { newId: createIdFactory() });
+    const after = doc(plan.text);
+    expect(after.nodes.find((n) => n.id === SAVE)?.outputs).toEqual({
+      ver: { type: 'dict', from: 'impl.register' },
+    });
+    expect(after.nodes.find((n) => n.id === SHOW)?.inputs).toEqual({
+      ver: { type: 'dict', from: 'save-var.ver' },
+    });
+    expect(unknown(after)).toEqual([]);
+    expect(validateFlow(after).findings.filter((f) => f.severity === 'error')).toEqual([]);
+    // The same wiring the @ list makes.
+    const show = d.nodes.find((n) => n.id === SHOW) as FlowDocument['nodes'][number];
+    const choice = refChoices(buildModel(d), show).find((c) => c.label === 'save-var.ver');
+    expect(choice).toMatchObject({
+      field: { type: 'dict', from: 'save-var.ver' },
+      expose: { node: SAVE, output: 'ver' },
+    });
+  });
+
+  it('a name no step registers is still marked as set outside the flow', () => {
+    const d = doc(REGISTERED.replace('{{ ver.stdout }}', '{{ other.stdout }}'));
+    const finding = unknown(d).find((f) => f.subject === 'other');
+    expect(problemFix(buildModel(d), finding as NonNullable<typeof finding>)).toMatchObject({
+      label: 'Add as input',
+      command: { kind: 'addOutsideInput', name: 'other' },
+    });
+  });
+});

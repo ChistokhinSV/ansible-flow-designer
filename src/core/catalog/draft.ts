@@ -173,6 +173,38 @@ export function controlOf(o: CatalogOption): Control {
   return 'text';
 }
 
+/** AFD-443: the flow input type that holds a module option's value (a path is text). */
+export function inputTypeOf(o: Pick<CatalogOption, 'type'>): ContractType {
+  return o.type === 'path' ? 'string' : contractTypeOf(o);
+}
+
+const TEMPLATED = /\{\{|\{%/;
+
+/**
+ * AFD-443: "Ask at launch" on a parameter: the flow input a run asks for in its place. Its type is
+ * the option's; its default the value the parameter has now (a template is no default), else the
+ * option's own; with neither, the run must give one. A secret option's value is never a default.
+ */
+export function launchInput(field: Pick<FormField, 'option'>, value: unknown): ContractField {
+  const o = field.option;
+  const type = inputTypeOf(o);
+  const literal =
+    value !== undefined && !(typeof value === 'string' && TEMPLATED.test(value))
+      ? value
+      : undefined;
+  const fallback = o.no_log ? undefined : (literal ?? o.default);
+  const description = o.description.split('\n')[0]?.trim();
+  return {
+    type,
+    ...(fallback !== undefined ? { default: fallback } : { required: true }),
+    ...(description ? { description } : {}),
+  };
+}
+
+/** AFD-443: whether a parameter's value is a template (a select cannot show one). */
+export const isTemplated = (value: unknown): boolean =>
+  typeof value === 'string' && TEMPLATED.test(value);
+
 /** Required and already set parameters first; the rest behind "Show N more" (mockup 11). */
 export function formFields(
   options: Record<string, CatalogOption> | undefined,
