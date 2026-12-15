@@ -11,7 +11,7 @@ import { SLUG } from '../../core/flow/ids';
 import { BARE_KEYWORDS, keywordProblem } from '../../core/flow/keywords';
 import { errorNodes, saveToLibraryRefusal } from '../../core/flow/library';
 import type { FlowModel } from '../../core/flow/model';
-import { modelOf } from '../../core/flow/model';
+import { modelOf, ROOT } from '../../core/flow/model';
 import { portMenu } from '../../core/flow/portMenu';
 import { diffFlows } from '../../core/flow/semanticDiff';
 import { canMarkTested, contentStatus, nextStep } from '../../core/flow/status';
@@ -418,17 +418,20 @@ export function TypeFields({
       return <ConditionField node={node} patch={patch} />;
     case 'end':
       return (
-        <div className="afd-field">
-          <label htmlFor="afd-outcome">Outcome</label>
-          <select
-            id="afd-outcome"
-            value={node.outcome ?? 'success'}
-            onChange={(e) => patch({ outcome: e.target.value })}
-          >
-            <option value="success">success</option>
-            <option value="failed">failed</option>
-          </select>
-        </div>
+        <>
+          <div className="afd-field">
+            <label htmlFor="afd-outcome">Outcome</label>
+            <select
+              id="afd-outcome"
+              value={node.outcome ?? 'success'}
+              onChange={(e) => patch({ outcome: e.target.value })}
+            >
+              <option value="success">success</option>
+              <option value="failed">failed</option>
+            </select>
+          </div>
+          <SummaryField node={node} patch={patch} />
+        </>
       );
     case 'join':
       return (
@@ -610,11 +613,51 @@ function ApprovalFields({
         placeholder="e.g. Check the change ticket and the maintenance window"
         onCommit={(v) => set({ message: v })}
       />
+      <SummaryField node={node} patch={patch} />
       <p className="muted" data-approval-note>
         Ansible Flow Server asks these people. AWX workflows set their approvers in AWX; local runs
         approve by themselves.
       </p>
     </>
+  );
+}
+
+/**
+ * AFD-439: what the step tells the person, computed by the run: a template rendered once with the
+ * values of the hosts that reached it.
+ */
+function SummaryField({
+  node,
+  patch,
+}: {
+  node: FlowNode;
+  patch(p: Record<string, unknown>): void;
+}) {
+  const inputs = Object.keys(node.inputs ?? {});
+  const top = useUi((s) =>
+    s.snapshot?.doc ? modelOf(s.snapshot.doc).nodes.get(node.id)?.level : undefined,
+  );
+  // An end inside a subflow is one of its exits: the run does not end there.
+  if (node.type === 'end' && top !== ROOT) return null;
+  return (
+    <CommitField
+      label="Summary"
+      help={`${
+        node.type === 'approval'
+          ? 'What the approvers read, computed by the run'
+          : 'What the finished run says, computed by the run'
+      }: Markdown with {{ }} values, rendered once for the hosts that reach this step. It reads ${
+        inputs.length ? `the inputs (${inputs.join(', ')})` : "the step's inputs"
+      } as the first host has them, afd_hosts (the hosts here) and afd_each (each host's inputs).`}
+      value={node.summary ?? ''}
+      multiline
+      placeholder={
+        node.type === 'approval'
+          ? '{{ afd_hosts | length }} hosts will reboot: {{ afd_hosts | join(", ") }}'
+          : 'Upgraded {{ afd_hosts | length }} hosts to {{ target_version }}'
+      }
+      onCommit={(v) => patch({ summary: v.trim() ? v : null })}
+    />
   );
 }
 

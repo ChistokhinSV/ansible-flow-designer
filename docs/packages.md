@@ -442,6 +442,21 @@ A run's `approvals` (`RunApproval` per approval node) show on the canvas and in 
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
 only where the person looking may decide.
 
+### Summaries
+
+An approval or an end of the flow can have a `summary`: a template the generated playbook renders
+once for the hosts that reach the step, recorded with `set_stats` as `afd_summaries` (node id ->
+text, Markdown with HTML allowed).
+
+- `recordedSummaries(custom)` from `@ansible-flow/core` reads them from a playbook's stats (the
+  `custom` of the `stats` event): text only, blank ones left out, each cut at `SUMMARY_MAX`. A
+  runner that waits at a gate reads the stats of the segment that ended there.
+- `summarizeRun` puts them in `RunSummary.summaries`; a host that shows a waiting approval before
+  the run has a summary of its own sets `RunApproval.summary`.
+- The canvas shows them in the Run panel and a step's Run tab as plain Markdown, never as HTML;
+  with `hostToolbar: true` it shows none, the page does. A page that renders the HTML must
+  sanitise it: the text comes from the flow and from values of the run.
+
 What a viewer host answers:
 
 | The designer sends          | The host answers                                                                                     |

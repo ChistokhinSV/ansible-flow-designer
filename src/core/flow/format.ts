@@ -44,6 +44,7 @@ export const NODE_ORDER = [
   'intent',
   'condition',
   'outcome',
+  'summary',
   'handler',
   'purpose',
   'join_mode',

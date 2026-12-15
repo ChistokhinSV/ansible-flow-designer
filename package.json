@@ -1703,6 +1703,11 @@
                         "type": "string",
                         "description": "Decision nodes: Jinja expression evaluated per host."
                       },
+                      "summary": {
+                        "type": "string",
+                        "maxLength": 8000,
+                        "description": "Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars."
+                      },
                       "branches": {
                         "type": "integer",
                         "minimum": 2,
@@ -2196,6 +2201,14 @@
                           "null"
                         ],
                         "description": "Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs"
+                      },
+                      "summary": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 8000,
+                        "description": "Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars."
                       },
                       "outcome": {
                         "enum": [

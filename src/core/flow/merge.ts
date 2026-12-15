@@ -224,6 +224,7 @@ const FIELD_WORDS: Record<string, string> = {
   settings: 'Settings',
   condition: 'Condition',
   outcome: 'Outcome',
+  summary: 'Summary',
   approval: 'Approval',
   'approval.approvers': 'Approvers',
   'approval.message': 'Message',
