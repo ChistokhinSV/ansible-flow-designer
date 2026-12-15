@@ -25,6 +25,47 @@ leaves the repository or one with Jinja is not taken: the field says why and sta
 
 The **Generated task** at the bottom shows the Ansible task it becomes.
 
+## Fields found in the script
+
+Above the parameters, **Configure** lists what the script's text says it takes. The script is
+read, never run.
+
+| In the script                                               | Offered as                                                      |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| `parser.add_argument("--site", required=True, ...)`         | the input `site`, with its type, default, help text and choices |
+| `data["vrf"]`, `data.get("note")` on the parsed `AFD_INPUT` | the inputs `vrf` (needed) and `note`                            |
+| `jq -r .device` on `$AFD_INPUT` in a shell script           | the input `device`                                              |
+
+**Add** makes the field an input of the step. For an `argparse` argument it also adds the
+argument to **args**, reading that input: `--site {{ site | string | quote }}`; a switch such as
+`--no-color` is passed only when its input is true, and an optional argument with no value is
+left out. **Add All** adds every field not yet an input. Then say where each value comes from in
+the **Data** tab, as for any input.
+
+- What is found is an offer: rename an input, change its type or remove it as you like.
+- When nothing is found, or the script is not in the repository, add the inputs by hand.
+- A Python function's parameters are not read: they do not say how the script is called.
+- On Ansible Flow Server the list appears once the server can read scripts; until then, add
+  inputs by hand.
+
+## Where it runs, and how often
+
+**Configure** says it in a sentence, from **run_on** and the **Run once** keyword (Behavior tab,
+under Targeting):
+
+| run_on       | Run once | The script runs                                                  |
+| ------------ | -------- | ---------------------------------------------------------------- |
+| `targets`    | off      | on each device that arrives, copied there                        |
+| `controller` | off      | on the controller, once for each device that arrives             |
+| `controller` | on       | on the controller once, for all the devices that arrive together |
+| `targets`    | on       | once, on the first device that arrives                           |
+
+With Run once every device goes on with the one result: its outputs are every device's, and a
+failure sends all of them to `failed_hosts`. For one report about many devices, use `controller`
+with Run once and press **Give It the List of Devices**: the step gets the input `run_hosts`, the
+list of the devices it runs for, in `AFD_INPUT` like any other input. In a run's output the one
+call is shown under the first device.
+
 ## What the script gets and gives
 
 | What               | How                                                                                                |
@@ -99,7 +140,7 @@ A script step needs flow format 2 (**Ansible Flow: Upgrade Flow Format**).
     ref: scripts/collect.py
     params:
       run_on: controller
-      args: "--site {{ site }}"
+      args: "--site {{ site | string | quote }}"
 ```
 
 See also: [Bind a step to a module, role or playbook](binding-and-catalog.md),

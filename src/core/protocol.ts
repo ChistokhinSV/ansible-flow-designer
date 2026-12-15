@@ -252,11 +252,23 @@ export interface PlaybookInfo {
   plays: { name?: string; hosts?: string }[];
 }
 
+/**
+ * AFD-458: a repository script's text, from which the canvas reads what the script takes
+ * (flow/scriptFields). Null when the host cannot read the file, or it is larger than
+ * SCRIPT_READ_LIMIT. The host only hands the text over: the reading stays in one place.
+ */
+export interface ScriptInfo {
+  path: string;
+  text: string;
+}
+
 export type CatalogRequest =
   | { op: 'search'; query: string; types?: PluginType[] }
   | { op: 'doc'; fqcn: string; type?: PluginType }
   | { op: 'roles' }
   | { op: 'playbooks' }
+  /** AFD-458: a host that does not know it answers `ok: false`; the tab then offers nothing. */
+  | { op: 'script'; path: string }
   | { op: 'rebuild' }
   /** AFD-225: the filters, tests or lookups the environment has, for the Jinja completion list. */
   | { op: 'names'; type: 'filter' | 'test' | 'lookup' };
@@ -267,6 +279,7 @@ export interface CatalogResults {
   doc: CatalogDoc | null;
   roles: RoleInfo[];
   playbooks: PlaybookInfo[];
+  script: ScriptInfo | null;
   rebuild: CatalogStatus;
   names: PluginName[];
 }

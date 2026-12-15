@@ -287,6 +287,18 @@ const PLUGINS = ([builtin, ios, eos, utils] as unknown as CollectionFile[]).flat
 );
 const CTX = { collections: ['cisco.ios', 'ansible.utils'], platforms: ['cisco.ios'] };
 
+const CHECK_BGP = `#!/usr/bin/env python3
+import argparse, json, os
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--site", required=True, help="Site the report is for")
+parser.add_argument("--timeout", type=int, default=30, help="Seconds to wait for a device")
+parser.add_argument("--no-color", action="store_true", help="Plain output")
+args = parser.parse_args()
+data = json.loads(os.environ["AFD_INPUT"])
+print(json.dumps({"vrf": data.get("vrf")}))
+`;
+
 function catalogAnswer(r: CatalogRequest): unknown {
   switch (r.op) {
     case 'search': {
@@ -344,6 +356,9 @@ function catalogAnswer(r: CatalogRequest): unknown {
         },
         { name: 'notify', path: 'roles/notify', tasks: ['main'], entry_points: {} },
       ];
+    case 'script':
+      // AFD-458: one script the harness knows; any other path is a file it cannot read.
+      return r.path === 'scripts/check_bgp.py' ? { path: r.path, text: CHECK_BGP } : null;
     case 'playbooks':
       return [
         {

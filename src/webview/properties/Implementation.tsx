@@ -5,7 +5,7 @@
 // problem) and About (its docs). Everything here edits the draft, which Details saves as one
 // command a moment after the last change (AFD-299).
 
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { moduleDocsUrl } from '../../core/catalog/docsLink';
 import {
   type BindingDraft,
@@ -31,9 +31,18 @@ import { isBareParam } from '../../core/flow/keywords';
 import type { FlowModel } from '../../core/flow/model';
 import { repoSetsName } from '../../core/flow/origin';
 import { SCRIPT_OPTIONS, SCRIPT_PARAM_NAMES, scriptPathProblem } from '../../core/flow/script';
-import type { ContractField, FlowNode } from '../../core/flow/types';
+import {
+  DEVICES_INPUT,
+  fieldInput,
+  SCRIPT_RUNS_TEXT,
+  type ScriptField,
+  scriptFields,
+  scriptRuns,
+  withFieldArgument,
+} from '../../core/flow/scriptFields';
+import type { Contract, ContractField, FlowNode, ImplBinding } from '../../core/flow/types';
 import { sameValue, textOfValue, valueOfText } from '../../core/flow/valueText';
-import type { CatalogDoc, PlaybookInfo, RoleInfo } from '../../core/protocol';
+import type { CatalogDoc, PlaybookInfo, RoleInfo, ScriptInfo } from '../../core/protocol';
 import { checkRun } from '../../core/run/words';
 import { run } from '../actions';
 import { catalogRequest, type Loaded, useCatalog, useResultFields } from '../catalog';
@@ -100,6 +109,11 @@ export function Implementation(props: DraftProps) {
     draft.kind === 'playbook' ? { op: 'playbooks' } : null,
     `playbooks:${draft.kind}`,
   );
+  // AFD-458: what the script takes, as far as the host can read it.
+  const script = useCatalog(
+    draft.kind === 'script' && draft.ref ? { op: 'script', path: draft.ref } : null,
+    `script:${draft.kind}:${draft.ref}`,
+  );
   const role = roles.data?.find((r) => r.name === draft.ref);
   const playbook = playbooks.data?.find((p) => p.path === draft.ref);
   const findings = useUi((s) => s.snapshot?.findings);
@@ -148,6 +162,7 @@ export function Implementation(props: DraftProps) {
           docLoading={doc.loading}
           role={role}
           playbook={playbook}
+          script={script}
           extra={extra}
           addParam={addParam}
           removeParam={removeParam}
@@ -774,6 +789,124 @@ function RoleDoc({
   );
 }
 
+/**
+ * AFD-458: where a script step runs and how often, and the fields its text declares, each added
+ * as an input with one press. What is found is an offer: the author confirms, renames or drops it
+ * in the Data tab, and adds by hand what the text does not say.
+ */
+function ScriptTakes({
+  impl,
+  inputs,
+  script,
+  onAdd,
+  onAddDevices,
+}: {
+  impl: ImplBinding;
+  inputs: Contract;
+  script?: Loaded<ScriptInfo | null>;
+  onAdd(fields: ScriptField[]): void;
+  onAddDevices(): void;
+}) {
+  const runs = scriptRuns(impl);
+  const info = script?.data;
+  const fields = useMemo(() => (info ? scriptFields(info.text, info.path) : []), [info]);
+  const missing = fields.filter((f) => !(f.name in inputs));
+  return (
+    <div className="afd-script-takes" data-script-takes>
+      <p data-script-runs={runs}>{SCRIPT_RUNS_TEXT[runs]}</p>
+      {runs === 'controller' ? (
+        <p className="muted">
+          To run it once for all of them, turn on Run once under Targeting in the Behavior tab.
+        </p>
+      ) : null}
+      {runs === 'once' ? (
+        DEVICES_INPUT.name in inputs ? (
+          <p className="muted">
+            It gets the devices as the list <span className="mono">{DEVICES_INPUT.name}</span>.
+          </p>
+        ) : (
+          <p>
+            <button type="button" className="secondary" onClick={onAddDevices} data-add-devices>
+              Give It the List of Devices
+            </button>{' '}
+            <span className="muted">
+              adds the input <span className="mono">{DEVICES_INPUT.name}</span>
+            </span>
+          </p>
+        )
+      ) : null}
+      {script?.loading ? (
+        <p className="muted" role="status">
+          Reading the script…
+        </p>
+      ) : script?.data === null ? (
+        <p className="muted" data-script-unread>
+          The script was not found in the repository: its fields cannot be read. Add inputs by hand.
+        </p>
+      ) : script?.data ? (
+        fields.length === 0 ? (
+          <p className="muted" data-script-nofields>
+            No fields were found in the script (argparse arguments, keys read from AFD_INPUT). Add
+            inputs by hand.
+          </p>
+        ) : (
+          <>
+            <div className="afd-script-fields-head">
+              <h4>Fields found in the script</h4>
+              {missing.length > 1 ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => onAdd(missing)}
+                  data-add-fields
+                >
+                  Add All
+                </button>
+              ) : null}
+            </div>
+            <ul className="afd-script-fields">
+              {fields.map((f) => (
+                <li key={f.name} data-script-field={f.name}>
+                  <span className="mono">{f.name}</span>{' '}
+                  <span className="muted">
+                    {f.type}
+                    {f.required ? ' · needed' : ''}
+                    {f.default !== undefined ? ` · default ${JSON.stringify(f.default)}` : ''}
+                    {f.from === 'argument'
+                      ? ` · ${f.flag ?? 'argument by position'}`
+                      : ' · read from the inputs'}
+                    {f.choices ? ` · one of ${f.choices.join(', ')}` : ''}
+                  </span>
+                  {f.name in inputs ? (
+                    <span className="muted afd-script-field-added">an input</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => onAdd([f])}
+                      aria-label={`Add ${f.name} as an input`}
+                      data-add-field={f.name}
+                    >
+                      Add
+                    </button>
+                  )}
+                  {f.description ? (
+                    <span className="afd-script-field-doc">{f.description}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <p className="muted">
+              An added field is an input of this step: say where its value comes from in the Data
+              tab.
+            </p>
+          </>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 /** AFD-275: what a script step gets and gives, the contract a script author writes to. */
 function ScriptDoc({ path }: { path: string }) {
   return (
@@ -834,6 +967,7 @@ function Configure({
   docLoading,
   role,
   playbook,
+  script,
   extra,
   addParam,
   removeParam,
@@ -843,6 +977,7 @@ function Configure({
     docLoading?: boolean;
     role?: RoleInfo;
     playbook?: PlaybookInfo;
+    script?: Loaded<ScriptInfo | null>;
   }) {
   const staged = stagedNode(node, draft);
   // AFD-340: the repository's variables, when the host read them.
@@ -887,6 +1022,20 @@ function Configure({
       inputs: { ...d.inputs, [name]: { type: has?.type ?? field.type, from: `flow.${name}` } },
       params: { ...d.params, [param]: bare ? name : `{{ ${name} }}` },
     });
+  };
+  // AFD-458: a field of the script becomes an input of the step and, for an argparse argument,
+  // a part of its command line that reads that input: one gesture, as a chip is.
+  const addFields = (fields: ScriptField[]) => {
+    const d = latest.current;
+    const inputs = { ...d.inputs };
+    let args = typeof d.params.args === 'string' ? d.params.args : undefined;
+    for (const f of fields) {
+      inputs[f.name] = fieldInput(f);
+      args = withFieldArgument(args, f);
+    }
+    const params = { ...d.params };
+    if (args) params.args = args;
+    update({ ...d, inputs, params });
   };
   const setParam = (name: string, value: unknown) => {
     const params = { ...latest.current.params };
@@ -956,6 +1105,20 @@ function Configure({
     ));
   return (
     <div className="afd-configure">
+      {draft.kind === 'script' && impl ? (
+        <ScriptTakes
+          impl={impl}
+          inputs={staged.inputs ?? {}}
+          script={script}
+          onAdd={addFields}
+          onAddDevices={() =>
+            update({
+              ...latest.current,
+              inputs: { ...latest.current.inputs, [DEVICES_INPUT.name]: DEVICES_INPUT.field },
+            })
+          }
+        />
+      ) : null}
       {groups.required.length > 0 ? (
         <div className="afd-param-group" data-param-group="required">
           <h4>Required</h4>

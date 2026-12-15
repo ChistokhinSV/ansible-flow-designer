@@ -513,6 +513,11 @@ What a viewer host answers:
 | `approve`                   | decides the approval (`node`, `approved` or `rejected`, `comment`), then a `run` showing it decided  |
 | `catalog` (has a `reqId`)   | `catalogReply`, `ok: false` when it has no catalog                                                   |
 
+A `catalog` request names what it asks in `request.op`. `script` (with `path`, a repository path)
+asks for a script's text, from which the canvas reads what the script takes: answer
+`{ path, text }`, or `null` when the file cannot be read or is larger than 256 KB. A host that answers
+`ok: false` to an `op` it does not know loses only that list: the Binding tab then offers no fields.
+
 ## Documented entry points of `@ansible-flow/core`
 
 A breaking change to one of these gets a line under "Packages" in the changelog. Every other module
