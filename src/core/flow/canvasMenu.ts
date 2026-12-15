@@ -127,6 +127,20 @@ export type CanvasAction =
   | { do: 'fitView' }
   | { do: 'upLevel' };
 
+/**
+ * AFD-437: menu items only the host can carry out, each named by the message it sends. A host
+ * lists the ones it handles in `config.hostActions`; the menu leaves the others out.
+ */
+export const HOST_ACTIONS = [
+  'expandRole',
+  'insertShared',
+  'openText',
+  'peekCode',
+  'requestPaste',
+  'runPartial',
+] as const;
+export type HostAction = (typeof HOST_ACTIONS)[number];
+
 export type CanvasMenuEntry =
   | {
       type: 'item';
@@ -175,6 +189,15 @@ export interface CanvasMenuContext {
    * Save to Library…. The set names the nodes with an error, where it is disabled.
    */
   saveToLibrary?: ReadonlySet<Ulid>;
+  /**
+   * AFD-437: what the host said it handles (config.hostActions): an item whose message is not in
+   * it is left out, so nothing in the menu does nothing. Absent: the host handles them all.
+   */
+  hostActions?: ReadonlySet<string>;
+}
+
+function handled(ctx: CanvasMenuContext, action: HostAction): boolean {
+  return !ctx.hostActions || ctx.hostActions.has(action);
 }
 
 /** What a step's menu needs of the scenario being edited (AFD-116). */
@@ -468,7 +491,7 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
         { icon: 'debug-disconnect', ...lock },
       ),
     );
-  if (edit && node.type === 'task' && node.impl?.kind === 'role') {
+  if (edit && node.type === 'task' && node.impl?.kind === 'role' && handled(ctx, 'expandRole')) {
     const why =
       formatOf(model.doc) < 2
         ? 'Needs flow format 2'
@@ -497,8 +520,11 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
             : lock),
         },
       ),
-      item('Update Expanded Role', { do: 'expandRole', node: id }, { icon: 'refresh', ...lock }),
     );
+    if (handled(ctx, 'expandRole'))
+      design.push(
+        item('Update Expanded Role', { do: 'expandRole', node: id }, { icon: 'refresh', ...lock }),
+      );
   }
   if (edit && node.type === 'subflow') {
     // AFD-241: the reverse of Extract into Subflow.
@@ -552,14 +578,15 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
       ),
     );
 
-  const code: CanvasMenuEntry[] = [
-    item('Open in Text Editor', { do: 'showInText', node: id }, { icon: 'go-to-file' }),
-  ];
-  if (ctx.hasPlay(id)) code.push(item('Peek Code', { do: 'peekCode', node: id }, { icon: 'code' }));
+  const code: CanvasMenuEntry[] = [];
+  if (handled(ctx, 'openText'))
+    code.push(item('Open in Text Editor', { do: 'showInText', node: id }, { icon: 'go-to-file' }));
+  if (handled(ctx, 'peekCode') && ctx.hasPlay(id))
+    code.push(item('Peek Code', { do: 'peekCode', node: id }, { icon: 'code' }));
 
   // AFD-244: part of the flow as a skeleton run; a run starts at a step of the top level.
   const runs: CanvasMenuEntry[] = [];
-  if (ctx.level === ROOT && !ends && !node.disabled) {
+  if (ctx.level === ROOT && !ends && !node.disabled && handled(ctx, 'runPartial')) {
     runs.push(
       item(
         'Run from Here (Skeleton)',
@@ -760,13 +787,18 @@ function annotationMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): Can
 function paneMenu(ctx: CanvasMenuContext): CanvasMenuEntry[] {
   const edit = ctx.mode === 'design';
   const lock = ctx.stale ? { disabled: ctx.why ?? STALE } : {};
-  const add = edit
-    ? [
-        item('Paste Here', { do: 'paste' }, { icon: 'clippy', shortcut: 'paste', ...lock }),
-        item('Add Node Here…', { do: 'addNode' }, { icon: 'add', shortcut: 'addNode', ...lock }),
+  const add: CanvasMenuEntry[] = [];
+  if (edit) {
+    if (handled(ctx, 'requestPaste'))
+      add.push(item('Paste Here', { do: 'paste' }, { icon: 'clippy', shortcut: 'paste', ...lock }));
+    add.push(
+      item('Add Node Here…', { do: 'addNode' }, { icon: 'add', shortcut: 'addNode', ...lock }),
+    );
+    if (handled(ctx, 'insertShared'))
+      add.push(
         item('Insert Shared Subflow…', { do: 'insertShared' }, { icon: 'references', ...lock }),
-      ]
-    : [];
+      );
+  }
   // AFD-65: annotations are format 2.
   const note =
     edit && (ctx.format ?? 1) >= 2

@@ -270,6 +270,21 @@ describe('canvas context menu', () => {
     expect(sent('expandRole')).toEqual([{ type: 'expandRole', node: id('validate') }]);
   });
 
+  it('config.hostActions: the pane menu leaves out what the host does not handle (AFD-437)', () => {
+    act(() => useUi.getState().setHostActions(['requestPaste']));
+    mount();
+    act(() => {
+      fireEvent.contextMenu(document.querySelector('.react-flow__pane') as HTMLElement, {
+        clientX: 300,
+        clientY: 200,
+      });
+    });
+    expect(items()).toContain('Paste Here');
+    expect(items()).toContain('Add Node Here…');
+    expect(items()).not.toContain('Insert Shared Subflow…');
+    act(() => useUi.getState().setHostActions(null));
+  });
+
   it('keys: arrows and Home/End move, Right opens a submenu, Escape closes one level; Delete stays in the menu', () => {
     mount();
     act(() => useUi.getState().select({ node: id('validate') }));

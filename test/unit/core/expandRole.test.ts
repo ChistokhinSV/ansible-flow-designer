@@ -237,6 +237,41 @@ describe('expanding a role', () => {
     expect(items.map((e) => e.label)).not.toContain('Expand into Subflow');
   });
 
+  it('a host that does not handle expandRole gets no Expand or Update item (AFD-437)', async () => {
+    const labels = (doc: FlowDocument, hostActions?: ReadonlySet<string>) => {
+      const model = buildModel(doc);
+      return canvasMenu(
+        model,
+        { kind: 'node', id: ID(2) },
+        {
+          mode: 'design',
+          level: ROOT,
+          stale: false,
+          openPorts: openFailPorts(model),
+          hasPlay: () => true,
+          ...(hostActions ? { hostActions } : {}),
+        },
+      ).flatMap((e) => (e.type === 'item' ? [e.label] : []));
+    };
+    const role = docOf(flow('web'));
+    const { doc } = await expanded(flow('web'), 'web');
+    const none = new Set<string>();
+    expect(labels(role, none)).not.toContain('Expand into Subflow');
+    expect(labels(doc, none)).not.toContain('Update Expanded Role');
+    // Collapse is a plain edit: no host work, so it stays.
+    expect(labels(doc, none)).toContain('Collapse to Role Step');
+    // The other host-handled items go with it; what the canvas does alone stays.
+    expect(labels(role, none)).not.toContain('Open in Text Editor');
+    expect(labels(role, none)).not.toContain('Peek Code');
+    expect(labels(role, none)).not.toContain('Run from Here (Skeleton)');
+    expect(labels(role, none)).toEqual(expect.arrayContaining(['Rename', 'Copy', 'Delete']));
+    // Declared: offered again. No list at all (VS Code, older hosts): everything, as before.
+    expect(labels(role, new Set(['expandRole']))).toContain('Expand into Subflow');
+    expect(labels(role)).toEqual(
+      expect.arrayContaining(['Expand into Subflow', 'Open in Text Editor', 'Peek Code']),
+    );
+  });
+
   it('agents expand and collapse with flow_edit ops', async () => {
     const ctx = { newId: createIdFactory(), source: async () => io };
     const out = await applyOps(flow('web'), [{ op: 'expand_role', node: 'web' }], ctx);
