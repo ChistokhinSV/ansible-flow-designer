@@ -31,6 +31,45 @@ them in the node's Details (Approvers, Notify, Message), or in the flow file:
 its approvers in AWX, and local runs approve by themselves. Who approves is not part of what the
 node does: changing it keeps the node tested.
 
+## A summary computed by the run
+
+`message` is fixed text. A **summary** is a template the run renders, so the approvers read what
+the flow found: which hosts will change, how large the difference is. An **end** of the flow takes
+one too: what the finished run says. Set it in the node's Details (**Summary**), or in the file:
+
+```yaml
+- key: change-approval
+  type: approval
+  title: Approve the change
+  inputs:
+    target_version:
+      type: string
+      from: plan.target_version
+  summary: |
+    **{{ afd_hosts | length }} hosts** go to {{ target_version }}:
+
+    {% for host, has in afd_each | dictsort %}
+    - {{ host }}: now {{ has.target_version }}
+    {% endfor %}
+```
+
+- It is Markdown with Jinja values, and HTML is allowed. Ansible Flow Server renders it (scripts
+  and the like removed); VS Code's Run panel shows the Markdown that notes on the canvas show
+  (paragraphs, lists, bold, italic, code, links), and HTML tags as text.
+- It is rendered **once per run**, when hosts reach the step, not per host. It reads:
+  - the step's inputs, as the first host there has them;
+  - `afd_hosts`: the hosts that reached the step;
+  - `afd_each`: each of those hosts with the step's inputs it has (`afd_each['fw-01'].target_version`);
+  - `hostvars`, for anything else a host has.
+- A summary that cannot be rendered (a variable no host has, a filter that does not exist) is left
+  out and the task says why in the run's output. No host fails for it.
+- The text is kept with the run (at most 20,000 characters): do not put secrets in it.
+- Where it shows: for an approval, with the question, where the runner asks a person (Ansible Flow
+  Server), and in the step's Run tab; for an end, in the Run panel under **Summary**. AWX keeps
+  showing the `message` as the approval's description: it cannot render one per run.
+- On any other step, or on an end inside a subflow (an exit), nothing shows it
+  (`summary-not-shown`).
+
 ## Runs that wait for a person
 
 A runner that waits between the segments (Ansible Flow Server, or a program using `runSegments`

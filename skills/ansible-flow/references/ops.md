@@ -22,6 +22,7 @@ Add a node. after continues from an output port: a free port is wired to the new
 - `purpose` (rollback | notify | retry | exclude): Format 2: what the node is for in failure handling (rollback, notify, retry, exclude); the patterns set it, and a Rollback is found by it.
 - `outcome` (success | failed): End nodes: success or failed.
 - `condition` (string): Decision nodes: Jinja expression evaluated per host.
+- `summary` (string): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `branches` (integer): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
 - `join_mode` (all | any): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `inputs` (map of object): Values the node needs, usually from: an earlier node or a flow input.
@@ -44,6 +45,7 @@ Change fields of a node; null removes a field. A new key renames the node: from:
 - `intent` (string | null): What the node should do, in a sentence. Skeleton runs print it.
 - `status` (draft | specified | implemented): Format 2: the status follows the node (inputs or outputs make it specified, a binding implemented); set here only the status the node already has, which clears tested. Format 1: draft, specified or implemented by hand. tested comes from a passing run only.
 - `condition` (string | null): Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs
+- `summary` (string | null): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `outcome` (success | failed | null): End nodes
 - `purpose` (rollback | notify | retry | exclude | null): Format 2: what the node is for in failure handling (rollback, notify, retry, exclude); the patterns set it, and a Rollback is found by it.
 - `join_mode` (all | any | null): Join nodes: per host, all = every branch delivered the host (default), any = at least one
@@ -492,6 +494,7 @@ Lay out a level again with the auto-layout and store every position (positions o
 | binding-playbook-dir | A binding reads playbook_dir. Generated plays run from the flow's generated/ folder, so paths next to the source playbook are not found there. | Write repository paths from {{ afd_repo_root }}, the repository root the generated play sets; a shared task file can use {{ afd_repo_root | default(playbook_dir) }} so it works from the source playbook too. |
 | binding-connection-local | A step runs a network module (CLI, NETCONF or REST), and the repository's inventory sets ansible_connection: local for its hosts: the run fails with "Connection type local is not valid for this module". Shown only where the designer has read the repository. | Set ansible_connection to ansible.netcommon.network_cli (or httpapi, netconf) for those hosts in the inventory, or bind a module that runs locally. |
 | binding-unknown-var | A binding parameter (assert that included) uses a variable no input provides. In an assert's that, x is defined is the test itself, not a fallback: a warning, since the assert fails wherever nothing sets x. | Add the input the message names (set_io) or fix the name. A variable set outside the flow at run time (AWX or Kestra extra vars, inventory, a caller) goes into flow.external_vars (update_flow). |
+| summary-not-shown | A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it. | Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null). |
 | condition-braces | A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error. | Write the expression without the braces: x == 1, not {{ x }} == 1. |
 | condition-unknown-var | A decision condition or until uses a variable that is not an input (or, for until, the result). | Add the input the message names (set_io) or fix the name. |
 | subflow-output-unset | A subflow output names no inner output, and no single inner step has one of that name. | Set its from to <inner_step>.<output> (set_io). |

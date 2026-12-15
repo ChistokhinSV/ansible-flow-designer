@@ -173,6 +173,11 @@ export interface RunApproval {
   /** The person looking may decide it here: the host takes an `approve` message. */
   mayDecide?: boolean;
   /**
+   * AFD-439: the approval's summary as the run rendered it (Markdown), when the host has it and
+   * the run's own summary (`summary.summaries`) does not: a run that waits has no stats yet.
+   */
+  summary?: string;
+  /**
    * AFD-359: why the person looking may not decide it, in the host's words (a sentence without
    * its full stop): "You launched this run, so others decide its approvals".
    */

@@ -347,6 +347,8 @@ export interface NodePatch {
   status?: NodeStatus | null;
   condition?: string | null;
   outcome?: 'success' | 'failed' | null;
+  /** AFD-439: an approval's or an end's summary template; null or blank removes it. */
+  summary?: string | null;
   purpose?: HandlerKind | null;
   join_mode?: JoinMode | null;
   branches?: number | null;
@@ -1228,6 +1230,8 @@ function chainBody(
 
 /** Vertical gap between a pattern's handler and the end node created for it. */
 const END_BELOW = 150;
+/** AFD-439: the schema's limit of a summary template, said before the file is refused. */
+const SUMMARY_MAX = 8000;
 
 function setDecision(
   tx: YamlTransaction,
@@ -1361,6 +1365,18 @@ function updateNode(
     throw new CommandError('needs-reason', 'Say why it counts as tested');
   for (const k of ['intent', 'condition', 'outcome', 'join_mode', 'branches'] as const) {
     setField(tx, path, k, patch[k] as YamlValue | undefined, NODE_ORDER);
+  }
+  if (patch.summary !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const text = patch.summary?.trim() ? patch.summary : null;
+    if (text !== null && node && node.type !== 'approval' && node.type !== 'end')
+      throw new CommandError(
+        'no-summary',
+        `${node.title} shows no summary: a summary belongs to an approval or an end`,
+      );
+    if (text !== null && text.length > SUMMARY_MAX)
+      throw new CommandError('summary-long', `A summary is at most ${SUMMARY_MAX} characters`);
+    setField(tx, path, 'summary', text, NODE_ORDER);
   }
   if (patch.disabled !== undefined) setDisabled(tx, [cmd.id], patch.disabled === true);
   // Format 1 calls it handler (AFD-52); a format 1 name left in a format 2 node goes with the edit.

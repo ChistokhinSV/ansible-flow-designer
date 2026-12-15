@@ -15,7 +15,7 @@ import { completeIds } from '../../src/core/flow/completeIds';
 import { createIdFactory } from '../../src/core/flow/ids';
 import { buildModel } from '../../src/core/flow/model';
 import type { FlowDocument } from '../../src/core/flow/types';
-import { summarizeRun } from '../../src/core/run/events';
+import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -504,6 +504,83 @@ const SCENARIOS: Scenario[] = [
         // A value the host does not have is left out, not given as null.
         expect(outputs[h]).not.toHaveProperty('missing');
       }
+    },
+  },
+  {
+    // AFD-439: an end's summary, rendered once with what each host that ended there has.
+    name: 'summary of an end: rendered once for the hosts there, in the stats',
+    flow: DATA,
+    transform: (text) =>
+      text.replace(
+        '    title: Done\n    outcome: success\n',
+        '    title: Done\n    outcome: success\n    summary: "{{ afd_hosts | sort | join(\',\') }} ended. First said {{ said }}.{% for h, v in afd_each | dictsort %} {{ h }}={{ v.said }};{% endfor %}"\n    inputs:\n      said:\n        type: string\n        from: produce.line\n',
+      ),
+    root: '../../content',
+    vars: { devices: ['h01', 'h02'], greeting: 'hello' },
+    rc: 0,
+    expect: Object.fromEntries(
+      ['h01', 'h02'].map((h) => [
+        h,
+        { ports: ['produce.ok_hosts', 'stub.ok_hosts', 'report.ok_hosts', 'consume.ok_hosts'] },
+      ]),
+    ),
+    also: (run) => {
+      const stats = run.events.find((e) => e.event === 'stats') as { custom?: unknown } | undefined;
+      const said = recordedSummaries(stats?.custom)[nodeId(DATA, 'done') ?? ''] ?? '';
+      expect(said).toMatch(/^h01,h02 ended\. First said hello/);
+      expect(said).toMatch(/ h01=hello[^;]*; h02=hello[^;]*;$/);
+    },
+  },
+  {
+    // AFD-439: a summary that cannot be rendered is left out; no host fails for it.
+    name: 'summary that cannot be rendered: the run goes on without it',
+    flow: DATA,
+    transform: (text) =>
+      text.replace(
+        '    title: Done\n    outcome: success\n',
+        '    title: Done\n    outcome: success\n    summary: "{{ afd_no_such_thing.field }} and {{ afd_hosts | no_such_filter }}"\n',
+      ),
+    root: '../../content',
+    vars: { devices: ['h01', 'h02'], greeting: 'hello' },
+    rc: 0,
+    expect: Object.fromEntries(
+      ['h01', 'h02'].map((h) => [
+        h,
+        { ports: ['produce.ok_hosts', 'stub.ok_hosts', 'report.ok_hosts', 'consume.ok_hosts'] },
+      ]),
+    ),
+    also: (run) => {
+      const stats = run.events.find((e) => e.event === 'stats') as { custom?: unknown } | undefined;
+      expect(recordedSummaries(stats?.custom)).toEqual({});
+    },
+  },
+  {
+    // AFD-439: an approval's summary is in the stats of the segment before the gate, where a
+    // runner that waits for a person reads it; the segment after the gate is not disturbed.
+    name: 'summary of an approval: recorded by the segment before the gate',
+    flow: SEG,
+    transform: (text) =>
+      text.replace(
+        '    title: Approve the change\n',
+        '    title: Approve the change\n    summary: "{{ afd_hosts | length }} hosts will change: {{ afd_hosts | sort | join(\', \') }}"\n',
+      ),
+    chain: ['start', 'gate-approved'],
+    vars: { devices: ['h01', 'h02'] },
+    rc: 0,
+    expect: Object.fromEntries(
+      ['h01', 'h02'].map((h) => [
+        h,
+        { ports: ['check.ok_hosts', 'gate.approved', 'change.ok_hosts'] },
+      ]),
+    ),
+    also: (run) => {
+      const said = run.events
+        .filter((e) => e.event === 'stats')
+        .map(
+          (e) => recordedSummaries((e as { custom?: unknown }).custom)[nodeId(SEG, 'gate') ?? ''],
+        )
+        .filter(Boolean);
+      expect(said[0]).toBe('2 hosts will change: h01, h02');
     },
   },
   {

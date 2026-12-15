@@ -81,6 +81,7 @@ export type Op =
       handler?: HandlerKind;
       outcome?: 'success' | 'failed';
       condition?: string;
+      summary?: string;
       branches?: number;
       join_mode?: JoinMode;
       inputs?: Record<string, ContractField>;
@@ -97,6 +98,7 @@ export type Op =
       intent?: string | null;
       status?: NodeStatus;
       condition?: string | null;
+      summary?: string | null;
       outcome?: 'success' | 'failed' | null;
       purpose?: HandlerKind | null;
       /** Format 1 name of purpose, kept for one release. */
@@ -1080,6 +1082,7 @@ export async function applyOps(
           // What addNode does not take is set right after, in the same batch.
           const patch = {
             ...(extra?.condition !== undefined ? { condition: extra.condition } : {}),
+            ...(extra?.summary !== undefined ? { summary: extra.summary } : {}),
             ...(extra?.branches !== undefined ? { branches: extra.branches } : {}),
             ...(extra?.join_mode !== undefined ? { join_mode: extra.join_mode } : {}),
             ...(extra?.settings !== undefined ? { settings: extra.settings } : {}),

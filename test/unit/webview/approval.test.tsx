@@ -341,3 +341,82 @@ describe('AFS-224: an empty Approvers says who will be asked', () => {
     expect(document.querySelector('[data-field-note]')).toBeNull();
   });
 });
+
+describe('a summary the run computed (AFD-439)', () => {
+  const said = (extra: Partial<RunView>): RunView => {
+    const base = run('waiting');
+    return { ...base, source: 'runner', awx: undefined, ...extra };
+  };
+
+  it('is edited on an approval and on an end of the flow, as one field', () => {
+    render(<Details id={id('gate')} />);
+    const field = screen.getByLabelText('Summary') as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: '{{ afd_hosts | length }} hosts will change' } });
+    fireEvent.blur(field);
+    expect(posted.at(-1)).toMatchObject({
+      type: 'command',
+      command: {
+        kind: 'updateNode',
+        id: id('gate'),
+        patch: { summary: '{{ afd_hosts | length }} hosts will change' },
+      },
+    });
+    cleanup();
+    render(<Details id={id('done')} />);
+    expect(screen.getByLabelText('Summary')).toBeTruthy();
+    cleanup();
+    // A task shows none: nothing would render it.
+    render(<Details id={id('check')} />);
+    expect(screen.queryByLabelText('Summary')).toBeNull();
+  });
+
+  it("shows in the step's Run tab while the approval waits, and under Summary once the run has it", () => {
+    act(() =>
+      useUi.getState().setRun(
+        said({
+          approvals: {
+            [id('gate')]: {
+              status: 'waiting',
+              mayDecide: true,
+              summary: '**2 hosts** will change: h01, h02',
+            },
+          },
+        }),
+      ),
+    );
+    render(<NodeRunPanel id={id('gate')} />);
+    const shown = document.querySelector(`[data-run-summary="${id('gate')}"]`);
+    expect(shown?.textContent).toBe('2 hosts will change: h01, h02');
+    expect(shown?.querySelector('strong')?.textContent).toBe('2 hosts');
+    cleanup();
+
+    const base = said({ state: 'done', rc: 0 });
+    act(() =>
+      useUi.getState().setRun({
+        ...base,
+        summary: {
+          ...(base.summary as NonNullable<RunView['summary']>),
+          summaries: {
+            [id('gate')]: '2 hosts will change: h01, h02',
+            // HTML stays text here: a server's page renders it.
+            [id('done')]: 'Changed <b>2</b> hosts.\n\n- h01\n- h02',
+          },
+        },
+      }),
+    );
+    render(<RunPanel />);
+    const all = document.querySelector('[data-run-summaries="2"]') as HTMLElement;
+    const blocks = [...all.querySelectorAll('[data-run-summary]')];
+    // The end first: it is the run's result.
+    expect(blocks.map((b) => b.getAttribute('data-run-summary'))).toEqual([id('done'), id('gate')]);
+    expect(blocks[0]?.textContent).toContain('Changed <b>2</b> hosts.');
+    expect(blocks[0]?.querySelector('b')).toBeNull();
+    expect(blocks[0]?.querySelectorAll('li')).toHaveLength(2);
+    cleanup();
+    // A host with its own run page shows it there: the canvas says nothing.
+    act(() => useUi.setState({ hostToolbar: true }));
+    render(<RunPanel />);
+    expect(document.querySelector('[data-run-summaries]')).toBeNull();
+    act(() => useUi.setState({ hostToolbar: false }));
+  });
+});

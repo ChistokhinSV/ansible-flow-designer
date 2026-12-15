@@ -895,6 +895,22 @@ function checkConditions(
       });
     }
   };
+  // AFD-439: a summary is rendered where the run asks a person or ends: nowhere else is it shown.
+  if (
+    typeof node.summary === 'string' &&
+    node.summary.trim() &&
+    !(node.type === 'approval' || (node.type === 'end' && level === ROOT))
+  )
+    add({
+      code: 'summary-not-shown',
+      severity: 'warning',
+      message:
+        node.type === 'end'
+          ? `${label(node)} has a summary, and it is an exit of a subflow: the run does not end there, so nothing renders or shows it`
+          : `${label(node)} has a summary, and only an approval or an end of the flow shows one`,
+      path: [...path, 'summary'],
+      node: node.id,
+    });
   if (node.type === 'decision' && typeof node.condition === 'string') {
     check(node.condition, [...path, 'condition'], 'condition');
     // AFD-146: the generator puts the condition inside a Jinja expression of its own.

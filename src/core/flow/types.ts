@@ -216,6 +216,12 @@ export interface FlowNode {
   undo?: ImplBinding | null;
   condition?: string;
   outcome?: 'success' | 'failed';
+  /**
+   * AFD-439: approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per
+   * run with the values of the hosts that reached the step, and shown to the person: what an
+   * approver decides on, what a finished run says.
+   */
+  summary?: string;
   settings?: NodeSettings;
   /** AFD-273: approval nodes: who may decide, who is told, what they read. */
   approval?: ApprovalFields;

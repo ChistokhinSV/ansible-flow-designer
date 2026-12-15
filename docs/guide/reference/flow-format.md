@@ -59,6 +59,7 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 - `undo` (impl): What reverses the node: the Rollback pattern binds this node's undo step to it.
 - `condition` (string): Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs
 - `outcome` (success | failed): End nodes
+- `summary` (string): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `disabled` (boolean): true: the node is switched off. Hosts that reach it pass straight on to where its one wired main output leads, and its tasks are not generated. Not for start and end nodes.
 - `join_mode` (all | any): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `branches` (integer): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
