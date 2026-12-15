@@ -134,7 +134,7 @@ See [History](../how-to/history.md).
 | `afd.runner.disconnect` · Disconnect from Ansible Flow Server    | forgets the token and the folder's server settings                                                                                    |
 | `afd.runner.setToken` · Set Server Token                         | stores a personal access token for `afd.runner.url` in SecretStorage                                                                  |
 | `afd.runner.clearToken` · Clear Server Token                     | removes it                                                                                                                            |
-| `afd.runner.launch` · Run on Server                              | runs the flow's launch configuration on the server, at the server's commit, and follows it on the canvas                              |
+| `afd.runner.launch` · Run on Server                              | runs the flow's operation on the server, at the server's commit, and follows it on the canvas                                         |
 | `afd.runner.debug` · Debug on Server                             | runs it there as a debug run in check mode (your work is sent when it differs) and opens it in VS Code's debugger                     |
 
 ## AI assistants

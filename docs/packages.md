@@ -77,6 +77,8 @@ import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
 - `contractDir` holds the contract with Ansible Flow Server (AFD-280): `server-api.json`, the
   exchanges a client relies on, and `repo/`, the project they run against. The server replays
   them against its routes, a client against a mock; `contract/README.md` says how to read them.
+  Version 2 of the contract speaks of operations (`/operations` routes, the `operations` feature
+  in `meta`), as Ansible Flow Server 1.4 does; a client tests for that feature before it calls them.
 
 ## `@ansible-flow/node`
 

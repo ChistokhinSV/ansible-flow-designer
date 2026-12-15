@@ -12,7 +12,8 @@ Shipped in `@ansible-flow/assets` (`contractDir`).
 - `world`: what the server holds before the first exchange: people (`users`), access tokens
   (`tokens`, by name: owner, `readOnly`), one workspace, the owner's grants on it (`grants`), one
   project whose repository is the folder `repo/` committed on `branch` (`library`: its subflows
-  are offered to every project, AFD-295), and its launch configurations.
+  are offered to every project, AFD-295), and its operations (`operations`; `launchConfigs`
+  before version 2).
 - `exchanges`, in order. Each has a `request` (`method`, `path`, `token`: a name from
   `tokens`, none for no sign-in; `body`), the `response` it gets (`status`, `body` pattern) and
   `capture`: values of the response body kept by name for later paths and patterns
@@ -25,6 +26,7 @@ A body pattern matches the response body when:
 | an object                              | an object that has each named key, each matching; others ignored |
 | an array                               | an array of the same length, element by element                  |
 | `{ "$items": p }`                      | an array whose every element matches `p`                         |
+| `{ "$includes": p }`                   | an array with at least one element that matches `p`              |
 | `{ "$contains": "t" }`                 | a string that contains `t`                                       |
 | `"$string"`, `"$number"`, `"$boolean"` | a value of that type                                             |
 | `"$uuid"`, `"$commit"`, `"$time"`      | a UUID, a 40-character git commit id, an ISO 8601 time           |
@@ -33,6 +35,11 @@ A body pattern matches the response body when:
 | anything else                          | that value                                                       |
 
 The `version` at the top changes when a pattern's meaning changes.
+
+- **2:** the server's launch configurations are operations (its 1.4): the routes are
+  `/api/v1/projects/<id>/operations` and `/api/v1/operations/<id>/check` and `/launch`, the old
+  `launch-configs` routes are gone, and `meta.features` names `operations`, which a client tests
+  for before it calls them. New pattern `$includes`.
 
 ## `repo/`
 

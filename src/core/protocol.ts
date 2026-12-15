@@ -57,7 +57,7 @@ export type RunErrorCode =
   | 'awx-url'
   | 'awx-token'
   | 'awx-template'
-  /** AFD-276: Ansible Flow Server: no address, no token, no project or launch configuration. */
+  /** AFD-276: Ansible Flow Server: no address, no token, no project or operation. */
   | 'runner-url'
   | 'runner-token'
   | 'runner-project'
@@ -156,7 +156,7 @@ export interface RunnerRunInfo {
   /** The server's word for where it is: queued, running, waiting, succeeded, failed, … */
   state: string;
   commit: string;
-  /** The launch configuration it came from. */
+  /** The operation (the server's launch configuration before AFD-461) it came from. */
   config: string;
   /** The server ran another commit than the local HEAD, or there were uncommitted changes. */
   drift?: string;
@@ -634,7 +634,7 @@ export type WebviewMessage =
    */
   | { type: 'launchServer'; token: string; inputs: Record<string, unknown> }
   /**
-   * AFD-300: Save as Launch Configuration in the launch dialog (only when the plan's `canSave`):
+   * AFD-300: Save as Operation (Save as Launch Configuration before AFD-461) in the launch dialog (only when the plan's `canSave`):
    * the inputs as typed, secret ones left out. The dialog stays open.
    */
   | { type: 'launchSave'; token: string; inputs: Record<string, unknown> }

@@ -3,7 +3,7 @@
 // makes a hosted project there (the test workspace has new history each time, and the server
 // never rewrites a project's branch) and pushes the test workspace to it through the server's git
 // address, which becomes the repository's remote: Run on Server finds the project by that alone.
-// A launch configuration for the Hello sample is made. Then Run on Server: the token check, and a
+// An operation for the Hello sample is made. Then Run on Server: the token check, and a
 // check run followed to its end with the hosts on the canvas, at the commit the workspace has.
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -103,7 +103,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
       'HEAD:main',
     );
     head = git('rev-parse', 'HEAD');
-    const config = await api('POST', `/api/v1/projects/${id}/launch-configs`, {
+    const config = await api('POST', `/api/v1/projects/${id}/operations`, {
       name: 'Hello from VS Code',
       flowFile: FILE,
       mode: 'check',

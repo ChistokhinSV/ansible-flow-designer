@@ -207,6 +207,12 @@ describe('AFD-446: a run on Ansible Flow Server', () => {
     );
     await t.req('configurationDone');
     expect(t.startArgs()).toMatchObject({ target: 'server', config: 'edge', attach: false });
+    // AFD-461: the name the server gives it now; `config` above is still read.
+    const o = setup();
+    await o.req('initialize', { adapterID: 'ansible-flow' });
+    await o.req('launch', { flow: FLOW, target: 'server', operation: 'edge' });
+    await o.req('configurationDone');
+    expect(o.startArgs()).toMatchObject({ target: 'server', operation: 'edge' });
 
     const u = setup();
     const init = await u.req('initialize', { adapterID: 'ansible-flow' });

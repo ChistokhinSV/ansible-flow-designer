@@ -49,6 +49,11 @@ export interface RunnerProject {
   commit?: string;
 }
 
+/**
+ * One way of running a flow on the server: which inventory, credentials and image, who may run
+ * it, what they are asked. The server called it a launch configuration before its 1.4 (AFD-461);
+ * the names in this code keep "config".
+ */
 export interface RunnerConfig {
   id: string;
   name: string;
@@ -59,7 +64,7 @@ export interface RunnerConfig {
   commit?: string;
 }
 
-/** What a new launch configuration is made of; the server fills in the rest. */
+/** What a new operation is made of; the server fills in the rest. */
 export interface NewRunnerConfig {
   name: string;
   flowFile: string;
@@ -215,6 +220,9 @@ export interface LibrarySaved {
   adopt?: { design: string; source: FlowNode };
 }
 
+/** AFD-461: the feature a server names in its `meta` when its routes speak of operations. */
+export const OPERATIONS = 'operations';
+
 /** The REST API this client speaks. */
 export const RUNNER_API = 'v1';
 
@@ -223,6 +231,10 @@ export function incompatible(meta: RunnerMeta, format: number): string | undefin
   if (meta.name !== 'Ansible Flow Server') return 'The address is not an Ansible Flow Server';
   if (meta.api !== RUNNER_API)
     return `The server speaks API ${meta.api}; this extension speaks ${RUNNER_API}: update the one that is older`;
+  // AFD-461: the server renamed launch configurations to operations and dropped the old routes
+  // (its 1.4). An older one would answer 404 to every call here: say what to do instead.
+  if (!(meta.features ?? []).includes(OPERATIONS))
+    return `Ansible Flow Server ${meta.version} is older than this extension runs flows on: it needs a server with operations (1.4 or newer). Update the server, or install the extension version that goes with it`;
   const formats = meta.designer.formats ?? [meta.designer.format];
   if (!formats.includes(format))
     return `The flow is in format ${format}; the server (${meta.version}) reads formats ${formats.join(', ')}: upgrade the server`;
@@ -527,10 +539,10 @@ export class RunnerClient {
     this.request<RunnerProject[]>('GET', `/api/v1/workspaces/${enc(workspace)}/projects`);
   project = (id: string) => this.request<RunnerProject>('GET', `/api/v1/projects/${enc(id)}`);
   configs = (project: string) =>
-    this.request<RunnerConfig[]>('GET', `/api/v1/projects/${enc(project)}/launch-configs`);
-  /** AFD-441: a launch configuration made from here (edit access on the flow). */
+    this.request<RunnerConfig[]>('GET', `/api/v1/projects/${enc(project)}/operations`);
+  /** AFD-441: an operation made from here (edit access on the flow). */
   createConfig = (project: string, config: NewRunnerConfig) =>
-    this.request<RunnerConfig>('POST', `/api/v1/projects/${enc(project)}/launch-configs`, config);
+    this.request<RunnerConfig>('POST', `/api/v1/projects/${enc(project)}/operations`, config);
   /**
    * AFD-441: the repository's inventories and the workspace's machine credentials, to make a
    * first configuration; undefined when the server does not say (no edit access on the
@@ -548,12 +560,12 @@ export class RunnerClient {
     (
       await this.request<{ launch: RunnerLaunch }>(
         'POST',
-        `/api/v1/launch-configs/${enc(config)}/check`,
+        `/api/v1/operations/${enc(config)}/check`,
         req,
       )
     ).launch;
   launch = (config: string, req: LaunchRequest) =>
-    this.request<RunnerRun>('POST', `/api/v1/launch-configs/${enc(config)}/launch`, req);
+    this.request<RunnerRun>('POST', `/api/v1/operations/${enc(config)}/launch`, req);
   /** AFD-438: the workspace's environments (servers with the `environments` feature say `pull`). */
   environments = (workspace: string) =>
     this.request<RunnerEnvironment[]>('GET', `/api/v1/workspaces/${enc(workspace)}/environments`);

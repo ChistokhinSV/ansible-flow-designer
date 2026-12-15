@@ -587,7 +587,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
                           label: 'Run on Server',
                           icon: 'cloud-upload',
                           title:
-                            "Run the flow on Ansible Flow Server: its launch configuration, at the server's commit, followed here",
+                            "Run the flow on Ansible Flow Server: its operation, at the server's commit, followed here",
                           disabled: busy,
                           onSelect: () => send({ type: 'launchRunner' }),
                         },

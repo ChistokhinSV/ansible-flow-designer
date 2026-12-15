@@ -2,8 +2,12 @@
 
 Run flows on [Ansible Flow Server](https://github.com/ChistokhinSV/ansible-flow-server), your
 team's server for flows, and follow them on the canvas. The server runs flows from its projects
-(git repositories), with launch configurations, access levels, approvals and an audit log; this
+(git repositories), with operations, access levels, approvals and an audit log; this
 page is about running one from VS Code.
+
+**This version needs Ansible Flow Server 1.4 or newer.** From 1.4 the server calls its launch
+configurations **operations** and answers on new addresses. Against an older server Run on Server
+says so and stops; update the server, or keep the extension version that goes with it.
 
 ## Connect
 
@@ -107,16 +111,16 @@ The same by hand:
   unencrypted; for a lab server without TLS, turn on `afd.runner.allowHttp`. Both are read from your
   user settings only, so a repository cannot weaken them. `localhost` needs neither.
 
-## Which project and launch configuration
+## Which project and operation
 
 - **The project:** when the repository was cloned from the server (its remote is the server's git
   address, `https://flows.example.net:8443/git/<workspace>/<project>.git`), that project. Otherwise
   set `afd.runner.project` to `<workspace>/<project>`.
-- **The launch configuration:** the server runs a flow through a launch configuration of its
-  project (inventory, image, credentials, start values). The one whose flow file is this flow is
+- **The operation:** an operation is one way of running a flow: with which inventory, credentials
+  and image, who may run it, and what they are asked. A flow can have several. The one whose flow file is this flow is
   used. Nothing is written to the flow file.
   - **With several,** you pick one at each run. The one used last comes first, so Enter repeats
-    it; **New launch configuration…** makes another.
+    it; **New operation…** makes another.
   - **Without one,** Run on Server offers to make it: "<flow name> (check)", in check mode. You
     pick the inventory when the repository has several and `ansible.cfg` names none, and the
     credentials when the workspace has some. This needs edit access to the flow on the server;
@@ -136,7 +140,7 @@ set, or the Command Palette):
    on the server. Closing the progress notification stops following only: the run goes on, and
    **Open on Server** shows it there.
 
-**The server runs its own commit** of the project: the launch configuration's, else the newest of
+**The server runs its own commit** of the project: the operation's, else the newest of
 the project's branch. The confirmation warns when your HEAD is another commit or you have
 uncommitted changes in the flow's folder: push first so the server runs what you see. Generated
 code does not count: the server generates it from the flow.
@@ -149,15 +153,15 @@ you may push:
 
 - Your work, committed or not (new files too, ignored ones left out), is sent to the server as a git
   bundle. Your index, working tree and branches are not touched.
-- The server runs it in **check mode** only, with the flow's launch configuration, and marks it a
+- The server runs it in **check mode** only, with the flow's operation, and marks it a
   dev run. A real run still needs your work pushed.
 - The server keeps the work for a day under a ref of its own: it never reaches the project's branch
   or the repository the project comes from.
 
 The launch dialog of a check run offers **Check My Work on Server** too: it sends the work with
 the inputs typed there, and the server runs it in the server environment and the inventory this
-folder uses (see below), in place of the launch configuration's. A server that does not take those
-runs the work in the configuration's, and the confirmation says so.
+folder uses (see below), in place of the operation's. A server that does not take those
+runs the work in the operation's, and the confirmation says so.
 
 ## Debug on the server
 

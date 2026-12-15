@@ -154,7 +154,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     send({ type: 'launchServer', token: plan.token, inputs: r.inputs });
     useUi.getState().setLaunch(null);
   };
-  // AFD-300: the inputs as typed, kept by the host as a launch configuration; secrets never are.
+  // AFD-300: the inputs as typed, kept by the host as an operation; secrets never are.
   const save = () => {
     const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
     const r = readFields(shown, texts);
@@ -310,7 +310,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
             <div className="afd-modal-actions">
               {plan.canSave ? (
                 <button type="button" className="secondary" onClick={save} data-launch-save>
-                  Save as Launch Configuration…
+                  Save as Operation…
                 </button>
               ) : null}
               {plan.server && !real && !debug ? (
