@@ -134,6 +134,13 @@ edits them in two folds.
 | Changed when    | `changed_when`  | a test; `false` for a step that only reads                               |
 | Failed when     | `failed_when`   | a test                                                                   |
 | On failure      | `ignore_errors` | the host stops and takes the failed port, or carries on through ok_hosts |
+- Under **Repeat for each**, once the step has a loop, the fold **More: loop variable and label**
+  sets `loop_control`: **Loop variable** (`loop_var`) is the name parameters read each item by
+  instead of `item`, and **Label** (`label`) is what the output shows for each item. A
+  `loop_control` with anything else (`index_var`, `pause`, `extended`) stays as YAML under **Other
+  keywords**.
+- On the canvas a step with a condition or a loop says "when", "loop" or "when + loop" under its
+  title. Hover that line to read the condition and what it repeats for.
 - An emptied field removes its keyword. The tests complete as [Jinja in fields](#jinja-in-fields)
   does, with the step's inputs and its own result.
 - A value a field cannot hold (several conditions as a list, a loop written as a list, a
@@ -164,7 +171,7 @@ More keywords have a field in the fold that asks their question:
   user**, which makes it the field's value (flow format 2).
 
 **Other keywords** is a YAML map for the rest: `throttle`, `async` and `poll`, `connection`,
-`delegate_facts`, `loop_control` and any other task keyword.
+`delegate_facts` and any other task keyword.
 
 - **One click for some:** `+ delegate_facts` adds its line and saves it; `+ throttle` and
   `+ async` add theirs for you to change. A keyword already set has its button greyed out.

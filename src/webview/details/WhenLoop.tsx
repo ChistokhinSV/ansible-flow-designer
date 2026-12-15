@@ -5,6 +5,7 @@
 import { useId } from 'react';
 import type { RefChoice } from '../../core/catalog/draft';
 import type { ContractField, FlowNode } from '../../core/flow/types';
+import { varNameProblem } from '../../core/flow/varNames';
 import { Fold } from '../panels/Fold';
 import { CommitField } from '../panels/fields';
 import { ExprField } from './ExprField';
@@ -31,6 +32,16 @@ const MAPS: ReadonlySet<string> = new Set(['vars', 'environment']);
 const plainMap = (v: unknown): boolean =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(simple);
 
+/** AFD-456: the parts of `loop_control` with a field; a map holding others stays YAML. */
+const LOOP_CONTROL = ['loop_var', 'label'] as const;
+const controlInFields = (v: unknown): v is Partial<Record<(typeof LOOP_CONTROL)[number], string>> =>
+  !!v &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  Object.entries(v).every(
+    ([k, x]) => (LOOP_CONTROL as readonly string[]).includes(k) && typeof x === 'string',
+  );
+
 /**
  * Whether a field shows the keyword's value (the YAML box shows the rest). `kind`: the binding;
  * a role step's `vars` has no field (role variables are its parameters).
@@ -39,6 +50,7 @@ export function inField(key: string, value: unknown, kind?: string): boolean {
   if (SWITCHES.has(key)) return typeof value === 'boolean';
   if (TEXTS.has(key)) return typeof value === 'string';
   if (MAPS.has(key)) return plainMap(value) && !(key === 'vars' && kind === 'role');
+  if (key === 'loop_control') return controlInFields(value);
   if (!(FIELD_KEYWORDS as readonly string[]).includes(key)) return false;
   return key === 'ignore_errors' ? typeof value === 'boolean' : simple(value);
 }
@@ -181,6 +193,9 @@ export function WhenLoop({
                 />
               ))
             )}
+            {keywords.loop !== undefined || withLoop || keywords.loop_control !== undefined ? (
+              <LoopMore control={keywords.loop_control} onChange={(v) => set('loop_control', v)} />
+            ) : null}
             {EXPRESSIONS.slice(1).map((f) => (
               <div key={f.key}>
                 {elsewhere(f.key) ?? (
@@ -213,5 +228,49 @@ export function WhenLoop({
         )}
       </Fold>
     </section>
+  );
+}
+
+/** AFD-456: the loop's variable and label (`loop_control`), under the list they belong to. */
+function LoopMore({ control, onChange }: { control: unknown; onChange(next: unknown): void }) {
+  const shown = control === undefined || controlInFields(control);
+  const now = shown ? (control ?? {}) : {};
+  const set = (key: (typeof LOOP_CONTROL)[number], text: string) => {
+    const next: Record<string, string> = { ...now };
+    if (text.trim()) next[key] = text.trim();
+    else delete next[key];
+    onChange(Object.keys(next).length > 0 ? next : undefined);
+  };
+  const count = Object.keys(now).length;
+  return (
+    <Fold
+      id="execution-loop-more"
+      open={count > 0 || !shown}
+      summary={`More: loop variable and label${count ? ` · ${count} set` : ''}`}
+    >
+      {shown ? (
+        <>
+          <CommitField
+            label="Loop variable · the name parameters read each item by, instead of item"
+            value={now.loop_var ?? ''}
+            mono
+            placeholder="interface"
+            validate={(v) => (v.trim() ? varNameProblem(v.trim()) : undefined)}
+            onCommit={(v) => set('loop_var', v)}
+          />
+          <CommitField
+            label="Label · what the output shows for each item, instead of the whole item"
+            value={now.label ?? ''}
+            mono
+            placeholder="{{ item.name }}"
+            onCommit={(v) => set('label', v)}
+          />
+        </>
+      ) : (
+        <p className="muted" data-keyword-elsewhere="loop_control">
+          <code>loop_control</code> is set as YAML: edit it under Other keywords.
+        </p>
+      )}
+    </Fold>
   );
 }

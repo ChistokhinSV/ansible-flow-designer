@@ -624,6 +624,64 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       ]);
     });
 
+    it('AFD-456: loop variable and label are fields under the loop; other loop_control stays YAML', async () => {
+      withKeywords({ loop: '{{ interfaces }}', throttle: 1 });
+      const id = await openExecution();
+      const more = () =>
+        [...whenFold().querySelectorAll('details')].find((d) =>
+          d.querySelector('summary')?.textContent?.startsWith('More: loop variable'),
+        ) as HTMLDetailsElement;
+      expect(more().open).toBe(false);
+      more().open = true;
+      const name = screen.getByRole('textbox', { name: /^Loop variable/ });
+      fireEvent.change(name, { target: { value: 'port' } });
+      fireEvent.blur(name);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: {
+            keywords: { loop: '{{ interfaces }}', throttle: 1, loop_control: { loop_var: 'port' } },
+          },
+        },
+      ]);
+      cleanup();
+      posted.length = 0;
+
+      // Set: the fold is open and counts them, the YAML box does not repeat them, emptying both
+      // removes the keyword.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { label: '{{ item.name }}' } });
+      await openExecution();
+      expect(more().open).toBe(true);
+      expect(more().querySelector('summary')?.textContent).toBe(
+        'More: loop variable and label · 1 set',
+      );
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toBe('');
+      const label = screen.getByRole('textbox', { name: /^Label/ }) as HTMLInputElement;
+      expect(label.value).toBe('{{ item.name }}');
+      fireEvent.change(label, { target: { value: '' } });
+      fireEvent.blur(label);
+      expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
+        { keywords: { loop: '{{ interfaces }}' } },
+      ]);
+      cleanup();
+
+      // A part with no field keeps the whole map in the YAML box, and the fold says where.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { loop_var: 'port', pause: 2 } });
+      await openExecution();
+      expect(more().querySelector('[data-keyword-elsewhere="loop_control"]')).toBeTruthy();
+      expect(screen.queryByRole('textbox', { name: /^Loop variable/ })).toBeNull();
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toContain(
+        'pause: 2',
+      );
+    });
+
+    it('AFD-456: a step without a loop has no loop variable to set', async () => {
+      withKeywords({ when: 'x is defined' });
+      await openExecution();
+      expect(whenFold().textContent).not.toContain('More: loop variable');
+    });
+
     it('keeps the other keywords and their order; an emptied field removes its keyword', async () => {
       withKeywords({
         throttle: 1,
@@ -727,6 +785,56 @@ describe('Details: Execution explains itself (AFD-103)', () => {
         { kind: 'updateNode', id, patch: { keywords: { ignore_errors: true } } },
       ]);
       act(() => useUi.getState().setMode('design'));
+    });
+  });
+
+  // AFD-454: what reverses a step could only be written in the YAML.
+  describe('Undo: what reverses this step (AFD-454)', () => {
+    const undo = {
+      kind: 'module' as const,
+      ref: 'cisco.ios.ios_config',
+      params: { lines: ['no ntp'] },
+    };
+    const section = () => document.querySelector('[data-section="undo"]') as HTMLElement;
+
+    it('a step without one offers Set Undo…, which opens the binding picker', async () => {
+      withSettings({});
+      await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.querySelector('summary')?.textContent).toBe('Undo: what reverses this step');
+      expect(section().textContent).toContain('Nothing runs it by itself.');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Set Undo…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      // Nothing chosen yet: the picker's search, and nothing to save.
+      expect(editor.querySelector('.afd-impl-find')).toBeTruthy();
+      expect(
+        (within(editor).getByRole('button', { name: 'Save Undo' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      expect(section().querySelector('[data-undo-editor]')).toBeNull();
+      expect(commands()).toEqual([]);
+    });
+
+    it('one that is set is named in the summary; Change… saves it as the undo, Remove clears it', async () => {
+      withSettings({}, (_copy, n) => {
+        n.undo = undo;
+      });
+      const id = await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.open).toBe(true);
+      expect(fold.querySelector('summary')?.textContent).toBe(
+        'Undo: what reverses this step · module: cisco.ios.ios_config',
+      );
+      expect(section().querySelector('[data-undo]')?.textContent).toContain('1 parameter');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Change…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Save Undo' }));
+      // The undo, not the step's binding; and no result registered for it by default.
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo } }]);
+      posted.length = 0;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(within(section()).getByRole('button', { name: 'Remove' }));
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo: null } }]);
     });
   });
 
