@@ -39,7 +39,7 @@ import { stepTime } from '../../core/run/view';
 import { codeState } from '../../core/view/codeState';
 import { shownOn } from '../../core/view/find';
 import { handEditOf } from '../../core/view/handEdits';
-import { subLine } from '../../core/view/nodeFace';
+import { subLine, subLineTitle } from '../../core/view/nodeFace';
 import { changeWords } from '../../core/view/outsideChanges';
 import { portHint } from '../../core/view/portHints';
 import { type ProblemBadge, problemBadges } from '../../core/view/problemBadges';
@@ -731,7 +731,7 @@ const NodeBody = memo(function NodeBody({
           <Title node={node} />
         </div>
         <LensChips id={node.id} />
-        <div className="afd-node-sub" title={subLine(node)}>
+        <div className="afd-node-sub" title={subLineTitle(node)}>
           {subLine(node)}
         </div>
       </>
@@ -746,6 +746,16 @@ const NodeBody = memo(function NodeBody({
         <StatusMark status={status} gap={gap} hurt={hurt} />
       )}
       <Title node={node} />
+      {/* AFD-454: the step says what reverses it; the hover card shows what. */}
+      {node.undo?.ref ? (
+        <span
+          className="afd-node-undo codicon codicon-discard"
+          role="img"
+          aria-label={`Has an undo: ${node.undo.kind}: ${node.undo.ref}`}
+          title={`Undo: ${node.undo.kind}: ${node.undo.ref}`}
+          data-node-undo
+        />
+      ) : null}
     </div>
   );
   if (near)
@@ -798,7 +808,10 @@ const NodeBody = memo(function NodeBody({
   return (
     <>
       {head}
-      <div className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`} title={sub}>
+      <div
+        className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`}
+        title={subLineTitle(node)}
+      >
         {sub}
       </div>
     </>

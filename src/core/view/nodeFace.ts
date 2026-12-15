@@ -2,7 +2,7 @@
 // and which wires carry their port name without being hovered or selected.
 import { NODE_TYPE_LABEL } from '../export/details';
 import { purposeOf } from '../flow/format';
-import { keywordHint } from '../flow/keywords';
+import { keywordDetail, keywordHint } from '../flow/keywords';
 import { scriptLabel } from '../flow/script';
 import type { FlowNode } from '../flow/types';
 
@@ -23,6 +23,12 @@ export function exitLabelledAtRest(e: {
   exit?: { port: string; reason?: string };
 }): boolean {
   return e.kind === 'exit' && (!!e.exit?.reason || labelledAtRest(e.exit?.port ?? 'ok_hosts'));
+}
+
+/** AFD-456: the sub line's hover: the line, then the condition and the loop it only names. */
+export function subLineTitle(node: FlowNode): string {
+  const detail = node.disabled || node.type === 'decision' ? [] : keywordDetail(node.impl);
+  return [subLine(node), ...detail].join('\n');
 }
 
 /** Under the title: the bound module or role, else what kind of node it is; a decision's test. */

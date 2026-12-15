@@ -125,6 +125,23 @@ export function keywordReads(impl: ImplBinding | null | undefined): {
   return { templated, bare, own };
 }
 
+/**
+ * AFD-456: what "when + loop" stands for, a line each, for the hover of a node's sub line: the
+ * card has no room for a condition, and it read as a mark with nothing behind it.
+ */
+export function keywordDetail(impl: ImplBinding | null | undefined): string[] {
+  const kw = impl?.keywords ?? {};
+  const one = (v: unknown) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const lines: string[] = [];
+  // A list of conditions is ANDed; a list to loop over is a list.
+  if (kw.when !== undefined)
+    lines.push(`when: ${Array.isArray(kw.when) ? kw.when.map(one).join(' and ') : one(kw.when)}`);
+  for (const [k, v] of Object.entries(kw))
+    if (k === 'loop' || WITH.test(k))
+      lines.push(`${k}: ${Array.isArray(v) ? v.map(one).join(', ') : one(v)}`);
+  return lines;
+}
+
 /** "when", "loop" or "when + loop": what a node card's sub line says about its keywords. */
 export function keywordHint(impl: ImplBinding | null | undefined): string {
   const keys = Object.keys(impl?.keywords ?? {});

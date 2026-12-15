@@ -83,8 +83,8 @@ gear).
 
 - **Binding:** the module `ansible.builtin.copy` with the task's parameters, unchanged.
 - **Data:** `uplinks` comes from `load-baseline-yml.uplinks`, the step that loaded it.
-- **Execution:** **Task keywords** holds `loop: "{{ uplinks }}"`: the task keywords the flow has no
-  field for, written on the generated task as they are.
+- **Behavior:** **When and loop** shows the loop in **Repeat for each** (`{{ uplinks }}`); task
+  keywords without a field are under **Other keywords**, written on the generated task as they are.
 
 ![Task keywords of an imported step](../images/task-keywords-light.png)
 

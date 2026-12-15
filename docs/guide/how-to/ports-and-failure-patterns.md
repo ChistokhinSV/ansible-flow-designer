@@ -69,6 +69,20 @@ newest first: the failing step itself, then the ones before it. A step with an `
 the file gets an undo step bound to it; the others get steps to build (delete those with nothing to
 undo). The next failure port on the level reuses the same Rollback.
 
+### Say what undoes a step
+
+A step's **Behavior** tab has the fold **Undo: what reverses this step**. **Set Undo…** opens the
+same picker as the Binding tab: choose a module, role, playbook or script and set its parameters,
+then **Save Undo**. **Change…** and **Remove** are there once one is set, and Ctrl+Z takes any of
+it back.
+
+- Nothing runs an undo by itself. It is what Rollback builds that step's "Undo …" step from when
+  you add the pattern, so set the undos first and add Rollback after.
+- A step with an undo has a ↶ mark on the canvas; its hover card says what the undo is.
+- On a level that has a Rollback, the flow check adds a note to each bound step it reverses that
+  does not say what undoes it. Leave the note on a step that changes nothing (a check, a backup).
+- The AI tools set one with `undo` on `add_node` and `update_node`, or `bind` with `as: undo`.
+
 **End nodes:** a pattern reuses an end node of this level only when it has the pattern's key
 (`stopped`, `failed`, `excluded`, `done`). Otherwise it adds a new one. So a rejected approval
 does not land in "Rolled back" just because both end with outcome failed. To merge two ends,

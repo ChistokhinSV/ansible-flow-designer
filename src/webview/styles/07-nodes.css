@@ -171,6 +171,17 @@
   text-overflow: ellipsis;
 }
 
+/* AFD-454: a step that has an undo. Subflows keep the corner for their expand button. */
+.afd-node-undo {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--afd-fs-12);
+  color: var(--afd-muted);
+}
+.afd-node.type-subflow .afd-node-undo {
+  margin-right: 16px;
+}
+
 .afd-node-sub {
   font-size: var(--afd-font-node-sub);
   color: var(--afd-muted);

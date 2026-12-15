@@ -24,7 +24,7 @@ import {
   unknownNotifyNames,
 } from './notify';
 import { openFailPorts } from './openPorts';
-import { isRollback } from './patterns';
+import { isRollback, undone } from './patterns';
 import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
 import { refDesign } from './refs';
@@ -154,6 +154,7 @@ export function validateFlow(
   checkReferences(model, add);
   checkDecisions(model, add);
   checkUnreachableRollback(model, add);
+  checkUndoMissing(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -1665,6 +1666,34 @@ function checkShadowed(
     node: reader.id,
     subject: input,
   });
+}
+
+/**
+ * AFD-454: a step a Rollback reverses that does not say how. The pattern builds "Undo <step>" from
+ * each step's `undo`; without one it leaves a step to build, and nothing said which.
+ */
+function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
+  const told = new Set<Ulid>();
+  for (const { edge } of model.edges.values()) {
+    const target = model.nodes.get(edge?.to?.node);
+    if (!target || !isRollback(target.node) || !isFailPort(edge?.from?.port ?? '')) continue;
+    const source = model.nodes.get(edge.from.node);
+    const level = source && model.levels.get(source.level);
+    if (!source || !level) continue;
+    for (const n of undone(level, source.node)) {
+      // A step with nothing bound is a TODO already; a subflow's own steps say theirs.
+      if (told.has(n.id) || n.undo?.ref || n.type !== 'task' || !n.impl?.ref || n.disabled)
+        continue;
+      told.add(n.id);
+      add({
+        code: 'undo-missing',
+        severity: 'info',
+        message: `${label(n)} is reversed by ${label(target.node)} but does not say what undoes it: set it in Behavior › Undo, or leave it if the step changes nothing`,
+        path: model.nodes.get(n.id)?.path ?? ['nodes'],
+        node: n.id,
+      });
+    }
+  }
 }
 
 /** D-09: you cannot roll back a device you cannot reach. */

@@ -133,6 +133,11 @@ export const OP_SPECS: OpSpec[] = [
       outputs: field('outputs'),
       settings: field('settings'),
       impl: field('impl'),
+      undo: {
+        ...IMPL,
+        description:
+          'What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.',
+      },
       position: placeOf('the new node'),
     },
     required: ['type', 'title'],
@@ -166,6 +171,12 @@ export const OP_SPECS: OpSpec[] = [
       join_mode: nullable(field('join_mode')),
       branches: nullable(field('branches')),
       disabled: nullable(field('disabled')),
+      undo: {
+        ...IMPL,
+        description:
+          'What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.',
+      },
+
       approval: nullable(
         field(
           'approval',
@@ -567,7 +578,16 @@ export const OP_SPECS: OpSpec[] = [
     op: 'bind',
     summary:
       'Bind what the node runs (a module, role, playbook or script), or null for a TODO stub. Prefer modules the catalog knows. A script (format 2) is a shell or Python file of the repository: {kind: script, ref: scripts/check.py, params: {run_on: controller}}; it reads the inputs as JSON from AFD_INPUT and prints a JSON object whose keys are its outputs.',
-    properties: { node: NODE, impl: { ...IMPL, description: 'The binding; null removes it.' } },
+    properties: {
+      node: NODE,
+      impl: { ...IMPL, description: 'The binding; null removes it.' },
+      as: {
+        type: 'string',
+        enum: ['step', 'undo'],
+        description:
+          'undo: the binding is what reverses the step (the Rollback pattern builds its undo steps from these), not what it runs. Default: step.',
+      },
+    },
     required: ['node', 'impl'],
     example: {
       op: 'bind',
