@@ -69,6 +69,11 @@ export interface RunSummary {
    * is one task (the task carries the play's name); absent when no host was skipped.
    */
   skipped?: Record<Ulid, string[]>;
+  /**
+   * AFD-460: an end stopped the run for every host: the end. The hosts that had not ended then
+   * went no further: they stopped before their next step.
+   */
+  stoppedAll?: { node: Ulid };
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -80,6 +85,12 @@ export interface RecordedInput {
   /** The value was this many characters long as JSON; `value` is the cut text. */
   cut?: number;
 }
+
+/**
+ * AFD-460: the group the hosts that reached an end that stops the run are put in, followed by the
+ * end's id (the generator writes it): how a run's events say which end stopped it.
+ */
+export const STOP_MARK = 'afd_stopped_at_';
 
 /** AFD-439: how long one rendered summary may be; a longer one is cut there. */
 export const SUMMARY_MAX = 20_000;
@@ -250,6 +261,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let playNode: string | null = null;
   let playName = '';
   const skipped: Record<Ulid, Set<string>> = {};
+  let stoppedAll: RunSummary['stoppedAll'];
   let finished = false;
   let outputs: RunSummary['outputs'];
   let outputsTooLarge = false;
@@ -344,6 +356,11 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event !== 'result' || !e.host) return;
     clock(e.ts);
+    // AFD-460: the mark an end that stops the run leaves on the hosts that reached it (skipped
+    // when the run was stopped already). The group names the end: in a rolling play the event's
+    // node is the subflow.
+    if (e.status === 'ok' && typeof e.group === 'string' && e.group.startsWith(STOP_MARK))
+      stoppedAll ??= { node: e.group.slice(STOP_MARK.length) as Ulid };
     // AFD-459: a step's own task has its play's name. Skipped for a host, the step did no work
     // for it, whatever port the host then leaves by; a later result of the task (a retry) undoes it.
     if (playNode && e.task && e.task === playName) {
@@ -362,6 +379,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.status === 'ok' && e.added?.host) {
       const groups = Array.isArray(e.added.groups) ? e.added.groups : [e.added.groups ?? ''];
+
       for (const g of groups) add(g, e.added.host, e.node ?? playNode);
     }
     if (e.status === 'unreachable') lost.add(e.host);
@@ -434,6 +452,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           }
         : {}),
       ...(inputsOff ? { inputsOff: true } : {}),
+      ...(stoppedAll ? { stoppedAll } : {}),
       ...(Object.values(skipped).some((h) => h.size)
         ? {
             skipped: Object.fromEntries(

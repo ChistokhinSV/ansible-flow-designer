@@ -357,6 +357,11 @@ export interface NodePatch {
   outcome?: 'success' | 'failed' | null;
   /** AFD-439: an approval's or an end's summary template; null or blank removes it. */
   summary?: string | null;
+  /**
+   * AFD-460: the end stops the run for every host (true); false or null takes it off. It sets
+   * the outcome to failed: an end that stops the run never ends well.
+   */
+  stops_run?: boolean | null;
   /** AFD-459: an end's result label; null or blank removes it. */
   result?: string | null;
   /** AFD-459: the step verifies a recovery; false or null takes the mark off. */
@@ -1399,6 +1404,19 @@ function updateNode(
     if (text !== null && text.length > SUMMARY_MAX)
       throw new CommandError('summary-long', `A summary is at most ${SUMMARY_MAX} characters`);
     setField(tx, path, 'summary', text, NODE_ORDER);
+  }
+  if (patch.stops_run !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const on = patch.stops_run === true;
+    if (on && node && node.type !== 'end')
+      throw new CommandError('no-stop', 'Only an end stops the run');
+    if (on && (patch.outcome ?? node?.outcome) !== 'failed')
+      setField(tx, path, 'outcome', 'failed', NODE_ORDER);
+    setField(tx, path, 'stops_run', on ? true : null, NODE_ORDER);
+  } else if (patch.outcome !== undefined && patch.outcome !== 'failed') {
+    // An end that ends well stops nothing: the mark goes with the outcome.
+    if (state(tx).model.nodes.get(cmd.id)?.node.stops_run)
+      setField(tx, path, 'stops_run', null, NODE_ORDER);
   }
   if (patch.result !== undefined) {
     const node = state(tx).model.nodes.get(cmd.id)?.node;

@@ -164,6 +164,23 @@
 }
 
 /* AFD-459: an end's result label, under the end: outside its box, so the end keeps its size. */
+/* AFD-460: over the end, so the result label keeps its place under it. */
+.afd-end-stops {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--afd-failed, currentColor);
+  border-radius: 8px;
+  font-size: var(--afd-font-small, 11px);
+  color: var(--afd-failed, inherit);
+  background: var(--afd-bg, transparent);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .afd-end-result {
   position: absolute;
   top: 100%;

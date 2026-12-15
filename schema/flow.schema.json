@@ -875,6 +875,10 @@
           ],
           "description": "End nodes"
         },
+        "stops_run": {
+          "type": "boolean",
+          "description": "End nodes with outcome failed: true when a host reaching this end stops the run for every host. Steps that have not started are not started; a task already running finishes. Hosts still going read stopped before their next step."
+        },
         "result": {
           "type": "string",
           "maxLength": 40,

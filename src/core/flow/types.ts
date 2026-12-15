@@ -217,6 +217,12 @@ export interface FlowNode {
   condition?: string;
   outcome?: 'success' | 'failed';
   /**
+   * AFD-460: an end with outcome failed: a host that reaches it stops the run for every host.
+   * Steps that have not started are not started for anybody; a task already running finishes.
+   * The default (absent) is as ever: the host ends failed here and the others go on.
+   */
+  stops_run?: boolean;
+  /**
    * AFD-459: end nodes of the flow: a few words for what a host that ends here came to
    * ("upgraded", "skipped"). A run counts its hosts by the end they reached and shows this word.
    */

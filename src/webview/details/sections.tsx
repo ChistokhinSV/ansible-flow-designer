@@ -2,7 +2,7 @@
 // last run), Inputs and outputs, Ports with their resolutions, Execution with task keywords. Fields
 // save as you go, each one command (one undo step); only the binding is staged (Details.tsx).
 
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type RefChoice, refChoices, resultFields } from '../../core/catalog/draft';
 import { registerName } from '../../core/flow/dataNames';
 import { acceptedAll } from '../../core/flow/decisions';
@@ -429,17 +429,7 @@ export function TypeFields({
     case 'end':
       return (
         <>
-          <div className="afd-field">
-            <label htmlFor="afd-outcome">Outcome</label>
-            <select
-              id="afd-outcome"
-              value={node.outcome ?? 'success'}
-              onChange={(e) => patch({ outcome: e.target.value })}
-            >
-              <option value="success">success</option>
-              <option value="failed">failed</option>
-            </select>
-          </div>
+          <OutcomeField node={node} patch={patch} />
           <ResultField node={node} patch={patch} />
           <SummaryField node={node} patch={patch} />
         </>
@@ -646,6 +636,67 @@ function ApprovalFields({
         approve by themselves.
       </p>
     </>
+  );
+}
+
+/**
+ * AFD-460: how an end ends. The third choice stops the run for every host, so it is asked once
+ * more before it is set: it changes what happens to hosts that never come near this end.
+ */
+function OutcomeField({
+  node,
+  patch,
+}: {
+  node: FlowNode;
+  patch(p: Record<string, unknown>): void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const value = node.outcome !== 'failed' ? 'success' : node.stops_run ? 'stop' : 'failed';
+  return (
+    <div className="afd-field">
+      <label htmlFor="afd-outcome">Outcome</label>
+      <select
+        id="afd-outcome"
+        value={asking ? 'stop' : value}
+        onChange={(e) => {
+          const v = e.target.value;
+          setAsking(v === 'stop' && value !== 'stop');
+          if (v !== 'stop') patch({ outcome: v, ...(node.stops_run ? { stops_run: null } : {}) });
+        }}
+      >
+        <option value="success">success</option>
+        <option value="failed">failed</option>
+        <option value="stop">failed, and stops the run</option>
+      </select>
+      {asking ? (
+        <div className="afd-stop-ask" data-stop-ask>
+          <span>
+            A host that ends here will stop the run for every host: steps that have not started are
+            not started for anybody, a task already running finishes, and the run ends failed.
+          </span>
+          <span className="afd-stop-ask-buttons">
+            <button
+              type="button"
+              data-stop-confirm
+              onClick={() => {
+                setAsking(false);
+                patch({ stops_run: true });
+              }}
+            >
+              Stop the Run Here
+            </button>
+            <button type="button" className="secondary" onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+          </span>
+        </div>
+      ) : value === 'stop' ? (
+        <span className="afd-help">
+          A host that ends here stops the run for every host. Hosts still going stop before their
+          next step; a task already running finishes.
+        </span>
+      ) : null}
+    </div>
   );
 }
 

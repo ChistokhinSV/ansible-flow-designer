@@ -142,6 +142,17 @@ const todoRuns = (run: Run, key: string, host: string) =>
       e.task === `[${key}] TODO`,
   ).length;
 const LAB = ['h01', 'h02', 'h03', 'h04', 'h05', 'h06', 'h07'];
+/** AFD-460: an end that stops the run for every host. */
+const STOP_ALL = 'test/fixtures/engine/stop-all.flow.yaml';
+/** The hosts a task of this name ran for (a skipped task did not run). */
+const stepRan = (run: Run, task: string) =>
+  run.events
+    .filter((e) => e.event === 'result' && e.task === task && e.status !== 'skipped')
+    .map((e) => String(e.host))
+    .sort();
+const stoppedAt = (run: Run) =>
+  summarizeRun(run.events.map((e) => JSON.stringify(e)).join(String.fromCharCode(10)), {})
+    .stoppedAll?.node;
 /** AFD-341: recorded input values. */
 const RECORD = 'test/fixtures/engine/record-inputs.flow.yaml';
 const RECORD_VARS = {
@@ -795,6 +806,97 @@ const SCENARIOS: Scenario[] = [
       ]),
     ),
     also: (run) => {
+      const failed = (text: string) =>
+        run.events.some(
+          (e) => e.event === 'result' && e.status === 'failed' && String(e.task).includes(text),
+        );
+      expect(failed('end the segment when no host waits')).toBe(true);
+      expect(failed('only after an approval')).toBe(false);
+    },
+  },
+  // AFD-460: an end that stops the run for every host.
+  {
+    name: 'an end that stops the run: a failed pre-check stops every host before the upgrade',
+    flow: STOP_ALL,
+    vars: {
+      devices: ['h01', 'h02', 'h03', 'h04'],
+      afd_simulate: { precheck: { failed: ['h02'] } },
+    },
+    rc: 2,
+    expect: {
+      ...Object.fromEntries(
+        ['h01', 'h03', 'h04'].map((h) => [h, { ports: ['precheck.ok_hosts'] }]),
+      ),
+      h02: { ports: ['precheck.failed_hosts'], outcome: '[halt] Halt the change' },
+    },
+    also: (run) => {
+      expect(stepRan(run, '[upgrade] TODO')).toEqual([]);
+      expect(stepRan(run, '[report] TODO')).toEqual([]);
+      expect(stoppedAt(run)).toBe(nodeId(STOP_ALL, 'halt'));
+    },
+  },
+  {
+    // One host at a time: the first one fails, and the hosts of the batches after it never start.
+    name: 'an end that stops the run: a failure in the first batch stops the batches after it',
+    flow: STOP_ALL,
+    vars: {
+      devices: ['h01', 'h02', 'h03'],
+      afd_simulate: { 'roll/upgrade': { failed: ['h01'] } },
+    },
+    rc: 2,
+    expect: {
+      h01: {
+        ports: ['precheck.ok_hosts', 'roll.failed_hosts'],
+        outcome: '[halt] Halt the change',
+      },
+      h02: { ports: ['precheck.ok_hosts'] },
+      h03: { ports: ['precheck.ok_hosts'] },
+    },
+    also: (run) => {
+      expect(stepRan(run, '[upgrade] TODO')).toEqual(['h01']);
+      expect(stepRan(run, '[verify] TODO')).toEqual([]);
+      expect(stoppedAt(run)).toBe(nodeId(STOP_ALL, 'halt'));
+    },
+  },
+  {
+    name: 'an end that stops the run: nobody fails, nothing stops',
+    flow: STOP_ALL,
+    vars: { devices: ['h01', 'h02'] },
+    rc: 0,
+    expect: Object.fromEntries(
+      ['h01', 'h02'].map((h) => [
+        h,
+        {
+          ports: ['precheck.ok_hosts', 'upgrade.ok_hosts', 'roll.ok_hosts', 'report.ok_hosts'],
+        },
+      ]),
+    ),
+    also: (run) => expect(stoppedAt(run)).toBeUndefined(),
+  },
+  {
+    // The stop comes while hosts wait at the gate: nobody is asked, the last segment only records.
+    name: 'an end that stops the run before an approval: the gate is skipped, finish records',
+    flow: SEG,
+    transform: (text) =>
+      text.replace(
+        /(key: failed\n(?:.*\n)*?\s+outcome: failed\n)/,
+        (m) => `${m}    stops_run: true\n`,
+      ),
+    chain: ['start', 'finish'],
+    vars: { devices: ['h01', 'h02', 'h03'], afd_simulate: { check: { failed: ['h03'] } } },
+    rc: 2,
+    expect: {
+      h01: { ports: ['check.ok_hosts'] },
+      h02: { ports: ['check.ok_hosts'] },
+      h03: { ports: ['check.failed_hosts', 'notify.ok_hosts'], outcome: '[failed] Failed' },
+    },
+    also: (run) => {
+      const stats = run.events.filter((e) => e.event === 'stats') as {
+        custom?: Record<string, unknown>;
+      }[];
+      expect(String(stats[0]?.custom?.afd_stopped_all).toLowerCase()).toBe('true');
+      expect(String(stats[0]?.custom?.afd_gate_empty).toLowerCase()).toBe('true');
+      expect(stepRan(run, '[change] TODO')).toEqual([]);
       const failed = (text: string) =>
         run.events.some(
           (e) => e.event === 'result' && e.status === 'failed' && String(e.task).includes(text),

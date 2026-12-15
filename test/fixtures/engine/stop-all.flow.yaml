@@ -1,0 +1,114 @@
+# Engine test flow for AFD-460 (fictional sample ULIDs): an end that stops the run for every host.
+# A pre-check failure stops it before the rolling upgrade starts; an upgrade failure stops the
+# batches still to come; the hosts still going are recorded, and nobody is upgraded afterwards.
+schema_version: 2
+flow:
+  id: 01JCSAF0000000000000000000
+  key: stop-all
+  name: Engine test · an end that stops the run
+  version: 1
+  owner: netops
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+nodes:
+  - id: 01JCSAN0000000000000000001
+    key: start
+    type: start
+    title: Start
+  - id: 01JCSAN0000000000000000002
+    key: precheck
+    type: task
+    title: Pre-check
+  - id: 01JCSAN0000000000000000003
+    key: roll
+    type: subflow
+    title: Upgrade one at a time
+    settings:
+      rolling: 1
+    subflow:
+      nodes:
+        - id: 01JCSAN0000000000000000004
+          key: upgrade
+          type: task
+          title: Upgrade
+        - id: 01JCSAN0000000000000000005
+          key: verify
+          type: task
+          title: Verify
+      edges:
+        - id: 01JCSAE0000000000000000001
+          from:
+            node: 01JCSAN0000000000000000004
+            port: ok_hosts
+          to:
+            node: 01JCSAN0000000000000000005
+            port: in
+      boundary:
+        in: 01JCSAN0000000000000000004
+        outputs:
+          ok_hosts:
+            - node: 01JCSAN0000000000000000005
+              port: ok_hosts
+  - id: 01JCSAN0000000000000000006
+    key: report
+    type: task
+    title: Report
+  - id: 01JCSAN0000000000000000007
+    key: done
+    type: end
+    title: Done
+    outcome: success
+    result: upgraded
+  - id: 01JCSAN0000000000000000008
+    key: halt
+    type: end
+    title: Halt the change
+    outcome: failed
+    stops_run: true
+    result: halted
+edges:
+  - id: 01JCSAE0000000000000000002
+    from:
+      node: 01JCSAN0000000000000000001
+      port: ok_hosts
+    to:
+      node: 01JCSAN0000000000000000002
+      port: in
+  - id: 01JCSAE0000000000000000003
+    from:
+      node: 01JCSAN0000000000000000002
+      port: ok_hosts
+    to:
+      node: 01JCSAN0000000000000000003
+      port: in
+  - id: 01JCSAE0000000000000000004
+    from:
+      node: 01JCSAN0000000000000000002
+      port: failed_hosts
+    to:
+      node: 01JCSAN0000000000000000008
+      port: in
+  - id: 01JCSAE0000000000000000005
+    from:
+      node: 01JCSAN0000000000000000003
+      port: failed_hosts
+    to:
+      node: 01JCSAN0000000000000000008
+      port: in
+  - id: 01JCSAE0000000000000000006
+    from:
+      node: 01JCSAN0000000000000000003
+      port: ok_hosts
+    to:
+      node: 01JCSAN0000000000000000006
+      port: in
+  - id: 01JCSAE0000000000000000007
+    from:
+      node: 01JCSAN0000000000000000006
+      port: ok_hosts
+    to:
+      node: 01JCSAN0000000000000000007
+      port: in

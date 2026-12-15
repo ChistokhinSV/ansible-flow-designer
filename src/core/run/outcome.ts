@@ -131,6 +131,15 @@ function atEnds(doc: FlowDocument, s: RunSummary, all: readonly string[]) {
   return { good, bad };
 }
 
+/** Every level of the flow: the top one and each subflow's. */
+function* levels(
+  level: Pick<FlowDocument, 'nodes' | 'edges'>,
+): Generator<Pick<FlowDocument, 'nodes' | 'edges'>> {
+  yield level;
+  for (const n of level.nodes ?? [])
+    if (n?.subflow?.nodes) yield* levels(n.subflow as Pick<FlowDocument, 'nodes' | 'edges'>);
+}
+
 /** AFD-459: the top-level end each host reached, by the wires into the flow's ends. */
 function endsReached(doc: FlowDocument, s: RunSummary) {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -253,7 +262,19 @@ export function hostOutcomes(
     wrong(host, p, { node: p ? undefined : notLetOn(host) });
   }
 
-  const ended = s.stoppedEarly || !!options.stopped;
+  // AFD-460: an end that stopped the run: its other hosts stopped before their next step.
+  const ended = s.stoppedEarly || !!options.stopped || !!s.stoppedAll;
+  /** The step a host was bound for when the run stopped: where a port it left by leads. */
+  const boundFor = (host: string): Ulid | undefined => {
+    for (const level of levels(doc))
+      for (const e of level.edges ?? []) {
+        if (!e?.from || !e.to || !s.nodes[e.from.node]?.[e.from.port]?.includes(host)) continue;
+        const to = steps.get(e.to.node)?.node;
+        if (to && to.type !== 'end' && !left(to.id, host) && !s.problems?.[to.id]?.[host])
+          return to.id;
+      }
+    return undefined;
+  };
   const ends = ended ? atEnds(doc, s, s.hosts) : undefined;
   const changed = s.changed ? new Set(Object.values(s.changed).flat()) : undefined;
   for (const host of s.hosts) {
@@ -270,7 +291,7 @@ export function hostOutcomes(
         continue;
       }
       if (!ends?.good.has(host)) {
-        const at = s.running ?? options.stoppedAt;
+        const at = (s.stoppedAll ? boundFor(host) : undefined) ?? s.running ?? options.stoppedAt;
         const step = stepOf(at);
         const where = !step
           ? undefined
@@ -338,6 +359,26 @@ export function outcomeText(h: Pick<HostOutcome, 'outcome' | 'step' | 'stoppedWh
   if (h.outcome === 'failed') return `failed at ${h.step.title}`;
   if (h.outcome === 'stopped') return `stopped ${h.stoppedWhere ?? 'before'} ${h.step.title}`;
   return h.outcome;
+}
+
+/**
+ * AFD-460: one sentence for a run an end stopped for every host: the end, and how many hosts were
+ * still going. Undefined when no end stopped it.
+ */
+export function stopAllText(
+  doc: FlowDocument,
+  summary: RunSummary,
+  outcomes: HostOutcome[],
+): string | undefined {
+  const at = summary.stoppedAll?.node;
+  if (!at) return undefined;
+  const end = index(doc.nodes).get(at)?.node;
+  const left = outcomes.filter((h) => h.outcome === 'stopped').length;
+  const who =
+    left === 0
+      ? 'no host was still going'
+      : `${left} ${left === 1 ? 'host was' : 'hosts were'} still going and went no further`;
+  return `${end?.title || end?.key || 'An end'} stopped the run for every host: ${who}.`;
 }
 
 /** AFD-459: "rollback ran · recovery not verified": what a rollback left known, or undefined. */

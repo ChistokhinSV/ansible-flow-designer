@@ -37,7 +37,9 @@ const MCP_BUDGET = 1280 * 1024;
 // round-1 debugger fixes crossed it at 1,315 KB: the product owner raised it to 1,344 KB. The 1.3
 // round-3 fixes (AFD-406) had 10 bytes left: the product owner raised it to 1,360 KB. Collection
 // roles and the Expand Role variables (AFD-427, AFD-436) had 83 bytes left: raised to 1,400 KB.
-const EXTENSION_BUDGET = 1400 * 1024;
+// End result labels and recovery (AFD-459) had 32 bytes left: the product owner raised it to
+// 1,440 KB for the End that stops a run (AFD-460).
+const EXTENSION_BUDGET = 1440 * 1024;
 const WEBVIEW_BUDGET = 1216 * 1024;
 
 /** Fails a production build when a bundle grew past its budget. */

@@ -225,6 +225,19 @@ export function checkScenarios(doc: FlowDocument, file: ScenarioFile): ScenarioP
       const dot = String(where).lastIndexOf('.');
       const end = nodes.get(String(where));
       if (end?.type === 'end') continue;
+      // AFD-460: a host an end's stop left behind, when the flow has such an end.
+      if (where === STOPPED) {
+        if (
+          ![...nodes.values()].some(
+            (n) => n.type === 'end' && n.stops_run && n.outcome === 'failed',
+          )
+        )
+          add(
+            at('expect', host),
+            `${STOPPED} needs an end that stops the run, and the flow has none`,
+          );
+        continue;
+      }
       const step = dot > 0 ? nodes.get(String(where).slice(0, dot)) : undefined;
       const port = String(where).slice(dot + 1);
       if (!step || !portsFor(step).some((p) => p.name === port && p.direction === 'out'))
@@ -266,7 +279,7 @@ export const blocking = (problems: ScenarioProblem[]) =>
 
 /** Something in the flow or the scenario the simulator does not model: check it in Ansible. */
 export interface Unsupported {
-  code: 'serial-max-fail' | 'target-pattern' | 'jinja-text' | 'start-pattern';
+  code: 'serial-max-fail' | 'target-pattern' | 'jinja-text' | 'start-pattern' | 'stop-in-batches';
   message: string;
   node?: Ulid;
 }
@@ -310,8 +323,15 @@ export function scenarioInventory(doc: FlowDocument, s: Scenario): string {
 export const DROPPED = '(dropped out)';
 
 /**
+ * AFD-460: a host that was still going when an end stopped the run for every host. A scenario
+ * expects it by this word: unlike a host that dropped out, it is where the flow means it to be.
+ */
+export const STOPPED = '(stopped)';
+
+/**
  * Where each host ended, as a scenario names it: the key path of the end node it reached, the
- * `<step>.<port>` it stopped at (an output without a wire), or DROPPED (out of the run).
+ * `<step>.<port>` it stopped at (an output without a wire), STOPPED (an end stopped the run before
+ * it reached one), or DROPPED (out of the run).
  */
 export function hostEnds(doc: FlowDocument, s: RunSummary): Record<string, string> {
   const model = modelOf(doc);
@@ -331,7 +351,7 @@ export function hostEnds(doc: FlowDocument, s: RunSummary): Record<string, strin
       for (const h of hosts) out[h] ??= `${paths.get(id) ?? entry.node.key}.${port}`;
     }
   }
-  for (const h of s.hosts) out[h] ??= DROPPED;
+  for (const h of s.hosts) out[h] ??= s.stoppedAll ? STOPPED : DROPPED;
   return out;
 }
 

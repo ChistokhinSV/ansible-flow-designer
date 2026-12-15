@@ -29,6 +29,7 @@ import { scriptParams } from '../flow/script';
 import { planSegments, type Segment } from '../flow/segments';
 import type { Edge, FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { Finding } from '../flow/validate';
+import { STOP_MARK } from '../run/events';
 import { plainText } from '../view/markdown';
 import {
   bindingTask,
@@ -68,6 +69,14 @@ import {
 } from './yamlWriter';
 
 export const CHECKSUM_PREFIX = '# Checksum: ';
+/**
+ * AFD-460: the group an end that stops the run puts every host in. A play that starts afterwards
+ * excludes it, so it takes no host; a rolling play, whose hosts were fixed when it started, tests
+ * it before each step. The outcome play does not exclude it: every host is still recorded.
+ */
+export const STOP_GROUP = 'afd_stop_all';
+const STOPPED = `groups['${STOP_GROUP}'] | default([]) | length > 0`;
+const GOING = `groups['${STOP_GROUP}'] | default([]) | length == 0`;
 
 interface LevelCtx {
   level: Level;
@@ -119,6 +128,8 @@ class Generator {
   private startInput?: string;
   /** The rolling subflow whose play the steps are blocks of (AFD-55): events land on it. */
   private rollingSub?: Ulid;
+  /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
+  private readonly stops: boolean;
 
   constructor(
     private readonly doc: FlowDocument,
@@ -127,6 +138,91 @@ class Generator {
   ) {
     this.model = buildModel(doc);
     this.overrides = effectiveTargets(this.model);
+    this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
+  }
+
+  /** A play's hosts: without those of a run an end stopped (AFD-460). */
+  private pattern(hosts: string): Out {
+    return this.stops ? flow([hosts, `!${STOP_GROUP}`]) : hosts;
+  }
+
+  /**
+   * AFD-460: after a step, what stops the run when one of its ports leads to an end that stops it
+   * and a host took that port: every host of the inventory joins STOP_GROUP (add_host runs once
+   * and reaches hosts outside the play). Placed right after the step, so nothing between it and
+   * the end's place in the file starts. Each entry: the port's group, and the task.
+   */
+  private stopTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[]) {
+    const out: { end: FlowNode; port: string; group: string; mark: OutMap; task: OutMap }[] = [];
+    if (!this.stops) return out;
+    for (const port of portsFor(node)) {
+      if (port.direction !== 'out') continue;
+      const end = this.stopEnd(ctx, node, port.name, edges);
+      if (!end) continue;
+      out.push({
+        end,
+        port: port.name,
+        group: this.target(ctx, node, port.name),
+        // Before the stop, while the run still goes: once stopped, a second end says nothing.
+        mark: {
+          name: `[${end.key}] the run stops here`,
+          'ansible.builtin.group_by': { key: `${STOP_MARK}${end.id}` },
+          when: GOING,
+        },
+        task: {
+          name: `[${end.key}] stop the run for every host`,
+          'ansible.builtin.add_host': { name: '{{ item }}', groups: STOP_GROUP },
+          loop: "{{ groups['all'] }}",
+          loop_control: { label: '{{ item }}' },
+          when: GOING,
+        },
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The end that stops the run which a port leads to: by a wire on its level, or, as its hosts
+   * do, out of its subflow (a named exit, or bubbling) and on from the subflow's port. Inside a
+   * rolling subflow this is what stops the batches still to come.
+   */
+  private stopEnd(
+    ctx: LevelCtx,
+    node: FlowNode,
+    port: string,
+    edges: readonly (Edge | null | undefined)[] = ctx.level.edges,
+  ): FlowNode | undefined {
+    const wire = edges.find((e) => e?.from?.node === node.id && e.from.port === port);
+    if (wire) {
+      const end = this.model.nodes.get(wire.to?.node)?.node;
+      return stopsRun(end) ? end : undefined;
+    }
+    const parent = ctx.parent;
+    if (!parent) return undefined;
+    const exported = Object.entries(parent.node.subflow?.boundary?.outputs ?? {}).find(([, refs]) =>
+      (refs ?? []).some((r) => r?.node === node.id && r.port === port),
+    );
+    if (exported) return this.stopEnd(parent.ctx, parent.node, exported[0]);
+    return bubbles(parent.node, node.id, port, this.taken(ctx))
+      ? this.stopEnd(parent.ctx, parent.node, port)
+      : undefined;
+  }
+
+  /** The same as plays of their own, on the hosts that took the port. */
+  private stopPlays(ctx: LevelCtx, node: FlowNode, edges: Edge[]): string[] {
+    const stops = this.stopTasks(ctx, node, edges);
+    if (!stops.length) return [];
+    return writeBlock(
+      stops.map(({ end, group, mark, task }) => ({
+        name: `[${end.key}] ${jinjaLiteral(oneLine(end.title))}: stop the run`,
+        hosts: group,
+        gather_facts: false,
+        tags: flow([`node_${end.id}`]),
+        vars: { flow_node_id: end.id },
+        tasks: [mark, task],
+      })),
+      0,
+    );
   }
 
   /** become and become_user for a node's play (AFD-52: inherited from subflows in format 2). */
@@ -338,7 +434,9 @@ class Generator {
     const gate = this.model.nodes.get(gateId)?.node as FlowNode;
     const waiting = this.group([], gate.key, 'waiting');
     const groups = [...new Set([...this.outcome.flatMap((e) => e.groups), waiting])];
-    const empty = `groups['${waiting}'] | default([]) | length == 0`;
+    const nobody = `groups['${waiting}'] | default([]) | length == 0`;
+    // AFD-460: a stopped run asks nobody, also when hosts wait at the gate: it only finishes.
+    const empty = this.stops ? `(${nobody}) or (${STOPPED})` : nobody;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry host sets`,
       hosts: 'localhost',
@@ -353,6 +451,7 @@ class Generator {
                 groups.map((g) => [g, `{{ groups['${g}'] | default([]) }}`]),
               ),
               afd_gate_empty: `{{ ${empty} }}`,
+              ...(this.stops ? { afd_stopped_all: `{{ ${STOPPED} }}` } : {}),
             },
             per_host: false,
             aggregate: false,
@@ -361,7 +460,9 @@ class Generator {
         {
           name: `[${gate.key}] end the segment when no host waits at ${jinjaLiteral(oneLine(gate.title))}`,
           'ansible.builtin.fail': {
-            msg: `No host reached [${gate.key}] ${jinjaLiteral(oneLine(gate.title))}: the approval is skipped and the flow finishes`,
+            msg: this.stops
+              ? `{{ 'The run was stopped: nobody is asked at' if ${STOPPED} else 'No host reached' }} [${gate.key}] ${jinjaLiteral(oneLine(gate.title))}: the approval is skipped and the flow finishes`
+              : `No host reached [${gate.key}] ${jinjaLiteral(oneLine(gate.title))}: the approval is skipped and the flow finishes`,
           },
           when: empty,
         },
@@ -505,6 +606,7 @@ class Generator {
         continue;
       }
       if (node.type === 'subflow' && (node.subflow?.nodes?.length ?? 0) > 0) {
+        // Its steps stop the run themselves, where their ports leave it (stopEnd).
         if (!this.subflowLevel(ctx, node, hosts, file.chunks)) return false;
         continue;
       }
@@ -521,16 +623,27 @@ class Generator {
             ...writeBlock([p], 0),
           ]),
         });
+        this.stopAfter(file.chunks, ctx, node, edges);
         continue;
       }
       if (node.impl?.kind === 'playbook' && node.impl.ref && !this.opts.stubAll) {
         file.chunks.push({ node: node.id, lines: this.playbookNode(ctx, node, hosts) });
+        this.stopAfter(file.chunks, ctx, node, edges);
         continue;
       }
       const play = this.play(ctx, node, hosts, edges);
-      file.chunks.push({ node: node.id, lines: writeBlock([play], 0) });
+      file.chunks.push({
+        node: node.id,
+        lines: writeBlock([{ ...play, hosts: this.pattern(play.hosts as string) }], 0),
+      });
+      this.stopAfter(file.chunks, ctx, node, edges);
     }
     return true;
+  }
+
+  private stopAfter(chunks: Chunk[], ctx: LevelCtx, node: FlowNode, edges: Edge[]): void {
+    const lines = this.stopPlays(ctx, node, edges);
+    if (lines.length) chunks.push({ lines });
   }
 
   private subflowLevel(ctx: LevelCtx, node: FlowNode, hosts: string[], chunks: Chunk[]): boolean {
@@ -621,10 +734,28 @@ class Generator {
         become: play.become,
         become_user: play.become_user,
         tags: play.tags,
-        when: hosts.includes(ctx.entry)
-          ? undefined
-          : `inventory_hostname in (${groups.map((g) => `groups['${g}'] | default([])`).join(' + ')})`,
+        when: allOf(
+          hosts.includes(ctx.entry)
+            ? undefined
+            : `inventory_hostname in (${groups.map((g) => `groups['${g}'] | default([])`).join(' + ')})`,
+          // AFD-460: the play's hosts were fixed when it started: each step asks again.
+          this.stops ? GOING : undefined,
+        ),
       });
+      for (const { end, group, mark, task } of this.stopTasks(ctx, node, edges)) {
+        blocks.push({
+          ...mark,
+          when: `inventory_hostname in groups['${group}'] | default([]) and ${GOING}`,
+          tags: flow([`node_${end.id}`]),
+        });
+        blocks.push({
+          ...task,
+          // The same for every host: add_host asks only the first one of the batch.
+          when: `groups['${group}'] | default([]) | length > 0 and ${GOING}`,
+          tags: flow([`node_${end.id}`]),
+          vars: { flow_node_id: end.id },
+        });
+      }
     }
     this.rollingSub = undefined;
     this.files.push({
@@ -636,7 +767,7 @@ class Generator {
             [
               {
                 name: `[${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: rolling, ${batch} at a time`,
-                hosts: ctx.entry,
+                hosts: this.pattern(ctx.entry),
                 gather_facts: false,
                 serial: batch,
                 tags: flow([`node_${sub.id}`]),
@@ -728,7 +859,7 @@ class Generator {
     const plays: Out[] = [
       {
         name: `${title}: arriving hosts`,
-        hosts: hosts.join(':'),
+        hosts: this.pattern(hosts.join(':')),
         gather_facts: false,
         tags: flow([tag]),
         vars: { flow_node_id: node.id },
@@ -947,6 +1078,13 @@ class Generator {
       .flatMap((h) => h.split(':'))
       .filter(Boolean)
       .map((h) => (h.startsWith('{{') ? { start: true as const } : { group: h }));
+    const stops = Object.fromEntries(
+      this.stopTasks(
+        ctx,
+        node,
+        ctx.level.edges.filter((e): e is Edge => !!e?.from && !!e.to),
+      ).map((s) => [s.port, s.end.id]),
+    );
     return {
       node: node.id,
       attribute: this.rollingSub ?? node.id,
@@ -955,6 +1093,7 @@ class Generator {
       hosts: terms,
       ports: this.routedPorts(node),
       serial: node.settings?.serial !== undefined,
+      ...(Object.keys(stops).length ? { stops } : {}),
     };
   }
 
@@ -1034,11 +1173,13 @@ class Generator {
               ...((node.impl?.params ?? {}) as OutMap),
               ...inputVars(this.model, ctx.level.id, node),
             },
+            // AFD-460: its plays name their own hosts: a stopped run skips their tasks.
+            ...(this.stops ? { when: GOING } : {}),
             tags: flow([tag]),
           },
           {
             name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
-            hosts: pattern,
+            hosts: this.pattern(pattern),
             gather_facts: false,
             tags: flow([tag]),
             tasks: [
@@ -1702,6 +1843,16 @@ interface Choice {
 
 /** AFD-186: what a step's rescue keeps of a failure, as host facts later plays can read. */
 const FAILURE_FACTS = ['afd_failed_result', 'afd_failed_task', 'afd_failed_node'] as const;
+
+/** AFD-460: an end that stops the run for every host: only a failed end can. */
+export const stopsRun = (node: FlowNode | undefined): boolean =>
+  node?.type === 'end' && node.outcome === 'failed' && node.stops_run === true;
+
+/** The conditions that are set, joined with `and`; undefined when none is. */
+function allOf(...tests: (string | undefined)[]): string | undefined {
+  const set = tests.filter((t): t is string => !!t);
+  return set.length > 1 ? set.map((t) => `(${t})`).join(' and ') : set[0];
+}
 
 /**
  * The failure as host facts (AFD-186): every step is its own play, so the step its failed_hosts

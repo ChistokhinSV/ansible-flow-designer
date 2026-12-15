@@ -57,6 +57,7 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 - `undo` (impl): What reverses the node: the Rollback pattern binds this node's undo step to it.
 - `condition` (string): Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs
 - `outcome` (success | failed): End nodes
+- `stops_run` (boolean): End nodes with outcome failed: true when a host reaching this end stops the run for every host. Steps that have not started are not started; a task already running finishes. Hosts still going read stopped before their next step.
 - `result` (string): Ends of the flow: a few words for what a host that ends here came to (upgraded, skipped). A run counts hosts by the end they reached and shows this word, else the end's title.
 - `verifies_recovery` (boolean): Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified.
 - `summary` (string): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
