@@ -15,6 +15,7 @@ import { ExpandedRoleActions, expandRole } from '../expandRole';
 import { askForFolder } from '../help';
 import type { Host } from '../host';
 import { dirOf } from '../runner/flowsGit';
+import { saveSubflowToLibrary } from '../runner/saveToLibrary';
 import { insertShared, SharedSubflowActions, unlinkShared, updateShared } from '../sharedSubflows';
 import { UseFactActions } from '../useFactAction';
 import { CMD } from './ids';
@@ -104,6 +105,10 @@ export function registerFlowCommands(host: Host): vscode.Disposable[] {
       { pattern: '**/*.flow.yaml' },
       new SharedSubflowActions(),
       { providedCodeActionKinds: SharedSubflowActions.kinds },
+    ),
+    // AFD-446: from a subflow's menu on the canvas.
+    vscode.commands.registerCommand(CMD.saveToLibrary, (uri?: vscode.Uri, node?: string) =>
+      saveSubflowToLibrary(host, uri, node),
     ),
     vscode.commands.registerCommand(
       CMD.insertShared,

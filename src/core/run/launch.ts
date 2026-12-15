@@ -225,6 +225,12 @@ export interface LaunchPlan {
    * and playbook steps whose tasks the host could not read.
    */
   realInCheck?: { steps: string[]; unchecked: string[] };
+  /**
+   * AFD-438: the host is connected to Ansible Flow Server: a check dialog offers Check My Work on
+   * Server. `environment`: the server environment the work runs in (absent: the launch
+   * configuration's).
+   */
+  server?: { environment?: string };
 }
 
 /**

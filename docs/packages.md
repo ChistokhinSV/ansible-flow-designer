@@ -497,6 +497,7 @@ What a viewer host answers:
 | `launchCheck`               | `launchFacts` for the hosts typed so far                                                             |
 | `launchRun`                 | `run` with a `RunView`, again as the run goes on (about twice a second), and a last one when it ends |
 | `launchCancel`              | nothing                                                                                              |
+| `launchServer`              | only when the plan has `server`: the host checks the working copy elsewhere; a `run` follows         |
 | `stopRun`                   | the last `run`                                                                                       |
 | `showRun`                   | `run` with `past: true`                                                                              |
 | `runOutput` (has a `reqId`) | `runOutputReply`                                                                                     |

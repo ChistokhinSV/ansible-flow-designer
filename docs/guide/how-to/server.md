@@ -154,6 +154,40 @@ you may push:
 - The server keeps the work for a day under a ref of its own: it never reaches the project's branch
   or the repository the project comes from.
 
+The launch dialog of a check run offers **Check My Work on Server** too: it sends the work with
+the inputs typed there, and the server runs it in the server environment and the inventory this
+folder uses (see below), in place of the launch configuration's. A server that does not take those
+runs the work in the configuration's, and the confirmation says so.
+
+## Debug on the server
+
+**Debug on Server** (under the same arrow, or the Command Palette) runs the flow on the server as a
+debug run and opens it in VS Code's debugger: it pauses at your pause points and where a host
+fails, with Variables, Watch and the Debug Console reading the run on the server. In check mode
+your work is sent first when it differs from the server's commit. See
+[Debug a flow](debug-a-flow.md#on-ansible-flow-server).
+
+## Use the server's environments
+
+**Switch Ansible Environment…** (the Inventory view, the launch dialog's **Change**, the Command
+Palette) lists the execution environments of the project's workspace under **Ansible Flow
+Server**:
+
+- **Server: _name_, modules only**: module pickers, forms and checks use the collections of that
+  environment. The server reads the plugin docs from its image and the designer fetches them; no
+  image is pulled here. The first reading of a large image takes a few minutes; the catalog's
+  status line says what it waits for. Local runs stay in your local environment.
+- **Server: _name_, and run locally in its image**: also sets the image as the local container
+  environment, so a local run matches a server run. Offered when this machine has Docker or Podman
+  and the image can be pulled: a registered image, or a built one the server pushes to a registry.
+  The first local run pulls it; sign in to the registry first if it needs it. When it cannot be
+  pulled, the first line says why (built on the server and not pushed, no good build yet).
+- **Server: no environment** goes back to the local environment's modules.
+
+The choice is kept as `afd.runner.environment` in the workspace settings. A module of a collection
+that only the server's environment has is then known: no "not in the environment" warning, and its
+parameters are checked.
+
 ## Approvals
 
 A flow with approval steps waits on the server until someone allowed decides. The approval node

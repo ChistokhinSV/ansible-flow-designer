@@ -17,6 +17,8 @@ import {
 } from '../../core/run/launch';
 import { scanExternal } from '../../node/ai/checkModeScan';
 import { environmentFor } from '../env/environment';
+import { runnerConfigured } from '../runner/runnerRun';
+import { serverEnvironment } from '../runner/serverEnvironments';
 import { inputsKey } from './inputs';
 import { inventoryGroups, launchFacts, type RunDeps } from './runner';
 
@@ -110,6 +112,13 @@ export async function planLaunch(
       ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
       ...(realInCheck ? { realInCheck } : {}),
+      ...(mode === 'check' && runnerConfigured(document.uri)
+        ? {
+            server: serverEnvironment(folder.uri)
+              ? { environment: serverEnvironment(folder.uri) }
+              : {},
+          }
+        : {}),
       environment: env.env.label,
       // AFD-379: with none set, Ansible's own default. AFD-385: or what ansible.cfg names.
       inventory: inventoryLine(

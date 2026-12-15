@@ -365,3 +365,26 @@ describe('what a check run cannot promise (AFD-445)', () => {
     expect(dialog.querySelector('[data-launch-real]')).toBeNull();
   });
 });
+
+describe('Check My Work on Server in the dialog (AFD-438)', () => {
+  it('a check dialog of a connected host sends the work with the inputs; a real run does not offer it', () => {
+    const fields = plan.fields.filter((f) => !f.required);
+    const dialog = open({
+      ...plan,
+      fields,
+      vault: false,
+      mode: 'check',
+      server: { environment: 'net-tools' },
+    });
+    const button = dialog.querySelector('[data-launch-server]') as HTMLButtonElement;
+    expect(button.title).toContain('net-tools');
+    fireEvent.click(button);
+    expect(sent('launchServer')).toEqual([
+      { type: 'launchServer', token: 't-1', inputs: { change_ticket: 'CHG-0000' } },
+    ]);
+    cleanup();
+    expect(open({ ...plan, server: {} }).querySelector('[data-launch-server]')).toBeNull();
+    cleanup();
+    expect(open({ ...plan, mode: 'check' }).querySelector('[data-launch-server]')).toBeNull();
+  });
+});
