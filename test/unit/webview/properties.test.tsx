@@ -197,6 +197,59 @@ describe('Details: Binding (AFD-43)', () => {
     });
   });
 
+  it('Ask at launch on a parameter makes the flow input from the docs and the value, and wires it (AFD-443)', async () => {
+    const id = open('set-boot-variable');
+    await answer(catalog);
+    const configure = screen.getByRole('region', { name: 'Configure' });
+    const param = configure.querySelector('[data-param="save_when"]') as HTMLElement;
+    fireEvent.click(within(param).getByRole('button', { name: 'Ask at launch…' }));
+    const form = param.querySelector('[data-param-askform="save_when"]') as HTMLElement;
+    // The name is the parameter's, the default the value it has now, the words the docs'.
+    expect((within(form).getByLabelText('Input name') as HTMLInputElement).value).toBe('save_when');
+    expect((within(form).getByLabelText(/^Default/) as HTMLInputElement).value).toBe('modified');
+    const what = (within(form).getByLabelText('What it is for') as HTMLInputElement).value;
+    expect(what.length).toBeGreaterThan(10);
+    fireEvent.click(within(form).getByRole('button', { name: 'Ask at Launch' }));
+    // The flow input at once.
+    expect(commands()).toEqual([
+      {
+        kind: 'setContractField',
+        target: 'flow',
+        side: 'inputs',
+        name: 'save_when',
+        field: { type: 'string', default: 'modified', description: what },
+      },
+    ]);
+    // The parameter reads it, shown as text (a select cannot show a template), and asks no more.
+    expect(param.querySelector('select')).toBeNull();
+    expect(param.querySelector('[data-ref="save_when"]')).toBeTruthy();
+    expect(within(param).queryByRole('button', { name: 'Ask at launch…' })).toBeNull();
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(commands()[1]).toMatchObject({
+      kind: 'setBinding',
+      id,
+      impl: { params: { save_when: '{{ save_when }}' } },
+      inputs: { save_when: { type: 'string', from: 'flow.save_when' } },
+    });
+  });
+
+  it('Ask at launch reuses a flow input of that name and refuses a name the step reads elsewhere (AFD-443)', async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    const configure = screen.getByRole('region', { name: 'Configure' });
+    const param = configure.querySelector('[data-param="save_when"]') as HTMLElement;
+    fireEvent.click(within(param).getByRole('button', { name: 'Ask at launch…' }));
+    const form = param.querySelector('[data-param-askform="save_when"]') as HTMLElement;
+    const name = within(form).getByLabelText('Input name') as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'target_image' } });
+    // The flow asks for target_image already: nothing new to describe, no second flow input.
+    expect(form.textContent).toContain('The flow already asks for target_image');
+    expect(within(form).queryByLabelText(/^Default/)).toBeNull();
+    fireEvent.click(within(form).getByRole('button', { name: 'Ask at Launch' }));
+    expect(commands()).toEqual([]);
+    expect(param.querySelector('[data-ref="target_image"]')).toBeTruthy();
+  });
+
   it('a binding changed elsewhere is not written back with the old values (AFD-352)', async () => {
     const id = open('set-boot-variable');
     await answer(catalog);

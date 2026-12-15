@@ -3,7 +3,7 @@
 
 import type { FlowCommand } from '../flow/commands';
 import { enclosing } from '../flow/dataRefs';
-import { factSource } from '../flow/facts';
+import { factSource, registerSource } from '../flow/facts';
 import type { FlowModel } from '../flow/model';
 import type { FlowNode, Ulid } from '../flow/types';
 import type { Finding } from '../flow/validate';
@@ -138,6 +138,16 @@ export function problemFix(model: FlowModel, finding: Finding): ProblemFix | und
         : { kind: 'useFact', reader: node.id, setter: source.inner.id, name },
     };
   if (source) return undefined;
+  // AFD-443: a registered result typed by hand (`{{ ver.stdout }}`): what choosing it in the @
+  // list does, in one edit: the result an output of the step that registers it, lifted out of
+  // each subflow on the way, and an input here.
+  const registered = registerSource(model, node, name);
+  if (registered)
+    return {
+      label: 'Wire it',
+      title: `Make ${name} an output of "${registered.title}", which registers it, and an input of this step`,
+      command: { kind: 'useFact', reader: node.id, setter: registered.id, name },
+    };
   return {
     label,
     title: `Add ${name} as an input of this step. Nothing in the flow sets it, so it is marked as set outside the flow (inventory or extra vars)`,

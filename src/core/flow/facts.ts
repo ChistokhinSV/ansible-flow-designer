@@ -3,6 +3,7 @@
 // is still a value a later step may want, so the @ list, the unknown-variable warning and the Data
 // lens offer it, and `useFact` declares it on both steps in one edit.
 import { takesFreeKeys } from '../catalog/freeKeys';
+import { registerName, registersResult } from './dataNames';
 import { upstreamNodes } from './dataRefs';
 import type { FlowModel } from './model';
 import type { FlowNode } from './types';
@@ -50,6 +51,42 @@ export function factSource(
     if (setFactNames(up.impl).includes(name)) return { how: 'set_fact', node: up };
     const inner = up.type === 'subflow' ? inside(up) : undefined;
     if (inner) return { how: 'inside', node: up, inner };
+  }
+  return undefined;
+}
+
+/** Whether a step registers its result under `name` and has not made it an output yet. */
+export function registersAs(step: FlowNode, name: string): boolean {
+  return (
+    registersResult(step.impl) &&
+    registerName(step) === name &&
+    !Object.values(step.outputs ?? {}).some((f) => f?.from === 'impl.register')
+  );
+}
+
+/**
+ * AFD-443: the nearest earlier step whose registered result is `name` (`ver` of a typed
+ * `{{ ver.stdout }}`), at any depth of an earlier subflow: what the @ list offers as "result of",
+ * for a reader that typed the name by hand.
+ */
+export function registerSource(
+  model: FlowModel,
+  reader: FlowNode,
+  name: string,
+): FlowNode | undefined {
+  const inside = (sub: FlowNode): FlowNode | undefined => {
+    for (const step of sub.subflow?.nodes ?? []) {
+      if (!step) continue;
+      if (registersAs(step, name)) return step;
+      const deeper = step.subflow ? inside(step) : undefined;
+      if (deeper) return deeper;
+    }
+    return undefined;
+  };
+  for (const up of upstreamNodes(model, reader.id)) {
+    if (registersAs(up, name)) return up;
+    const inner = up.type === 'subflow' ? inside(up) : undefined;
+    if (inner) return inner;
   }
   return undefined;
 }

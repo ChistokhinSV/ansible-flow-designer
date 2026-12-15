@@ -21,7 +21,7 @@ import {
   portAccepted,
 } from './decisions';
 import { canDisable } from './disabled';
-import { setFactNames } from './facts';
+import { registersAs, setFactNames } from './facts';
 import { ANNOTATION_ORDER, NODE_ORDER, purposeKey, requireFormat } from './format';
 import { CONTINUES_ON, healPlan, healSummary, spliceProblem } from './heal';
 import { type IdFactory, SLUG, slugify, uniqueKey } from './ids';
@@ -3659,7 +3659,10 @@ export function planCommand(
       const st = state(tx);
       const setter = nodeAt(st, cmd.setter).node;
       const reader = nodeAt(st, cmd.reader).node;
-      if (!setFactNames(setter.impl).includes(cmd.name))
+      // AFD-443: a registered result too (`ver` of a typed `{{ ver.stdout }}`): the whole result
+      // becomes the setter's output, as the @ list's "result of" does.
+      const registered = registersAs(setter, cmd.name);
+      if (!registered && !setFactNames(setter.impl).includes(cmd.name))
         throw new CommandError('no-fact', `${setter.title} does not set ${cmd.name}`);
       // AFD-343: a setter inside an earlier subflow is read by its path (sub/step.name), which the
       // reader's input lifts out through each subflow on the way.
@@ -3672,7 +3675,7 @@ export function planCommand(
             target: cmd.setter,
             side: 'outputs',
             name: cmd.name,
-            field: { type: 'any' },
+            field: registered ? { type: 'dict', from: 'impl.register' } : { type: 'any' },
           },
           notes,
         );
@@ -3687,7 +3690,7 @@ export function planCommand(
             target: cmd.reader,
             side: 'inputs',
             name,
-            field: { type: 'any', from },
+            field: { type: registered ? 'dict' : 'any', from },
           },
           notes,
         );

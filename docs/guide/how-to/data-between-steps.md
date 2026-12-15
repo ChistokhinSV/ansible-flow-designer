@@ -70,7 +70,13 @@ flow input of that name.
 - **Set outside the flow:** variables something else gives at run time (AWX or Kestra extra vars,
   inventory variables, the vars a caller passes) go into `flow.external_vars`, with where they
   come from. Steps read them without an input. AWX's own `awx_*` and `tower_*` variables need no
-  entry.
+  entry. **External variables** in the flow's description (nothing selected) lists them: add one
+  with where it is set, change that, or remove it.
+- **Asked at launch:** **Ask at launch…** beside a module parameter's name turns that parameter
+  into a question the run asks. It proposes a flow input named after the parameter, with the type
+  and the words from the module's docs and the value the parameter has now as the default (empty:
+  required; a secret parameter gets no default), then adds the flow input, the step input that
+  reads it and the template in the parameter. A flow input of that name is reused.
 - **Inputs are play variables:** a fact (`set_fact`) or a register of the same name, set earlier on
   the host, wins over them, and an extra var wins over both. Give inputs names that no step sets
   as a fact, so `from:` decides what the step reads.
@@ -287,6 +293,11 @@ one inside an earlier subflow, which each subflow on the way then lifts). In the
 same fix is the warning's quick fix, **Add … as an Input**.
 When nothing in the flow sets the name, the input has no `from:` and the name goes into
 `flow.external_vars` as set outside the flow, so the other steps that read it stop warning too.
+
+A registered result typed by hand, such as `{{ ver.stdout }}` where an earlier step registers
+`ver`, has **Wire it**: it does what choosing the result in the **@** list does. The result becomes
+an output of the step that registers it (lifted out of each subflow on the way) and an input of
+the step that reads it.
 
 ### Each step keeps its own outputs
 

@@ -14,6 +14,7 @@ import { SHORTCUTS } from '../shortcuts';
 import { useUi } from '../store';
 import { bannerCount, readiness, STATUS_ORDER } from '../viewModel';
 import { ContractEditor } from './ContractEditor';
+import { ExternalVars } from './ExternalVars';
 import { Fold } from './Fold';
 import { CommitField, ReadOnly } from './fields';
 
@@ -78,6 +79,7 @@ export function FlowDescription() {
           withFrom
           hint="What a run gives back to whoever launched it (Ansible Flow Server, another flow): a step's output, per host."
         />
+        <ExternalVars vars={flow.external_vars} />
         <Fold
           id="flow-details"
           open={!SLUG.test(flow.key ?? '')}

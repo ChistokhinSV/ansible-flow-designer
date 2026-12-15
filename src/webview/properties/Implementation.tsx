@@ -15,6 +15,8 @@ import {
   contractTypeOf,
   type FormField,
   formFields,
+  isTemplated,
+  launchInput,
   paramGroups,
   type RefChoice,
   refChoices,
@@ -874,6 +876,18 @@ function Configure({
         field: c.expose.field ?? { type: 'dict', from: 'impl.register' },
       });
   };
+  // AFD-443: a parameter asked for at launch: the flow input at once (as an exposed result is),
+  // and, staged with the binding, the step input that reads it and the parameter's template.
+  const askAtLaunch = (param: string, bare: boolean, name: string, field: ContractField) => {
+    const has = model.doc.flow?.inputs?.[name];
+    if (!has) void run({ kind: 'setContractField', target: 'flow', side: 'inputs', name, field });
+    const d = latest.current;
+    update({
+      ...d,
+      inputs: { ...d.inputs, [name]: { type: has?.type ?? field.type, from: `flow.${name}` } },
+      params: { ...d.params, [param]: bare ? name : `{{ ${name} }}` },
+    });
+  };
   const setParam = (name: string, value: unknown) => {
     const params = { ...latest.current.params };
     if (value === undefined) delete params[name];
@@ -919,6 +933,16 @@ function Configure({
         bare={draft.kind === 'module' && isBareParam(draft.ref, f.name)}
         value={draft.params[f.name]}
         onChange={(v) => setParam(f.name, v)}
+        {...(draft.kind === 'module'
+          ? {
+              ask: {
+                flowInputs: model.doc.flow?.inputs ?? {},
+                nodeInputs: staged.inputs ?? {},
+                onAsk: (name: string, field: ContractField) =>
+                  askAtLaunch(f.name, isBareParam(draft.ref, f.name), name, field),
+              },
+            }
+          : {})}
         {...(removable
           ? {
               onRemove: () => {
@@ -1043,6 +1067,7 @@ function ParamField({
   value,
   onChange,
   onRemove,
+  ask,
   choices,
   onAddInput,
 }: FieldChoices & {
@@ -1053,15 +1078,31 @@ function ParamField({
   onChange(v: unknown): void;
   /** AFD-296: an optional parameter goes back to Add a parameter. */
   onRemove?: () => void;
+  /** AFD-443: Ask at launch: the flow's and the step's inputs, and what makes the question. */
+  ask?: AskProps;
 }) {
   const id = useId();
   const o = field.option;
+  const [asking, setAsking] = useState(false);
+  // A value that is a template already reads an input: nothing more to ask.
+  const askable = !!ask && !isTemplated(value) && !o.suboptions;
   const label = (
     <div className="afd-param-head">
       <label htmlFor={id}>
         <span className="mono">{field.name}</span>
         {field.required ? <abbr title="required"> *</abbr> : null}
       </label>
+      {askable && !asking ? (
+        <button
+          type="button"
+          className="link afd-param-ask afd-edit-only"
+          data-param-ask={field.name}
+          title={`Make ${field.name} a question the run asks when it is launched`}
+          onClick={() => setAsking(true)}
+        >
+          Ask at launch…
+        </button>
+      ) : null}
       {onRemove ? (
         <button
           type="button"
@@ -1078,7 +1119,12 @@ function ParamField({
   const help = <span className="afd-help">{o.description.split('\n')[0]}</span>;
   const chipProps = { choices, onAddInput, mode: bare ? ('expr' as const) : undefined };
   let control: ReactNode;
-  switch (field.control) {
+  // AFD-443: a select cannot show a template: a parameter that reads an input is a text field.
+  switch (
+    isTemplated(value) && (field.control === 'bool' || field.control === 'choice')
+      ? 'text'
+      : field.control
+  ) {
     case 'bool':
       control = (
         <select
@@ -1169,7 +1215,125 @@ function ParamField({
       {label}
       {control}
       {help}
+      {ask && asking ? (
+        <AskAtLaunch field={field} value={value} ask={ask} onDone={() => setAsking(false)} />
+      ) : null}
     </div>
+  );
+}
+
+interface AskProps {
+  flowInputs: Record<string, ContractField>;
+  nodeInputs: Record<string, ContractField>;
+  onAsk(name: string, field: ContractField): void;
+}
+
+/**
+ * AFD-443: the form "Ask at launch…" opens under a parameter: the input's name, what it is for
+ * and its default, from the module's docs and the value the parameter has now.
+ */
+function AskAtLaunch({
+  field,
+  value,
+  ask,
+  onDone,
+}: {
+  field: FormField;
+  value: unknown;
+  ask: AskProps;
+  onDone(): void;
+}) {
+  const id = useId();
+  const proposed = launchInput(field, value);
+  const [name, setName] = useState(field.name);
+  const [description, setDescription] = useState(proposed.description ?? '');
+  const [fallback, setFallback] = useState(
+    proposed.default === undefined
+      ? ''
+      : typeof proposed.default === 'string'
+        ? proposed.default
+        : (textOfValue(proposed.default) ?? JSON.stringify(proposed.default)),
+  );
+  const existing = ask.flowInputs[name];
+  const mine = ask.nodeInputs[name];
+  const nameProblem = !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+    ? 'A variable name: letters, digits and _'
+    : mine && mine.from !== `flow.${name}`
+      ? `This step has an input "${name}" that reads ${mine.from ?? 'the host'}: choose another name`
+      : undefined;
+  const text = fallback.trim();
+  const typed = proposed.type === 'string' ? text : valueOfText(text);
+  const defaultProblem =
+    text === ''
+      ? undefined
+      : proposed.type === 'integer' && !/^-?[0-9]+$/.test(text)
+        ? 'A whole number, or empty'
+        : proposed.type === 'boolean' && typeof typed !== 'boolean'
+          ? 'true or false, or empty'
+          : proposed.type === 'list' && !Array.isArray(typed)
+            ? 'A list, such as [a, b], or empty'
+            : undefined;
+  const submit = () => {
+    if (nameProblem || defaultProblem) return;
+    ask.onAsk(name, {
+      type: proposed.type,
+      ...(text === ''
+        ? { required: true }
+        : { default: proposed.type === 'integer' ? Number(text) : typed }),
+      ...(description.trim() ? { description: description.trim() } : {}),
+    });
+    onDone();
+  };
+  return (
+    <fieldset className="afd-timing-askform" data-param-askform={field.name}>
+      <legend>Ask for {field.name} at launch</legend>
+      <p className="muted">
+        {existing
+          ? `The flow already asks for ${name}: this parameter will read it.`
+          : 'A flow input, asked for when the flow runs (the launch dialog, an AWX survey), feeds this parameter.'}
+      </p>
+      <div className="afd-field">
+        <label htmlFor={`${id}-name`}>Input name</label>
+        <input
+          id={`${id}-name`}
+          className={`afd-input mono${nameProblem ? ' invalid' : ''}`}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {nameProblem ? <div className="afd-field-error">{nameProblem}</div> : null}
+      </div>
+      {existing ? null : (
+        <>
+          <div className="afd-field">
+            <label htmlFor={`${id}-description`}>What it is for</label>
+            <input
+              id={`${id}-description`}
+              className="afd-input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <div className="afd-field">
+            <label htmlFor={`${id}-default`}>Default; empty: required</label>
+            <input
+              id={`${id}-default`}
+              className={`afd-input mono${defaultProblem ? ' invalid' : ''}`}
+              value={fallback}
+              onChange={(e) => setFallback(e.target.value)}
+            />
+            {defaultProblem ? <div className="afd-field-error">{defaultProblem}</div> : null}
+          </div>
+        </>
+      )}
+      <div className="afd-timing-askform-buttons">
+        <button type="button" disabled={!!nameProblem || !!defaultProblem} onClick={submit}>
+          Ask at Launch
+        </button>
+        <button type="button" className="secondary" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    </fieldset>
   );
 }
 
