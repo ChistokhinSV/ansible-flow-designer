@@ -63,6 +63,12 @@ export function messageProblem(m: unknown): string | undefined {
         : 'mergeChoose: bad choice';
     case 'lens':
       return m.lens === null || str(m.lens, 64) ? undefined : 'lens: bad lens';
+    case 'handEdit':
+      return (m.action === 'diff' || m.action === 'overwrite') &&
+        str(m.file, 300) &&
+        /^[\w.-]+\.yml$/.test(m.file)
+        ? undefined
+        : 'handEdit: bad file';
     case 'saveToLibrary':
       return str(m.node, 64) && m.node !== '' ? undefined : 'saveToLibrary: bad node';
     default:

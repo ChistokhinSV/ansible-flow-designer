@@ -9,6 +9,7 @@ import { createIdFactory } from '../../../src/core/flow/ids';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { lensView, summaryRows } from '../../../src/core/lens';
+import { codeMark } from '../../../src/core/lens/code';
 import {
   appendEntry,
   type HistoryEntry,
@@ -191,7 +192,12 @@ describe('Inventory lens', () => {
       (e) => e.from.node === id('precheck') && e.from.port === 'ok_hosts',
     );
     expect(wire && v.wires?.[wire.id]).toBe('ok_hosts · 2');
-    expect(v.chips[id('precheck')]?.[0]?.text).toBe('edge_switches · 3');
+    // AFD-449: the plan against what happened, not one number that meant either.
+    expect(v.chips[id('precheck')]?.[0]).toMatchObject({
+      text: '6 planned · 3 ran',
+      title: 'edge_switches: 6 in the inventory, 3 at this step in the last run',
+    });
+    expect(view('inventory').chips[id('precheck')]?.[0]?.text).toBe('edge_switches · 6');
     const excluded = v.sections.find((s) => s.title === 'Excluded last run');
     expect(excluded?.items.map((i) => [i.label, i.detail])).toEqual([
       ['edge-sw-03', 'Pre-checks · failed_hosts'],
@@ -236,6 +242,27 @@ describe('Code lens', () => {
       'TODO stub',
       'afd-ee:2.19',
     ]);
+  });
+
+  it("Code mode's line: the version, and a word where the environment lacks the binding", () => {
+    expect(codeMark(code, id('upgrade'))).toEqual({ version: '9.0.3' });
+    expect(codeMark(code, id('drain'))).toEqual({});
+    expect(codeMark(undefined, id('upgrade'))).toEqual({});
+    const lacking: CodeFacts = {
+      ...code,
+      nodes: {
+        [id('upgrade')]: {
+          kind: 'module',
+          ref: 'cisco.ios.ios_config',
+          fqcn: 'cisco.ios.ios_config',
+          state: 'not-in-ee',
+        },
+      },
+    };
+    expect(codeMark(lacking, id('upgrade'))).toEqual({
+      problem: 'not in environment',
+      why: 'docker: afd-ee:2.19 does not have cisco.ios.ios_config',
+    });
   });
 
   it('findings: requirements ask for a newer cisco.ios; a missing module', () => {

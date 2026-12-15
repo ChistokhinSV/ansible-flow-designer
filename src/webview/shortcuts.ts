@@ -20,6 +20,7 @@ export interface Shortcut {
     | 'select'
     | 'escape'
     | 'modes'
+    | 'lens'
     | 'ports'
     | 'pick'
     | FlowKey;
@@ -106,6 +107,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: 'modes',
     keys: IS_MAC ? '⌥1, ⌥2, ⌥3' : 'Alt+1, Alt+2, Alt+3',
     label: 'Design, Code or Run mode',
+    group: 'Move around',
+  },
+  {
+    id: 'lens',
+    keys: IS_MAC ? '⌥L' : 'Alt+L',
+    label: 'Choose a lens',
     group: 'Move around',
   },
   {

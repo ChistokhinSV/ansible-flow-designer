@@ -6,7 +6,8 @@ import { modelOf } from '../../core/flow/model';
 import { runtimeKind } from '../../core/flow/status';
 import type { FlowHeader } from '../../core/flow/types';
 import { needsLook, type RepoState, repoLine } from '../../core/view/flowFacts';
-import { run } from '../actions';
+import { openHandEdits } from '../../core/view/handEdits';
+import { chooseMode, run } from '../actions';
 import { send } from '../bus';
 import { StatusIcon } from '../canvas/StatusIcon';
 import { useEditable } from '../editActions';
@@ -38,6 +39,7 @@ function RepoLine({ repo, hook }: { repo: RepoState | null; hook: string }) {
 export function FlowDescription() {
   const snapshot = useUi((s) => s.snapshot);
   const repo = useUi((s) => s.repo);
+  const handEdits = openHandEdits(useUi((s) => s.handEdits));
   const editable = useEditable();
   const doc = snapshot?.doc;
   if (!doc?.flow) return <p className="muted">No flow loaded.</p>;
@@ -49,6 +51,16 @@ export function FlowDescription() {
     <div className="afd-panel-body">
       <h2>Flow</h2>
       {/* X2: a flow that needs a look elsewhere is said at the top, not only under Readiness. */}
+      {/* AFD-450: this flow first, by its files; the workspace's count named no flow. */}
+      {handEdits.length > 0 ? (
+        <p className="muted" data-hand-edit-line>
+          This flow's code was edited by hand ({handEdits.map((e) => e.name).join(', ')}), so saving
+          leaves it alone:{' '}
+          <button type="button" className="link" onClick={() => chooseMode('code')}>
+            Design vs Code
+          </button>
+        </p>
+      ) : null}
       {repo && needsLook(repo) ? <RepoLine repo={repo} hook="data-repo-line" /> : null}
       <fieldset className="afd-editable" disabled={!editable}>
         <CommitField

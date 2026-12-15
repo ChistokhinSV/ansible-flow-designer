@@ -97,6 +97,28 @@ let lensOpen: LensId | null = null;
 /** AFD-340: the fake repository's variables, once sent. */
 let vars: VarIndex | undefined;
 const params = new URLSearchParams(location.search);
+/** The root playbook with the level's first two steps in it, as an edited file would list them. */
+function harnessHandEdits() {
+  const doc = parseFlow(text).doc;
+  const steps = (doc?.nodes ?? []).filter((n) => n.type !== 'start' && n.type !== 'end');
+  return [
+    {
+      name: `${doc?.flow.key ?? 'flow'}.yml`,
+      nodes: steps.slice(0, 2).map((n) => n.id),
+      finding: 'code:hand-edit:harness',
+      // AFD-451: `?edited=kept` shows it kept with a reason.
+      ...(params.get('edited') === 'kept'
+        ? {
+            accepted: {
+              reason: 'A vendor workaround until the role handles it',
+              by: 'Dana Whitfield',
+            },
+          }
+        : {}),
+    },
+  ];
+}
+
 let text = FLOWS[params.get('flow') ?? 'edge-baseline'] ?? edgeBaseline;
 /** The flow as loaded: the Changes lens's "HEAD" (AFD-57). */
 const committed = text;
@@ -353,7 +375,11 @@ async function onMessage(m: WebviewMessage) {
   switch (m.type) {
     case 'sync':
       toWebview({ type: 'sync', state: 'syncing' });
+      toWebview({ type: 'lensFacts', facts: { code: lensFixture.code as unknown as CodeFacts } });
       setTimeout(() => toWebview({ type: 'sync', state: 'done', scan: fakeScan() }), 300);
+      break;
+    case 'handEdit':
+      console.info('[host] hand edit', m.action, m.file);
       break;
     case 'driftAction':
       console.info('[host] drift action', m.action);
@@ -435,6 +461,8 @@ async function onMessage(m: WebviewMessage) {
           params.get('repo') === 'problems'
             ? { flows: 7, withErrors: 1, editedByHand: 1, outOfDate: 2 }
             : { flows: 7, withErrors: 0, editedByHand: 0, outOfDate: 0 },
+        // AFD-450: `?edited` shows the flow's root playbook as edited by hand.
+        ...(params.has('edited') ? { handEdits: harnessHandEdits() } : {}),
       });
       break;
     case 'completeIds': {
@@ -731,12 +759,24 @@ async function onMessage(m: WebviewMessage) {
   }
 }
 
+// `?keep`: the canvas state survives a reload, as VS Code keeps it for a hidden panel (AFD-455).
+const KEEP = new URLSearchParams(location.search).has('keep') ? 'afd-harness-state' : null;
 let state: unknown;
+try {
+  if (KEEP) state = JSON.parse(sessionStorage.getItem(KEEP) ?? 'null') ?? undefined;
+} catch {
+  state = undefined;
+}
 (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
   postMessage: (m: WebviewMessage) => void onMessage(m),
   getState: () => state,
   setState: (s: unknown) => {
     state = s;
+    try {
+      if (KEEP) sessionStorage.setItem(KEEP, JSON.stringify(s));
+    } catch {
+      // A full or blocked store: the state lasts until the reload, as without ?keep.
+    }
   },
 });
 

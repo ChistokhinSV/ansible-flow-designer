@@ -33,6 +33,7 @@ export class LensController {
   /** Targets and patterns of the last inventory read: a new pattern reads again. */
   private inventoryKey?: string;
   private codeKey?: string;
+  private codeWanted = false;
   /** The version the Changes lens compares with (AFD-57). */
   private compareRef = 'HEAD';
   /** AFD-104: the person picked a base; until then it follows the outside marks. */
@@ -59,7 +60,27 @@ export class LensController {
 
   /** A new snapshot: the open lens's facts follow the flow. */
   followed(doc: FlowDocument): void {
-    if (this.open) void this.gather(doc, false);
+    if (this.open || this.codeWanted) void this.gather(doc, false);
+  }
+
+  /**
+   * AFD-449: Code mode shows what the Code lens did (versions, what the environment lacks), so
+   * it needs the same facts with no lens open. Asked with the mode's sync; `refresh` on Re-sync.
+   */
+  async wantCode(refresh: boolean): Promise<void> {
+    this.codeWanted = true;
+    const doc = (await this.snapshot()).doc;
+    if (doc) await this.readCodeFacts(doc, refresh);
+  }
+
+  private async readCodeFacts(doc: FlowDocument, refresh: boolean): Promise<void> {
+    const bindings = JSON.stringify(
+      [...modelOf(doc).nodes.values()].map((e) => e.node.impl?.ref ?? ''),
+    );
+    if (!refresh && this.codeKey === bindings) return;
+    this.codeKey = bindings;
+    this.facts.code = await readCode(this.uri, doc, this.deps.catalog);
+    this.broadcast({ type: 'lensFacts', facts: { code: this.facts.code } });
   }
 
   async show(lens: LensId | null, refresh = false): Promise<void> {
@@ -195,19 +216,16 @@ export class LensController {
   private async gather(doc: FlowDocument, refresh: boolean): Promise<void> {
     const lens = this.open;
     const deps = this.deps.lens;
-    if (!lens) return;
-    const bindings = JSON.stringify(
-      [...modelOf(doc).nodes.values()].map((e) => e.node.impl?.ref ?? ''),
-    );
+    if (!lens) {
+      if (this.codeWanted) await this.readCodeFacts(doc, refresh);
+      return;
+    }
     if (lens === 'changes') {
       if (refresh || this.facts.compare?.ref !== this.compareRef) await this.readBase();
       return;
     }
-    if (lens !== 'data' && lens !== 'timing' && (refresh || this.codeKey !== bindings)) {
-      this.codeKey = bindings;
-      this.facts.code = await readCode(this.uri, doc, this.deps.catalog);
-      this.broadcast({ type: 'lensFacts', facts: { code: this.facts.code } });
-    }
+    if ((lens !== 'data' && lens !== 'timing') || this.codeWanted)
+      await this.readCodeFacts(doc, refresh);
     if (lens === 'timing' && deps && (refresh || !this.facts.timing)) {
       this.facts.timing = timingStats(await readHistory(deps.storage, doc.flow.id));
       this.broadcast({ type: 'lensFacts', facts: { timing: this.facts.timing } });

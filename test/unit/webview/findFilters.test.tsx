@@ -81,6 +81,21 @@ describe("the workspace's flows in the flow panel; what a filter lists (AFD-93)"
     expect(document.querySelector('[data-flows-link]')).toBeNull();
     expect(document.querySelector('[data-repo-line]')).toBeNull();
     unmount();
+    // AFD-450: this flow's own edited files are named, with the way to them.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 7, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-baseline.yml', nodes: [] },
+        ]),
+    );
+    const own = render(<FlowDescription />);
+    const line = document.querySelector('[data-hand-edit-line]') as HTMLElement;
+    expect(line.textContent).toContain("This flow's code was edited by hand (edge-baseline.yml)");
+    fireEvent.click(screen.getByRole('button', { name: 'Design vs Code' }));
+    expect(useUi.getState().mode).toBe('code');
+    act(() => useUi.getState().setMode('design'));
+    own.unmount();
     act(() => useUi.getState().setRepo({ flows: 7, withErrors: 1, editedByHand: 1, outOfDate: 0 }));
     render(<FlowDescription />);
     const top = document.querySelector('[data-repo-line]');

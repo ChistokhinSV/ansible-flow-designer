@@ -10,8 +10,11 @@ import type { FlowCommand } from '../../../src/core/flow/commands';
 import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
+import { lensView } from '../../../src/core/lens';
+import type { CodeFacts } from '../../../src/core/lens/types';
 import { ago } from '../../../src/webview/constants';
 import { DriftPanel, IgnoreDialog, NodeCodePanel } from '../../../src/webview/panels/DriftPanel';
+import { RunPanel } from '../../../src/webview/panels/RunPanel';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
 
@@ -54,6 +57,9 @@ beforeEach(() => {
     snapshot: null,
     sync: { state: 'idle' },
     drift: null,
+    handEdits: [],
+    lensFacts: {},
+    lensView: null,
     ignore: null,
     detailsTab: 'general',
     pendingBinding: null,
@@ -95,6 +101,127 @@ describe('Design vs code panel', () => {
     expect(document.querySelector('[data-drift-notes]')?.getAttribute('data-drift-notes')).toBe(
       '3',
     );
+  });
+
+  // AFD-450: the panel said nothing of a generated file changed in an editor.
+  it('a file edited by hand is a card, first: its steps, Show Changes and Overwrite for it', () => {
+    render(<DriftPanel />);
+    expect(document.querySelector('[data-hand-edits]')).toBeNull();
+    const steps = [idOf('precheck'), idOf('backup-config')];
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 1, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-drift.yml', nodes: [...steps, 'node_gone'] },
+        ]),
+    );
+    const section = document.querySelector('[data-hand-edits]') as HTMLElement;
+    // Before the drift items and the environment.
+    const panel = document.querySelector('[data-drift-panel]') as HTMLElement;
+    expect(
+      section.compareDocumentPosition(panel.querySelector('.afd-matched') as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const card = section.querySelector('[data-hand-edit="edge-drift.yml"]') as HTMLElement;
+    expect(card.textContent).toContain('generated/edge-drift.yml');
+    expect(card.textContent).toContain('Saving the flow leaves this file alone');
+    // Both steps of the file, each a way to it; a step the flow no longer has is not named.
+    const links = within(card.querySelector('[data-hand-edit-steps]') as HTMLElement).getAllByRole(
+      'button',
+    );
+    expect(links.map((b) => b.textContent)).toEqual(['Pre-checks', 'Backup config']);
+    fireEvent.click(links[1] as HTMLElement);
+    expect(useUi.getState().selection.node).toBe(steps[1]);
+    fireEvent.click(within(card).getByRole('button', { name: 'Show Changes' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Overwrite…' }));
+    expect(posted.filter((m) => (m as { type: string }).type === 'handEdit')).toEqual([
+      { type: 'handEdit', action: 'diff', file: 'edge-drift.yml' },
+      { type: 'handEdit', action: 'overwrite', file: 'edge-drift.yml' },
+    ]);
+    // AFD-451: Keep, with Reason… records the choice as an accepted finding of the file as it is.
+    const finding = 'code:hand-edit:edge-drift.yml:1a2b3c';
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 1, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-drift.yml', nodes: steps, finding },
+        ]),
+    );
+    fireEvent.click(within(card).getByRole('button', { name: 'Keep, with Reason…' }));
+    expect(useUi.getState().accept).toMatchObject({ id: finding, keep: true });
+    act(() => useUi.getState().setAccept(null));
+    // Kept: no longer counted, the reason shown, Reopen takes it back; the file can still be
+    // compared and overwritten.
+    act(() =>
+      useUi.getState().setRepo({ flows: 1, withErrors: 0, editedByHand: 0, outOfDate: 0 }, [
+        {
+          name: 'edge-drift.yml',
+          nodes: steps,
+          finding,
+          accepted: { reason: 'A vendor workaround', by: 'Dana Whitfield' },
+        },
+      ]),
+    );
+    expect((document.querySelector('[data-hand-edits]') as HTMLElement).dataset.handEdits).toBe(
+      '0',
+    );
+    const kept = document.querySelector('[data-hand-edit][data-kept]') as HTMLElement;
+    expect(kept.querySelector('[data-hand-edit-kept]')?.textContent).toContain(
+      'Kept by Dana Whitfield: A vendor workaround.',
+    );
+    expect(within(kept).queryByRole('button', { name: 'Keep, with Reason…' })).toBeNull();
+    expect(within(kept).getByRole('button', { name: 'Show Changes' })).toBeTruthy();
+    fireEvent.click(within(kept).getByRole('button', { name: 'Reopen' }));
+    expect(commands().at(-1)).toEqual({ kind: 'clearFindingAccept', finding });
+    // An older host sends no list: the card goes, nothing else changes.
+    act(() => useUi.getState().setRepo({ flows: 1, withErrors: 0, editedByHand: 0, outOfDate: 0 }));
+    expect(document.querySelector('[data-hand-edits]')).toBeNull();
+  });
+
+  it('a run that used a kept hand edit says so, with the file (AFD-451)', () => {
+    act(() =>
+      useUi.getState().setRun({
+        id: 'run-1',
+        mode: 'check',
+        state: 'done',
+        startedAt: new Date().toISOString(),
+        source: 'local',
+        keptCode: ['edge-drift.yml'],
+      }),
+    );
+    render(<RunPanel />);
+    expect(document.body.textContent).toContain(
+      'ran generated code kept as edited by hand: edge-drift.yml',
+    );
+    act(() => useUi.getState().setRun(null));
+  });
+
+  // AFD-449: the Code lens's findings live here; none is lost on the way.
+  it('Environment lists what the environment cannot run as bound, with Accept with Reason', () => {
+    const backup = idOf('backup-config');
+    const code: CodeFacts = {
+      ready: true,
+      environment: 'docker: afd-ee:2.19',
+      collections: {},
+      nodes: {
+        [backup]: { kind: 'role', ref: 'netops_backup', state: 'not-in-ee' },
+      },
+    };
+    render(<DriftPanel />);
+    // No facts yet (a host without a catalog): no section, and nothing said about it.
+    expect(document.querySelector('[data-environment]')).toBeNull();
+    act(() => useUi.getState().setLensFacts({ code }));
+    const section = document.querySelector('[data-environment]') as HTMLElement;
+    const expected = lensView('code', doc, { code }, null).findings.map((f) => f.id);
+    expect(expected).toEqual([`code:not-in-ee:${backup}`]);
+    expect(
+      [...section.querySelectorAll<HTMLElement>('[data-finding]')].map((r) => r.dataset.finding),
+    ).toEqual(expected);
+    expect(section.dataset.environment).toBe('1');
+    expect(section.querySelector('h3')?.textContent).toBe('Environment · afd-ee:2.19');
+    expect(within(section).getByRole('button', { name: 'Accept with Reason…' })).toBeTruthy();
+    act(() => useUi.getState().setLensFacts({ code: { ...code, nodes: {} } }));
+    expect(section.textContent).toContain('The environment has everything the steps are bound to.');
   });
 
   it('design-side actions are flow commands; code-side ones go to the host', async () => {

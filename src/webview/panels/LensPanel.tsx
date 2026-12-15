@@ -20,7 +20,7 @@ const NONE_LEFT = '#none-left';
 
 const labelOf = (id: string) => LENSES.find((l) => l.id === id)?.label ?? id;
 
-function Item({ item, places }: { item: LensItem; places: boolean }) {
+export function LensItemRow({ item, places }: { item: LensItem; places: boolean }) {
   const reveal = useUi((s) => s.reveal);
   const one = item.nodes.length === 1 ? item.nodes[0] : undefined;
   // AFD-87: a row names its step's subflow (round 1: P19); AFD-91: on every level alike.
@@ -131,7 +131,7 @@ export function LensBrowser() {
             ) : (
               <ul className="afd-lens-items">
                 {s.items.map((i) => (
-                  <Item key={i.key} item={i} places={places} />
+                  <LensItemRow key={i.key} item={i} places={places} />
                 ))}
               </ul>
             )}
@@ -221,9 +221,13 @@ export function AcceptDialog() {
   return (
     <ReasonDialog
       id="afd-accept"
-      title="Accept with Reason"
-      placeholder="e.g. The spines must drain while the edge switch reboots"
-      submit="Accept"
+      title={target.keep ? 'Keep, with Reason' : 'Accept with Reason'}
+      placeholder={
+        target.keep
+          ? 'e.g. A vendor workaround until the role handles it'
+          : 'e.g. The spines must drain while the edge switch reboots'
+      }
+      submit={target.keep ? 'Keep' : 'Accept'}
       target={target}
       record={(reason) =>
         target.check && target.node
@@ -233,9 +237,11 @@ export function AcceptDialog() {
       close={() => close(null)}
     >
       <strong>{target.title}</strong>.{' '}
-      {target.check
-        ? 'The problem stops showing for this node; the decision is recorded in the flow with your Git user name.'
-        : 'The finding stays visible as expected; the decision is recorded in the flow with your Git user name.'}
+      {target.keep
+        ? 'Saving leaves the file alone without a warning and a run uses it, until the file or its steps change; the decision is recorded in the flow with your Git user name.'
+        : target.check
+          ? 'The problem stops showing for this node; the decision is recorded in the flow with your Git user name.'
+          : 'The finding stays visible as expected; the decision is recorded in the flow with your Git user name.'}
     </ReasonDialog>
   );
 }

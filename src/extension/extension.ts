@@ -19,6 +19,7 @@ import { registerExport } from './export';
 import { Feedback, registerFeedback } from './feedback';
 import { registerFlowCopies } from './flowCopies';
 import { registerFlowsView } from './flowsView';
+import { registerGeneratedPreview } from './handEdits';
 import { registerHelp } from './help';
 import { registerHistoryView } from './history/historyView';
 import { registerPastDocuments } from './history/pastDocs';
@@ -224,6 +225,7 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     ...registerFlowsView(host),
     // AFD-320: History, and the files of a commit as read-only documents.
     registerPastDocuments(),
+    registerGeneratedPreview(),
     ...registerHistoryView(host),
     ...registerInventoryView(host),
   );

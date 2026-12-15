@@ -176,7 +176,9 @@ a look:
 - its errors and warnings, which the Problems panel lists too, open or not;
 - **code out of date**: its generated playbooks do not match the flow yet, and a save writes them;
 - **code edited by hand**: a generated playbook was changed in an editor, so a save leaves it alone
-  (Generate Code asks before it writes over the change);
+  (Generate Code asks before it writes over the change; the flow's Code mode lists the file, with
+  what changed in it). Kept with a reason there, it reads "code edited by hand, kept" and needs
+  no look;
 - **no code yet**.
 
 The tooltip explains the state. **Run as Skeleton** (the play button on a flow) opens it with its
@@ -255,7 +257,7 @@ change them:
   file at the root, the `inventory/` folder and its files, one folder or file for each environment
   under `inventories/`), **The default of ansible.cfg**, and **Browse…** for one kept elsewhere in
   the repository. The pick is this workspace's `afd.run.inventory`: runs, the launch dialog and the
-  Inventory lens use it from then on.
+  Hosts lens use it from then on.
 
 The launch dialog shows both too ("Runs in: … · Inventory: …"), each with **Change**. With no
 inventory picked, it names the one the folder's `ansible.cfg` names ("Inventory: inventory.ini
