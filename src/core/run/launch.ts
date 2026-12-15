@@ -219,6 +219,12 @@ export interface LaunchPlan {
     /** ADR-0040: Run ▾ › Debug: the run is a debug run (Run says Debug). */
     debug?: boolean;
   };
+  /**
+   * AFD-445: what a check run cannot promise. `steps`: steps set to run for real in a check, and
+   * role or playbook steps whose tasks are ("key (role x: check_mode: false)"). `unchecked`: role
+   * and playbook steps whose tasks the host could not read.
+   */
+  realInCheck?: { steps: string[]; unchecked: string[] };
 }
 
 /**

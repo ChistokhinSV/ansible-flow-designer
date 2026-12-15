@@ -117,6 +117,12 @@ and end nodes. A nested subflow, an approval, a parallel or join, a playbook bin
 validator reports `rolling-unsupported` on that step, and the code runs the steps play by play.
 `serial` on the subflow node itself batches nothing inside; use **Rolling batch**.
 
+To batch steps that are not a subflow yet, select them and use **Run in Batches** in the selection
+panel: type the hosts per batch and choose **Extract and Run in Batches**. The steps move into a new
+rolling subflow, as **Extract into Subflow** does. When a selected step needs plays of its own, the
+panel names it and says why instead of offering the button; take that step out of the selection, or
+move it out of the chain. Agents pass `rolling` to `extract_subflow`.
+
 ## Shared subflows
 
 A subflow written once can be used in other flows: **Insert Shared Subflow…** (the canvas menu, the palette's **More node types**, or the

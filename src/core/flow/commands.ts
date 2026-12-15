@@ -43,6 +43,7 @@ import {
   portsFor,
 } from './ports';
 import { copySubflow, parseRefFrom, refDesign, refFor } from './refs';
+import { batchObstacles, isBatchSize } from './rolling';
 import { scriptParamsProblem, scriptPathProblem } from './script';
 import { nodeDesigns, testedDropBack } from './semantic';
 import { canMarkTested, contentStatus, hasStatus, statusAfterBinding, statusFor } from './status';
@@ -321,6 +322,11 @@ export type FlowCommand =
       freeze?: Record<Ulid, Position>;
       /** AFD-64: annotations of the level that go inside too (Notes on the nodes always do). */
       annotations?: Ulid[];
+      /**
+       * AFD-445: Run in batches: the new subflow is rolling, this many hosts (or this percentage)
+       * at a time. Refused, naming the steps, when one of them needs plays of its own.
+       */
+      rolling?: string | number;
     };
 
 /**
@@ -2424,6 +2430,19 @@ function extractSubflow(
     );
   const level = levelOf(st, levelId);
   const title = (id: Ulid) => st.model.nodes.get(id)?.node.title ?? id;
+  if (cmd.rolling !== undefined) {
+    if (!isBatchSize(String(cmd.rolling)))
+      throw new CommandError(
+        'bad-selection',
+        'The batch is a number of hosts, or a percentage like 25%',
+      );
+    const stops = batchObstacles(st.model, cmd.nodes);
+    if (stops.length > 0)
+      throw new CommandError(
+        'bad-selection',
+        `These steps cannot run in batches: ${stops.map((o) => `${o.node.title} (${o.why})`).join('; ')}`,
+      );
+  }
 
   // Connected, as one group (undirected).
   const inner = level.edges.filter((e) => picked.has(e.from.node) && picked.has(e.to.node));
@@ -2575,6 +2594,10 @@ function extractSubflow(
     : 'draft';
   item.status = lowest === 'specified' && lifted.size === 0 ? 'draft' : (lowest ?? 'draft');
   if (ports.length > 0) item.ports = ports;
+  if (cmd.rolling !== undefined) {
+    const size = String(cmd.rolling).trim();
+    item.settings = { rolling: /^[0-9]+$/.test(size) ? Number(size) : size };
+  }
   if (lifted.size > 0)
     item.outputs = Object.fromEntries([...lifted.values()].map((l) => [l.name, contract(l.field)]));
   const body: Record<string, YamlValue> = {

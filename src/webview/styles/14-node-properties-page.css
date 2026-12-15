@@ -1087,3 +1087,7 @@
   max-height: 180px;
   overflow-y: auto;
 }
+
+.afd-batches {
+  margin-top: 12px;
+}

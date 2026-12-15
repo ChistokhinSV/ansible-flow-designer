@@ -99,3 +99,20 @@ describe('Extract into subflow', () => {
     expect(document.querySelector('[data-extract-error]')?.textContent).toContain('not connected');
   });
 });
+
+describe('Run in batches (AFD-445)', () => {
+  it('sends the extract with the batch size', () => {
+    render(<SelectionPanel ids={[id('pre-checks'), id('backup-config')]} />);
+    fireEvent.change(screen.getByLabelText('Hosts per batch'), { target: { value: '25%' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Extract and Run in Batches' }));
+    expect(commands().at(-1)?.command).toMatchObject({ kind: 'extractSubflow', rolling: '25%' });
+  });
+
+  it('says which selected steps prevent it, and offers no button', () => {
+    render(<SelectionPanel ids={[id('change-approval'), id('backup-config')]} />);
+    expect(document.querySelector('[data-batch-stops]')?.textContent).toContain(
+      'Change approval: a approval node needs plays of its own',
+    );
+    expect(screen.queryByRole('button', { name: 'Extract and Run in Batches' })).toBeNull();
+  });
+});

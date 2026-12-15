@@ -465,6 +465,11 @@ export const OP_SPECS: OpSpec[] = [
       title: field('title'),
       key: field('key', 'Key of the new subflow; default: from the title.'),
       position: placeOf('the new subflow node'),
+      rolling: {
+        type: ['integer', 'string'],
+        description:
+          'Run them in batches: hosts per batch (2) or a percentage ("25%"). Refused when a step needs plays of its own.',
+      },
     },
     required: ['nodes', 'title'],
     example: {

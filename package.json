@@ -3188,6 +3188,13 @@
                             "description": "Pixels between the two nodes."
                           }
                         }
+                      },
+                      "rolling": {
+                        "type": [
+                          "integer",
+                          "string"
+                        ],
+                        "description": "Run them in batches: hosts per batch (2) or a percentage (\"25%\"). Refused when a step needs plays of its own."
                       }
                     },
                     "required": [

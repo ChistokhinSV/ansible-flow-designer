@@ -10,9 +10,11 @@ import { type FlowCommand, planCommand } from '../../../src/core/flow/commands';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
+import { batchObstacles } from '../../../src/core/flow/rolling';
 import { createSchemaValidator } from '../../../src/core/flow/schema';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
+import { simulatedEnds } from '../../../src/core/scenario/live';
 import { applyEdits } from '../../../src/core/yaml';
 
 const ROOT = join(__dirname, '../../..');
@@ -21,6 +23,7 @@ const schema = createSchemaValidator();
 const DATA = 'test/fixtures/engine/data-passing.flow.yaml';
 const OS = 'examples/os-upgrade.flow.yaml';
 const PORTS = 'test/fixtures/engine/routing-ports.flow.yaml';
+const LEVELS = 'test/fixtures/engine/routing-levels.flow.yaml';
 
 function ids(text: string): Set<string> {
   return new Set(text.match(/01[0-9A-HJKMNP-TV-Z]{24}/g));
@@ -217,5 +220,57 @@ describe('extract into a subflow', () => {
     expect(Object.keys(keyed(after, 'grouped').outputs ?? {})).toEqual(['a_b_c', 'c', 'a_b_c_2']);
     expect(keyed(after, 'grouped').outputs?.a_b_c_2?.from).toBe('a-b.c');
     expect(keyed(after, 'reader').inputs?.i3?.from).toBe('grouped.a_b_c_2');
+  });
+});
+
+describe('Run in batches (AFD-445): a rolling subflow from a selection', () => {
+  const batch = (keys: string[], rolling: string | number, path = OS) => {
+    const text = read(path);
+    const doc = parse(text) as FlowDocument;
+    const cmd: FlowCommand = {
+      kind: 'extractSubflow',
+      nodes: keys.map((k) => keyed(doc, k).id),
+      title: 'Batch',
+      rolling,
+    };
+    return { doc, plan: () => planCommand(text, cmd, { newId: createIdFactory() }) };
+  };
+
+  it('the steps become one rolling subflow, and a scenario ends where it did before', () => {
+    const { doc, plan } = batch(['prepare', 'connect'], '1', LEVELS);
+    const after = parse(plan().text) as FlowDocument;
+    const sub = keyed(after, 'batch');
+    expect(sub.settings).toEqual({ rolling: 1 });
+    expect(sub.subflow?.nodes?.map((n) => n.key)).toEqual(['prepare', 'connect']);
+    expect(
+      validateFlow(after, schema(after)).findings.filter((f) => f.severity === 'error'),
+    ).toEqual([]);
+    // One play with serial for the two steps.
+    const file = optionA
+      .generate(after, { source: 'x' })
+      .files.find((f) => f.text.includes('rolling, 1 at a time'));
+    expect((parse(file?.text ?? '[]') as { serial?: unknown }[])[0]?.serial).toBe(1);
+    // The scenario: one host fails Connect. Batching does not move where a host ends.
+    const scenario = (step: string) => ({
+      name: 'connect fails on one',
+      inputs: { devices: ['fw-01', 'sw-edge-01'] },
+      force: { [step]: { failed: ['sw-edge-01'] } },
+    });
+    const before = simulatedEnds(doc, scenario('stage/connect'));
+    expect(Object.keys(before).sort()).toEqual(['fw-01', 'sw-edge-01']);
+    expect(before['fw-01']).not.toBe(before['sw-edge-01']);
+    expect(simulatedEnds(after, scenario('stage/batch/connect'))).toEqual(before);
+  });
+
+  it('refuses, naming the steps that need plays of their own and why', () => {
+    expect(() => batch(['change-approval', 'backup-config'], 2).plan()).toThrow(
+      /cannot run in batches: Change approval \(a approval node needs plays of its own\)/,
+    );
+    expect(() => batch(['stage-image'], 'half').plan()).toThrow(/a number of hosts/);
+    const doc = parse(read(OS)) as FlowDocument;
+    const ids = ['change-approval', 'backup-config'].map((k) => keyed(doc, k).id);
+    expect(batchObstacles(buildModel(doc), ids).map((o) => o.node.key)).toEqual([
+      'change-approval',
+    ]);
   });
 });
