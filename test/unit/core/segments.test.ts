@@ -214,3 +214,60 @@ describe('validator', () => {
     );
   });
 });
+
+// AFD-420: a segment is its own ansible-playbook run, so a value a host got before an approval
+// was gone after it: the step that read it failed on an undefined variable, on the server only.
+describe('step outputs across an approval (AFD-420)', () => {
+  const doc = load(SEG);
+  const node = (key: string) => doc.nodes.find((n) => n.key === key) as FlowNode;
+  node('check').outputs = { window: { type: 'string' } };
+  node('change').inputs = { window: { type: 'string', from: 'check.window' } };
+  const out = optionA.generate(doc, { source: 'approval-segments.flow.yaml' });
+  const file = (name: string) =>
+    parse(
+      out.files.find((f) => f.name === `approval-segments.seg_${name}.yml`)?.text ?? '',
+    ) as Play[];
+
+  it('the segment before carries what is read, per host, ahead of the host sets', () => {
+    const plays = file('start');
+    const names = plays.map((p) => p.name);
+    const at = names.indexOf('[approval-segments] Segment start: carry step outputs');
+    expect(at).toBeGreaterThan(-1);
+    expect(names[at + 1]).toBe('[approval-segments] Segment start: carry host sets');
+    const stats = plays[at]?.tasks?.[0]?.['ansible.builtin.set_stats'] as {
+      data: { afd_carried: string };
+      aggregate: boolean;
+    };
+    expect(stats.aggregate).toBe(true);
+    expect(stats.data.afd_carried).toContain('inventory_hostname');
+    expect(stats.data.afd_carried).toContain('(afd_check__window) | default(none)');
+  });
+
+  it('the segment after restores it as a fact of each host before its steps run', () => {
+    for (const seg of ['gate-approved', 'gate-rejected']) {
+      const plays = file(seg);
+      const names = plays.map((p) => p.name);
+      const at = names.indexOf(`[approval-segments] Segment ${seg}: restore step outputs`);
+      expect(at, seg).toBe(1);
+      expect(plays[at]?.hosts).toContain('afd_carried');
+      expect(plays[at]?.tasks).toEqual([
+        {
+          name: 'restore afd_check__window',
+          'ansible.builtin.set_fact': {
+            afd_check__window:
+              "{{ ((afd_carried | default({}))[inventory_hostname] | default({}))['afd_check__window'] }}",
+          },
+          when: "'afd_check__window' in ((afd_carried | default({}))[inventory_hostname] | default({}))",
+        },
+      ]);
+    }
+    // The step after the approval reads the same variable.
+    const whole = out.files.map((f) => f.text).join('\n');
+    expect(whole).toContain('window: "{{ afd_check__window }}"');
+  });
+
+  it('a flow that passes no values between steps carries none', () => {
+    const plain = optionA.generate(load(SEG), { source: 'approval-segments.flow.yaml' });
+    expect(plain.files.map((f) => f.text).join('\n')).not.toContain('afd_carried');
+  });
+});

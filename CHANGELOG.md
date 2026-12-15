@@ -21,6 +21,7 @@ All notable changes to Ansible Flow Designer.
 - **Expand into Subflow:** a value the step passed that is one of its own inputs (`'{{ token }}'`) stays wired to that input's source; it became a text default that was never rendered, or a required input with no source for a secret-looking name.
 - **Expand into Subflow** reads a role's defaults and vars kept as a folder (`defaults/main/*.yml`).
 - After **Expand into Subflow**, variables your inventory or group_vars set are said with their file, not listed as unknown variables.
+- A step after an approval reads the outputs of steps before it when the run waits for a person (Ansible Flow Server, an AWX workflow): such a run carried only the hosts past the approval, and the step failed on an undefined variable. A flow output of a step before an approval has its value too, so its warning is gone.
 - **Stop Run** ends every Ansible process of the run: the worker running a task (a long pause, say) no longer keeps running, and finishing its task on a host, after the run reads stopped.
 - **Stop Run** leaves none of Ansible's temporary files behind on the machine that runs Ansible: they hold the arguments of the task that was running, a script step's inputs among them.
 - A step stopped while it ran reads "stopped while running" on the canvas, not "not reached"; the run counts the hosts it ran on, and the list of runs says "stopped", not "did not finish".

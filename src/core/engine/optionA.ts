@@ -36,6 +36,7 @@ import {
   isIncludeTasks,
   scriptOutput,
   scriptOutputCheck,
+  sourceExpr,
   stubFacts,
 } from './binding';
 import { withoutDisabled } from './bypass';
@@ -177,8 +178,10 @@ class Generator {
     // Segments never fail hosts themselves: the whole flow's outcome runs in the leaves.
     this.outcome.length = 0;
     this.outcome.push(...outcome);
-    if (seg.gate) chunks.push({ lines: writeBlock([this.carry(seg.gate)], 0) });
-    else {
+    if (seg.gate) {
+      const values = this.carryValues(start);
+      chunks.push({ lines: writeBlock([...(values ? [values] : []), this.carry(seg.gate)], 0) });
+    } else {
       const play = this.outcomePlay();
       if (play) chunks.push({ lines: play });
     }
@@ -222,6 +225,8 @@ class Generator {
         ),
       },
     ];
+    const restore = this.restoreValues();
+    if (restore) out.push({ lines: writeBlock([restore], 0) });
     const gate = seg.entry ? this.model.nodes.get(seg.entry.approval)?.node : undefined;
     if (gate && seg.entry) {
       const port = seg.entry.outcome;
@@ -258,6 +263,73 @@ class Generator {
       });
     }
     return out;
+  }
+
+  /**
+   * AFD-420: the variables that hold step outputs something reads (a step input, a flow output).
+   * A segment is its own ansible-playbook run, so a value a host got before an approval is gone
+   * after it unless it is carried; a step after the approval then failed on an undefined name.
+   * An output read by a path (a register's `.stdout`) carries its whole variable.
+   */
+  private carriedVars(): string[] {
+    const names = new Set<string>();
+    const take = (expr: string | undefined) => {
+      const name = expr?.match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0];
+      if (name) names.add(name);
+    };
+    for (const { node, level } of this.model.nodes.values())
+      for (const field of Object.values(node.inputs ?? {})) {
+        const from = field?.from?.trim();
+        const src = from ? sourceExpr(this.model, node, level, from) : undefined;
+        if (src?.host) take(src.expr);
+      }
+    for (const field of Object.values(this.doc.flow.outputs ?? {}))
+      take(flowOutputExpr(this.model, field?.from));
+    return [...names].sort();
+  }
+
+  /** AFD-420: each host's step outputs as set_stats data (afd_carried) for the next segment. */
+  private carryValues(start: string): OutMap | undefined {
+    const names = this.carriedVars();
+    if (!names.length) return undefined;
+    // One expression, as for the flow's outputs: the host's name is a key inside it.
+    const values = `dict(${JSON.stringify(names)} | zip([${names
+      .map((n) => `(${n}) | default(none)`)
+      .join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
+    return {
+      name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
+      hosts: start,
+      gather_facts: false,
+      tags: flow([`flow_${this.doc.flow.id}`]),
+      tasks: [
+        {
+          name: 'carry the step outputs of each host past the approval',
+          'ansible.builtin.set_stats': {
+            data: { afd_carried: `{{ { inventory_hostname: (${values}) } }}` },
+            per_host: false,
+            aggregate: true,
+          },
+        },
+      ],
+    };
+  }
+
+  /** AFD-420: the carried step outputs back as each host's facts, before the segment's plays. */
+  private restoreValues(): OutMap | undefined {
+    const names = this.carriedVars();
+    if (!names.length) return undefined;
+    const mine = '(afd_carried | default({}))[inventory_hostname] | default({})';
+    return {
+      name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: restore step outputs`,
+      hosts: "{{ (afd_carried | default({})) | list | join(',') or 'afd_no_hosts' }}",
+      gather_facts: false,
+      tags: flow([`flow_${this.doc.flow.id}`]),
+      tasks: names.map((n) => ({
+        name: `restore ${n}`,
+        'ansible.builtin.set_fact': { [n]: `{{ (${mine})['${n}'] }}` },
+        when: `'${n}' in (${mine})`,
+      })),
+    };
   }
 
   /** set_stats for the next segment, then stop this job when nobody waits at the gate. */
