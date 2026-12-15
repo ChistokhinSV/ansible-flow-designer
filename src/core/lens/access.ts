@@ -167,9 +167,7 @@ export function accessLens(
   }
   const notes: string[] = [];
   if (!facts)
-    notes.push(
-      'Read the inventory (Inventory lens) to see connection users and vaulted variables.',
-    );
+    notes.push('Read the inventory (Hosts lens) to see connection users and vaulted variables.');
   return {
     lens: 'access',
     chips,

@@ -17,6 +17,7 @@ import type { ScenarioRequest } from './scenario/edit';
 import type { ScenarioCheck } from './scenario/live';
 import type { ScenarioResult } from './scenario/scenarios';
 import type { RepoState } from './view/flowFacts';
+import type { HandEdit } from './view/handEdits';
 import type { PluginName } from './view/jinjaComplete';
 import type { OutsideMarks } from './view/outsideChanges';
 import type { ServerChange } from './view/serverChange';
@@ -93,6 +94,8 @@ export interface RunView {
   quiet?: boolean;
   /** AFD-244: the run started at a step, or ran one step alone (skeleton runs only). */
   partial?: { node: Ulid; only: boolean; line: string; stubbed: Ulid[] };
+  /** AFD-451: generated files the run used as edited by hand and kept with a reason. */
+  keptCode?: string[];
   /** AFD-245: an earlier run shown again from the kept runs. */
   past?: boolean;
   /**
@@ -493,7 +496,8 @@ export type HostMessage =
   /** AFD-284: the flow changed on Ansible Flow Server's branch; null clears it. */
   | { type: 'serverChange'; change: ServerChange | null }
   /** AFD-93: the workspace's flows at a glance, for the flow panel's line. */
-  | { type: 'repoState'; state: RepoState }
+  /** `handEdits` (AFD-450): this flow's generated files edited by hand; absent from older hosts. */
+  | { type: 'repoState'; state: RepoState; handEdits?: HandEdit[] }
   /** Code sync (M6): the last scan of the working tree, or where a re-sync stands. */
   | { type: 'sync'; state: 'syncing' | 'done' | 'error'; scan?: CodeScan; error?: string }
   /** Lens facts (M8): inventory, catalog view of the bindings, run history; merged into the store. */
@@ -563,6 +567,11 @@ export type WebviewMessage =
   /** AFD-245: show a kept run again (an id from `runs`). */
   | { type: 'showRun'; id: string }
   | { type: 'generate' }
+  /**
+   * AFD-450: a generated file edited by hand: show what Generate Code would write against it, or
+   * overwrite that one file (the host asks first).
+   */
+  | { type: 'handEdit'; action: 'diff' | 'overwrite'; file: string }
   /** The run's output; with `approval`, that approval node's page in AWX (AFD-11). */
   | { type: 'showRunOutput'; approval?: Ulid }
   /** AFD-81: what one host did in one node of the last local run, read from its events. */

@@ -32,11 +32,13 @@ import { mainOutputs, type PortSide } from '../../core/flow/ports';
 import { sharedAround } from '../../core/flow/refs';
 import type { FlowNode, NodeStatus, NodeType, Ulid } from '../../core/flow/types';
 import { summaryRows } from '../../core/lens';
+import { codeMark } from '../../core/lens/code';
 import type { Snapshot } from '../../core/protocol';
 import { pointDot, pointWords } from '../../core/run/debug';
 import { stepTime } from '../../core/run/view';
 import { codeState } from '../../core/view/codeState';
 import { shownOn } from '../../core/view/find';
+import { handEditOf } from '../../core/view/handEdits';
 import { subLine } from '../../core/view/nodeFace';
 import { changeWords } from '../../core/view/outsideChanges';
 import { portHint } from '../../core/view/portHints';
@@ -374,21 +376,55 @@ function CodeLines({
     s.drift?.items.find((i) => i.node === node.id && !i.ignored && i.severity === 'warning'),
   );
   const ran = useUi((s) => (s.run?.state === 'done' ? s.run.summary : undefined));
+  // AFD-449: what the Code lens showed: the version, and where the environment lacks the binding.
+  const mark = codeMark(
+    useUi((s) => s.lensFacts.code),
+    node.id,
+  );
+  // AFD-450: the file this step's play is in was edited by hand; it comes before the environment.
+  const edited = useUi((s) => handEditOf(s.handEdits, node.id)?.name);
+  const keptEdit = useUi((s) => !!handEditOf(s.handEdits, node.id)?.accepted);
   if (!code) return <div className="afd-node-sub muted">not synced</div>;
   const { count, state, tone } = codeState(node, code, issue, ran);
+  const artifact = `${code.artifact}${mark.version ? ` ${mark.version}` : ''}`;
+  const problem = edited ? (
+    <span
+      className={`afd-chip afd-code-problem tone-${keptEdit ? 'muted' : 'warn'}`}
+      data-hand-edited={edited}
+      title={`generated/${edited} was edited by hand${keptEdit ? ' and is kept with a reason' : ''}: saving the flow leaves it alone`}
+    >
+      {keptEdit ? 'hand edit kept' : 'edited by hand'}
+    </span>
+  ) : mark.problem ? (
+    <span className="afd-chip afd-code-problem tone-warn" data-code-problem title={mark.why}>
+      {mark.problem}
+    </span>
+  ) : null;
   if (brief)
     return (
-      <div className={`afd-node-code tone-${tone}`} data-code-state={state} title={code.artifact}>
-        {count ? `${count} · ${state}` : state}
+      <div className="afd-node-code-row">
+        <div className={`afd-node-code tone-${tone}`} data-code-state={state} title={artifact}>
+          {count ? `${count} · ${state}` : state}
+        </div>
+        {problem}
       </div>
     );
   return (
     <>
-      <div className="afd-node-sub mono afd-node-artifact" title={code.artifact}>
-        {code.artifact}
+      {/* The name shortens before the version does: the version is what the lens added. */}
+      <div className="afd-node-sub mono afd-node-artifact" title={artifact}>
+        <span className="afd-node-artifact-name">{code.artifact}</span>
+        {mark.version ? (
+          <span className="afd-node-artifact-version" data-code-version>
+            {mark.version}
+          </span>
+        ) : null}
       </div>
-      <div className={`afd-node-code tone-${tone}`} data-code-state={state}>
-        {count ? `${count} · ${state}` : state}
+      <div className="afd-node-code-row">
+        <div className={`afd-node-code tone-${tone}`} data-code-state={state}>
+          {count ? `${count} · ${state}` : state}
+        </div>
+        {problem}
       </div>
     </>
   );

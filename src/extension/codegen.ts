@@ -3,7 +3,7 @@
 // is decided by the core write plan, shared with the MCP server (AFD-19).
 import * as vscode from 'vscode';
 import type { GenerateResult } from '../core/engine/types';
-import { planGenerated } from '../core/engine/writePlan';
+import { planGenerated, type WritePlan } from '../core/engine/writePlan';
 import type { SchemaValidator } from '../core/flow/schema';
 
 export interface CodegenOutcome {
@@ -12,6 +12,10 @@ export interface CodegenOutcome {
   written: vscode.Uri[];
   /** Files that exist but were edited by hand (or are not ours): left alone unless forced. */
   kept: vscode.Uri[];
+  /** AFD-451: those of `kept` nobody decided to keep: what a save or a run still asks about. */
+  open: vscode.Uri[];
+  /** AFD-451: names of those kept with a reason. */
+  accepted: string[];
   removed: vscode.Uri[];
   result?: GenerateResult;
   dir?: vscode.Uri;
@@ -41,11 +45,12 @@ export function rootFromGenerated(flow: vscode.Uri): string | undefined {
   return depth > 0 ? Array.from({ length: depth }, () => '..').join('/') : '.';
 }
 
-export async function generateFlow(
+/** What a save or Generate Code would write for the flow as its editor has it; writes nothing. */
+export async function planFlow(
   document: vscode.TextDocument,
   schema: SchemaValidator,
-  options: { force?: boolean } = {},
-): Promise<CodegenOutcome> {
+  options: { force?: boolean | readonly string[] } = {},
+): Promise<{ plan: WritePlan; dir: vscode.Uri }> {
   const dir = generatedDir(document.uri);
   const plan = await planGenerated(
     document.getText(),
@@ -68,6 +73,15 @@ export async function generateFlow(
       force: options.force,
     },
   );
+  return { plan, dir };
+}
+
+export async function generateFlow(
+  document: vscode.TextDocument,
+  schema: SchemaValidator,
+  options: { force?: boolean | readonly string[] } = {},
+): Promise<CodegenOutcome> {
+  const { plan, dir } = await planFlow(document, schema, options);
   const at = (name: string) => vscode.Uri.joinPath(dir, name);
   if (!plan.ok)
     return {
@@ -75,6 +89,8 @@ export async function generateFlow(
       error: plan.error,
       written: [],
       kept: [],
+      open: [],
+      accepted: [],
       removed: [],
       ...(plan.result ? { result: plan.result } : {}),
     };
@@ -82,6 +98,8 @@ export async function generateFlow(
     ok: true,
     written: [],
     kept: plan.kept.map(at),
+    open: plan.edits.filter((e) => !e.accepted).map((e) => at(e.name)),
+    accepted: plan.edits.filter((e) => e.accepted).map((e) => e.name),
     removed: [],
     result: plan.result,
     dir,

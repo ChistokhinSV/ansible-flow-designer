@@ -16,6 +16,36 @@ function short(ref: string): string {
   return ref.split('.').at(-1) ?? ref;
 }
 
+/**
+ * AFD-449: what Code mode adds to a step's line: the version of what it runs, and a word where the
+ * environment cannot run it as bound (the Code lens's warning chip).
+ */
+export function codeMark(
+  facts: CodeFacts | undefined,
+  node: Ulid,
+): { version?: string; problem?: string; why?: string } {
+  const nf = facts?.nodes[node];
+  if (!nf) return {};
+  const problem =
+    nf.state === 'not-in-ee'
+      ? 'not in environment'
+      : nf.state === 'removed' || nf.state === 'deprecated'
+        ? nf.state
+        : undefined;
+  return {
+    ...(nf.version ? { version: nf.version } : {}),
+    ...(problem
+      ? {
+          problem,
+          why:
+            nf.state === 'not-in-ee'
+              ? `${facts?.environment ?? 'The environment'} does not have ${nf.fqcn ?? 'it'}`
+              : (nf.why ?? `The catalog marks ${nf.fqcn ?? 'it'} as ${nf.state}`),
+        }
+      : {}),
+  };
+}
+
 export function codeLens(doc: FlowDocument, facts: CodeFacts | undefined): LensView {
   const model = modelOf(doc);
   const chips: Record<Ulid, LensChip[]> = {};
