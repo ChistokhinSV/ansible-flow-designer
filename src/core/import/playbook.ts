@@ -210,6 +210,8 @@ class PlaybookImporter {
           ((book.plays[0]?.kind === 'play' && mainPlay(plays)?.name) ||
             basename(book.path).replace(/\.ya?ml$/, '')),
         imported_from: { kind: 'playbook', path: book.path },
+        // AFD-440: a task of a playbook that fails stops its host; the flow means the same.
+        policy: { fail_ports: 'stop' },
         inputs,
       },
       top,

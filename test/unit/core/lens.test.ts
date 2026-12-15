@@ -371,9 +371,18 @@ describe('Mark expected (finding_accepted)', () => {
     expect(validateFlow(after).findings.filter((x) => x.code.includes('decision'))).toEqual([]);
     const back = planCommand(r.text, { kind: 'clearFindingAccept', finding }, ctx);
     expect(back.text).toBe(FLOW);
-    expect(() => planCommand(FLOW, { kind: 'acceptFinding', finding, reason: ' ' }, ctx)).toThrow(
+    const strict = planCommand(
+      FLOW,
+      { kind: 'updateFlow', patch: { policy: { reasons: 'required' } } },
+      ctx,
+    ).text;
+    expect(() => planCommand(strict, { kind: 'acceptFinding', finding, reason: ' ' }, ctx)).toThrow(
       /why/,
     );
+    // AFD-440: optional by default.
+    expect(() =>
+      planCommand(FLOW, { kind: 'acceptFinding', finding, reason: ' ' }, ctx),
+    ).not.toThrow();
   });
 
   it('maintenance_window is set in one edit, normalized, and validated', () => {

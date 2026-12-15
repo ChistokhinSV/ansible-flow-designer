@@ -48,8 +48,9 @@ side by side.
 | `template` / `copy` sources, vars files, `{{ playbook_dir }}/…` in any parameter | paths from the repository root: `{{ afd_repo_root }}/…`, which the generated plays set                                                                                                                        |
 | a rescue task reading `ansible_failed_result`                                    | reads `afd_failed_result` (and `afd_failed_task`), which the failed step keeps                                                                                                                                |
 
-A failure the playbook does not handle stays an open fail port: the banner shows it, because
-Ansible stops that host there too.
+A failure the playbook does not handle stops that host, as Ansible does. The imported flow says so
+itself (**Flow › Unwired fail ports: Stop the failed host**), so such ports are not reported. Set it
+to **Must be wired or accepted** when you want the banner to ask about each one.
 
 These have no one-to-one form and are noted; the import counts them "to check" next to the steps
 ready to run:

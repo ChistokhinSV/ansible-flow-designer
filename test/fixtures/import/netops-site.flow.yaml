@@ -23,6 +23,8 @@ flow:
     enable_secret:
       type: string
       required: true
+  policy:
+    fail_ports: stop
 nodes:
 - id: 01JDPBK0000000000000000001
   key: start

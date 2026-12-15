@@ -337,7 +337,13 @@ describe('sample playbooks to import (Tutorial 5)', () => {
     const doc = parse(flowText(r.doc)) as FlowDocument;
     const findings = validateFlow(doc).findings;
     expect(findings.filter((f) => f.severity === 'error')).toEqual([]);
-    expect(findings.map((f) => f.code)).toEqual(['open-fail-port', 'open-fail-port']);
+    // AFD-440: an imported playbook takes a failed task's host stopping as meant: no warnings.
+    expect(findings.map((f) => f.code)).toEqual([]);
+    expect(
+      validateFlow({ ...doc, flow: { ...doc.flow, policy: undefined } }).findings.map(
+        (f) => f.code,
+      ),
+    ).toEqual(['open-fail-port', 'open-fail-port']);
     expect(optionA.generate(doc, { source: 'site.flow.yaml' }).ok).toBe(true);
     // The tutorial walks through these.
     const keys = (nodes: FlowDocument['nodes']): string[] =>

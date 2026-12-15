@@ -96,22 +96,22 @@ export function decisionItem(
   reason: string,
   by?: string,
 ): Record<string, string> {
-  const who: Record<string, string> = by ? { by } : {};
+  // AFD-440: a decision given without a reason has no reason key.
+  const who: Record<string, string> = { ...(reason ? { reason } : {}), ...(by ? { by } : {}) };
   if (formatOf(doc) >= 2)
     return {
       kind: 'accepted',
       ...(node ? { node } : {}),
       finding: findingOf(area, what),
-      reason,
       ...who,
     };
   switch (area) {
     case 'port':
-      return { node: node as string, port: what, kind: 'open_on_purpose', reason, ...who };
+      return { node: node as string, port: what, kind: 'open_on_purpose', ...who };
     case 'drift':
-      return { node: node as string, kind: 'drift_ignored', item: what, reason, ...who };
+      return { node: node as string, kind: 'drift_ignored', item: what, ...who };
     default:
-      return { kind: 'finding_accepted', finding: what, ...(node ? { node } : {}), reason, ...who };
+      return { kind: 'finding_accepted', finding: what, ...(node ? { node } : {}), ...who };
   }
 }
 

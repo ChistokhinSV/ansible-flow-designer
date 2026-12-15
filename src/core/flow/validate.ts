@@ -25,6 +25,7 @@ import {
 } from './notify';
 import { openFailPorts } from './openPorts';
 import { isRollback } from './patterns';
+import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
 import { refDesign } from './refs';
 import { rollingObstacles } from './rolling';
@@ -169,7 +170,7 @@ export function validateFlow(
       // AFD-72: what happens to the hosts, and the two ways out, in plain words.
       message: quiet
         ? `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go; the step ignores errors (ignore_errors or failed_when: false), so only an undefined variable or a module that cannot run fails its hosts`
-        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept with Reason… to keep it open`,
+        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
       path: entry?.path ?? [],
       node: open.node,
       port: open.port,
@@ -1733,7 +1734,8 @@ function checkDecisions(model: FlowModel, add: (f: Finding) => void): void {
           node: a.node,
         });
     }
-    if (!a.reason?.trim())
+    // AFD-440: only a flow that requires reasons reports a decision without one.
+    if (!a.reason?.trim() && reasonsRequired(model.doc))
       add({
         code: 'decision-no-reason',
         severity: 'warning',

@@ -74,11 +74,28 @@ undo). The next failure port on the level reuses the same Rollback.
 does not land in "Rolled back" just because both end with outcome failed. To merge two ends,
 rewire one port to the other end.
 
+## Choose what an unwired fail port means
+
+A flow says what its authors must do about failures, in the flow's description (click the flow's
+name) under **More**:
+
+- **Unwired fail ports › Must be wired or accepted** (the default): every fail port of a step is a
+  question until it has a wire or is accepted.
+- **Unwired fail ports › Stop the failed host (Ansible's default)**: a step's unwired fail port is
+  not reported. The host that fails there stops and fails the run, as in a plain playbook. An
+  approval's ports still need a wire or a decision. A flow imported from a playbook starts this way.
+- **Accepting a problem or an open port requires a reason**: when ticked, every Accept needs a
+  reason, and a decision without one is reported.
+
+In the file these are `flow.policy.fail_ports` (`handle` or `stop`) and `flow.policy.reasons`
+(`optional` or `required`). Assistants always give a reason when they accept something.
+
 ## Keep a fail port open
 
 Some failures should just fail the run, for example a read-only check during a change window.
-Choose **Accept with Reason…** and give the reason. The flow records it with your Git user name
-(shown here by key; the file stores the node's ID):
+Choose **Accept with Reason…**. The reason is optional: **Accept** records the decision as it is,
+and a reason you type is kept with it. The flow records it with your Git user name (shown here by
+key; the file stores the node's ID):
 
 ```yaml
 decisions:

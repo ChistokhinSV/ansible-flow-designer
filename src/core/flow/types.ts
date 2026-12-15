@@ -303,6 +303,13 @@ export interface FlowHeader {
   outputs?: Contract;
   /** AFD-185: variables set outside the flow at run time (AWX/Kestra extra vars): name -> where. */
   external_vars?: Record<string, string>;
+  /** AFD-440: what the flow asks of its authors (flow/policy.ts). */
+  policy?: {
+    /** An unwired fail port of a step: `handle` (wire or accept it, the default) or `stop`. */
+    fail_ports?: 'handle' | 'stop';
+    /** Accepting something must say why: `optional` (the default) or `required`. */
+    reasons?: 'optional' | 'required';
+  };
 }
 
 export interface FlowDocument {

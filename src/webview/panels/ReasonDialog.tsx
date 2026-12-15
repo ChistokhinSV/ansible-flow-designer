@@ -1,9 +1,12 @@
 // One dialog for every decision recorded with a reason and the Git user name (AFD-35): leave a
-// port open on purpose, ignore a drift item, mark a lens finding as expected. A reason is
-// required; Escape closes only this dialog, so a page behind it (Properties) stays open.
+// port open on purpose, ignore a drift item, mark a lens finding as expected. The reason is
+// optional unless the flow's policy requires reasons, or the caller does (AFD-440); Escape
+// closes only this dialog, so a page behind it (Properties) stays open.
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { reasonsRequired } from '../../core/flow/policy';
 import type { Ack } from '../bus';
 import { useDialogFocus } from '../focus';
+import { useUi } from '../store';
 
 export interface ReasonDialogProps {
   /** Prefix of the element ids (`<id>-title`, `<id>-reason`). */
@@ -15,6 +18,8 @@ export interface ReasonDialogProps {
   submit: string;
   /** The reason already recorded, when the decision exists. */
   initial?: string;
+  /** The reason must be given whatever the flow's policy says (Mark Tested: it is the evidence). */
+  required?: boolean;
   /** Changes when the dialog opens for another target: the reason starts over. */
   target: unknown;
   record(reason: string): Promise<Ack>;
@@ -31,7 +36,10 @@ export function ReasonDialog({
   target,
   record,
   close,
+  required,
 }: ReasonDialogProps) {
+  const policy = useUi((s) => reasonsRequired(s.snapshot?.doc));
+  const needed = required ?? policy;
   const [reason, setReason] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLFormElement>(null);
@@ -44,7 +52,7 @@ export function ReasonDialog({
 
   const onSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!reason.trim()) return;
+    if (needed && !reason.trim()) return;
     const ack = await record(reason);
     if (ack.ok) close();
   };
@@ -68,7 +76,7 @@ export function ReasonDialog({
         <h2 id={`${id}-title`}>{title}</h2>
         <p className="muted">{children}</p>
         <div className="afd-field">
-          <label htmlFor={`${id}-reason`}>Reason (required)</label>
+          <label htmlFor={`${id}-reason`}>Reason ({needed ? 'required' : 'optional'})</label>
           <textarea
             id={`${id}-reason`}
             ref={field}
@@ -83,7 +91,7 @@ export function ReasonDialog({
           <button type="button" className="secondary" onClick={close}>
             Cancel
           </button>
-          <button type="submit" disabled={!reason.trim()}>
+          <button type="submit" disabled={needed && !reason.trim()}>
             {submit}
           </button>
         </div>

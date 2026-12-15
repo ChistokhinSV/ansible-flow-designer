@@ -31,6 +31,7 @@ import { existingLift, liftField, liftName } from './lift';
 import { CURRENT_FORMAT, FormatError, formatOf, migrate } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
+import { reasonsRequired } from './policy';
 import {
   isExitName,
   isFailPort,
@@ -400,6 +401,11 @@ export interface FlowPatch {
    * from, null removes that name; null for the whole map removes them all.
    */
   external_vars?: Record<string, string | null> | null;
+  /** AFD-440: merged by key; a key set to null goes back to its default; null removes all. */
+  policy?: {
+    fail_ports?: 'handle' | 'stop' | null;
+    reasons?: 'optional' | 'required' | null;
+  } | null;
 }
 
 export interface CommandContext {
@@ -453,6 +459,7 @@ const FLOW_ORDER = [
   'inputs',
   'outputs',
   'external_vars',
+  'policy',
 ];
 const SUBFLOW_ORDER = ['nodes', 'edges', 'annotations', 'layout', 'boundary'];
 const ROOT_ORDER = [
@@ -1235,20 +1242,25 @@ function setDecision(
     throw new CommandError('port-connected', `${cmd.port} is wired, so it is not open`);
   }
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why the port stays open');
+  needReason(st.doc, reason, 'Say why the port stays open');
   const decisions = st.doc.decisions ?? [];
   const index = portAccepted(st.doc, cmd.node, cmd.port)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
     const old = decisions[index];
     const ops: ((f: YamlFile) => OpResult)[] = [];
-    if (old?.reason !== reason)
+    if (reason && old?.reason !== reason)
       ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (cmd.by && old?.by !== cmd.by) ops.push((f) => setIn(f, [...base, 'by'], cmd.by as string));
     tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, 'port', cmd.port, cmd.node, reason, cmd.by));
+}
+
+/** AFD-440: a reason is asked for only by a flow whose policy requires reasons. */
+function needReason(doc: FlowDocument, reason: string, message: string): void {
+  if (!reason && reasonsRequired(doc)) throw new CommandError('no-reason', message);
 }
 
 /** A decision item at the end of `decisions` (AFD-51: in the document's format). */
@@ -1281,11 +1293,10 @@ function recordDecision(
   const index = findAccepted(st.doc, area, what, node)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
-    const ops: ((f: YamlFile) => OpResult)[] = [
-      (f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }),
-    ];
+    const ops: ((f: YamlFile) => OpResult)[] = [];
+    if (reason) ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (by) ops.push((f) => setIn(f, [...base, 'by'], by));
-    tx.applyAll(ops);
+    if (ops.length) tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, area, what, node, reason, by));
@@ -1795,7 +1806,7 @@ function ignoreDrift(
   const st = state(tx);
   nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why the code and the design may differ');
+  needReason(st.doc, reason, 'Say why the code and the design may differ');
   if (!cmd.item.trim()) throw new CommandError('bad-item', 'No drift item');
   recordDecision(tx, 'drift', cmd.item, cmd.node, reason, cmd.by);
 }
@@ -2164,6 +2175,19 @@ function updateFlow(tx: YamlTransaction, patch: FlowPatch): void {
       );
     setField(tx, ['flow'], 'maintenance_window', w, FLOW_ORDER);
   }
+  if (patch.policy !== undefined) {
+    const merged: Record<string, string> = { ...(state(tx).doc.flow?.policy ?? {}) };
+    if (patch.policy === null) for (const k of Object.keys(merged)) delete merged[k];
+    for (const [k, v] of Object.entries(patch.policy ?? {})) {
+      const allowed =
+        k === 'fail_ports' ? ['handle', 'stop'] : k === 'reasons' ? ['optional', 'required'] : [];
+      if (v === null) delete merged[k];
+      else if (!allowed.includes(v))
+        throw new CommandError('bad-policy', `policy.${k} cannot be "${v}"`);
+      else merged[k] = v;
+    }
+    setField(tx, ['flow'], 'policy', Object.keys(merged).length ? merged : null, FLOW_ORDER);
+  }
   if (patch.external_vars !== undefined) {
     const merged: Record<string, string> = { ...(state(tx).doc.flow?.external_vars ?? {}) };
     if (patch.external_vars === null) for (const k of Object.keys(merged)) delete merged[k];
@@ -2190,17 +2214,16 @@ function acceptFinding(
   const st = state(tx);
   if (cmd.node) nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why this is expected');
+  needReason(st.doc, reason, 'Say why this is expected');
   if (!cmd.finding.trim()) throw new CommandError('bad-finding', 'No finding');
   // A lens finding is keyed by its id alone (the node may go with it, for Complete IDs).
   const index = findAccepted(st.doc, 'lens', cmd.finding)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
-    const ops: ((f: YamlFile) => OpResult)[] = [
-      (f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }),
-    ];
+    const ops: ((f: YamlFile) => OpResult)[] = [];
+    if (reason) ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (cmd.by) ops.push((f) => setIn(f, [...base, 'by'], cmd.by as string));
-    tx.applyAll(ops);
+    if (ops.length) tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, 'lens', cmd.finding, cmd.node, reason, cmd.by));
@@ -2212,7 +2235,7 @@ function acceptCheck(tx: YamlTransaction, cmd: Extract<FlowCommand, { kind: 'acc
   formatGuard(() => requireFormat(st.doc, 2, 'Accepting a problem'));
   const { node } = nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', `Say why ${node.title} may keep this`);
+  needReason(st.doc, reason, `Say why ${node.title} may keep this`);
   recordDecision(tx, 'check', checkWhat(cmd.code, cmd.subject), cmd.node, reason, cmd.by);
 }
 
