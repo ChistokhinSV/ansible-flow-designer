@@ -7,7 +7,8 @@ node's Details, the mode's panel) stays in the tab beside it, and selecting a no
 Pick a lens in the top bar's **Lens** dropdown (Alt+L opens it); ✕ clears it. Lenses work in every
 mode and never edit the flow. Hover a row to highlight its nodes.
 
-A flow opens in the mode (Design or Code) and with the lens you left it in.
+A flow opens in the mode (Design or Code) and with the lens you left it in, with the same subflows
+expanded and the mini map shown if you asked for it.
 
 A line over the canvas says which lens is on and what it shows. A chip appears only where a step
 has something for the lens. When no step on the level has one, the line says why: no step reads or

@@ -19,11 +19,12 @@ import {
   unreachableFailed,
 } from '../../core/run/words';
 import { readonlyChip, readonlyRows, scenarioChip } from '../../core/scenario/authoring';
+import { openHandEdits } from '../../core/view/handEdits';
 import { chooseMode } from '../actions';
 import { send } from '../bus';
 import type { UiMenuEntry } from '../menu/Menu';
 import { MenuButton } from '../menu/MenuButton';
-import { MODES } from '../modes';
+import { CODE_READS, MODES } from '../modes';
 import { startDebugRun, startRun, startStepRun } from '../runActions';
 import { waitsForApproval } from '../runApproval';
 import { IS_MAC, keysOf } from '../shortcuts';
@@ -51,7 +52,7 @@ export function TopBar() {
   const readonly = useUi((s) => s.scenariosReadonly);
   const embed = useUi((s) => s.embed);
   const lens = useUi((s) => s.lens);
-  const handEdits = useUi((s) => s.handEdits);
+  const handEdits = openHandEdits(useUi((s) => s.handEdits));
   const setLens = useUi((s) => s.setLens);
   const pickLens = (id: (typeof LENSES)[number]['id'] | null) => {
     setLens(id);
@@ -282,7 +283,7 @@ export function readOnlyReason(mode: Mode): string | undefined {
   return mode === 'run'
     ? 'Run mode only reads: switch to Design to change the flow'
     : mode === 'code'
-      ? 'The graph is read-only in Code mode (bindings stay editable): switch to Design'
+      ? `${CODE_READS} Switch to Design to change the graph.`
       : undefined;
 }
 

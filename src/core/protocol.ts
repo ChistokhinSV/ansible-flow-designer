@@ -94,6 +94,8 @@ export interface RunView {
   quiet?: boolean;
   /** AFD-244: the run started at a step, or ran one step alone (skeleton runs only). */
   partial?: { node: Ulid; only: boolean; line: string; stubbed: Ulid[] };
+  /** AFD-451: generated files the run used as edited by hand and kept with a reason. */
+  keptCode?: string[];
   /** AFD-245: an earlier run shown again from the kept runs. */
   past?: boolean;
   /**

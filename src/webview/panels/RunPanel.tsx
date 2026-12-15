@@ -124,6 +124,14 @@ function notStartedWords(run: RunView, words: RunWords): string | undefined {
 }
 
 function describe(run: RunView, words: RunWords): string {
+  const what = describeRun(run, words);
+  // AFD-451: the run did not run exactly what the flow generates: said with the files.
+  return run.keptCode?.length && !notStartedWords(run, words)
+    ? `${what} · ran generated code kept as edited by hand: ${run.keptCode.join(', ')}`
+    : what;
+}
+
+function describeRun(run: RunView, words: RunWords): string {
   const refused = notStartedWords(run, words);
   if (refused) return refused;
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;

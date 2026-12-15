@@ -169,6 +169,8 @@ export interface AcceptTarget {
   title: string;
   /** A problem from the design check (AFD-51, format 2) rather than a lens finding. */
   check?: { code: string; subject?: string };
+  /** AFD-451: a generated file kept as edited by hand: the dialog says Keep, not Accept. */
+  keep?: boolean;
 }
 
 /** Waiting for a node click to finish a port menu action ("Connect to another node…"). */

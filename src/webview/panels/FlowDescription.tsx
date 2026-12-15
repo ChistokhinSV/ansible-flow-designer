@@ -6,6 +6,7 @@ import { modelOf } from '../../core/flow/model';
 import { runtimeKind } from '../../core/flow/status';
 import type { FlowHeader } from '../../core/flow/types';
 import { needsLook, type RepoState, repoLine } from '../../core/view/flowFacts';
+import { openHandEdits } from '../../core/view/handEdits';
 import { chooseMode, run } from '../actions';
 import { send } from '../bus';
 import { StatusIcon } from '../canvas/StatusIcon';
@@ -37,7 +38,7 @@ function RepoLine({ repo, hook }: { repo: RepoState | null; hook: string }) {
 export function FlowDescription() {
   const snapshot = useUi((s) => s.snapshot);
   const repo = useUi((s) => s.repo);
-  const handEdits = useUi((s) => s.handEdits);
+  const handEdits = openHandEdits(useUi((s) => s.handEdits));
   const editable = useEditable();
   const doc = snapshot?.doc;
   if (!doc?.flow) return <p className="muted">No flow loaded.</p>;

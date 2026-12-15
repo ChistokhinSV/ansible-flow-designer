@@ -1,9 +1,9 @@
 # Code mode: design vs code
 
 Switch the top bar to **Code** to see the same graph against the code it runs. Nothing
-is changed for you; every difference comes with actions for both sides. The graph is read-only here
-(no moving, wiring or deleting); bindings stay editable in a node's Details and through the drift
-actions.
+is changed for you; every difference comes with actions for both sides. The graph only reads here
+(no moving, wiring or deleting). Bindings and task settings can be changed, in a node's Details and
+through the drift actions.
 
 ![Code mode](../images/implementation-light.png)
 
@@ -37,6 +37,17 @@ longer follows the design. The Design vs code panel lists each such file of this
   right, still editable.
 - **Overwrite…** writes that one file again from the flow, after asking. Other edited files are left
   alone.
+- **Keep, with Reason…** keeps the file as you edited it and records why in the flow, with your
+  Git user name. While the file and the steps in it stay as they are:
+  - Problems has no warning for it and the Flows view says "code edited by hand, kept";
+  - saving still leaves it alone, and Generate Code skips it without asking;
+  - a run goes ahead and uses it. The Run panel says so, naming the file.
+
+  An edit to the file, or a change to which steps the flow puts in it, ends the choice: the card
+  asks again. **Reopen** on a kept card takes the choice back.
+
+Without one of the three, a run from VS Code is refused while a generated file is edited by hand:
+it would not run what the flow says.
 
 Until then, each of those steps says **edited by hand** on the canvas in Code mode, **Generate
 Code** in the top bar has a dot (its tooltip names the files), and the flow panel says so at its

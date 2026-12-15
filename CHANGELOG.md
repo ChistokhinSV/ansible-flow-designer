@@ -6,12 +6,16 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Keep, with Reason…** on a generated file edited by hand (Code mode, Design vs code): the choice is recorded in the flow, the file stops warning, Generate Code skips it without asking, and a run goes ahead and says which kept files it used. An edit to the file or to its steps asks again; **Reopen** takes the choice back. Until now the only way to run was to overwrite the edit.
 - For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
 - For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
 - **Script steps:** a step can run a shell or Python script from the repository, on each host or on the machine that runs Ansible. Choose **Script** in the **Binding** tab and type its path. The script gets the step's inputs as JSON in `AFD_INPUT`, prints a JSON object for the step's outputs, and an exit code other than 0 sends the host to `failed_hosts`. It runs through Ansible, so it behaves the same in VS Code, AWX and Ansible Flow Server; a check run skips it, and a step that reads its output there fails naming that output (the AI tools' run check warns first). A script skipped because its `creates` path exists keeps the host going; one that prints something other than a JSON object fails the host saying so. A path the flow cannot run is refused at the path field, and a missing script or playbook file is also reported by the AI tools' `flow_validate`. Needs flow format 2.
 
 ### Changed
 
+- **The canvas remembers more:** a flow opens again with the subflows you left expanded, and with the mini map shown where you asked for it.
+- **Code mode says one thing:** the line over the canvas and the reasons on disabled actions read "The graph only reads here. Bindings and task settings can be changed."
+- **Run panel:** the panel and its tab are both called Run.
 - A generated playbook edited by hand shows where the flow is drawn. Code mode's Design vs code panel lists each such file first, with the steps whose code it holds, **Show Changes** (the file beside what Generate Code would write) and **Overwrite…** for that one file. Those steps say "edited by hand" on the canvas, **Generate Code** has a dot, and the flow panel names this flow's files with a link to them.
 - A lens adds its chips to a node under what the mode says of the step. It used to replace that line, so Code mode lost each step's code state and Run mode its hosts while a lens was on.
 - A flow opens in the mode (Design or Code) and with the lens it was left in.

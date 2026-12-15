@@ -12,6 +12,10 @@ export interface CodegenOutcome {
   written: vscode.Uri[];
   /** Files that exist but were edited by hand (or are not ours): left alone unless forced. */
   kept: vscode.Uri[];
+  /** AFD-451: those of `kept` nobody decided to keep: what a save or a run still asks about. */
+  open: vscode.Uri[];
+  /** AFD-451: names of those kept with a reason. */
+  accepted: string[];
   removed: vscode.Uri[];
   result?: GenerateResult;
   dir?: vscode.Uri;
@@ -85,6 +89,8 @@ export async function generateFlow(
       error: plan.error,
       written: [],
       kept: [],
+      open: [],
+      accepted: [],
       removed: [],
       ...(plan.result ? { result: plan.result } : {}),
     };
@@ -92,6 +98,8 @@ export async function generateFlow(
     ok: true,
     written: [],
     kept: plan.kept.map(at),
+    open: plan.edits.filter((e) => !e.accepted).map((e) => at(e.name)),
+    accepted: plan.edits.filter((e) => e.accepted).map((e) => e.name),
     removed: [],
     result: plan.result,
     dir,

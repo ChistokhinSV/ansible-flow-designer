@@ -6,7 +6,7 @@
 import { modelOf } from '../../core/flow/model';
 import { lensCaption } from '../../core/lens/caption';
 import { send } from '../bus';
-import { MODES } from '../modes';
+import { CODE_READS, MODES, RUN_READS } from '../modes';
 import { useUi } from '../store';
 
 export function CanvasCaption() {
@@ -31,7 +31,7 @@ export function CanvasCaption() {
     <div className="afd-canvas-caption" role="status" data-canvas-caption={lens ?? mode}>
       {mode !== 'design' && m ? (
         <p data-caption-mode={mode}>
-          <strong>{m.label} mode</strong> · {m.hint}. The graph only reads here; Design changes it.
+          <strong>{m.label} mode</strong> · {m.hint}. {mode === 'code' ? CODE_READS : RUN_READS}
         </p>
       ) : null}
       {c ? (

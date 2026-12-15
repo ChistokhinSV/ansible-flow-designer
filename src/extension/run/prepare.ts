@@ -32,8 +32,13 @@ export async function prepareRun(
   const generated = await generateFlow(document, schema);
   if (!generated.ok || !generated.result)
     return { ok: false, error: generated.error ?? 'Code generation failed' };
-  if (options.refuseKept && generated.kept.length > 0)
-    return { ok: false, error: 'Generated code was edited by hand: run "Generate Code" first' };
+  // AFD-451: a file kept with a reason does not stop the run; the run says it used it.
+  if (options.refuseKept && generated.open.length > 0)
+    return {
+      ok: false,
+      error:
+        'Generated code was edited by hand: in Code mode, overwrite the file or keep it with a reason',
+    };
   const doc = parseFlow(document.getText()).doc;
   if (!doc) return { ok: false, error: 'The flow does not parse' };
   return { ok: true, folder, generated: generated as Generated, doc };

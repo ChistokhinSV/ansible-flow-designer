@@ -290,7 +290,8 @@ Code's Keyboard Shortcuts ([commands](../reference/commands.md#keyboard)).
 A level opens readable. When it fits at a zoom where titles are at least 11 px, you see all of it
 (at 100% at most); otherwise it fits its width, starting at the top, and the minimap at the bottom
 left shows where you are (or the top left, where the bottom left would cover a step; it stays
-where it is while that corner is clear). **Fit View** (right-click the canvas, or the zoom controls) shows the
+where it is while that corner is clear). Where both corners would cover a step, the zoom controls
+have **Show Mini Map**; that choice is kept when the flow opens again. **Fit View** (right-click the canvas, or the zoom controls) shows the
 whole level as large as the canvas allows, keeping the zoom controls' corner clear when the level
 would reach it; a level that fills the width starts at the top; until you pan or zoom, the view fits again when the canvas
 changes size (the side panel). After you pan or zoom, a selected step that was in view stays
