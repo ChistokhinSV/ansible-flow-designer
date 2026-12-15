@@ -10,6 +10,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GenerateResult } from '../../core/engine/types';
 import { modelOf } from '../../core/flow/model';
+import { flowInputSecret } from '../../core/flow/secretInput';
 import { nodeDesigns } from '../../core/flow/semantic';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
@@ -187,7 +188,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   const runDir = join(runsDir(request.storage, doc.flow.id), id);
   await mkdir(runDir, { recursive: true });
   // Secret inputs travel in an environment variable only; vars.json goes when the run ends.
-  const { plain, secret } = splitInputs(request.inputs);
+  const { plain, secret } = splitInputs(request.inputs, (name) => flowInputSecret(doc, name));
   const secrets = Object.keys(secret).length > 0;
   await writeFile(join(runDir, 'vars.json'), JSON.stringify(plain, null, 2), 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(

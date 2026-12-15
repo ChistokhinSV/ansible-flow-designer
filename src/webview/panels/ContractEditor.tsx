@@ -12,6 +12,7 @@ import {
   originText,
   outputOrigin,
 } from '../../core/flow/origin';
+import { fieldSecret } from '../../core/flow/secretInput';
 import type { Contract, ContractField, ContractType, FlowNode, Ulid } from '../../core/flow/types';
 import { fromText } from '../../core/view/fromText';
 import { defaultText, defaultValue } from '../../core/view/inputDefault';
@@ -351,6 +352,7 @@ function FieldForm({
 }) {
   const id = useId();
   const current = (field ?? { type: 'any' }) as ContractField;
+  const secret = fieldSecret(name, current);
   return (
     // AFS-188: read-only, the fields read as text and the chain's hops still go to their steps.
     <fieldset className="afd-contract-form afd-editable" disabled={readOnly}>
@@ -427,6 +429,40 @@ function FieldForm({
             {flowInputs
               ? 'A run must give it (a default makes it optional).'
               : 'The step fails when nothing gives it.'}
+          </span>
+        </div>
+      ) : null}
+      {side === 'inputs' && !current.targets ? (
+        <div className="afd-field afd-check">
+          {readOnly ? (
+            <span className="afd-value" data-secret-read>
+              {secret ? 'Secret' : 'Not a secret'}
+            </span>
+          ) : (
+            <label>
+              <input
+                type="checkbox"
+                data-input-secret={name}
+                checked={secret}
+                // AFD-442: only a choice against the name's looks is written to the flow.
+                onChange={(e) =>
+                  onChange({
+                    ...current,
+                    secret:
+                      e.target.checked === fieldSecret(name, undefined)
+                        ? undefined
+                        : e.target.checked,
+                  })
+                }
+              />{' '}
+              Secret
+            </label>
+          )}
+          <span className="afd-help">
+            {flowInputs
+              ? 'Typed hidden when a run asks for it; never remembered, stored or shown.'
+              : 'Its value is never recorded or shown.'}
+            {current.secret === undefined && secret ? ' On because of its name.' : ''}
           </span>
         </div>
       ) : null}

@@ -3,8 +3,8 @@
 // facts and runs, the webview shows the fields, and both use these to read and say the same thing.
 
 import { parse as parseYaml } from 'yaml';
+import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
-import { SECRET } from '../import/secrets';
 import { defaultInventory } from '../inventory/origins';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
@@ -14,7 +14,7 @@ export interface LaunchField {
   name: string;
   type: ContractField['type'] | undefined;
   required: boolean;
-  /** Secret-looking (AFD-28): typed hidden, never remembered, never in the webview's state. */
+  /** A secret (AFD-28; AFD-442: by its flag, else its name): typed hidden, never remembered, never in the webview's state. */
   secret: boolean;
   /** The text the field starts with: remembered, else the default, else a suggestion. */
   text: string;
@@ -45,7 +45,7 @@ export function launchFields(
 ): LaunchField[] {
   const out: LaunchField[] = [];
   for (const [name, field] of Object.entries(doc.flow.inputs ?? {})) {
-    const secret = SECRET.test(name);
+    const secret = fieldSecret(name, field);
     out.push({
       name,
       type: field?.type,

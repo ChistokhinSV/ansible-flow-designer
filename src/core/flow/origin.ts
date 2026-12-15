@@ -6,7 +6,7 @@
 // all render the same answer.
 import { stringify } from 'yaml';
 import type { ResultField } from '../catalog/draft';
-import { holdsSecret, SECRET } from '../import/secrets';
+import { holdsSecret } from '../import/secrets';
 import {
   defLabel,
   defsOf,
@@ -25,7 +25,8 @@ import { liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { factSource, setFactNames } from './facts';
 import { exprRefs, refsIn } from './jinja';
 import type { FlowModel } from './model';
-import type { FlowNode, Ulid } from './types';
+import { fieldSecret } from './secretInput';
+import type { ContractField, FlowNode, Ulid } from './types';
 
 export type HopKind =
   | 'nodeInput'
@@ -189,9 +190,10 @@ class Walk {
     return true;
   }
 
-  push(hop: Omit<Hop, 'path'> & { path?: string[] }): Hop {
+  /** AFD-442: `field` is the input the hop stands for: its `secret` flag wins over its name. */
+  push(hop: Omit<Hop, 'path'> & { path?: string[] }, field?: ContractField): Hop {
     const h: Hop = { path: [], ...hop };
-    if (SECRET.test(h.name)) h.secret = true;
+    if (fieldSecret(h.name, field)) h.secret = true;
     this.hops.push(h);
     return h;
   }
@@ -212,47 +214,56 @@ class Walk {
     const dflt = field?.default;
     const level = this.model.nodes.get(node.id)?.level;
     if (from && level) {
-      this.push({
-        kind,
-        label: `input ${name} of ${who}${rest(path)}`,
-        name,
-        path,
-        node: node.id,
-        depth,
-        static: false,
-        ...(dflt !== undefined ? { fallback: originValue(dflt) } : {}),
-        secret: noLog(node) || holdsSecret(dflt) || undefined,
-      });
+      this.push(
+        {
+          kind,
+          label: `input ${name} of ${who}${rest(path)}`,
+          name,
+          path,
+          node: node.id,
+          depth,
+          static: false,
+          ...(dflt !== undefined ? { fallback: originValue(dflt) } : {}),
+          secret: noLog(node) || holdsSecret(dflt) || undefined,
+        },
+        field,
+      );
       this.from(node, level, 'inputs', from, depth);
       return;
     }
     if (dflt !== undefined) {
-      this.push({
-        kind,
-        label: `input ${name} of ${who}: its default`,
-        name,
-        path,
-        node: node.id,
-        depth,
-        value: originValue(dflt),
-        static: !isTemplate(dflt),
-        ...(isTemplate(dflt) ? { template: dflt } : {}),
-        secret: noLog(node) || holdsSecret(dflt) || undefined,
-      });
+      this.push(
+        {
+          kind,
+          label: `input ${name} of ${who}: its default`,
+          name,
+          path,
+          node: node.id,
+          depth,
+          value: originValue(dflt),
+          static: !isTemplate(dflt),
+          ...(isTemplate(dflt) ? { template: dflt } : {}),
+          secret: noLog(node) || holdsSecret(dflt) || undefined,
+        },
+        field,
+      );
       if (isTemplate(dflt)) this.template(node, dflt, depth);
       return;
     }
     // AFD-293: nothing feeds it and no default: the code sets no var, so the step reads the name
     // as Ansible has it for the host.
-    this.push({
-      kind,
-      label: `input ${name} of ${who}: nothing feeds it`,
-      name,
-      path,
-      node: node.id,
-      depth,
-      static: false,
-    });
+    this.push(
+      {
+        kind,
+        label: `input ${name} of ${who}: nothing feeds it`,
+        name,
+        path,
+        node: node.id,
+        depth,
+        static: false,
+      },
+      field,
+    );
     this.outside(node, name, depth);
   }
 
@@ -311,17 +322,20 @@ class Walk {
         : field?.required
           ? 'asked when the run starts, required'
           : 'asked when the run starts, may be left empty';
-    this.push({
-      kind: 'flowInput',
-      label: `flow input ${name}${rest(path)} (${asked}${direct ? '; read directly, as an extra var' : ''})`,
-      name,
-      path,
-      depth,
-      ...(dflt !== undefined ? { value: originValue(dflt) } : {}),
-      static: false,
-      doc: field?.description,
-      secret: holdsSecret(dflt) || undefined,
-    });
+    this.push(
+      {
+        kind: 'flowInput',
+        label: `flow input ${name}${rest(path)} (${asked}${direct ? '; read directly, as an extra var' : ''})`,
+        name,
+        path,
+        depth,
+        ...(dflt !== undefined ? { value: originValue(dflt) } : {}),
+        static: false,
+        doc: field?.description,
+        secret: holdsSecret(dflt) || undefined,
+      },
+      field,
+    );
   }
 
   /** What `node`'s module or role returned, at `path` (`impl.register[.path]`). */
@@ -1092,7 +1106,7 @@ export function flowInputUse(
   const field = model.doc.flow?.inputs?.[name];
   const head = flowInputOrigin(model, name).hops[0];
   const asked = /\((.*)\)$/.exec(head?.label ?? '')?.[1] ?? 'asked when the run starts';
-  const secret = SECRET.test(name) || holdsSecret(field?.default);
+  const secret = fieldSecret(name, field) || holdsSecret(field?.default);
   const readBy: FlowInputReader[] = [];
   const overrides: FlowInputOverride[] = [];
   for (const { node } of model.nodes.values()) {

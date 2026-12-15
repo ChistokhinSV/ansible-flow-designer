@@ -1800,6 +1800,10 @@
                             "description": {
                               "type": "string",
                               "description": "Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it."
+                            },
+                            "secret": {
+                              "type": "boolean",
+                              "description": "Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault)."
                             }
                           },
                           "required": [
@@ -1894,6 +1898,10 @@
                             "description": {
                               "type": "string",
                               "description": "Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it."
+                            },
+                            "secret": {
+                              "type": "boolean",
+                              "description": "Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault)."
                             }
                           },
                           "required": [
@@ -2910,6 +2918,10 @@
                           "description": {
                             "type": "string",
                             "description": "Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it."
+                          },
+                          "secret": {
+                            "type": "boolean",
+                            "description": "Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault)."
                           }
                         },
                         "required": [

@@ -31,6 +31,11 @@ export interface ContractField {
   description?: string;
   /** AFD-187: node inputs: may be undefined when the step runs; the step checks it itself. */
   optional?: boolean;
+  /**
+   * AFD-442: inputs: a secret (true) or not one (false), whatever the name looks like. Absent:
+   * guessed from the name (flow/secretInput).
+   */
+  secret?: boolean;
 }
 
 export type Contract = Record<string, ContractField>;

@@ -4,15 +4,15 @@
 // task result. Ansible renders the values, per host, exactly as the step sees them: nothing is
 // evaluated by the designer. ADR-0038, section "Phase 3".
 //
-// What the task never renders: every input of a `no_log` step, an input with a secret-looking
-// name, and an input whose chain origin marks secret (a vaulted default, a secret-looking name on
+// What the task never renders: every input of a `no_log` step, a secret input (its `secret` flag,
+// AFD-442; without one, a secret-looking name), and an input whose chain origin marks secret (a vaulted default, a secret-looking name on
 // the way). Those are written as a constant marker. A value that holds a vaulted value anywhere
 // inside it (a Jinja macro walks dicts and lists) becomes another marker, since ansible-core before
 // 2.22 hands the plain text of a vaulted value to the callback.
 import type { FlowModel } from '../flow/model';
 import { inputOrigin, noLog } from '../flow/origin';
+import { fieldSecret } from '../flow/secretInput';
 import type { FlowNode } from '../flow/types';
-import { SECRET } from '../import/secrets';
 import type { OutMap } from './yamlWriter';
 
 /** The fact the task sets; the callback reads it from the task's result. */
@@ -39,7 +39,9 @@ const VAULT_MACRO =
 
 /** Whether an input's value must never be rendered for the record (known from the flow). */
 export function secretInput(model: FlowModel, node: FlowNode, name: string): boolean {
-  return noLog(node) || SECRET.test(name) || inputOrigin(model, node, name).secret;
+  return (
+    noLog(node) || fieldSecret(name, node.inputs?.[name]) || inputOrigin(model, node, name).secret
+  );
 }
 
 /**

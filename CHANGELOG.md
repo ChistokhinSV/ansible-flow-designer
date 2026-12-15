@@ -17,6 +17,7 @@ All notable changes to Ansible Flow Designer.
 
 - **Accept with Reason…** no longer needs a reason for an open port, a problem, a drift item or a lens finding: Accept records the decision, and a reason is kept when given. A flow can require reasons again in its settings. Mark Tested still asks why.
 - For pages that embed the canvas: the host can say which menu items it carries out (Expand into Subflow, Insert Shared Subflow, Paste Here, Open in Text Editor and partial runs), and the menu leaves out the rest, so no item does nothing. The packages guide now lists what a host does for each. See [Packages](docs/packages.md#menu-items-the-host-carries-out). VS Code does not change.
+- **Secret** box on an input: tick it for a secret under a harmless name (`device_pin`), untick it for a plain value whose name only looks secret (`api_token_ttl`). A secret input is typed hidden, never remembered and never shown; the launch dialog, the run's files, the AWX survey and the AI tools follow the box. With no choice made, the name decides, as before.
 
 ### Fixed
 

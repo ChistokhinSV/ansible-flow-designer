@@ -3,7 +3,7 @@
 // draws the same. A host picked (Details › For host, the inventory tree) narrows it to that host.
 import { useId } from 'react';
 import { type Origin, originValue } from '../../core/flow/origin';
-import { SECRET } from '../../core/import/secrets';
+import { flowInputSecret } from '../../core/flow/secretInput';
 import type { RecordedInput } from '../../core/run/events';
 import {
   arrivals,
@@ -117,7 +117,7 @@ export function RunValueTip({
     );
   }
   if (given && name in given && model?.doc.flow?.inputs?.[name]) {
-    const secret = SECRET.test(name) || given[name] === '***';
+    const secret = flowInputSecret(model.doc, name) || given[name] === '***';
     return (
       <div className="afd-run-value" data-run-value="flow">
         In this run:{' '}

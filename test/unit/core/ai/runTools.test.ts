@@ -100,8 +100,10 @@ describe('AFD-398: arguments', () => {
   });
 
   it('refuses secrets as arguments: a secret-looking input, a vault password', () => {
-    expect(readLaunch({ inputs: { admin_password: 'x' } })).toMatchObject({
-      error: expect.stringMatching(/admin_password looks like a secret/),
+    // AFD-442: an input is refused once the flow is read (its own flag may say it is not one).
+    expect(agentInputs(doc, { admin_password: 'x' })).toMatchObject({
+      inputs: {},
+      problems: expect.arrayContaining([expect.stringMatching(/admin_password is secret/)]),
     });
     expect(readLaunch({ vault_password: 'x' })).toMatchObject({
       error: expect.stringMatching(/afd\.ai\.vaultPasswordFile/),
