@@ -6,6 +6,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Loop variable and label:** a step with a loop has the fold **More: loop variable and label** under **Repeat for each**, for `loop_control`'s `loop_var` and `label`.
+- **Condition on hover:** the "when", "loop" or "when + loop" line under a step's title says the condition and what the step repeats for when you hover it.
 - **Undo of a step:** the Behavior tab has a fold **Undo: what reverses this step**, with the Binding tab's picker, so what reverses a step no longer has to be typed into the flow file. Rollback builds its "Undo …" steps from these; a step that has one carries a ↶ mark; and on a level with a Rollback the flow check notes each bound step it reverses that does not say what undoes it. The AI tools take `undo` on `add_node` and `update_node`, and `bind` with `as: undo`.
 - For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
 - For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
