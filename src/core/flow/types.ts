@@ -217,6 +217,16 @@ export interface FlowNode {
   condition?: string;
   outcome?: 'success' | 'failed';
   /**
+   * AFD-459: end nodes of the flow: a few words for what a host that ends here came to
+   * ("upgraded", "skipped"). A run counts its hosts by the end they reached and shows this word.
+   */
+  result?: string;
+  /**
+   * AFD-459: task and subflow nodes: the step checks that a host is sound again after a rollback.
+   * Only a host that passed one after its rollback reads "recovery verified".
+   */
+  verifies_recovery?: boolean;
+  /**
    * AFD-439: approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per
    * run with the values of the hosts that reached the step, and shown to the person: what an
    * approver decides on, what a finished run says.

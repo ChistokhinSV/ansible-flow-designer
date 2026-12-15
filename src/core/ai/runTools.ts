@@ -23,6 +23,7 @@ import {
   retryWarning,
 } from '../run/debug';
 import { type LaunchFacts, parseInput } from '../run/launch';
+import { hostOutcomes, outcomeCounts, outcomeCountsText, recoveryText } from '../run/outcome';
 import {
   type FailureFilters,
   type InspectAnswer,
@@ -799,6 +800,15 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         ...outcome.slice(0, 12).map(([h, why]) => `- ${h}: ${CUT(why, 300)}`),
       );
     if (s.stoppedEarly) lines.push('The run stopped early: the outcome play never ran.');
+    // AFD-459: each host once, by the end it reached; a rollback said as what the run knows.
+    if (view.state !== 'running' && s.hosts.length) {
+      const outcomes = hostOutcomes(model.doc, s, { stopped: !!view.stoppedAt });
+      lines.push('', `Where hosts ended: ${outcomeCountsText(outcomeCounts(model.doc, outcomes))}`);
+      for (const h of outcomes) {
+        const recovery = recoveryText(h);
+        if (recovery) lines.push(`- ${h.name}: ${recovery}`);
+      }
+    }
     if (s.outputs && Object.keys(s.outputs).length)
       lines.push('', `Flow outputs: ${CUT(JSON.stringify(s.outputs), 4000)}`);
     else if (s.outputsTooLarge) lines.push('', 'Flow outputs: larger than a run keeps; left out.');

@@ -88,6 +88,33 @@ it back.
 does not land in "Rolled back" just because both end with outcome failed. To merge two ends,
 rewire one port to the other end.
 
+### Say what the hosts came to, and check a rollback
+
+A run counts its hosts once each by the end they reached: "5 hosts: 2 upgraded · 2 skipped · 1
+rolled back". Two settings make that count say what you mean.
+
+- **Result label** (an end of the flow, Details › Step): a few words for what a host that ends
+  there came to, such as `upgraded` or `skipped`. It shows under the end on the canvas. Without
+  one the count shows the end's title. An end inside a subflow is an exit and has no label.
+- **Verifies the recovery** (a task or a subflow, Details › Behavior): mark the step that checks a
+  host after a rollback, such as a ping, a version check or a service test. Wire it after the
+  rollback.
+
+A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
+
+| The run shows                            | When                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------ |
+| rollback ran · recovery **verified**     | it then passed a step marked Verifies the recovery                       |
+| rollback ran · recovery **failed**       | the rollback failed for it, or it failed the step that verifies          |
+| rollback ran · recovery **not verified** | no such step, it never reached one, or the step was skipped for the host |
+- Such a host is counted once, as **rolled back**, also when it goes on to a failed end.
+- A step skipped for a host (a `when` that was false, a script in a check run) verifies nothing.
+  This is known for a step bound to a module or a script; inside a role or a rolling subflow a
+  skipped task is not seen.
+- A flow with a rollback and no verifying step gets the note `rollback-not-verified`. Accept it
+  when nothing can be checked.
+- The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.
+
 ## Choose what an unwired fail port means
 
 A flow says what its authors must do about failures, in the flow's description (click the flow's

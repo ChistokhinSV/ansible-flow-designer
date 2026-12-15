@@ -154,6 +154,7 @@ export function validateFlow(
   checkReferences(model, add);
   checkDecisions(model, add);
   checkUnreachableRollback(model, add);
+  checkRecoveryVerified(model, add);
   checkUndoMissing(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
@@ -910,6 +911,23 @@ function checkConditions(
           ? `${label(node)} has a summary, and it is an exit of a subflow: the run does not end there, so nothing renders or shows it`
           : `${label(node)} has a summary, and only an approval or an end of the flow shows one`,
       path: [...path, 'summary'],
+      node: node.id,
+    });
+  // AFD-459: hosts end at the flow's ends, and only a step checks a host.
+  if (typeof node.result === 'string' && !(node.type === 'end' && level === ROOT))
+    add({
+      code: 'result-not-shown',
+      severity: 'warning',
+      message: `${label(node)} has a result label, and only an end of the flow (not a subflow's exit) has one`,
+      path: [...path, 'result'],
+      node: node.id,
+    });
+  if (node.verifies_recovery === true && node.type !== 'task' && node.type !== 'subflow')
+    add({
+      code: 'verifies-not-step',
+      severity: 'warning',
+      message: `${label(node)}: only a task or a subflow verifies a recovery`,
+      path: [...path, 'verifies_recovery'],
       node: node.id,
     });
   if (node.type === 'decision' && typeof node.condition === 'string') {
@@ -1697,6 +1715,26 @@ function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 /** D-09: you cannot roll back a device you cannot reach. */
+/**
+ * AFD-459: a flow that rolls back and never checks the host afterwards: said once, on its first
+ * rollback step, as a note. A run of it reads "recovery not verified" for every such host.
+ */
+function checkRecoveryVerified(model: FlowModel, add: (f: Finding) => void): void {
+  let first: { node: FlowNode; path: Finding['path'] } | undefined;
+  for (const { node, path } of model.nodes.values()) {
+    if (node.verifies_recovery === true && !node.disabled) return;
+    if (!first && isRollback(node) && !node.disabled) first = { node, path };
+  }
+  if (first)
+    add({
+      code: 'rollback-not-verified',
+      severity: 'info',
+      message: `${label(first.node)} rolls hosts back, and no step verifies the recovery`,
+      path: first.path,
+      node: first.node.id,
+    });
+}
+
 function checkUnreachableRollback(model: FlowModel, add: (f: Finding) => void): void {
   for (const { edge, path } of model.edges.values()) {
     if (edge?.from?.port !== 'unreachable') continue;

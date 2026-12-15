@@ -927,6 +927,16 @@ const SCENARIOS: Scenario[] = [
       expect(ran('[change/apply]', 'h03') || ran('[apply]', 'h03')).toBe(true);
       expect(ran('[change/apply]', 'h01') || ran('[apply]', 'h01')).toBe(false);
       expect(run.outcome.size).toBe(0);
+      // AFD-459: the hosts a step's own task was skipped for (its `when` was false) are in the
+      // run's summary: they left by ok_hosts without the step doing its work.
+      const summary = summarizeRun(
+        run.events.map((e) => JSON.stringify(e)).join(String.fromCharCode(10)),
+        {},
+      );
+      const failSome = Object.entries(summary.skipped ?? {}).find(([, hosts]) =>
+        hosts.includes('h01'),
+      );
+      expect(failSome?.[1]).toEqual(['h01', 'h03']);
     },
   },
   // AFD-275: Python and shell scripts from the repository, on the controller and on the targets.

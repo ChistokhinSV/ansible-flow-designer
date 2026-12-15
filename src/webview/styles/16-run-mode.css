@@ -432,6 +432,14 @@
   gap: 4px;
 }
 
+/* AFD-459: what a rollback left known of each host it ran for. */
+.afd-run-recovery {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
 /* AFD-439: a step's rendered summary: text the flow computed, set apart from the run's own words. */
 .afd-run-summary {
   margin: 6px 0;

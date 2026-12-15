@@ -717,6 +717,16 @@ const NodeBody = memo(function NodeBody({
       <>
         <Title node={node} />
         {BAR.has(node.type) ? null : <LensChips id={node.id} />}
+        {node.type === 'end' && node.result?.trim() ? (
+          // AFD-459: the word a run counts the hosts that end here by, under the end.
+          <span
+            className="afd-end-result"
+            data-end-result
+            title="Result label: a run counts the hosts that end here by this word"
+          >
+            {node.result.trim()}
+          </span>
+        ) : null}
       </>
     );
   }

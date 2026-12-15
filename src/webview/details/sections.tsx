@@ -440,6 +440,7 @@ export function TypeFields({
               <option value="failed">failed</option>
             </select>
           </div>
+          <ResultField node={node} patch={patch} />
           <SummaryField node={node} patch={patch} />
         </>
       );
@@ -502,6 +503,22 @@ export function HandlingFields({
                 </option>
               ))}
             </select>
+          </div>
+          <div className="afd-field afd-check">
+            <label>
+              <input
+                type="checkbox"
+                checked={node.verifies_recovery === true}
+                onChange={(e) => patch({ verifies_recovery: e.target.checked ? true : null })}
+                data-verifies-recovery
+              />{' '}
+              Verifies the recovery
+            </label>
+            <span className="afd-help">
+              For a step that checks a host after a rollback. Only a host that passes it reads
+              “recovery verified” in a run; without one a run says that the rollback ran, not that
+              the host is sound again.
+            </span>
           </div>
           {node.type === 'task' ? <NotifyFields node={node} patch={patch} /> : null}
         </>
@@ -629,6 +646,26 @@ function ApprovalFields({
         approve by themselves.
       </p>
     </>
+  );
+}
+
+/**
+ * AFD-459: an end's result label: the word a run's count shows for the hosts that end here
+ * ("2 upgraded · 1 skipped"). An end inside a subflow is an exit: no host ends there.
+ */
+function ResultField({ node, patch }: { node: FlowNode; patch(p: Record<string, unknown>): void }) {
+  const top = useUi((s) =>
+    s.snapshot?.doc ? modelOf(s.snapshot.doc).nodes.get(node.id)?.level : undefined,
+  );
+  if (top !== ROOT) return null;
+  return (
+    <CommitField
+      label="Result label"
+      help={`A few words for what a host that ends here came to. A run counts its hosts by the end they reached and shows this word; left empty, it shows the title (${node.title || node.key}).`}
+      value={node.result ?? ''}
+      placeholder={node.outcome === 'failed' ? 'e.g. failed' : 'e.g. upgraded, skipped'}
+      onCommit={(v) => patch({ result: v.trim() ? v.trim() : null })}
+    />
   );
 }
 

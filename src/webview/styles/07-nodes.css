@@ -163,6 +163,22 @@
   min-width: 0;
 }
 
+/* AFD-459: an end's result label, under the end: outside its box, so the end keeps its size. */
+.afd-end-result {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 2px;
+  max-width: 180px;
+  font-size: var(--afd-font-small, 11px);
+  color: var(--afd-muted, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .afd-node-title {
   font-weight: 600;
   font-size: var(--afd-font-node-title);
