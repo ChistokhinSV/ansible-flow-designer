@@ -1,4 +1,4 @@
-// AFD-441: which launch configuration Run on Server uses, and what a new one is made of. Pure, so
+// AFD-441: which operation (AFD-461; the server's launch configuration before) Run on Server uses, and what a new one is made of. Pure, so
 // the extension only asks the questions.
 import type { RunnerConfig, RunnerConfigOffer } from './client';
 

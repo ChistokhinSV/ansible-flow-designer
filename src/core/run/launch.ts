@@ -203,7 +203,7 @@ export interface LaunchPlan {
   environment: string;
   /** AFD-257: the inventory the run reads: the setting, or what ansible.cfg names. */
   inventory?: string;
-  /** AFD-300: the host keeps these inputs as a launch configuration (Ansible Flow Server). */
+  /** AFD-300: the host keeps these inputs as an operation (Ansible Flow Server). */
   canSave?: boolean;
   /**
    * AFD-355: per input, where it goes in one line (the steps that read it, its default, what it

@@ -32,14 +32,14 @@ shown.
 }
 ```
 
-| Attribute     | Meaning                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------- |
-| `flow`        | the `.flow.yaml` to debug                                                                   |
-| `mode`        | `check` (check mode, the default) or `real` (asks first, naming the hosts, as Run for Real) |
-| `stopOnEntry` | pause before the first step                                                                 |
-| `inputs`      | flow input values; the ones left out are asked for. Never put a secret here                 |
-| `target`      | `local` (the default) or `server`: see [on Ansible Flow Server](#on-ansible-flow-server)    |
-| `config`      | with `target` `server`: the launch configuration's name, when the flow has several          |
+| Attribute     | Meaning                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `flow`        | the `.flow.yaml` to debug                                                                                    |
+| `mode`        | `check` (check mode, the default) or `real` (asks first, naming the hosts, as Run for Real)                  |
+| `stopOnEntry` | pause before the first step                                                                                  |
+| `inputs`      | flow input values; the ones left out are asked for. Never put a secret here                                  |
+| `target`      | `local` (the default) or `server`: see [on Ansible Flow Server](#on-ansible-flow-server)                     |
+| `operation`   | with `target` `server`: the server operation's name, when several run the flow (`config` before, still read) |
 
 A debug run in check mode is like any check mode run: bound steps report what they would change,
 and a step set to run even in a check (`check_mode: false`) changes the hosts. The launch dialog
@@ -53,7 +53,7 @@ cannot reach) is debugged there, from VS Code. Set the server up first:
 
 - **Run ▾ › Debug on Server** in the designer's top bar, **Ansible Flow: Debug on Server** in the
   Command Palette, or a launch configuration with `"target": "server"`.
-- The run goes on the server, with the flow's launch configuration; the session is VS Code's
+- The run goes on the server, with the flow's operation; the session is VS Code's
   debugger as for a local run: pause points, Step, Continue, Retry, Variables, Watch, the Debug
   Console and the canvas all work the same.
 - **In check mode your work is sent** when it differs from the server's commit (HEAD not pushed,

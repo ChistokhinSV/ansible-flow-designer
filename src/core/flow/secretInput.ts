@@ -1,6 +1,6 @@
 // AFD-442: whether an input is a secret. Its own `secret` flag decides; with none, the name does
 // (the import's rule, AFD-28). One place, so the launch dialog, the prompts, the run's files, the
-// tools and a server's launch configurations agree.
+// tools and a server's operations agree.
 import { SECRET } from '../import/secrets';
 import type { ContractField, FlowDocument } from './types';
 

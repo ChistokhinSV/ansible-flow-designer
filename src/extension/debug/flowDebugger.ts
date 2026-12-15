@@ -126,7 +126,7 @@ function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
         return launchOnServer(doc, deps, {
           mode: given?.mode ?? (args.mode === 'real' ? 'real' : 'check'),
           inputs: given?.inputs ?? args.inputs,
-          ...(args.config ? { config: args.config } : {}),
+          ...((args.operation ?? args.config) ? { config: args.operation ?? args.config } : {}),
           environment: serverEnvironment(doc.uri),
           inventory: vscode.workspace
             .getConfiguration('afd', doc.uri)

@@ -114,7 +114,7 @@ describe('launch dialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('Save as Launch Configuration only where the host offers it; no secrets, the dialog stays (AFD-300)', () => {
+  it('Save as Operation only where the host offers it; no secrets, the dialog stays (AFD-300)', () => {
     expect(within(open()).queryByRole('button', { name: /Save as Launch/ })).toBeNull();
     cleanup();
     const dialog = open({ ...plan, canSave: true });
@@ -122,7 +122,7 @@ describe('launch dialog', () => {
       fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
     type(/devices/, 'lab, core');
     type(/enable_secret/, 'S3cr3t!');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save as Launch Configuration…' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save as Operation…' }));
     expect(sent('launchSave')).toEqual([
       {
         type: 'launchSave',

@@ -60,7 +60,9 @@ export interface DebugLaunchArgs {
   launch?: string;
   /** AFD-446: where the run goes: here (the default) or on Ansible Flow Server. */
   target?: 'local' | 'server';
-  /** AFD-446: the server's launch configuration, by name, when the flow has several. */
+  /** AFD-446: the server's operation, by name, when the flow has several. */
+  operation?: string;
+  /** What `operation` was called before AFD-461: still read, so a launch.json keeps working. */
   config?: string;
   /** AFD-446: an attach request: the server run's id (the flow's last debug run when left out). */
   run?: string;

@@ -1,6 +1,6 @@
 {
   "about": "The exchanges with Ansible Flow Server that a client (the VS Code extension's runner target) relies on. The server replays them against its routes; a client replays them against a mock. See contract/README.md.",
-  "version": 1,
+  "version": 2,
   "world": {
     "users": [
       {
@@ -42,7 +42,7 @@
       "files": "repo",
       "library": true
     },
-    "launchConfigs": [
+    "operations": [
       {
         "name": "Hello",
         "flowFile": "flows/hello.flow.yaml",
@@ -75,7 +75,7 @@
             }
           },
           "features": {
-            "$items": "$string"
+            "$includes": "operations"
           }
         }
       }
@@ -274,10 +274,10 @@
       }
     },
     {
-      "name": "a project's launch configurations",
+      "name": "a project's operations",
       "request": {
         "method": "GET",
-        "path": "/api/v1/projects/${project}/launch-configs",
+        "path": "/api/v1/projects/${project}/operations",
         "token": "omar"
       },
       "response": {
@@ -300,7 +300,7 @@
       "name": "what a launch would run",
       "request": {
         "method": "POST",
-        "path": "/api/v1/launch-configs/${config}/check",
+        "path": "/api/v1/operations/${config}/check",
         "token": "omar",
         "body": {
           "mode": "check"
@@ -333,7 +333,7 @@
       "name": "what stands in the way, by field",
       "request": {
         "method": "POST",
-        "path": "/api/v1/launch-configs/${config}/check",
+        "path": "/api/v1/operations/${config}/check",
         "token": "omar",
         "body": {
           "inputs": {
@@ -359,7 +359,7 @@
       "name": "a read-only token launches nothing",
       "request": {
         "method": "POST",
-        "path": "/api/v1/launch-configs/${config}/launch",
+        "path": "/api/v1/operations/${config}/launch",
         "token": "omar-read",
         "body": {}
       },
@@ -375,7 +375,7 @@
       "name": "launch: the run is queued",
       "request": {
         "method": "POST",
-        "path": "/api/v1/launch-configs/${config}/launch",
+        "path": "/api/v1/operations/${config}/launch",
         "token": "omar",
         "body": {
           "mode": "check"
@@ -466,10 +466,10 @@
       }
     },
     {
-      "name": "a launch configuration of a flow in a newer format is refused, at its field",
+      "name": "an operation of a flow in a newer format is refused, at its field",
       "request": {
         "method": "POST",
-        "path": "/api/v1/projects/${project}/launch-configs",
+        "path": "/api/v1/projects/${project}/operations",
         "token": "dana",
         "body": {
           "name": "Next",

@@ -46,6 +46,7 @@ function sample(pattern: unknown): unknown {
   if (pattern && typeof pattern === 'object') {
     const p = pattern as Record<string, unknown>;
     if ('$items' in p) return [sample(p.$items)];
+    if ('$includes' in p) return [sample(p.$includes)];
     if ('$contains' in p) return `… ${p.$contains} …`;
     return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, sample(v)]));
   }
@@ -113,7 +114,7 @@ describe('the server client, against the contract', () => {
     expect(incompatible(meta, meta.designer.format)).toBeUndefined();
   });
 
-  it('finds the project, its launch configuration, what a launch would run', async () => {
+  it('finds the project, its operation, what a launch would run', async () => {
     const [project] = await omar().projects('net');
     expect(project).toMatchObject({ key: 'edge', gitPath: '/git/net/edge.git' });
     const [config] = await omar().configs(project?.id as string);
@@ -177,6 +178,7 @@ describe('the server client refuses', () => {
     version: '0.1.0',
     api: 'v1',
     designer: { version: '0.85.0', format: 2, formats: [1, 2] },
+    features: ['operations'],
     ...extra,
   });
 
@@ -184,6 +186,15 @@ describe('the server client refuses', () => {
     expect(incompatible(meta({ api: 'v2' }), 2)).toMatch(/speaks API v2/);
     expect(incompatible(meta(), 3)).toMatch(/format 3.*upgrade the server/);
     expect(incompatible(meta({ name: 'Something else' }), 2)).toMatch(/not an Ansible Flow Server/);
+    // AFD-461: a server from before operations would answer 404 to every call: said up front.
+    expect(
+      incompatible(meta({ version: '1.3.2', features: ['launch-configs', 'runs'] }), 2),
+    ).toMatch(
+      /Ansible Flow Server 1\.3\.2 is older .* needs a server with operations \(1\.4 or newer\)/,
+    );
+    expect(incompatible(meta({ features: undefined }), 2)).toMatch(
+      /needs a server with operations/,
+    );
   });
 
   it('to send the token in clear to another machine, unless allowed', async () => {

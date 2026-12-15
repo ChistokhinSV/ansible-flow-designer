@@ -1,4 +1,4 @@
-// Run on Ansible Flow Server (AFD-276): the flow's launch configuration on the server, launched
+// Run on Ansible Flow Server (AFD-276): the flow's operation on the server (AFD-461), launched
 // with the flow inputs, followed until it ends and shown on the canvas like local runs. The server
 // runs its own commit of the project (the configuration's, else the newest of its branch); the
 // confirmation says which and warns when the local HEAD differs. The server's access levels and
@@ -168,7 +168,7 @@ export async function projectOf(
 }
 
 /**
- * AFD-441: a first launch configuration made from here, so a new flow reaches a server check
+ * AFD-441: a first operation made from here, so a new flow reaches a server check
  * without the browser: Check mode, the inventory ansible.cfg names (or the one picked), the
  * credentials picked. Undefined when the person cancels.
  */
@@ -186,7 +186,7 @@ async function makeConfig(
   if (ask) {
     const make = 'Make';
     const go = await vscode.window.showInformationMessage(
-      `No launch configuration yet. Make "${name}" (check mode)?`,
+      `No operation runs this flow yet. Make "${name}" (check mode)?`,
       { modal: true },
       make,
     );
@@ -216,14 +216,12 @@ async function makeConfig(
       ...(credentials.length ? { credentials } : {}),
     });
   } catch (e) {
-    throw new Error(
-      `${flowFile} has no launch configuration, and none was made: ${(e as Error).message}`,
-    );
+    throw new Error(`${flowFile} has no operation, and none was made: ${(e as Error).message}`);
   }
 }
 
 /**
- * The launch configuration of this flow: the only one; with several, the one picked (the one used
+ * The operation of this flow: the only one; with several, the one picked (the one used
  * last comes first, so Enter repeats it, and New… makes another); with none, one made here.
  */
 async function configOf(
@@ -238,7 +236,7 @@ async function configOf(
   const taken = every.map((c) => c.name);
   if (options.named) {
     const found = all.find((c) => c.name === options.named || c.id === options.named);
-    if (!found) throw new Error(`No launch configuration ${options.named}`);
+    if (!found) throw new Error(`No operation ${options.named} runs this flow`);
     return found;
   }
   const key = configKey(client.base, flow.file);
@@ -252,9 +250,9 @@ async function configOf(
         description: `${config.mode}${config.inventory ? `, ${config.inventory}` : ''}${lastUsed ? ', used last' : ''}`,
         config: config as RunnerConfig | undefined,
       })),
-      { label: '$(add) New launch configuration…', config: undefined },
+      { label: '$(add) New operation…', config: undefined },
     ],
-    { title: `Launch configuration on ${client.base}`, ignoreFocusOut: true },
+    { title: `Operation on ${client.base}`, ignoreFocusOut: true },
   );
   if (!pick) return undefined;
   const config =
@@ -473,7 +471,7 @@ export async function attachOnServer(
   const runId = options.run ?? (kept?.base === client.base ? kept.run : undefined);
   if (!runId)
     return fail(
-      'No debug run of this flow on the server to attach to: start one with Debug on Server, or name it (run) in the configuration',
+      'No debug run of this flow on the server to attach to: start one with Debug on Server, or name it (run) in launch.json',
     );
   let run: RunnerRun;
   try {
@@ -572,7 +570,7 @@ export async function launchOnServer(
     dev?: boolean;
     /**
      * AFD-438: for a dev run: the server environment (its name) and the inventory (a path in the
-     * repository) the work runs in, in place of the launch configuration's.
+     * repository) the work runs in, in place of the operation's.
      */
     environment?: string;
     inventory?: string;
@@ -645,7 +643,7 @@ export async function launchOnServer(
     if (options.environment || relative) {
       if (!features.includes('environments'))
         chosenLine =
-          "This server runs your work in the launch configuration's environment and inventory (a newer server takes the ones chosen here)";
+          "This server runs your work in the operation's environment and inventory (a newer server takes the ones chosen here)";
       else {
         if (options.environment) {
           const env = (await client.environments(project.workspace)).find(
@@ -730,7 +728,7 @@ export async function launchOnServer(
         modal: true,
         detail: [
           `Server: ${client.base}`,
-          `Launch configuration: ${config.name}`,
+          `Operation: ${config.name}`,
           `Commit: ${launch.commit.slice(0, 12)}`,
           `Targets: ${launch.targets.length} (${launch.targets.slice(0, 8).join(', ')}${launch.targets.length > 8 ? ', …' : ''})`,
         ].join('\n'),
@@ -741,7 +739,7 @@ export async function launchOnServer(
   } else if (!(deps.testMode && options.yes)) {
     const detail = [
       `Server: ${client.base}`,
-      `Launch configuration: ${config.name}`,
+      `Operation: ${config.name}`,
       `Commit: ${launch.commit.slice(0, 12)}${launch.ref ? ` (newest of ${launch.ref})` : ''}`,
       `Targets: ${launch.targets.length} (${launch.targets.slice(0, 8).join(', ')}${launch.targets.length > 8 ? ', …' : ''})`,
       ...(launch.inventory ? [`Inventory: ${launch.inventory}`] : []),

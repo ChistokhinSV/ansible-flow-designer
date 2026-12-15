@@ -1,4 +1,4 @@
-// AFD-441: Run on Server with no launch configuration, or with several: which one is offered
+// AFD-441: Run on Server with no operation (AFD-461), or with several: which one is offered
 // first, how a new one is named and what is asked for it, and the two calls that make it.
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -16,7 +16,7 @@ const config = (id: string, name: string): RunnerConfig => ({
   mode: 'check',
 });
 
-describe('which launch configuration Run on Server uses', () => {
+describe('which operation Run on Server uses', () => {
   it('puts the one used last first, and keeps every other in reach', () => {
     const all = [config('a', 'Lab'), config('b', 'Edge'), config('c', 'Core')];
     expect(configChoices(all, 'b').map((c) => [c.config.name, c.lastUsed])).toEqual([
@@ -50,7 +50,7 @@ describe('which launch configuration Run on Server uses', () => {
   });
 });
 
-describe('making a launch configuration on the server', () => {
+describe('making an operation on the server', () => {
   const posted: unknown[] = [];
   let offer: { status: number; body: unknown };
   let server: Server;
@@ -66,7 +66,7 @@ describe('making a launch configuration on the server', () => {
           res.writeHead(status, { 'content-type': 'application/json' });
           res.end(JSON.stringify(body));
         };
-        if (req.method === 'POST' && req.url === '/api/v1/projects/p1/launch-configs') {
+        if (req.method === 'POST' && req.url === '/api/v1/projects/p1/operations') {
           const body = JSON.parse(text);
           posted.push(body);
           return json(201, { id: 'c1', ...body });

@@ -33,10 +33,15 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- **Operations, and Ansible Flow Server 1.4:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 1.4 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
+  - "Launch configuration" reads "Operation" in the pick, the confirmations and the messages; **New launch configuration…** is **New operation…**.
+  - **Save as Launch Configuration…** in the launch dialog is **Save as Operation…**.
+  - In `launch.json`, `config` (the server's launch configuration by name) is `operation`; `config` is still read.
+  - For hosts and scripts: the contract with the server (`@ansible-flow/assets`) is version 2: `/api/v1/projects/<id>/launch-configs` is `/api/v1/projects/<id>/operations`, `/api/v1/launch-configs/<id>/check` and `/launch` are `/api/v1/operations/<id>/check` and `/launch`, and the server's `meta.features` names `operations`.
 - **Accept with Reason…** no longer needs a reason for an open port, a problem, a drift item or a lens finding: Accept records the decision, and a reason is kept when given. A flow can require reasons again in its settings. Mark Tested still asks why.
 - For pages that embed the canvas: the host can say which menu items it carries out (Expand into Subflow, Insert Shared Subflow, Paste Here, Open in Text Editor and partial runs), and the menu leaves out the rest, so no item does nothing. The packages guide now lists what a host does for each. See [Packages](docs/packages.md#menu-items-the-host-carries-out). VS Code does not change.
 - **Secret** box on an input: tick it for a secret under a harmless name (`device_pin`), untick it for a plain value whose name only looks secret (`api_token_ttl`). A secret input is typed hidden, never remembered and never shown; the launch dialog, the run's files, the AWX survey and the AI tools follow the box. With no choice made, the name decides, as before.
-- **Run on Server** no longer stops at a flow with no launch configuration: it offers to make one in check mode, asking the inventory and credentials only when there is a choice. With several configurations it asks which at each run, the one used last first, and **New launch configuration…** makes another.
+- **Run on Server** no longer stops at a flow with no operation on the server: it offers to make one in check mode, asking the inventory and credentials only when there is a choice. With several operations it asks which at each run, the one used last first, and **New operation…** makes another.
 - **The canvas remembers more:** a flow opens again with the subflows you left expanded, and with the mini map shown where you asked for it.
 - **Code mode says one thing:** the line over the canvas and the reasons on disabled actions read "The graph only reads here. Bindings and task settings can be changed."
 - **Run panel:** the panel and its tab are both called Run.

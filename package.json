@@ -5211,9 +5211,14 @@
                 "default": "local",
                 "description": "local: the run goes in this folder's Ansible environment; server: on Ansible Flow Server (afd.runner.url), in its network. In check mode your work is sent when it differs from the server's."
               },
+              "operation": {
+                "type": "string",
+                "description": "target server: the operation's name, when several run the flow."
+              },
               "config": {
                 "type": "string",
-                "description": "target server: the launch configuration's name, when the flow has several."
+                "description": "The old name of operation.",
+                "deprecationMessage": "Use operation: the server calls its launch configurations operations."
               }
             }
           },
