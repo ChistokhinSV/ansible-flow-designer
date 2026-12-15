@@ -9,6 +9,8 @@ export interface ImportResult {
   /** What did not map one to one, as sentences for the user. */
   notes: string[];
   counts: { steps: number; implemented: number; drafts: number };
+  /** AFD-436: variables the steps read that nothing in the source sets, sorted (see the note). */
+  unknown?: string[];
 }
 
 /**

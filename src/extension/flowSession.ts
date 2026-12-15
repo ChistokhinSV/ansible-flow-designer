@@ -227,6 +227,10 @@ export class FlowSession implements vscode.Disposable {
   lastRun: RunView | null = null;
   /** AFD-340: the repository's variables as last sent, and the request they answer. */
   private vars?: { key: string; index: VarIndex | null };
+  /** AFD-436: the repository's variables as last read for this flow, if they were. */
+  get varIndex(): VarIndex | undefined {
+    return this.vars?.index ?? undefined;
+  }
   private varsAsked?: string;
   /** Lens facts (M8) and code sync (M6), each in its own controller (AFD-38). */
   private readonly lens: LensController;

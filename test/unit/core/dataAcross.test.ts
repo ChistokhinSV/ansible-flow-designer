@@ -407,6 +407,28 @@ describe('inputs nothing feeds (AFD-106)', () => {
     expect(codes(doc, 'input-unfed')).toEqual([]);
   });
 
+  it('a required subflow input with no source and no default is a warning (AFD-430)', () => {
+    const doc = docOf(fixture());
+    const rollback = entry(doc, 'rollback').node;
+    rollback.inputs = { ...rollback.inputs, api_token: { type: 'string', required: true } };
+    expect(codes(doc, 'input-unfed').map((f) => [f.severity, f.subject, f.message])).toEqual([
+      [
+        'warning',
+        'api_token',
+        expect.stringMatching(/inputs\.api_token: required, and nothing gives it a value/),
+      ],
+    ]);
+    // A source, a default, or a name set outside the flow feeds it.
+    rollback.inputs = {
+      ...rollback.inputs,
+      api_token: { type: 'string', required: true, default: '' },
+    };
+    expect(codes(doc, 'input-unfed')).toEqual([]);
+    rollback.inputs = { ...rollback.inputs, api_token: { type: 'string', required: true } };
+    doc.flow.external_vars = { api_token: 'the caller' };
+    expect(codes(doc, 'input-unfed')).toEqual([]);
+  });
+
   it('the @ list offers an upstream step result, and making it an output there', () => {
     const doc = docOf(fixture());
     const { model, node } = entry(doc, 'rollback/wait');

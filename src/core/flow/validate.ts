@@ -1022,8 +1022,27 @@ function checkUnfed(
   external: Set<string>,
   add: (f: Finding) => void,
 ): void {
-  if (node.type !== 'task' && node.type !== 'approval') return;
   const field = node.inputs?.[name];
+  if (node.type === 'subflow') {
+    // AFD-430: a subflow's input feeds its inner steps, and one without a source is read from the
+    // hosts' own variables, which is how a role's variables are set: no problem. One marked
+    // required says a value must be given, and nothing gives it (Expand Role made such inputs of
+    // secret-looking variables; the steps inside then failed on an undefined name).
+    if (!field?.required || field.from?.trim() || field.default !== undefined) return;
+    if (external.has(name)) return;
+    const flow = flowInputs.has(name);
+    add({
+      code: 'input-unfed',
+      severity: 'warning',
+      brief: `Required input ${name} gets no value. ${flow ? `Set its source to flow.${name}.` : 'Pick its source with @, give it a default, or clear Required if the inventory sets it.'}`,
+      message: `${label(node)} inputs.${name}: required, and nothing gives it a value (no from, no default)${flow ? `: flow input "${name}" has the same name: set from: flow.${name}` : ": its steps read it from the hosts' own variables, and fail when no host sets it"}`,
+      path: [...path, 'inputs', name],
+      node: node.id,
+      subject: name,
+    });
+    return;
+  }
+  if (node.type !== 'task' && node.type !== 'approval') return;
   if (!field || field.default !== undefined || field.optional || field.type === 'host_list') return;
   // AFD-336: a name set outside the flow (flow.external_vars) feeds an input without a from: the
   // generated task reads the host's own variable of that name.

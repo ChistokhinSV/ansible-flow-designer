@@ -25,6 +25,14 @@ Choose **Module**, **Role**, **Playbook** or **Script**.
 - Badges: _in EE_, _check mode_, _diff_, _read-only_, _other platform_ (dimmed), _deprecated_.
 - **Roles** come from your `roles_path`, with their `meta/argument_specs.yml`; **playbooks** from
   the repository.
+- **Roles of collections** are listed too, by full name (`acme.network.lab`) with their collection
+  and version: those of the collections your environment sees and of a `collections/` folder in
+  the repository. A full name that is not listed can be typed and used with `Enter` (the
+  collection must then be installed where the flow runs).
+- **A role without an argument spec** offers the variables of its `defaults/main.yml` (or
+  `defaults/main/*.yml`) as optional parameters: the type is that of the value, the comment
+  above a variable is its description, and a secret-looking name shows no default. A parameter
+  left empty is not passed. The variables the role's `vars` set are listed as not to be passed.
 - **A script** is named by its path in the repository: type it and press Enter or **Use Script**
   ([run a script from the repository](script-steps.md)).
 

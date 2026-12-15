@@ -220,6 +220,19 @@ export interface RoleInfo {
   tasks: string[];
   /** AFD-151: task file → the task files it includes by a literal name (probe 0.3.1+). */
   includes?: Record<string, string[]>;
+  /**
+   * AFD-427: set for a role of a collection (`name` is then `namespace.collection.role`): the
+   * collection and its version. `path` is inside the repository only for a collection kept there.
+   */
+  collection?: string;
+  version?: string;
+  /**
+   * AFD-432: for a role without an argument spec for `main`: the variables of its defaults as
+   * optional parameters (type guessed from the value, the comment above as the description, no
+   * default for a secret-looking name), and the names its vars set (which cannot be passed).
+   */
+  defaults?: Record<string, CatalogOption>;
+  vars?: string[];
 }
 
 /** Plugin docs plus the indexed version of its collection (stored as collection_version). */

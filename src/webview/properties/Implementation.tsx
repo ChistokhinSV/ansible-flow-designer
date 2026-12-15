@@ -201,6 +201,13 @@ export function Implementation(props: DraftProps) {
 
 // ---- Find ---------------------------------------------------------------------------------------
 
+/** AFD-427: namespace.collection.role, as Ansible names a collection's role. */
+const ROLE_FQCN = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/i;
+
+/** Where a role is from: its folder in the repository, or its collection and version. */
+const roleWhere = (r: RoleInfo): string =>
+  r.collection ? `collection ${r.collection}${r.version ? ` ${r.version}` : ''}` : r.path;
+
 function Find({
   node,
   draft,
@@ -241,6 +248,14 @@ function Find({
     if (!problem) choose('script', path, path === draft.ref ? {} : { params: {} });
   };
   const filter = query.trim().toLowerCase();
+  // AFD-427: a collection's role by its full name, also when the environment's list lacks it (the
+  // collection is installed where the flow runs, not here): typed and used, as a script's path is.
+  const typedRole =
+    draft.kind === 'role' &&
+    ROLE_FQCN.test(query.trim()) &&
+    !(roles.data ?? []).some((r) => r.name === query.trim())
+      ? query.trim()
+      : undefined;
   return (
     <>
       <span className="afd-label">Bind to</span>
@@ -308,6 +323,11 @@ function Find({
           value={query}
           placeholder={draft.kind === 'module' ? suggestion || 'vlan, restart service…' : ''}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !typedRole) return;
+            e.preventDefault();
+            choose('role', typedRole);
+          }}
           data-catalog-search
         />
       )}
@@ -360,7 +380,18 @@ function Find({
           {roles.error ? <CatalogError message={roles.error} /> : null}
           {roles.loading ? <p className="muted">Reading roles…</p> : null}
           {roles.data && roles.data.length === 0 ? (
-            <p className="muted">No roles in this repository.</p>
+            <p className="muted">
+              No roles in this repository or in the environment's collections.
+            </p>
+          ) : null}
+          {typedRole ? (
+            <p className="muted" data-typed-role>
+              <button type="button" className="secondary" onClick={() => choose('role', typedRole)}>
+                Use {typedRole}
+              </button>{' '}
+              It is not among the roles read here: its collection must be installed where the flow
+              runs.
+            </p>
           ) : null}
           <ul className="afd-results" aria-label="Roles">
             {(roles.data ?? [])
@@ -374,9 +405,10 @@ function Find({
                   >
                     <span className="mono afd-result-name">{r.name}</span>
                     <span className="afd-result-text">
-                      {r.entry_points.main?.short_description || r.path}
+                      {r.entry_points.main?.short_description || roleWhere(r)}
                     </span>
                     <span className="afd-chips">
+                      {r.collection ? <span className="afd-badge">collection</span> : null}
                       <span
                         className={`afd-badge tone-${Object.keys(r.entry_points).length ? 'ok' : 'warn'}`}
                       >
@@ -640,14 +672,15 @@ function RoleDoc({
   role,
   reading,
 }: DraftProps & { role?: RoleInfo; reading?: boolean }) {
-  if (!draft.ref) return <p className="muted afd-empty">Choose a role from this repository.</p>;
+  if (!draft.ref)
+    return <p className="muted afd-empty">Choose a role of this repository or of a collection.</p>;
   if (!role && reading) return <p className="muted">Reading {draft.ref}…</p>;
   // AFD-351: the roles are read and this one is not among them: say so, never "Reading" for ever.
   if (!role)
     return (
       <p className="muted" data-role-unread>
-        {draft.ref} is not among the roles read from this repository, so its documentation cannot be
-        shown here.
+        {draft.ref} is not among the roles read from this repository or the environment's
+        collections, so its documentation cannot be shown here.
       </p>
     );
   const entries = Object.keys(role.entry_points);
@@ -656,7 +689,7 @@ function RoleDoc({
   return (
     <div className="afd-doc" data-doc={role.name}>
       <h3 className="mono">{role.name}</h3>
-      <p className="muted mono">{role.path}</p>
+      <p className="muted mono">{roleWhere(role)}</p>
       {entries.length > 1 || role.tasks.length > 1 ? (
         <div className="afd-field">
           <label htmlFor="afd-role-entry">Entry point (tasks_from)</label>
@@ -701,6 +734,33 @@ function RoleDoc({
               ))}
             </tbody>
           </table>
+        </>
+      ) : entry === 'main' && role.defaults && Object.keys(role.defaults).length ? (
+        <>
+          {/* AFD-432: no spec, so the role's defaults are what can be passed. */}
+          <p className="muted" data-role-defaults>
+            No argument spec (meta/argument_specs.yml): these are the variables of the role's
+            defaults, each optional.
+          </p>
+          <table className="afd-params">
+            <tbody>
+              {Object.entries(role.defaults).map(([name, o]) => (
+                <tr key={name}>
+                  <td className="mono">{name}</td>
+                  <td className="muted">{o.type}</td>
+                  <td>
+                    {o.description.split('\n')[0]}
+                    <OptionFacts option={o} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {role.vars?.length ? (
+            <p className="muted" data-role-vars>
+              Set by the role itself (vars), not to be passed: {role.vars.join(', ')}.
+            </p>
+          ) : null}
         </>
       ) : (
         <p className="muted">
@@ -825,7 +885,7 @@ function Configure({
     draft.kind === 'module'
       ? documentedOptions(draft.ref, doc?.options)
       : draft.kind === 'role'
-        ? role?.entry_points[entry]?.options
+        ? (role?.entry_points[entry]?.options ?? (entry === 'main' ? role?.defaults : undefined))
         : draft.kind === 'script'
           ? SCRIPT_OPTIONS
           : undefined;

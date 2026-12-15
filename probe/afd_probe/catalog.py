@@ -321,8 +321,203 @@ def catalog(root: str, cache: str, jobs: int = 8, only: list[str] | None = None)
     }
 
 
+def _role_entry(role_dir: str, name: str, path: str) -> dict:
+    """One role: its argument specs (meta/argument_specs.yml) and task files."""
+    spec_file = next(
+        (
+            os.path.join(role_dir, "meta", f)
+            for f in ("argument_specs.yml", "argument_specs.yaml")
+            if os.path.isfile(os.path.join(role_dir, "meta", f))
+        ),
+        None,
+    )
+    specs = _load_yaml(spec_file) if spec_file else None
+    entry_points = {}
+    for ep, spec in ((specs or {}).get("argument_specs") or {}).items():
+        if isinstance(spec, dict):
+            entry_points[ep] = {
+                "short_description": text(spec.get("short_description")),
+                "description": text(spec.get("description")),
+                "options": {
+                    k: _option(v)
+                    for k, v in (spec.get("options") or {}).items()
+                    if isinstance(v, dict)
+                },
+            }
+    tasks_dir = os.path.join(role_dir, "tasks")
+    files = sorted(f for f in os.listdir(tasks_dir) if f.endswith((".yml", ".yaml")))
+    tasks = [f.rsplit(".", 1)[0] for f in files]
+    out = {
+        "name": name,
+        "path": path,
+        "entry_points": entry_points,
+        "tasks": tasks,
+        "includes": _task_includes(tasks_dir, files, set(tasks)),
+    }
+    # AFD-432: without a spec for main, the role's defaults are what can be passed to it.
+    if "main" not in entry_points:
+        defaults = _role_vars(role_dir, "defaults")
+        if defaults:
+            out["defaults"] = defaults
+        fixed = sorted(_role_vars(role_dir, "vars"))
+        if fixed:
+            out["vars"] = fixed
+    return out
+
+
+_SECRET_NAME = re.compile(r"pass(word|wd)?|secret|token|(^|_)key($|_)|credential", re.I)
+_TOP_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:")
+
+
+def _var_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    return "str" if isinstance(value, str) else "raw"
+
+
+def _comments(path: str) -> dict[str, str]:
+    """The comment lines right above each top-level key of a YAML file, as its description."""
+    out: dict[str, str] = {}
+    pending: list[str] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return out
+    for line in lines:
+        if line.startswith("#"):
+            pending.append(line.lstrip("#").strip())
+            continue
+        key = _TOP_KEY.match(line)
+        if key and pending:
+            out[key.group(1)] = " ".join(p for p in pending if p)
+        # A blank line or any other top-level line ends the comment block.
+        if not line.startswith(" "):
+            pending = []
+    return out
+
+
+def _role_vars(role_dir: str, part: str) -> dict[str, dict]:
+    """A role's defaults (or vars) as parameters: main.yml, or the files of a main/ folder.
+
+    A value is given as the default to show, never for a secret-looking name; a later file of the
+    folder wins, as Ansible reads them.
+    """
+    base = os.path.join(role_dir, part)
+    files = [os.path.join(base, f) for f in ("main.yml", "main.yaml")]
+    folder = os.path.join(base, "main")
+    if os.path.isdir(folder):
+        files += [
+            os.path.join(folder, f)
+            for f in sorted(os.listdir(folder))
+            if f.endswith((".yml", ".yaml"))
+        ]
+    found: dict[str, dict] = {}
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        data = _load_yaml(path)
+        if not isinstance(data, dict):
+            continue
+        notes = _comments(path)
+        for name, value in data.items():
+            if not isinstance(name, str):
+                continue
+            option: dict[str, Any] = {
+                "type": _var_type(value),
+                "description": notes.get(name, ""),
+            }
+            if _SECRET_NAME.search(name):
+                option["no_log"] = True
+            elif value not in (None, ""):
+                option["default"] = value
+            found[name] = option
+    return found
+
+
+def _subdirs(path: str) -> list[str]:
+    try:
+        return sorted(n for n in os.listdir(path) if os.path.isdir(os.path.join(path, n)))
+    except OSError:
+        return []
+
+
+def _collection_bases(root: str) -> list[str]:
+    """Folders that hold `ansible_collections`, in Ansible's order: the first one wins.
+
+    Read from the folders, not from `ansible-galaxy collection list`: that is a process of a
+    second or more, and the role list is asked for every time the picker opens.
+    """
+    from ansible import constants as C
+
+    bases = [os.path.join(root, "collections")]
+    for p in C.COLLECTIONS_PATHS or []:
+        bases.append(p if os.path.isabs(p) else os.path.join(root, p))
+    # The collections that come with the `ansible` package.
+    bases.extend(p for p in sys.path if p)
+    seen: set[str] = set()
+    out = []
+    for base in bases:
+        full = os.path.normpath(base)
+        if full not in seen and os.path.isdir(os.path.join(full, "ansible_collections")):
+            seen.add(full)
+            out.append(full)
+    return out
+
+
+def _collection_version(coll_dir: str) -> str:
+    manifest = os.path.join(coll_dir, "MANIFEST.json")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f)["collection_info"]["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        galaxy = _load_yaml(os.path.join(coll_dir, "galaxy.yml"))
+        return str(galaxy.get("version") or "") if isinstance(galaxy, dict) else ""
+
+
+def collection_roles(root: str) -> list[dict]:
+    """AFD-427: the roles of the collections the environment sees, by full name (ns.coll.role)."""
+    found: dict[str, dict] = {}
+    seen: set[str] = set()
+    for base in _collection_bases(root):
+        top = os.path.join(base, "ansible_collections")
+        for ns in _subdirs(top):
+            for coll in _subdirs(os.path.join(top, ns)):
+                fqcn = f"{ns}.{coll}"
+                if fqcn in seen:
+                    continue
+                seen.add(fqcn)
+                coll_dir = os.path.join(top, ns, coll)
+                version = None
+                for role in _subdirs(os.path.join(coll_dir, "roles")):
+                    role_dir = os.path.join(coll_dir, "roles", role)
+                    if not os.path.isdir(os.path.join(role_dir, "tasks")):
+                        continue
+                    if version is None:
+                        version = _collection_version(coll_dir)
+                    rel = os.path.relpath(role_dir, root)
+                    # A role outside the repository keeps its full path: it is no file of the
+                    # repository (nothing there to open or to watch for changes).
+                    inside = not rel.startswith("..") and not os.path.isabs(rel)
+                    path = (rel if inside else role_dir).replace(os.sep, "/")
+                    entry = _role_entry(role_dir, f"{fqcn}.{role}", path)
+                    entry["collection"] = fqcn
+                    if version:
+                        entry["version"] = version
+                    found[entry["name"]] = entry
+    return sorted(found.values(), key=lambda r: r["name"])
+
+
 def roles(root: str) -> list[dict]:
-    """Roles of the repository (roles_path) with their argument specs (meta/argument_specs.yml)."""
+    """Roles of the repository (roles_path), then of the collections, with their argument specs."""
     from ansible import constants as C
 
     found: dict[str, dict] = {}
@@ -335,38 +530,9 @@ def roles(root: str) -> list[dict]:
             role_dir = os.path.join(base, name)
             if name in found or not os.path.isdir(os.path.join(role_dir, "tasks")):
                 continue
-            spec_file = next(
-                (
-                    os.path.join(role_dir, "meta", f)
-                    for f in ("argument_specs.yml", "argument_specs.yaml")
-                    if os.path.isfile(os.path.join(role_dir, "meta", f))
-                ),
-                None,
-            )
-            specs = _load_yaml(spec_file) if spec_file else None
-            entry_points = {}
-            for ep, spec in ((specs or {}).get("argument_specs") or {}).items():
-                if isinstance(spec, dict):
-                    entry_points[ep] = {
-                        "short_description": text(spec.get("short_description")),
-                        "description": text(spec.get("description")),
-                        "options": {
-                            k: _option(v)
-                            for k, v in (spec.get("options") or {}).items()
-                            if isinstance(v, dict)
-                        },
-                    }
-            tasks_dir = os.path.join(role_dir, "tasks")
-            files = sorted(f for f in os.listdir(tasks_dir) if f.endswith((".yml", ".yaml")))
-            tasks = [f.rsplit(".", 1)[0] for f in files]
-            found[name] = {
-                "name": name,
-                "path": os.path.relpath(role_dir, root).replace(os.sep, "/"),
-                "entry_points": entry_points,
-                "tasks": tasks,
-                "includes": _task_includes(tasks_dir, files, set(tasks)),
-            }
-    return sorted(found.values(), key=lambda r: r["name"])
+            path = os.path.relpath(role_dir, root).replace(os.sep, "/")
+            found[name] = _role_entry(role_dir, name, path)
+    return [*sorted(found.values(), key=lambda r: r["name"]), *collection_roles(root)]
 
 
 _TASK_INCLUDES = {

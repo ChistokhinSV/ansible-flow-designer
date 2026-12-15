@@ -245,6 +245,80 @@ describe('Details: Binding (AFD-43)', () => {
     expect(commands()).toEqual([]);
   });
 
+  // AFD-427: a collection's role is offered by its full name with where it is from, and a full
+  // name the environment does not list is used as typed.
+  it("lists a collection's roles by full name; a typed full name binds", async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    fireEvent.click(
+      await unfold('Change module').then((r) => within(r).getByRole('button', { name: 'Role' })),
+    );
+    const listed = [
+      { name: 'backup', path: 'roles/backup', entry_points: {}, tasks: ['main'] },
+      {
+        name: 'acme.network.lab',
+        path: '/usr/share/ansible/collections/ansible_collections/acme/network/roles/lab',
+        entry_points: {},
+        tasks: ['main'],
+        collection: 'acme.network',
+        version: '1.2.0',
+      },
+    ];
+    await answer((r) => (r.op === 'roles' ? listed : catalog(r)));
+    const roles = screen.getByRole('list', { name: 'Roles' });
+    const lab = within(roles).getByRole('button', { name: /acme\.network\.lab/ });
+    expect(lab.textContent).toContain('collection acme.network 1.2.0');
+    expect(within(roles).getByRole('button', { name: /^backup/ }).textContent).toContain(
+      'roles/backup',
+    );
+    // A listed name is picked from the list, not offered as typed.
+    const field = screen.getByLabelText('Filter roles');
+    fireEvent.change(field, { target: { value: 'acme.network.lab' } });
+    expect(document.querySelector('[data-typed-role]')).toBeNull();
+    fireEvent.change(field, { target: { value: 'acme.tools.report' } });
+    expect(screen.getByRole('button', { name: 'Use acme.tools.report' })).toBeTruthy();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(commands()[0]).toMatchObject({
+      kind: 'setBinding',
+      impl: { kind: 'role', ref: 'acme.tools.report' },
+    });
+  });
+
+  // AFD-432: a role with no argument spec says its defaults, which are what can be passed to it.
+  it('a role without an argument spec shows its defaults and what its vars set', async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    fireEvent.click(
+      await unfold('Change module').then((r) => within(r).getByRole('button', { name: 'Role' })),
+    );
+    const worker = {
+      name: 'worker',
+      path: 'roles/worker',
+      entry_points: {},
+      tasks: ['main'],
+      defaults: {
+        worker_image: {
+          type: 'str',
+          description: 'The image the worker runs.',
+          default: 'registry.example.com/afs:1.4',
+        },
+        worker_slots: { type: 'int', description: '', default: 4 },
+      },
+      vars: ['worker_unit'],
+    };
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    fireEvent.click(
+      within(screen.getByRole('list', { name: 'Roles' })).getByRole('button', { name: /^worker/ }),
+    );
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    const doc = document.querySelector('[data-doc="worker"]') as HTMLElement;
+    expect(doc.querySelector('[data-role-defaults]')).toBeTruthy();
+    expect(within(doc).getByText('worker_image')).toBeTruthy();
+    expect(within(doc).getByText('The image the worker runs.')).toBeTruthy();
+    expect(doc.querySelector('[data-role-vars]')?.textContent).toContain('worker_unit');
+  });
+
   // AFD-416: a script path the flow cannot run is refused at the field, and one the host refuses
   // is not left staged as if bound: the path field shows again.
   it('a script path that cannot run stays in the field; a refused one is not staged', async () => {
