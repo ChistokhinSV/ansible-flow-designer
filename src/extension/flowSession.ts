@@ -69,6 +69,7 @@ import type { ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
 import { choose, finish, mergeView, type WaitingMerge, waitingMerge } from './flowMerge';
 import { authorName } from './gitHead';
+import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
 import { webviewHtml } from './html';
 import { logChannel } from './log';
@@ -188,6 +189,11 @@ export class FlowSession implements vscode.Disposable {
    */
   private ownText?: string;
   private outsideEdit = false;
+  /** AFD-449: Code mode asked for the environment's facts once; a later sync reads them again. */
+  private codeAsked = false;
+  /** AFD-451: the workspace state last posted, and whether this flow had files edited by hand. */
+  private repo?: RepoState;
+  private edited = false;
   private shownDoc?: FlowDocument;
   /**
    * AFD-104: the flow before its outside changes, kept from when the marks began: the Changes
@@ -227,6 +233,10 @@ export class FlowSession implements vscode.Disposable {
   lastRun: RunView | null = null;
   /** AFD-340: the repository's variables as last sent, and the request they answer. */
   private vars?: { key: string; index: VarIndex | null };
+  /** AFD-436: the repository's variables as last read for this flow, if they were. */
+  get varIndex(): VarIndex | undefined {
+    return this.vars?.index ?? undefined;
+  }
   private varsAsked?: string;
   /** Lens facts (M8) and code sync (M6), each in its own controller (AFD-38). */
   private readonly lens: LensController;
@@ -450,6 +460,8 @@ export class FlowSession implements vscode.Disposable {
     this.broadcast({ type: 'snapshot', snapshot });
     if (snapshot.doc && !snapshot.stale) {
       this.lens.followed(snapshot.doc);
+      // AFD-451: Keep and Reopen change the flow, not the files: the cards follow the flow too.
+      if (this.edited && this.repo) void this.postRepo(this.repo, [...this.readyPanels]);
       this.mark(snapshot.doc);
       void this.updateVars(snapshot.doc).catch(() => undefined);
     }
@@ -724,7 +736,16 @@ export class FlowSession implements vscode.Disposable {
 
   /** AFD-93: the workspace's flows changed: the flow panel's line follows. */
   repoState(state: RepoState): void {
-    for (const p of this.readyPanels) this.post(p, { type: 'repoState', state });
+    void this.postRepo(state, [...this.readyPanels]);
+  }
+
+  /** AFD-450: with this flow's generated files edited by hand, read with the workspace's state. */
+  private async postRepo(state: RepoState, panels: vscode.WebviewPanel[]): Promise<void> {
+    const handEdits = await handEditsOf(this.document, this.deps.schema).catch(() => []);
+    this.repo = state;
+    this.edited = handEdits.length > 0;
+    for (const p of panels)
+      if (this.readyPanels.has(p)) this.post(p, { type: 'repoState', state, handEdits });
   }
 
   /** AFD-92: the save's own edits (the version bump, a tested step dropping back) are not outside. */
@@ -784,6 +805,8 @@ export class FlowSession implements vscode.Disposable {
               .get<boolean>('canvas.expandSubflows') !== false,
           // AFD-276: Run on Server is offered once a server is set up.
           runner: runnerConfigured(this.document.uri),
+          // AFD-446: with a server set up, a subflow can be saved to its library.
+          ...(past || !runnerConfigured(this.document.uri) ? {} : { saveToLibrary: true }),
           wireStyle: wireStyleOf(this.document.uri),
           // AFD-346: VS Code runs flows step by step (a past version is not run).
           ...(past ? {} : { stepRuns: true, debugRuns: true }),
@@ -815,9 +838,7 @@ export class FlowSession implements vscode.Disposable {
           this.post(panel, { type: 'serverChange', change: this.serverChange });
         void this.deps.server?.follow(this.watched).catch(() => undefined);
         // AFD-93: not awaited, so 'ready' posts the rest at once; a panel closed by then gets nothing.
-        void this.deps.repo?.().then((state) => {
-          if (this.readyPanels.has(panel)) this.post(panel, { type: 'repoState', state });
-        });
+        void this.deps.repo?.().then((state) => this.postRepo(state, [panel]));
         if (this.scenarioCheck) this.post(panel, { type: 'scenarioCheck', ...this.scenarioCheck });
         if (this.scenarios) {
           const { results, show } = this.scenarios;
@@ -898,6 +919,9 @@ export class FlowSession implements vscode.Disposable {
         break;
       case 'sync':
         void this.sync();
+        // The first sync is Code mode opening; a later one is Re-sync, which reads again.
+        void this.lens.wantCode(this.codeAsked);
+        this.codeAsked = true;
         break;
       case 'openCode':
         await openCode(this.uri, m.path, m.line, scanPaths(this.lastScan)).catch((e: Error) =>
@@ -1050,6 +1074,11 @@ export class FlowSession implements vscode.Disposable {
       case 'launchCancel':
         dropLaunch(m.token);
         break;
+      case 'launchServer':
+        // AFD-438: the dialog's inputs go with the work; the server asks nothing again.
+        dropLaunch(m.token);
+        await vscode.commands.executeCommand(CMD.runnerLaunch, this.uri, m.inputs);
+        break;
       case 'launchSave':
         // AFD-300: offered by Ansible Flow Server only; VS Code's plans never have canSave.
         break;
@@ -1090,6 +1119,12 @@ export class FlowSession implements vscode.Disposable {
       case 'launchRunner':
         await vscode.commands.executeCommand(CMD.runnerLaunch, this.uri);
         break;
+      case 'saveToLibrary':
+        await vscode.commands.executeCommand(CMD.saveToLibrary, this.uri, m.node);
+        break;
+      case 'debugRunner':
+        await vscode.commands.executeCommand(CMD.runnerDebug, this.uri);
+        break;
       case 'stopRun':
         await vscode.commands.executeCommand(CMD.stopRun, this.uri);
         break;
@@ -1112,6 +1147,20 @@ export class FlowSession implements vscode.Disposable {
             ? { level: 'error', text: error }
             : { level: 'info', text: `The approval is ${m.decision}; the run goes on.` },
         );
+        break;
+      }
+      case 'handEdit': {
+        if (m.action === 'diff') {
+          const problem = await showHandEdit(this.document, this.deps.schema, m.file);
+          if (problem) this.tell(panel, { level: 'error', text: problem });
+          break;
+        }
+        const done = await overwriteHandEdit(this.document, this.deps.schema, m.file);
+        if (done.text) this.tell(panel, { level: done.ok ? 'success' : 'error', text: done.text });
+        // The index hears of the file later; the canvas should not show the card meanwhile.
+        const state = await this.deps.repo?.();
+        if (state) await this.postRepo(state, [...this.readyPanels]);
+        if (done.ok && done.text) void this.resyncIfScanned();
         break;
       }
       case 'generate': {

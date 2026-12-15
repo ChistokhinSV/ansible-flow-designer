@@ -17,6 +17,7 @@ import { logChannel } from './log';
 import type { RunDeps } from './run/runner';
 import type { ScenarioLive } from './run/scenarioLive';
 import type { ScenarioTests } from './run/testController';
+import { serverCatalogSource } from './runner/serverEnvironments';
 import { ServerLibrary } from './runner/serverLibrary';
 import { ServerWatch } from './runner/serverWatch';
 import { ShownFlows } from './shownFlows';
@@ -81,6 +82,7 @@ export class Host {
       probes: this.probes,
       extensionUri: context.extensionUri,
       state: context.workspaceState,
+      server: (folder) => serverCatalogSource(folder, context.secrets),
     });
     this.server = new ServerWatch(context.secrets);
     this.library = new ServerLibrary(context.secrets);

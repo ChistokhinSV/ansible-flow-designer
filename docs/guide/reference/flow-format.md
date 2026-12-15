@@ -36,6 +36,7 @@ The flow itself: identity, version, goal, the inputs a run asks for and the outp
 - `inputs` (contract): Inputs a run asks for. A host_list input with targets: true seeds the hosts entering the start node.
 - `outputs` (contract): What a run gives back to whoever launched it (Ansible Flow Server, a calling flow): name -> a top-level step's output, from: <step_key>.<output>[.path]. Each host that has the value at the end of the run gives it; values from before an approval are not carried past it.
 - `external_vars` (map of string): Variables the flow reads that something outside it sets at run time (AWX or Kestra extra vars, inventory variables, the vars a caller passes): name -> where it comes from. Steps may read them without an input; they are not run inputs and get no survey question.
+- `policy` (object): What the flow asks of its authors.
 
 ### Node (nodes[], subflow.nodes[])
 
@@ -58,6 +59,7 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 - `undo` (impl): What reverses the node: the Rollback pattern binds this node's undo step to it.
 - `condition` (string): Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs
 - `outcome` (success | failed): End nodes
+- `summary` (string): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `disabled` (boolean): true: the node is switched off. Hosts that reach it pass straight on to where its one wired main output leads, and its tasks are not generated. Not for start and end nodes.
 - `join_mode` (all | any): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `branches` (integer): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
@@ -138,6 +140,7 @@ One input or output field.
 - `optional` (boolean): Node inputs: the value may be undefined when the step runs, and the step checks it (x is defined, | default). The check that the producer ran on every path is skipped.
 - `targets` (boolean): Flow inputs only: this host_list input seeds the start node's host set.
 - `description` (string): Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it.
+- `secret` (boolean): Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault).
 
 ### Binding (impl, undo)
 

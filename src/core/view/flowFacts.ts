@@ -20,8 +20,10 @@ export interface FlowFacts {
   errors: number;
   warnings: number;
   code: CodeState;
-  /** Generated files edited by hand (a save leaves them alone). */
+  /** Generated files edited by hand (a save leaves them alone) that nobody decided to keep. */
   kept: string[];
+  /** AFD-451: edited by hand and kept with a reason: no warning, and a run goes ahead. */
+  keptOk?: string[];
   /** The flow does not parse. */
   broken?: string;
   /** AFD-93: its errors and warnings with their places (validation only: no catalog, no files). */
@@ -104,10 +106,14 @@ export async function flowFacts(
   };
   if (errors > 0) return { ...base, code: 'blocked', kept: [] };
   const plan = await planGenerated(text, schema, dir, options);
-  if (plan.kept.length > 0) return { ...base, code: 'edited by hand', kept: plan.kept };
+  const names = (accepted: boolean) =>
+    plan.edits.filter((e) => !!e.accepted === accepted).map((e) => e.name);
+  const keptOk = names(true).length ? { keptOk: names(true) } : {};
+  if (names(false).length > 0)
+    return { ...base, code: 'edited by hand', kept: names(false), ...keptOk };
   if ((await dir.list()).length === 0) return { ...base, code: 'no code yet', kept: [] };
   const stale = plan.write.length > 0 || plan.remove.length > 0;
-  return { ...base, code: stale ? 'out of date' : 'current', kept: [] };
+  return { ...base, code: stale ? 'out of date' : 'current', kept: [], ...keptOk };
 }
 
 /** The view's description of a flow: problems first, then the code when it needs a look. */
@@ -123,6 +129,7 @@ export function factsLine(f: FlowFacts): string {
         : f.code === 'no code yet'
           ? 'no code yet'
           : '',
+    f.keptOk?.length && f.code !== 'edited by hand' ? 'code edited by hand, kept' : '',
   ].filter(Boolean);
   return parts.join(' · ');
 }

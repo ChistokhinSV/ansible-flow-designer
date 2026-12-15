@@ -6,7 +6,8 @@ import { createIdFactory } from '../core/flow/ids';
 import { modelOf } from '../core/flow/model';
 import { refDesign } from '../core/flow/refs';
 import type { Ulid } from '../core/flow/types';
-import { expandRoleSource } from '../core/import/expandRole';
+import { expandRoleSource, expansionNotes } from '../core/import/expandRole';
+import { defsOf } from '../core/inventory/varIndex';
 import { CMD } from './commands/ids';
 import type { Host } from './host';
 import { workspaceSource } from './import/common';
@@ -76,7 +77,9 @@ export async function expandRole(host: Host, uri: vscode.Uri | undefined, target
     );
     if (pick !== go) return undefined;
   }
-  const step = was ? { key: node.key, impl: was.step.impl } : { key: node.key, impl: node.impl };
+  const step = was
+    ? { key: node.key, impl: was.step.impl, inputs: was.step.inputs }
+    : { key: node.key, impl: node.impl, inputs: node.inputs };
   const read = await expandRoleSource(workspaceSource(folder), step, createIdFactory());
   if (!read.source || !read.expanded) {
     void vscode.window.showErrorMessage(read.error ?? 'The role could not be read');
@@ -88,7 +91,15 @@ export async function expandRole(host: Host, uri: vscode.Uri | undefined, target
     source: read.source,
     expanded: read.expanded,
   });
+  // AFD-436: a name the inventory sets is said as that, not as an unknown variable.
+  const index = session.varIndex;
+  const notes = expansionNotes(read.notes, read.unknown ?? [], (name) => {
+    const def = index
+      ? defsOf(index, name).find((d) => d.rank > 0 && d.scope.kind !== 'role')
+      : undefined;
+    return def?.file;
+  });
   if (!outcome.ok) void vscode.window.showErrorMessage(outcome.error ?? 'Not expanded');
-  else if (read.notes.length) void vscode.window.showInformationMessage(read.notes.join(' '));
+  else if (notes.length) void vscode.window.showInformationMessage(notes.join(' '));
   return outcome;
 }

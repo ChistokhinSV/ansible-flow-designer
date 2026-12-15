@@ -17,6 +17,7 @@ import type { ScenarioRequest } from './scenario/edit';
 import type { ScenarioCheck } from './scenario/live';
 import type { ScenarioResult } from './scenario/scenarios';
 import type { RepoState } from './view/flowFacts';
+import type { HandEdit } from './view/handEdits';
 import type { PluginName } from './view/jinjaComplete';
 import type { OutsideMarks } from './view/outsideChanges';
 import type { ServerChange } from './view/serverChange';
@@ -93,6 +94,8 @@ export interface RunView {
   quiet?: boolean;
   /** AFD-244: the run started at a step, or ran one step alone (skeleton runs only). */
   partial?: { node: Ulid; only: boolean; line: string; stubbed: Ulid[] };
+  /** AFD-451: generated files the run used as edited by hand and kept with a reason. */
+  keptCode?: string[];
   /** AFD-245: an earlier run shown again from the kept runs. */
   past?: boolean;
   /**
@@ -173,6 +176,11 @@ export interface RunApproval {
   /** The person looking may decide it here: the host takes an `approve` message. */
   mayDecide?: boolean;
   /**
+   * AFD-439: the approval's summary as the run rendered it (Markdown), when the host has it and
+   * the run's own summary (`summary.summaries`) does not: a run that waits has no stats yet.
+   */
+  summary?: string;
+  /**
    * AFD-359: why the person looking may not decide it, in the host's words (a sentence without
    * its full stop): "You launched this run, so others decide its approvals".
    */
@@ -220,6 +228,19 @@ export interface RoleInfo {
   tasks: string[];
   /** AFD-151: task file → the task files it includes by a literal name (probe 0.3.1+). */
   includes?: Record<string, string[]>;
+  /**
+   * AFD-427: set for a role of a collection (`name` is then `namespace.collection.role`): the
+   * collection and its version. `path` is inside the repository only for a collection kept there.
+   */
+  collection?: string;
+  version?: string;
+  /**
+   * AFD-432: for a role without an argument spec for `main`: the variables of its defaults as
+   * optional parameters (type guessed from the value, the comment above as the description, no
+   * default for a secret-looking name), and the names its vars set (which cannot be passed).
+   */
+  defaults?: Record<string, CatalogOption>;
+  vars?: string[];
 }
 
 /** Plugin docs plus the indexed version of its collection (stored as collection_version). */
@@ -431,6 +452,13 @@ export type HostMessage =
        * to compile. `hostToolbar` implies it. Absent: it does (VS Code).
        */
       codegen?: boolean;
+      /**
+       * AFD-437: the canvas menu items this host carries out, by the message each sends
+       * (`HOST_ACTIONS` in flow/canvasMenu: expandRole, insertShared, openText, peekCode,
+       * requestPaste, runPartial). An item not listed is left out of the menu. Absent: all of
+       * them are offered (VS Code, older hosts); names it does not know are ignored.
+       */
+      hostActions?: string[];
     }
   /**
    * AFD-346: the flow's pause points (kept by the host, not in the flow file). ADR-0040: `settings`
@@ -493,7 +521,8 @@ export type HostMessage =
   /** AFD-284: the flow changed on Ansible Flow Server's branch; null clears it. */
   | { type: 'serverChange'; change: ServerChange | null }
   /** AFD-93: the workspace's flows at a glance, for the flow panel's line. */
-  | { type: 'repoState'; state: RepoState }
+  /** `handEdits` (AFD-450): this flow's generated files edited by hand; absent from older hosts. */
+  | { type: 'repoState'; state: RepoState; handEdits?: HandEdit[] }
   /** Code sync (M6): the last scan of the working tree, or where a re-sync stands. */
   | { type: 'sync'; state: 'syncing' | 'done' | 'error'; scan?: CodeScan; error?: string }
   /** Lens facts (M8): inventory, catalog view of the bindings, run history; merged into the store. */
@@ -563,6 +592,11 @@ export type WebviewMessage =
   /** AFD-245: show a kept run again (an id from `runs`). */
   | { type: 'showRun'; id: string }
   | { type: 'generate' }
+  /**
+   * AFD-450: a generated file edited by hand: show what Generate Code would write against it, or
+   * overwrite that one file (the host asks first).
+   */
+  | { type: 'handEdit'; action: 'diff' | 'overwrite'; file: string }
   /** The run's output; with `approval`, that approval node's page in AWX (AFD-11). */
   | { type: 'showRunOutput'; approval?: Ulid }
   /** AFD-81: what one host did in one node of the last local run, read from its events. */
@@ -581,6 +615,11 @@ export type WebviewMessage =
       debug?: boolean;
     }
   | { type: 'launchCancel'; token: string }
+  /**
+   * AFD-438: Check My Work on Server in the launch dialog (only when the plan has `server`): the
+   * working copy runs on Ansible Flow Server in check mode, with these inputs.
+   */
+  | { type: 'launchServer'; token: string; inputs: Record<string, unknown> }
   /**
    * AFD-300: Save as Launch Configuration in the launch dialog (only when the plan's `canSave`):
    * the inputs as typed, secret ones left out. The dialog stays open.
@@ -634,6 +673,8 @@ export type WebviewMessage =
   | { type: 'launchAwx' }
   /** AFD-276: run the flow on Ansible Flow Server. */
   | { type: 'launchRunner' }
+  /** AFD-446: debug the flow on Ansible Flow Server (hosts with `runner` and `debugRuns`). */
+  | { type: 'debugRunner' }
   /** AFD-39: stop the run going (terminal task or AWX job). */
   | { type: 'stopRun' }
   /**

@@ -36,6 +36,13 @@ import {
   setFailureFilters,
 } from '../run/stepRun';
 import { stopRun } from '../run/stop';
+import {
+  attachOnServer,
+  debugRunsToAttach,
+  launchOnServer,
+  runnerClient,
+} from '../runner/runnerRun';
+import { serverEnvironment } from '../runner/serverEnvironments';
 
 export const DEBUG_TYPE = 'ansible-flow';
 /** AFD-406, AFD-407: the Breakpoints view's failure filters as it last sent them, unmerged. */
@@ -64,6 +71,8 @@ export async function debugFlow(
   uri: vscode.Uri,
   options: Omit<RunOptions, 'debug'>,
   stopOnEntry = false,
+  /** AFD-446: debug it on Ansible Flow Server. */
+  target?: 'server',
 ): Promise<boolean> {
   const id = `l${++preparedSerial}`;
   prepared.set(id, options);
@@ -73,11 +82,12 @@ export async function debugFlow(
   const started = await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(uri), {
     type: DEBUG_TYPE,
     request: 'launch',
-    name: `Debug ${name}`,
+    name: target ? `Debug ${name} on server` : `Debug ${name}`,
     flow: uri.fsPath,
     mode: options.mode,
     stopOnEntry,
     launch: id,
+    ...(target ? { target } : {}),
   });
   if (!started) prepared.delete(id);
   return started;
@@ -87,6 +97,7 @@ export async function debugFlow(
 function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
   let flowUri: vscode.Uri | undefined;
   let loaded: FlowDocument | undefined;
+  let leave: AbortController | undefined;
   return {
     async load(args: DebugLaunchArgs): Promise<DebugFlow | { error: string }> {
       const given = args.flow ? vscode.Uri.file(args.flow) : undefined;
@@ -106,6 +117,23 @@ function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
       const doc = await vscode.workspace.openTextDocument(flowUri);
       const given = args.launch ? prepared.get(args.launch) : undefined;
       if (args.launch) prepared.delete(args.launch);
+      // AFD-446: on the server: the same session, the run and its pauses come from there.
+      if (args.attach || args.target === 'server') {
+        leave = new AbortController();
+        const debug = { ...hooks, signal: leave.signal };
+        const deps = host.awxDeps(doc.uri);
+        if (args.attach) return attachOnServer(doc, deps, { run: args.run, debug });
+        return launchOnServer(doc, deps, {
+          mode: given?.mode ?? (args.mode === 'real' ? 'real' : 'check'),
+          inputs: given?.inputs ?? args.inputs,
+          ...(args.config ? { config: args.config } : {}),
+          environment: serverEnvironment(doc.uri),
+          inventory: vscode.workspace
+            .getConfiguration('afd', doc.uri)
+            .get<string>('run.inventory', ''),
+          debug,
+        });
+      }
       const options: RunOptions = {
         mode: given?.mode ?? (args.mode === 'real' ? 'real' : 'check'),
         ...(given ?? (args.inputs ? { inputs: args.inputs } : {})),
@@ -117,6 +145,9 @@ function adapterHost(host: Host, session: vscode.DebugSession): DebugHost {
     },
     async stop() {
       if (flowUri) await stopRun(flowUri);
+    },
+    detach() {
+      leave?.abort();
     },
     samePath,
     savedPoints() {
@@ -263,8 +294,35 @@ async function breakpointsChanged(e: vscode.BreakpointsChangeEvent): Promise<voi
   }
 }
 
+/**
+ * AFD-446: after a window reload, the debug runs on a server that a session followed are
+ * attached to again, when they still go. Ones that ended are left to the next attach to say.
+ */
+async function attachAgain(host: Host): Promise<void> {
+  if (!vscode.workspace.isTrusted) return;
+  for (const kept of debugRunsToAttach(host.context.workspaceState)) {
+    const uri = vscode.Uri.file(kept.flow);
+    try {
+      const client = await runnerClient(uri, host.context.secrets);
+      if ('error' in client) continue;
+      const run = await client.run(kept.run);
+      if (['succeeded', 'failed', 'cancelled', 'lost'].includes(run.state)) continue;
+      await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(uri), {
+        type: DEBUG_TYPE,
+        request: 'attach',
+        name: `Debug run ${run.number} on server`,
+        flow: kept.flow,
+        run: kept.run,
+      });
+    } catch {
+      // The server does not answer now: Attach from the Run and Debug view later.
+    }
+  }
+}
+
 export function registerDebugger(host: Host): vscode.Disposable[] {
   hostRef = host;
+  void attachAgain(host);
   return [
     vscode.debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, {
       createDebugAdapterDescriptor(session) {

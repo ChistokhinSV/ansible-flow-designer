@@ -81,12 +81,15 @@ export type Op =
       handler?: HandlerKind;
       outcome?: 'success' | 'failed';
       condition?: string;
+      summary?: string;
       branches?: number;
       join_mode?: JoinMode;
       inputs?: Record<string, ContractField>;
       outputs?: Record<string, ContractField>;
       settings?: NodeSettings;
       impl?: ImplBinding;
+      /** AFD-454: what reverses the step. */
+      undo?: ImplBinding;
       position?: Place;
     }
   | {
@@ -97,6 +100,7 @@ export type Op =
       intent?: string | null;
       status?: NodeStatus;
       condition?: string | null;
+      summary?: string | null;
       outcome?: 'success' | 'failed' | null;
       purpose?: HandlerKind | null;
       /** Format 1 name of purpose, kept for one release. */
@@ -105,6 +109,8 @@ export type Op =
       branches?: number | null;
       /** AFD-242 */
       disabled?: boolean | null;
+      /** AFD-454: what reverses the step; null removes it. */
+      undo?: ImplBinding | null;
       settings?: { [K in keyof NodeSettings]?: NodeSettings[K] | null };
       keywords?: Record<string, unknown> | null;
       /** AFD-273 */
@@ -152,7 +158,14 @@ export type Op =
   | { op: 'set_entry'; subflow: string; node: string | null }
   | { op: 'add_exit'; from: string; port: string; reason?: string }
   | { op: 'remove_exit'; from: string; port: string }
-  | { op: 'extract_subflow'; nodes: string[]; title: string; key?: string; position?: Place }
+  | {
+      op: 'extract_subflow';
+      nodes: string[];
+      title: string;
+      key?: string;
+      position?: Place;
+      rolling?: string | number;
+    }
   | { op: 'dissolve_subflow'; subflow: string }
   /** AFD-293: a role step into a subflow of the role's work, or an expanded one read again. */
   | { op: 'expand_role'; node: string; replace_changes?: boolean }
@@ -198,7 +211,8 @@ export type Op =
       key?: string;
     }
   | { op: 'unplace'; nodes?: string[]; level?: string }
-  | { op: 'bind'; node: string; impl: ImplBinding | null }
+  /** `as: undo` (AFD-454): the binding is what reverses the step, not what it runs. */
+  | { op: 'bind'; node: string; impl: ImplBinding | null; as?: 'step' | 'undo' }
   | { op: 'tidy_up'; level?: string }
   | { op: 'upgrade_format' };
 
@@ -606,6 +620,7 @@ async function commandsOf(
         ...(op.outcome ? { outcome: op.outcome } : {}),
         ...(op.inputs ? { inputs: op.inputs } : {}),
         ...(op.impl ? { impl: op.impl } : {}),
+        ...(op.undo ? { undo: op.undo } : {}),
         ...(after ? { connectFrom: { node: after.node.id, port: after.port } } : {}),
         ...(wire ? { insertOn: wire.edge } : {}),
         ...(failed ? { wireFailedTo: failed.id } : {}),
@@ -826,6 +841,7 @@ async function commandsOf(
           nodes: nodes.map((n) => n.id),
           title: op.title,
           ...(op.key ? { key: op.key } : {}),
+          ...(op.rolling !== undefined ? { rolling: op.rolling } : {}),
           // The extracted nodes leave the level: their positions are not frozen there.
           ...(where.freeze
             ? {
@@ -840,6 +856,7 @@ async function commandsOf(
     }
     case 'bind': {
       const node = resolveNode(st.model, op.node);
+      if (op.as === 'undo') return [{ kind: 'updateNode', id: node.id, patch: { undo: op.impl } }];
       return [{ kind: 'setBinding', id: node.id, impl: op.impl }];
     }
     case 'dissolve_subflow':
@@ -857,7 +874,9 @@ async function commandsOf(
       if (!io) throw new RefError('The repository files are not available here');
       const read = await expandRoleSource(
         io,
-        { key: node.key, impl: was ? was.step.impl : node.impl },
+        was
+          ? { key: node.key, impl: was.step.impl, inputs: was.step.inputs }
+          : { key: node.key, impl: node.impl, inputs: node.inputs },
         ctx.newId,
       );
       if (!read.source || !read.expanded)
@@ -1078,6 +1097,7 @@ export async function applyOps(
           // What addNode does not take is set right after, in the same batch.
           const patch = {
             ...(extra?.condition !== undefined ? { condition: extra.condition } : {}),
+            ...(extra?.summary !== undefined ? { summary: extra.summary } : {}),
             ...(extra?.branches !== undefined ? { branches: extra.branches } : {}),
             ...(extra?.join_mode !== undefined ? { join_mode: extra.join_mode } : {}),
             ...(extra?.settings !== undefined ? { settings: extra.settings } : {}),

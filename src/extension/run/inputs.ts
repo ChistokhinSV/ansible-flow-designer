@@ -2,8 +2,8 @@
 // else remembered ones per flow in this workspace, else prompted; secrets typed hidden and never
 // remembered (AFD-28).
 import * as vscode from 'vscode';
+import { flowInputSecret } from '../../core/flow/secretInput';
 import type { FlowDocument } from '../../core/flow/types';
-import { SECRET } from '../../core/import/secrets';
 import { inputPrompt, inputSuggestion } from '../../core/run/prompt';
 
 export const inputsKey = (flowId: string) => `afd.inputs.${flowId}`;
@@ -64,8 +64,9 @@ export async function collectInputs(
       if (field?.default !== undefined) values[name] = remembered[name] ?? field.default;
       continue;
     }
-    // Secret-looking inputs (an imported vault value or prompt, AFD-28) are typed hidden.
-    const secret = SECRET.test(name);
+    // Secret inputs (an imported vault value or prompt, AFD-28; the input's flag, AFD-442) are
+    // typed hidden.
+    const secret = flowInputSecret(doc, name);
     const text = await vscode.window.showInputBox({
       title: `Run ${doc.flow.name}: input "${name}"`,
       prompt: inputPrompt(field?.type, secret, check, field?.description),
@@ -78,8 +79,9 @@ export async function collectInputs(
     values[name] = parseInput(field?.type, text);
   }
   // Remembered for the next run, except secrets: they are asked each time and never stored.
-  const keep = Object.fromEntries(Object.entries(values).filter(([k]) => !SECRET.test(k)));
-  const old = Object.fromEntries(Object.entries(remembered).filter(([k]) => !SECRET.test(k)));
+  const plain = ([k]: [string, unknown]) => !flowInputSecret(doc, k);
+  const keep = Object.fromEntries(Object.entries(values).filter(plain));
+  const old = Object.fromEntries(Object.entries(remembered).filter(plain));
   await state.update(inputsKey(doc.flow.id), { ...old, ...keep });
   return values;
 }

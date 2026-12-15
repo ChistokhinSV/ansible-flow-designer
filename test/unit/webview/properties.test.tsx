@@ -197,6 +197,59 @@ describe('Details: Binding (AFD-43)', () => {
     });
   });
 
+  it('Ask at launch on a parameter makes the flow input from the docs and the value, and wires it (AFD-443)', async () => {
+    const id = open('set-boot-variable');
+    await answer(catalog);
+    const configure = screen.getByRole('region', { name: 'Configure' });
+    const param = configure.querySelector('[data-param="save_when"]') as HTMLElement;
+    fireEvent.click(within(param).getByRole('button', { name: 'Ask at launch…' }));
+    const form = param.querySelector('[data-param-askform="save_when"]') as HTMLElement;
+    // The name is the parameter's, the default the value it has now, the words the docs'.
+    expect((within(form).getByLabelText('Input name') as HTMLInputElement).value).toBe('save_when');
+    expect((within(form).getByLabelText(/^Default/) as HTMLInputElement).value).toBe('modified');
+    const what = (within(form).getByLabelText('What it is for') as HTMLInputElement).value;
+    expect(what.length).toBeGreaterThan(10);
+    fireEvent.click(within(form).getByRole('button', { name: 'Ask at Launch' }));
+    // The flow input at once.
+    expect(commands()).toEqual([
+      {
+        kind: 'setContractField',
+        target: 'flow',
+        side: 'inputs',
+        name: 'save_when',
+        field: { type: 'string', default: 'modified', description: what },
+      },
+    ]);
+    // The parameter reads it, shown as text (a select cannot show a template), and asks no more.
+    expect(param.querySelector('select')).toBeNull();
+    expect(param.querySelector('[data-ref="save_when"]')).toBeTruthy();
+    expect(within(param).queryByRole('button', { name: 'Ask at launch…' })).toBeNull();
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(commands()[1]).toMatchObject({
+      kind: 'setBinding',
+      id,
+      impl: { params: { save_when: '{{ save_when }}' } },
+      inputs: { save_when: { type: 'string', from: 'flow.save_when' } },
+    });
+  });
+
+  it('Ask at launch reuses a flow input of that name and refuses a name the step reads elsewhere (AFD-443)', async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    const configure = screen.getByRole('region', { name: 'Configure' });
+    const param = configure.querySelector('[data-param="save_when"]') as HTMLElement;
+    fireEvent.click(within(param).getByRole('button', { name: 'Ask at launch…' }));
+    const form = param.querySelector('[data-param-askform="save_when"]') as HTMLElement;
+    const name = within(form).getByLabelText('Input name') as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'target_image' } });
+    // The flow asks for target_image already: nothing new to describe, no second flow input.
+    expect(form.textContent).toContain('The flow already asks for target_image');
+    expect(within(form).queryByLabelText(/^Default/)).toBeNull();
+    fireEvent.click(within(form).getByRole('button', { name: 'Ask at Launch' }));
+    expect(commands()).toEqual([]);
+    expect(param.querySelector('[data-ref="target_image"]')).toBeTruthy();
+  });
+
   it('a binding changed elsewhere is not written back with the old values (AFD-352)', async () => {
     const id = open('set-boot-variable');
     await answer(catalog);
@@ -243,6 +296,80 @@ describe('Details: Binding (AFD-43)', () => {
     );
     await act(() => new Promise((r) => setTimeout(r, 800)));
     expect(commands()).toEqual([]);
+  });
+
+  // AFD-427: a collection's role is offered by its full name with where it is from, and a full
+  // name the environment does not list is used as typed.
+  it("lists a collection's roles by full name; a typed full name binds", async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    fireEvent.click(
+      await unfold('Change module').then((r) => within(r).getByRole('button', { name: 'Role' })),
+    );
+    const listed = [
+      { name: 'backup', path: 'roles/backup', entry_points: {}, tasks: ['main'] },
+      {
+        name: 'acme.network.lab',
+        path: '/usr/share/ansible/collections/ansible_collections/acme/network/roles/lab',
+        entry_points: {},
+        tasks: ['main'],
+        collection: 'acme.network',
+        version: '1.2.0',
+      },
+    ];
+    await answer((r) => (r.op === 'roles' ? listed : catalog(r)));
+    const roles = screen.getByRole('list', { name: 'Roles' });
+    const lab = within(roles).getByRole('button', { name: /acme\.network\.lab/ });
+    expect(lab.textContent).toContain('collection acme.network 1.2.0');
+    expect(within(roles).getByRole('button', { name: /^backup/ }).textContent).toContain(
+      'roles/backup',
+    );
+    // A listed name is picked from the list, not offered as typed.
+    const field = screen.getByLabelText('Filter roles');
+    fireEvent.change(field, { target: { value: 'acme.network.lab' } });
+    expect(document.querySelector('[data-typed-role]')).toBeNull();
+    fireEvent.change(field, { target: { value: 'acme.tools.report' } });
+    expect(screen.getByRole('button', { name: 'Use acme.tools.report' })).toBeTruthy();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    expect(commands()[0]).toMatchObject({
+      kind: 'setBinding',
+      impl: { kind: 'role', ref: 'acme.tools.report' },
+    });
+  });
+
+  // AFD-432: a role with no argument spec says its defaults, which are what can be passed to it.
+  it('a role without an argument spec shows its defaults and what its vars set', async () => {
+    open('set-boot-variable');
+    await answer(catalog);
+    fireEvent.click(
+      await unfold('Change module').then((r) => within(r).getByRole('button', { name: 'Role' })),
+    );
+    const worker = {
+      name: 'worker',
+      path: 'roles/worker',
+      entry_points: {},
+      tasks: ['main'],
+      defaults: {
+        worker_image: {
+          type: 'str',
+          description: 'The image the worker runs.',
+          default: 'registry.example.com/afs:1.4',
+        },
+        worker_slots: { type: 'int', description: '', default: 4 },
+      },
+      vars: ['worker_unit'],
+    };
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    fireEvent.click(
+      within(screen.getByRole('list', { name: 'Roles' })).getByRole('button', { name: /^worker/ }),
+    );
+    await answer((r) => (r.op === 'roles' ? [worker] : catalog(r)));
+    const doc = document.querySelector('[data-doc="worker"]') as HTMLElement;
+    expect(doc.querySelector('[data-role-defaults]')).toBeTruthy();
+    expect(within(doc).getByText('worker_image')).toBeTruthy();
+    expect(within(doc).getByText('The image the worker runs.')).toBeTruthy();
+    expect(doc.querySelector('[data-role-vars]')?.textContent).toContain('worker_unit');
   });
 
   // AFD-416: a script path the flow cannot run is refused at the field, and one the host refuses
@@ -406,7 +533,7 @@ describe('Details: Execution (AFD-26)', () => {
 
   it('edits task keywords as YAML and refuses what the flow models itself', () => {
     const id = openExecution('set-boot-variable');
-    const box = screen.getByLabelText(/Task keywords/) as HTMLTextAreaElement;
+    const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'tags: [x]' } });
     fireEvent.blur(box);
     expect(screen.getByText('tags is modelled by the flow: use settings.tags')).toBeTruthy();
@@ -428,7 +555,8 @@ describe('Details: Execution (AFD-26)', () => {
     const bound = doc.nodes.find((n) => n.impl?.kind === 'playbook');
     if (bound) {
       openExecution(bound.key);
-      expect(screen.getByText(/takes no task keywords/)).toBeTruthy();
+      // Said in both keyword folds.
+      expect(screen.getAllByText(/takes no task keywords/)).toHaveLength(2);
       cleanup();
     }
     const unbound = [...buildModel(doc).nodes.values()].find(
@@ -436,10 +564,11 @@ describe('Details: Execution (AFD-26)', () => {
     )?.node;
     expect(unbound).toBeTruthy();
     openExecution(unbound?.key as string);
-    const box = screen.getByLabelText('Task keywords') as HTMLTextAreaElement;
+    const box = screen.getByLabelText('Other keywords') as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
     expect(box.getAttribute('aria-describedby')).toBeTruthy();
-    expect(screen.getByText(/Bind a module or role first/)).toBeTruthy();
+    expect(screen.getAllByText(/Bind a module or role first/)).toHaveLength(2);
+    expect(screen.queryByRole('textbox', { name: /^Run when/ })).toBeNull();
     // Grouped as an operator reads a play.
     expect(
       [...document.querySelectorAll('[data-setting-group]')].map((g) =>
@@ -554,12 +683,12 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       'Timing: timeout, retries, until, delay',
     );
     expect(fold('Targeting').querySelector('summary')?.textContent).toBe(
-      'Targeting: serial, max fail percentage, inventory target',
+      'Targeting: serial, max fail percentage, inventory target, delegate to, run once',
     );
     expect([fold('Timing').open, fold('Targeting').open]).toEqual([true, false]);
     const keywords = document.querySelector('[data-keywords] > details') as HTMLDetailsElement;
     expect(keywords.querySelector('summary')?.textContent).toBe(
-      'Task keywords: when, loop, no_log…',
+      'Other keywords: throttle, async, connection…',
     );
     // Open by default, not held open: the person can close it.
     act(() => {
@@ -596,6 +725,349 @@ describe('Details: Execution explains itself (AFD-103)', () => {
     timeout.textContent = '15 sec';
     fireEvent.input(timeout);
     expect(screen.getByText('A duration: 30s, 15m, 1h30m, or an input with @')).toBeTruthy();
+  });
+
+  // AFD-452: when, loop, changed_when, failed_when and ignore_errors are fields; they stay in
+  // impl.keywords, beside what the YAML box holds.
+  describe('When and loop (AFD-452)', () => {
+    const withKeywords = (keywords: Record<string, unknown>) =>
+      withSettings({}, (_copy, n) => {
+        if (n.impl) n.impl.keywords = keywords;
+      });
+    const whenFold = () =>
+      document.querySelector('[data-when-loop] > details') as HTMLDetailsElement;
+
+    it('is the first fold, closed until one is set, and edits each keyword in place', async () => {
+      const id = await openExecution();
+      const sections = [...document.querySelectorAll('[data-section="execution"] > div > section')];
+      expect(sections[0]?.hasAttribute('data-when-loop')).toBe(true);
+      expect(whenFold().querySelector('summary')?.textContent).toBe('When and loop');
+      whenFold().open = true;
+      const when = screen.getByRole('textbox', { name: /^Run when/ });
+      typeInto(when, 'ansible_network_os == "ios"');
+      fireEvent.blur(when);
+      expect(commands()).toEqual([
+        { kind: 'updateNode', id, patch: { keywords: { when: 'ansible_network_os == "ios"' } } },
+      ]);
+    });
+
+    it('AFD-456: loop variable and label are fields under the loop; other loop_control stays YAML', async () => {
+      withKeywords({ loop: '{{ interfaces }}', throttle: 1 });
+      const id = await openExecution();
+      const more = () =>
+        [...whenFold().querySelectorAll('details')].find((d) =>
+          d.querySelector('summary')?.textContent?.startsWith('More: loop variable'),
+        ) as HTMLDetailsElement;
+      expect(more().open).toBe(false);
+      more().open = true;
+      const name = screen.getByRole('textbox', { name: /^Loop variable/ });
+      fireEvent.change(name, { target: { value: 'port' } });
+      fireEvent.blur(name);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: {
+            keywords: { loop: '{{ interfaces }}', throttle: 1, loop_control: { loop_var: 'port' } },
+          },
+        },
+      ]);
+      cleanup();
+      posted.length = 0;
+
+      // Set: the fold is open and counts them, the YAML box does not repeat them, emptying both
+      // removes the keyword.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { label: '{{ item.name }}' } });
+      await openExecution();
+      expect(more().open).toBe(true);
+      expect(more().querySelector('summary')?.textContent).toBe(
+        'More: loop variable and label · 1 set',
+      );
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toBe('');
+      const label = screen.getByRole('textbox', { name: /^Label/ }) as HTMLInputElement;
+      expect(label.value).toBe('{{ item.name }}');
+      fireEvent.change(label, { target: { value: '' } });
+      fireEvent.blur(label);
+      expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
+        { keywords: { loop: '{{ interfaces }}' } },
+      ]);
+      cleanup();
+
+      // A part with no field keeps the whole map in the YAML box, and the fold says where.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { loop_var: 'port', pause: 2 } });
+      await openExecution();
+      expect(more().querySelector('[data-keyword-elsewhere="loop_control"]')).toBeTruthy();
+      expect(screen.queryByRole('textbox', { name: /^Loop variable/ })).toBeNull();
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toContain(
+        'pause: 2',
+      );
+    });
+
+    it('AFD-456: a step without a loop has no loop variable to set', async () => {
+      withKeywords({ when: 'x is defined' });
+      await openExecution();
+      expect(whenFold().textContent).not.toContain('More: loop variable');
+    });
+
+    it('keeps the other keywords and their order; an emptied field removes its keyword', async () => {
+      withKeywords({
+        throttle: 1,
+        when: 'x is defined',
+        loop: '{{ images }}',
+        connection: 'local',
+      });
+      await openExecution();
+      expect(whenFold().open).toBe(true);
+      expect(whenFold().querySelector('summary')?.textContent).toBe('When and loop · 2 set');
+      // The YAML box holds only what has no field.
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toBe('throttle: 1\nconnection: local');
+      const loop = screen.getByRole('textbox', { name: /^Repeat for each/ }) as HTMLInputElement;
+      expect(loop.value).toBe('{{ images }}');
+      fireEvent.change(loop, { target: { value: '' } });
+      fireEvent.blur(loop);
+      const changed = screen.getByRole('textbox', { name: /^Changed when/ });
+      typeInto(changed, 'false');
+      fireEvent.blur(changed);
+      fireEvent.change(screen.getByLabelText('On failure'), { target: { value: 'on' } });
+      expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
+        { keywords: { throttle: 1, when: 'x is defined', connection: 'local' } },
+        {
+          keywords: {
+            throttle: 1,
+            when: 'x is defined',
+            loop: '{{ images }}',
+            connection: 'local',
+            changed_when: false,
+          },
+        },
+        {
+          keywords: {
+            throttle: 1,
+            when: 'x is defined',
+            loop: '{{ images }}',
+            connection: 'local',
+            ignore_errors: true,
+          },
+        },
+      ]);
+    });
+
+    it("the YAML box keeps the fields' keywords when it saves", async () => {
+      withKeywords({ when: 'x is defined', throttle: 1 });
+      const id = await openExecution();
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: 'connection: local' } });
+      fireEvent.blur(box);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: { keywords: { when: 'x is defined', connection: 'local' } },
+        },
+      ]);
+    });
+
+    it('a value a field cannot hold stays in the YAML box, and the field says so', async () => {
+      withKeywords({ when: ['a is defined', 'b'], with_list: ['x', 'y'] });
+      const id = await openExecution();
+      expect(screen.queryByRole('textbox', { name: /^Run when/ })).toBeNull();
+      expect(document.querySelector('[data-keyword-elsewhere="when"]')?.textContent).toMatch(
+        /edit it under Other keywords/,
+      );
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toContain('with_list:');
+      fireEvent.click(document.querySelector('[data-to-loop]') as HTMLElement);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: { keywords: { when: ['a is defined', 'b'], loop: ['x', 'y'] } },
+        },
+      ]);
+    });
+
+    it('braces are refused where Ansible reads an expression', async () => {
+      await openExecution();
+      whenFold().open = true;
+      const when = screen.getByRole('textbox', { name: /^Run when/ });
+      typeInto(when, '{{ x }}');
+      expect(screen.getByText(/No braces here/)).toBeTruthy();
+      fireEvent.blur(when);
+      expect(commands()).toEqual([]);
+    });
+
+    it('in Code mode these fields edit; ports and failure handling only read', async () => {
+      act(() => useUi.getState().setMode('code'));
+      const id = await openExecution();
+      expect((document.querySelector('[data-graph-part]') as HTMLFieldSetElement).disabled).toBe(
+        true,
+      );
+      expect(
+        document.querySelector('[data-when-loop]')?.closest('fieldset:disabled') ?? null,
+      ).toBeNull();
+      whenFold().open = true;
+      fireEvent.change(screen.getByLabelText('On failure'), { target: { value: 'on' } });
+      expect(commands()).toEqual([
+        { kind: 'updateNode', id, patch: { keywords: { ignore_errors: true } } },
+      ]);
+      act(() => useUi.getState().setMode('design'));
+    });
+  });
+
+  // AFD-454: what reverses a step could only be written in the YAML.
+  describe('Undo: what reverses this step (AFD-454)', () => {
+    const undo = {
+      kind: 'module' as const,
+      ref: 'cisco.ios.ios_config',
+      params: { lines: ['no ntp'] },
+    };
+    const section = () => document.querySelector('[data-section="undo"]') as HTMLElement;
+
+    it('a step without one offers Set Undo…, which opens the binding picker', async () => {
+      withSettings({});
+      await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.querySelector('summary')?.textContent).toBe('Undo: what reverses this step');
+      expect(section().textContent).toContain('Nothing runs it by itself.');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Set Undo…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      // Nothing chosen yet: the picker's search, and nothing to save.
+      expect(editor.querySelector('.afd-impl-find')).toBeTruthy();
+      expect(
+        (within(editor).getByRole('button', { name: 'Save Undo' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      expect(section().querySelector('[data-undo-editor]')).toBeNull();
+      expect(commands()).toEqual([]);
+    });
+
+    it('one that is set is named in the summary; Change… saves it as the undo, Remove clears it', async () => {
+      withSettings({}, (_copy, n) => {
+        n.undo = undo;
+      });
+      const id = await openExecution();
+      const fold = section().querySelector('details') as HTMLDetailsElement;
+      expect(fold.open).toBe(true);
+      expect(fold.querySelector('summary')?.textContent).toBe(
+        'Undo: what reverses this step · module: cisco.ios.ios_config',
+      );
+      expect(section().querySelector('[data-undo]')?.textContent).toContain('1 parameter');
+      fireEvent.click(within(section()).getByRole('button', { name: 'Change…' }));
+      const editor = section().querySelector('[data-undo-editor]') as HTMLElement;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Save Undo' }));
+      // The undo, not the step's binding; and no result registered for it by default.
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo } }]);
+      posted.length = 0;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(within(section()).getByRole('button', { name: 'Remove' }));
+      expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { undo: null } }]);
+    });
+  });
+
+  // AFD-453: more keywords as fields, in the fold that asks their question.
+  describe('keyword fields in their folds (AFD-453)', () => {
+    const withKeywords = (keywords: Record<string, unknown>, settings: FlowNode['settings'] = {}) =>
+      withSettings(settings, (_copy, n) => {
+        if (n.impl) n.impl.keywords = keywords;
+      });
+    const patches = () => commands().map((c) => (c as { patch: unknown }).patch);
+    const field = (name: string) =>
+      document.querySelector(`[data-keyword-field="${name}"]`) as HTMLElement;
+
+    it('Targeting and Privilege hold theirs, open when set, and count them', async () => {
+      withKeywords({ delegate_to: 'localhost', no_log: true, throttle: 2 });
+      await openExecution();
+      expect(fold('Targeting').open).toBe(true);
+      expect(fold('Targeting').querySelector('summary')?.textContent).toMatch(/ · 1 set$/);
+      expect(fold('Privilege').querySelector('summary')?.textContent).toMatch(
+        /become method, hide output · 1 set$/,
+      );
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toBe('throttle: 2');
+      fireEvent.click(within(field('run_once')).getByRole('checkbox'));
+      fireEvent.click(within(field('no_log')).getByRole('checkbox'));
+      const delegate = screen.getByRole('textbox', { name: /^Delegate to/ }) as HTMLInputElement;
+      expect(delegate.value).toBe('localhost');
+      fireEvent.change(delegate, { target: { value: '' } });
+      fireEvent.blur(delegate);
+      expect(patches()).toEqual([
+        { keywords: { delegate_to: 'localhost', no_log: true, throttle: 2, run_once: true } },
+        { keywords: { delegate_to: 'localhost', throttle: 2 } },
+        { keywords: { no_log: true, throttle: 2 } },
+      ]);
+    });
+
+    it('Check and diff say what unset, true and false mean', async () => {
+      withKeywords({ check_mode: false });
+      await openExecution();
+      const check = screen.getByLabelText('In a check run') as HTMLSelectElement;
+      expect(check.value).toBe('no');
+      expect(check.selectedOptions[0]?.textContent).toMatch(/it changes hosts/);
+      fireEvent.change(check, { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Show what changed'), { target: { value: 'yes' } });
+      expect(patches()).toEqual([
+        { keywords: null },
+        { keywords: { check_mode: false, diff: true } },
+      ]);
+    });
+
+    it('variables and environment are rows: change, remove, add; a name twice is not added', async () => {
+      withKeywords({ environment: { HTTPS_PROXY: 'http://proxy.example.com:3128', NO_COLOR: 1 } });
+      await openExecution();
+      const env = field('environment');
+      const proxy = within(env).getByRole('textbox', { name: 'HTTPS_PROXY' }) as HTMLInputElement;
+      fireEvent.change(proxy, { target: { value: 'http://192.0.2.10:3128' } });
+      fireEvent.blur(proxy);
+      fireEvent.click(within(env).getByRole('button', { name: 'Remove NO_COLOR' }));
+      const add = within(env).getByRole('button', { name: 'Add' }) as HTMLButtonElement;
+      fireEvent.change(within(env).getByLabelText('Name'), { target: { value: 'NO_COLOR' } });
+      expect(add.disabled).toBe(true);
+      fireEvent.change(within(env).getByLabelText('Name'), { target: { value: 'LANG' } });
+      fireEvent.change(within(env).getByLabelText('Value'), { target: { value: 'C' } });
+      fireEvent.click(add);
+      const vars = field('vars');
+      fireEvent.change(within(vars).getByLabelText('Name'), {
+        target: { value: 'ansible_command_timeout' },
+      });
+      fireEvent.change(within(vars).getByLabelText('Value'), { target: { value: '120' } });
+      fireEvent.click(within(vars).getByRole('button', { name: 'Add' }));
+      const before = { HTTPS_PROXY: 'http://proxy.example.com:3128', NO_COLOR: 1 };
+      expect(patches()).toEqual([
+        { keywords: { environment: { ...before, HTTPS_PROXY: 'http://192.0.2.10:3128' } } },
+        { keywords: { environment: { HTTPS_PROXY: 'http://proxy.example.com:3128' } } },
+        { keywords: { environment: { ...before, LANG: 'C' } } },
+        { keywords: { environment: before, vars: { ansible_command_timeout: '120' } } },
+      ]);
+    });
+
+    it('a value the rows cannot hold stays in the YAML box, and the rows say so', async () => {
+      withKeywords({ environment: '{{ proxy_env }}', vars: { ports: [80, 443] } });
+      await openExecution();
+      expect(document.querySelector('[data-keyword-elsewhere="environment"]')).toBeTruthy();
+      expect(document.querySelector('[data-keyword-elsewhere="vars"]')).toBeTruthy();
+      const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+      expect(box.value).toContain('environment:');
+      expect(box.value).toContain('vars:');
+    });
+
+    it('become_user written as a keyword moves to its field', async () => {
+      // Format 2 has the Become user setting to move it to.
+      withSettings({ become: true }, (copy, n) => {
+        copy.schema_version = 2;
+        if (n.impl) n.impl.keywords = { become_user: 'netops', no_log: true };
+      });
+      const id = await openExecution();
+      const note = document.querySelector('[data-become-user-keyword]') as HTMLElement;
+      fireEvent.click(within(note).getByRole('button', { name: 'Move to Become user' }));
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: { settings: { become_user: 'netops' }, keywords: { no_log: true } },
+        },
+      ]);
+    });
   });
 
   // AFD-111 (round 4: Q2): `10s` was refused with "A whole number"; Timeout beside it takes `30s`.
@@ -691,13 +1163,22 @@ describe('Details: Execution explains itself (AFD-103)', () => {
 
   it('adds a common keyword in one click; the YAML box marks a wrong line and indents', async () => {
     const id = await openExecution();
-    fireEvent.click(document.querySelector('[data-keyword-chip="no_log"]') as HTMLElement);
-    expect(commands()).toEqual([{ kind: 'updateNode', id, patch: { keywords: { no_log: true } } }]);
+    fireEvent.click(document.querySelector('[data-keyword-chip="delegate_facts"]') as HTMLElement);
+    expect(commands()).toEqual([
+      { kind: 'updateNode', id, patch: { keywords: { delegate_facts: true } } },
+    ]);
     // A keyword that needs a value puts the caret where it goes.
-    fireEvent.click(document.querySelector('[data-keyword-chip="when"]') as HTMLElement);
-    const box = screen.getByLabelText(/Task keywords/) as HTMLTextAreaElement;
-    // (No host here to echo the saved no_log back: the box keeps it and adds the new line.)
-    expect([box.value, document.activeElement === box]).toEqual(['no_log: true\nwhen: ', true]);
+    fireEvent.click(document.querySelector('[data-keyword-chip="throttle"]') as HTMLElement);
+    const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
+    // (No host here to echo the saved line back: the box keeps it and adds the new one.)
+    expect([box.value, document.activeElement === box]).toEqual([
+      'delegate_facts: true\nthrottle: 1',
+      true,
+    ]);
+    // AFD-453: nor the ones with a field in another fold.
+    expect(document.querySelector('[data-keyword-chip="no_log"]')).toBeNull();
+    // AFD-452: the keywords with a field have no chip.
+    expect(document.querySelector('[data-keyword-chip="when"]')).toBeNull();
     // Enter after `loop:` indents the list's first item.
     fireEvent.change(box, { target: { value: 'loop:' } });
     box.setSelectionRange(5, 5);

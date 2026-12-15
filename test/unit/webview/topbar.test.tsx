@@ -68,8 +68,29 @@ describe('top bar', () => {
     const lens = (name: string) =>
       screen.getByRole('menuitemradio', { name }).getAttribute('title') ??
       screen.getByRole('menuitemradio', { name }).closest('[title]')?.getAttribute('title');
-    expect(lens('Inventory')).toBe('Which hosts each step runs on, counted in your inventory');
+    expect(lens('Hosts')).toBe('Which hosts each step runs on, counted in your inventory');
     expect(lens('Changes')).toMatch(/^What changed since another version/);
+  });
+
+  it('Generate Code has a dot while a generated file is edited by hand (AFD-450)', () => {
+    render(<TopBar />);
+    const plain = screen.getByRole('button', { name: 'Generate Code' });
+    expect(plain.hasAttribute('data-marked')).toBe(false);
+    act(() => useUi.getState().setRepo(null, [{ name: 'edge-baseline.yml', nodes: [] }]));
+    const marked = screen.getByRole('button', { name: /^Generate Code: Edited by hand/ });
+    expect(marked.hasAttribute('data-marked')).toBe(true);
+    expect(marked.title).toContain('edge-baseline.yml');
+    // AFD-451: a file kept with a reason needs no look.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [
+          { name: 'edge-baseline.yml', nodes: [], finding: 'f', accepted: { reason: 'r' } },
+        ]),
+    );
+    expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
+    act(() => useUi.getState().setRepo(null));
+    expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
   });
 
   it('Run on Server is offered once a server is set up (AFD-276)', () => {
@@ -80,6 +101,24 @@ describe('top bar', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Run on Server' }));
     expect(posted.at(-1)).toEqual({ type: 'launchRunner' });
     act(() => useUi.getState().setRunner(false));
+  });
+
+  it('Debug on Server is offered where debug runs and a server are (AFD-446)', () => {
+    act(() => {
+      useUi.getState().setRunner(true);
+      useUi.getState().setStepRuns(true);
+      useUi.getState().setDebugRuns(true);
+    });
+    render(<TopBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
+    expect(items()).toContain('Debug on Server');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Debug on Server' }));
+    expect(posted.at(-1)).toEqual({ type: 'debugRunner' });
+    act(() => {
+      useUi.getState().setRunner(false);
+      useUi.getState().setStepRuns(false);
+      useUi.getState().setDebugRuns(false);
+    });
   });
 
   it('runs, exports and the "…" menu; what cannot run says why', () => {

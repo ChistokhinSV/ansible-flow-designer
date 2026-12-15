@@ -64,8 +64,8 @@ describe('the netops repository (site.yml)', () => {
     if (process.env.AFD_UPDATE_GOLDEN) writeFileSync(GOLDEN, text);
     expect(text).toBe(readFileSync(GOLDEN, 'utf8'));
     expect(findings.filter((f) => f.severity === 'error')).toEqual([]);
-    // Only the honest gaps: failures nothing in the playbook handles.
-    expect(findings.map((f) => f.code)).toEqual(['open-fail-port', 'open-fail-port']);
+    // AFD-440: an imported playbook takes a failed task's host stopping as meant: no warnings.
+    expect(findings.map((f) => f.code)).toEqual([]);
     expect(generated.ok).toBe(true);
     expect(result.counts).toEqual({ steps: 21, implemented: 21, drafts: 0 });
     expect(result.notes).toEqual([

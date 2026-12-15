@@ -3,8 +3,11 @@
 // the input boxes and the real-run modal, and the run re-reads the inventory first: when it answers
 // differently from what the dialog showed, nothing runs and the dialog shows the new facts.
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import * as vscode from 'vscode';
+import { checkModeSteps, externalSteps } from '../../core/ai/runTools';
 import { parseFlow } from '../../core/flow/document';
+import { modelOf } from '../../core/flow/model';
 import {
   inventoryLine,
   type LaunchFacts,
@@ -12,7 +15,10 @@ import {
   launchFields,
   readFields,
 } from '../../core/run/launch';
+import { scanExternal } from '../../node/ai/checkModeScan';
 import { environmentFor } from '../env/environment';
+import { runnerConfigured } from '../runner/runnerRun';
+import { serverEnvironment } from '../runner/serverEnvironments';
 import { inputsKey } from './inputs';
 import { inventoryGroups, launchFacts, type RunDeps } from './runner';
 
@@ -74,6 +80,18 @@ export async function planLaunch(
               : start.error,
         };
   const facts = found.ok ? found.facts : undefined;
+  // AFD-445: a check run changes hosts where a step, or a task of its role, says check_mode: false.
+  let realInCheck: LaunchPlan['realInCheck'];
+  if (mode === 'check' && document.uri.scheme === 'file') {
+    const model = modelOf(doc);
+    const ext = await scanExternal(
+      folder.uri.fsPath,
+      dirname(document.uri.fsPath),
+      externalSteps(model),
+    );
+    const steps = [...checkModeSteps(model), ...ext.found];
+    if (steps.length || ext.unchecked.length) realInCheck = { steps, unchecked: ext.unchecked };
+  }
   sweep();
   const token = randomUUID();
   pending.set(token, {
@@ -93,6 +111,14 @@ export async function planLaunch(
       groupHosts,
       ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
+      ...(realInCheck ? { realInCheck } : {}),
+      ...(mode === 'check' && runnerConfigured(document.uri)
+        ? {
+            server: serverEnvironment(folder.uri)
+              ? { environment: serverEnvironment(folder.uri) }
+              : {},
+          }
+        : {}),
       environment: env.env.label,
       // AFD-379: with none set, Ansible's own default. AFD-385: or what ansible.cfg names.
       inventory: inventoryLine(

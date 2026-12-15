@@ -126,12 +126,18 @@ export const OP_SPECS: OpSpec[] = [
       purpose: field('purpose'),
       outcome: field('outcome', 'End nodes: success or failed.'),
       condition: field('condition', 'Decision nodes: Jinja expression evaluated per host.'),
+      summary: field('summary'),
       branches: field('branches'),
       join_mode: field('join_mode'),
       inputs: field('inputs'),
       outputs: field('outputs'),
       settings: field('settings'),
       impl: field('impl'),
+      undo: {
+        ...IMPL,
+        description:
+          'What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.',
+      },
       position: placeOf('the new node'),
     },
     required: ['type', 'title'],
@@ -159,11 +165,18 @@ export const OP_SPECS: OpSpec[] = [
           'Format 2: the status follows the node (inputs or outputs make it specified, a binding implemented); set here only the status the node already has, which clears tested. Format 1: draft, specified or implemented by hand. tested comes from a passing run only.',
       },
       condition: nullable(field('condition')),
+      summary: nullable(field('summary')),
       outcome: nullable(field('outcome')),
       purpose: nullable(field('purpose')),
       join_mode: nullable(field('join_mode')),
       branches: nullable(field('branches')),
       disabled: nullable(field('disabled')),
+      undo: {
+        ...IMPL,
+        description:
+          'What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.',
+      },
+
       approval: nullable(
         field(
           'approval',
@@ -463,6 +476,11 @@ export const OP_SPECS: OpSpec[] = [
       title: field('title'),
       key: field('key', 'Key of the new subflow; default: from the title.'),
       position: placeOf('the new subflow node'),
+      rolling: {
+        type: ['integer', 'string'],
+        description:
+          'Run them in batches: hosts per batch (2) or a percentage ("25%"). Refused when a step needs plays of its own.',
+      },
     },
     required: ['nodes', 'title'],
     example: {
@@ -560,7 +578,16 @@ export const OP_SPECS: OpSpec[] = [
     op: 'bind',
     summary:
       'Bind what the node runs (a module, role, playbook or script), or null for a TODO stub. Prefer modules the catalog knows. A script (format 2) is a shell or Python file of the repository: {kind: script, ref: scripts/check.py, params: {run_on: controller}}; it reads the inputs as JSON from AFD_INPUT and prints a JSON object whose keys are its outputs.',
-    properties: { node: NODE, impl: { ...IMPL, description: 'The binding; null removes it.' } },
+    properties: {
+      node: NODE,
+      impl: { ...IMPL, description: 'The binding; null removes it.' },
+      as: {
+        type: 'string',
+        enum: ['step', 'undo'],
+        description:
+          'undo: the binding is what reverses the step (the Rollback pattern builds its undo steps from these), not what it runs. Default: step.',
+      },
+    },
     required: ['node', 'impl'],
     example: {
       op: 'bind',

@@ -11,12 +11,14 @@ import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import type { CatalogRequest, HostMessage, Snapshot } from '../../../src/core/protocol';
-import { App } from '../../../src/webview/App';
+import { App, forgetViewRestored } from '../../../src/webview/App';
 import { setTransport } from '../../../src/webview/bus';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
+import { pasteText } from '../../../src/webview/clipboard';
 import { Lifecycle } from '../../../src/webview/details/sections';
 import { Banner } from '../../../src/webview/panels/Banner';
 import { cardPlace } from '../../../src/webview/panels/PreviewCard';
+import { readOnlyReason } from '../../../src/webview/panels/TopBar';
 import { useUi } from '../../../src/webview/store';
 import { vscodeTransport } from '../../../src/webview/transport';
 import { posted } from './setup';
@@ -238,6 +240,84 @@ describe('a narrow designer (AFS-137 a9.3)', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     }
+  });
+});
+
+describe('the mode and the lens are remembered (AFD-448)', () => {
+  const open = async (saved: unknown, config: Partial<HostMessage & { type: 'config' }> = {}) => {
+    const kept: unknown[] = [];
+    const sent: unknown[] = [];
+    const listeners = new Set<(m: HostMessage) => void>();
+    setTransport({
+      post: (m) => sent.push(m),
+      subscribe(l) {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      getState: () => saved,
+      setState: (s) => kept.push(s),
+    });
+    forgetViewRestored();
+    useUi.setState({ mode: 'design', lens: null, viewer: false, past: null });
+    render(<App />);
+    await act(async () => {
+      for (const l of listeners) l({ type: 'config', testMode: false, ...config } as HostMessage);
+      for (const l of listeners)
+        l({ type: 'snapshot', snapshot: snapshotOf(example('edge-baseline.flow.yaml')) });
+    });
+    return { kept, sent };
+  };
+
+  it('a flow opens in the mode and the lens it was left in, and asks for both', async () => {
+    const { kept, sent } = await open({ mode: 'code', lens: 'access', panelWidth: 380 });
+    expect([useUi.getState().mode, useUi.getState().lens]).toEqual(['code', 'access']);
+    expect(sent).toContainEqual({ type: 'sync' });
+    expect(sent).toContainEqual({ type: 'lens', lens: 'access' });
+    act(() => useUi.getState().setLens(null));
+    expect(kept.at(-1)).toMatchObject({ mode: 'code', lens: null, panelWidth: 380 });
+    act(() => useUi.getState().setMode('design'));
+    expect(kept.at(-1)).toMatchObject({ mode: 'design', lens: null });
+  });
+
+  it('not where the host decides them, and what it holds is not saved as the choice', async () => {
+    const { kept } = await open({ mode: 'code', lens: 'access' }, { viewer: true });
+    expect([useUi.getState().mode, useUi.getState().lens]).not.toEqual(['code', 'access']);
+    act(() => useUi.getState().setPanelWidth(410));
+    const last = kept.at(-1) as { mode?: string; lens?: string; panelWidth?: number };
+    expect([last.panelWidth, last.mode, last.lens]).toEqual([410, 'code', 'access']);
+  });
+
+  it('AFD-455: subflows left expanded open expanded again, in a viewer too; a change is kept', async () => {
+    useUi.setState({ expandedSubflows: [] });
+    const { kept } = await open(
+      { expandedSubflows: ['S1', 'S2'], panelWidth: 380 },
+      { expandSubflows: true, viewer: true },
+    );
+    expect(useUi.getState().expandedSubflows).toEqual(['S1', 'S2']);
+    act(() => useUi.getState().toggleExpanded('S1'));
+    expect(kept.at(-1)).toMatchObject({ expandedSubflows: ['S2'], panelWidth: 380 });
+  });
+
+  it('AFD-455: a host with expanding off shows none, and does not wipe what was kept', async () => {
+    useUi.setState({ expandedSubflows: [] });
+    const { kept } = await open({ expandedSubflows: ['S1'] }, { expandSubflows: false });
+    expect(useUi.getState().expandedSubflows).toEqual([]);
+    act(() => useUi.getState().setPanelWidth(420));
+    expect(kept.at(-1)).toMatchObject({ panelWidth: 420, expandedSubflows: ['S1'] });
+  });
+
+  it('AFD-455: Code mode says one thing in the caption and on what it disables', async () => {
+    await open({ mode: 'code' });
+    const says = 'The graph only reads here. Bindings and task settings can be changed.';
+    expect(document.querySelector('[data-caption-mode="code"]')?.textContent).toContain(says);
+    expect(readOnlyReason('code')).toBe(`${says} Switch to Design to change the graph.`);
+    await pasteText('{}');
+    expect(useUi.getState().toasts.at(-1)?.text).toBe(`${says} Switch to Design to paste.`);
+  });
+
+  it('a saved value that is no mode or lens is ignored', async () => {
+    await open({ mode: 'sideways', lens: 'x-ray' });
+    expect([useUi.getState().mode, useUi.getState().lens]).toEqual(['design', null]);
   });
 });
 

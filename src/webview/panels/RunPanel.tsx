@@ -40,6 +40,7 @@ import {
 import { shownOn, trailOf } from '../../core/view/find';
 import { run as runCommand } from '../actions';
 import { send } from '../bus';
+import { MarkdownView } from '../canvas/MarkdownView';
 import { ago } from '../constants';
 import { useEditable } from '../editActions';
 import { HostInputsRow } from '../properties/RunValues';
@@ -124,6 +125,14 @@ function notStartedWords(run: RunView, words: RunWords): string | undefined {
 }
 
 function describe(run: RunView, words: RunWords): string {
+  const what = describeRun(run, words);
+  // AFD-451: the run did not run exactly what the flow generates: said with the files.
+  return run.keptCode?.length && !notStartedWords(run, words)
+    ? `${what} · ran generated code kept as edited by hand: ${run.keptCode.join(', ')}`
+    : what;
+}
+
+function describeRun(run: RunView, words: RunWords): string {
   const refused = notStartedWords(run, words);
   if (refused) return refused;
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;
@@ -608,6 +617,7 @@ export function RunPanel() {
           ) : null}
         </section>
       ) : null}
+      {s?.summaries ? <RunSummaries summaries={s.summaries} /> : null}
       {s?.outputs || s?.outputsTooLarge ? <RunOutputs summary={s} /> : null}
       <Proposal run={run} />
     </div>
@@ -625,6 +635,8 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
   const r = useUi((s) => s.runNodes?.[id]);
   const hostToolbar = useUi((s) => s.hostToolbar);
   const approval = approvalOf(run, id);
+  // AFD-439: what this step told the person, from the run's stats or, while it waits, the host.
+  const said = run?.summary?.summaries?.[id] ?? run?.approvals?.[id]?.summary;
   const model = doc ? modelOf(doc) : undefined;
   const node = model?.nodes.get(id)?.node;
   if (!model || !node) return null;
@@ -901,6 +913,11 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
           </table>
         </>
       )}
+      {said && !hostToolbar ? (
+        <section className="afd-run-summary" data-run-summary={id}>
+          <MarkdownView text={said} />
+        </section>
+      ) : null}
       {approval && run?.awx ? (
         <p data-approval={approval.label}>
           AWX approval: <strong>{approval.label}</strong>{' '}
@@ -1160,6 +1177,35 @@ function HostOutputRow({ node, host }: { node: Ulid; host: string }) {
 }
 
 /** AFD-309: what the run gave back (the flow's outputs), per host. */
+/**
+ * AFD-439: what the run's end steps (and approvals) said, as the run rendered it. Markdown as the
+ * notes on the canvas show it: HTML in it stays text here (a server's page renders it).
+ */
+function RunSummaries({ summaries }: { summaries: Record<Ulid, string> }) {
+  const doc = useUi((s) => s.snapshot?.doc);
+  // A host with its own run page says it there.
+  const hostToolbar = useUi((s) => s.hostToolbar);
+  const model = doc ? modelOf(doc) : undefined;
+  const said = Object.entries(summaries)
+    .map(([id, text]) => ({ id, text, node: model?.nodes.get(id)?.node }))
+    // The ends first: they are the run's result; an approval's summary was its question.
+    .sort((a, b) => Number(a.node?.type !== 'end') - Number(b.node?.type !== 'end'));
+  if (said.length === 0 || hostToolbar) return null;
+  return (
+    <section className="afd-section" data-run-summaries={said.length}>
+      <h3>Summary</h3>
+      {said.map((s) => (
+        <div key={s.id} className="afd-run-summary" data-run-summary={s.id}>
+          {said.length > 1 || s.node?.type !== 'end' ? (
+            <p className="muted">{s.node?.title ?? s.id}</p>
+          ) : null}
+          <MarkdownView text={s.text} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function RunOutputs({ summary }: { summary: NonNullable<RunView['summary']> }) {
   const hosts = Object.entries(summary.outputs ?? {});
   const text = (v: unknown) => {

@@ -379,3 +379,22 @@ describe('renaming an input follows it everywhere the node reads it (AFD-191)', 
     });
   });
 });
+
+describe('a default that holds a template (AFD-428)', () => {
+  it('is the expression it stands for, never a quoted template', async () => {
+    const { defaultExpr } = await import('../../../src/core/engine/binding');
+    // A whole template keeps its type (a list here): the role's default was a lazy template.
+    expect(defaultExpr("{{ groups['lab'] }}")).toBe("(groups['lab'])");
+    // Text around templates is joined.
+    expect(defaultExpr('registry.example.com/afs:{{ afs_version }}')).toBe(
+      "('registry.example.com/afs:' ~ (afs_version))",
+    );
+    expect(defaultExpr('{{ a }}-{{ b }}')).toBe("((a) ~ '-' ~ (b))");
+    // Inside a list or a map too; plain values as before.
+    expect(defaultExpr(['{{ gw }}', 'eth0', 2])).toBe("[(gw), 'eth0', 2]");
+    expect(defaultExpr({ image: '{{ img }}', keep: true })).toBe("{'image': (img), 'keep': true}");
+    expect(defaultExpr("it's")).toBe("'it\\'s'");
+    // A block or a comment cannot be an expression: it stays the text it was.
+    expect(defaultExpr('{% if x %}a{% endif %}{{ y }}')).toBe("'{% if x %}a{% endif %}{{ y }}'");
+  });
+});

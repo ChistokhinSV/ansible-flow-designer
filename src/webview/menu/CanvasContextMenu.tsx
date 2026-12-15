@@ -261,6 +261,7 @@ export function CanvasContextMenu() {
   const pausePoints = useUi((s) => s.pausePoints);
   const debugRuns = useUi((s) => s.debugRuns);
   const saveToLibrary = useUi((s) => s.saveToLibrary);
+  const hostActions = useUi((s) => s.hostActions);
   if (!menu || !snapshot?.doc || (viewer && !stepRuns)) return null;
   const model = modelOf(snapshot.doc);
   const scenario = editing && check ? scenarioMenu(snapshot.doc, check, editing) : undefined;
@@ -277,6 +278,7 @@ export function CanvasContextMenu() {
     ...(stepRuns && debugRuns ? { pointSettings: true } : {}),
     ...(viewer ? { viewer: true } : {}),
     ...(saveToLibrary && !viewer ? { saveToLibrary: errorNodes(snapshot.findings) } : {}),
+    ...(hostActions ? { hostActions: new Set(hostActions) } : {}),
   });
   if (entries.length === 0) return null;
   const fitView = () => void flow.fitView(FULL_FIT);

@@ -215,6 +215,36 @@ describe('launch dialog', () => {
   });
 });
 
+describe('many inventory groups (AFD-434)', () => {
+  const many = Array.from({ length: 20 }, (_, i) => `rack-${String(i + 1).padStart(2, '0')}`);
+  const withMany = (text: string): LaunchPlan => ({
+    ...plan,
+    fields: plan.fields.map((f) => (f.type === 'host_list' ? { ...f, text } : f)),
+    groups: many,
+    groupHosts: {},
+  });
+  const hosts = (dialog: HTMLElement) =>
+    dialog.querySelector('[data-launch-field] fieldset.afd-launch-groups') as HTMLElement;
+
+  it('a dozen at first, the rest one press away and back', () => {
+    const groups = hosts(open(withMany('')));
+    expect(within(groups).queryByRole('button', { name: 'rack-13' })).toBeNull();
+    const more = within(groups).getByRole('button', { name: '8 more' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(within(groups).getByRole('button', { name: 'rack-20' })).toBeTruthy();
+    fireEvent.click(within(groups).getByRole('button', { name: 'Fewer' }));
+    expect(within(groups).queryByRole('button', { name: 'rack-20' })).toBeNull();
+  });
+
+  it('a chosen group past the dozen stays in view', () => {
+    const groups = hosts(open(withMany('rack-17')));
+    const chosen = within(groups).getByRole('button', { name: 'rack-17' });
+    expect(chosen.getAttribute('aria-pressed')).toBe('true');
+    expect(within(groups).getByRole('button', { name: '7 more' })).toBeTruthy();
+  });
+});
+
 describe('the Debug dialog in a web page (AFD-404)', () => {
   it("names F5, the key of the page's debug toolbar; a step-by-step run keeps F8", () => {
     const g = globalThis as { acquireVsCodeApi?: unknown };
@@ -313,5 +343,48 @@ describe('a flow with errors', () => {
     expect(useUi.getState().launch).toBeNull();
     expect(useUi.getState().selection.node).toBe(step);
     expect(sent('launchCancel')).toHaveLength(1);
+  });
+});
+
+describe('what a check run cannot promise (AFD-445)', () => {
+  const realInCheck = {
+    steps: ['reload (role netops.os_upgrade: check_mode: false)'],
+    unchecked: ['audit (role acme.audit.report)'],
+  };
+
+  it('a check run names the steps that change hosts anyway, and the ones not read', () => {
+    const dialog = open({ ...plan, mode: 'check', realInCheck });
+    const box = dialog.querySelector('[data-launch-real="1"]');
+    expect(box?.textContent).toContain('This step changes hosts in this check run too:');
+    expect(box?.textContent).toContain('reload (role netops.os_upgrade: check_mode: false)');
+    expect(box?.querySelector('[data-launch-unread="1"]')?.textContent).toContain('acme.audit');
+  });
+
+  it('a real run does not say it', () => {
+    const dialog = open({ ...plan, realInCheck });
+    expect(dialog.querySelector('[data-launch-real]')).toBeNull();
+  });
+});
+
+describe('Check My Work on Server in the dialog (AFD-438)', () => {
+  it('a check dialog of a connected host sends the work with the inputs; a real run does not offer it', () => {
+    const fields = plan.fields.filter((f) => !f.required);
+    const dialog = open({
+      ...plan,
+      fields,
+      vault: false,
+      mode: 'check',
+      server: { environment: 'net-tools' },
+    });
+    const button = dialog.querySelector('[data-launch-server]') as HTMLButtonElement;
+    expect(button.title).toContain('net-tools');
+    fireEvent.click(button);
+    expect(sent('launchServer')).toEqual([
+      { type: 'launchServer', token: 't-1', inputs: { change_ticket: 'CHG-0000' } },
+    ]);
+    cleanup();
+    expect(open({ ...plan, server: {} }).querySelector('[data-launch-server]')).toBeNull();
+    cleanup();
+    expect(open({ ...plan, mode: 'check' }).querySelector('[data-launch-server]')).toBeNull();
   });
 });

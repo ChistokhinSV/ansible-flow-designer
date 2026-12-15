@@ -10,6 +10,17 @@
   border-color: var(--vscode-focusBorder, var(--afd-accent, #3794ff));
 }
 
+/* AFD-450: a dot on an action that needs a look (Generate Code, while a file is edited by hand). */
+.afd-mark-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--afd-unreachable);
+  vertical-align: middle;
+}
+
 .afd-split {
   display: inline-flex;
 }

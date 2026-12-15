@@ -93,19 +93,21 @@ describe('Lenses (M8)', () => {
         .map((b) => [b.textContent, b.getAttribute('aria-checked')]),
     ).toEqual([
       ['None', 'true'],
-      ['Inventory', 'false'],
+      ['Hosts', 'false'],
       ['Data', 'false'],
-      ['Code', 'false'],
       ['Access', 'false'],
       ['Timing', 'false'],
       ['Changes', 'false'],
     ]);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Inventory' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Hosts' }));
     expect(useUi.getState().lens).toBe('inventory');
     expect(messages('lens').at(-1)).toEqual({ type: 'lens', lens: 'inventory' });
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Lens: Inventory' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Lens: Hosts' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear lens' }));
+    expect(useUi.getState().lens).toBeNull();
+    // AFD-449: the Code lens is gone from the picker; an older state or host that names it gets none.
+    act(() => useUi.getState().setLens('code'));
     expect(useUi.getState().lens).toBeNull();
   });
 
@@ -135,6 +137,87 @@ describe('Lenses (M8)', () => {
     act(() => useUi.getState().setLens(null));
     expect(chips('drain')).toBeUndefined();
     expect(document.querySelectorAll('.afd-data-handle').length).toBe(0);
+  });
+
+  // AFD-448: a lens used to replace what the mode says of a step.
+  it('a lens adds its chips under the line of the mode: the step, the code state', () => {
+    canvas();
+    const node = () => document.querySelector(`[data-node-id="${id('drain')}"]`) as HTMLElement;
+    const design = node().querySelector('.afd-node-sub')?.textContent;
+    expect(design).toBeTruthy();
+    act(() => {
+      useUi.getState().setLens('inventory');
+      useUi
+        .getState()
+        .setLensFacts({ inventory: { state: 'ready', facts, targets: 'edge_switches' } });
+    });
+    expect(node().querySelector('.afd-node-sub')?.textContent).toBe(design);
+    expect(chips('drain')).toEqual(['edge_switches · 6', '+ core_spines · 2']);
+    act(() =>
+      useUi.setState({
+        mode: 'code',
+        drift: {
+          nodes: {
+            [id('drain')]: {
+              node: id('drain'),
+              artifact: 'role: netops.drain',
+              tasks: [],
+              dynamic: 0,
+              matched: true,
+            },
+          },
+          items: [],
+        } as unknown as ReturnType<typeof useUi.getState>['drift'],
+      }),
+    );
+    const code = node().querySelector('[data-code-state]') as HTMLElement;
+    expect(code.dataset.codeState).toBeTruthy();
+    // One line: what the step runs is in its tooltip.
+    expect(code.title).toBe('role: netops.drain');
+    expect(node().querySelector('.afd-node-artifact')).toBeNull();
+    expect(chips('drain')).toEqual(['edge_switches · 6', '+ core_spines · 2']);
+    act(() => useUi.getState().setLens(null));
+    expect(node().querySelector('.afd-node-artifact')?.textContent).toBe('role: netops.drain');
+    // AFD-449: Code mode says what the Code lens did: the version, and what the environment lacks.
+    act(() =>
+      useUi.getState().setLensFacts({
+        code: {
+          ready: true,
+          environment: 'docker: afd-ee:2.19',
+          collections: {},
+          nodes: {
+            [id('drain')]: {
+              kind: 'role',
+              ref: 'netops.drain',
+              version: '1.4.0',
+              state: 'not-in-ee',
+            },
+          },
+        },
+      }),
+    );
+    expect(node().querySelector('[data-code-version]')?.textContent).toBe('1.4.0');
+    expect(node().querySelector('[data-code-problem]')?.textContent).toBe('not in environment');
+    // AFD-450: a step whose file was edited by hand says that first.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [{ name: 'lens-e2e.yml', nodes: [id('drain'), id('upgrade')] }]),
+    );
+    expect(node().querySelector('[data-hand-edited]')?.textContent).toBe('edited by hand');
+    expect(node().querySelector('[data-code-problem]')).toBeNull();
+    // AFD-451: kept with a reason, it is said quietly.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [
+          { name: 'lens-e2e.yml', nodes: [id('drain')], finding: 'f', accepted: { reason: 'r' } },
+        ]),
+    );
+    expect(node().querySelector('[data-hand-edited]')?.textContent).toBe('hand edit kept');
+    expect(node().querySelector('[data-hand-edited]')?.className).toContain('tone-muted');
+    act(() => useUi.getState().setRepo(null));
+    act(() => useUi.setState({ mode: 'design', drift: null }));
   });
 
   it('hovering a group highlights exactly its nodes and dims the rest', () => {
@@ -188,7 +271,7 @@ describe('Lenses (M8)', () => {
       ) as HTMLElement,
     );
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), {
+    fireEvent.change(within(dialog).getByLabelText('Reason (optional)'), {
       target: { value: 'Spines drain by design' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept' }));

@@ -30,6 +30,7 @@ import {
   serverHostOutput,
   setRunnerToken,
 } from '../runner/runnerRun';
+import { serverEnvironment } from '../runner/serverEnvironments';
 import { markTourKey, SKELETON_RUN } from '../tour';
 import { CMD } from './ids';
 
@@ -77,7 +78,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
     vscode.commands.registerCommand(CMD.setUpEnvironment, () => setUpEnvironment()),
     vscode.commands.registerCommand(CMD.copyFileToHost, () => copyFileToHost()),
     vscode.commands.registerCommand(CMD.switchEnvironment, (scope?: unknown) =>
-      switchEnvironment(scope instanceof vscode.Uri ? scope : undefined),
+      switchEnvironment(scope instanceof vscode.Uri ? scope : undefined, host.context.secrets),
     ),
     // Scenario tests (AFD-58); `only` names scenarios (tests).
     vscode.commands.registerCommand(
@@ -385,10 +386,23 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
       if (scope) await clearToken(scope, host.context.secrets);
     }),
     // AFD-276: Ansible Flow Server.
-    vscode.commands.registerCommand(CMD.runnerLaunch, async (uri?: vscode.Uri) => {
+    // AFD-438: with `work` (the launch dialog's inputs) the working copy is checked there, in the
+    // server environment and the inventory this folder uses.
+    vscode.commands.registerCommand(CMD.runnerLaunch, async (uri?: vscode.Uri, work?: unknown) => {
       const doc = await host.resolveTargetFlow(uri);
       if (!doc) return undefined;
-      const result = await launchOnServer(doc, host.awxDeps(doc.uri));
+      const dev =
+        work && typeof work === 'object'
+          ? {
+              inputs: work as Record<string, unknown>,
+              dev: true,
+              environment: serverEnvironment(doc.uri),
+              inventory: vscode.workspace
+                .getConfiguration('afd', doc.uri)
+                .get<string>('run.inventory', ''),
+            }
+          : {};
+      const result = await launchOnServer(doc, host.awxDeps(doc.uri), dev);
       if (result.state === 'error')
         await showOutcomeError(
           result.error ?? 'The run on the server failed',
@@ -397,6 +411,12 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
         );
       else if (result.state === 'done') void announceRun(result);
       return result;
+    }),
+    // AFD-446: a debug run on the server, in VS Code's debugger.
+    vscode.commands.registerCommand(CMD.runnerDebug, async (uri?: vscode.Uri) => {
+      const doc = await host.resolveTargetFlow(uri);
+      if (!doc) return false;
+      return debugFlow(doc.uri, { mode: 'check' }, false, 'server');
     }),
     vscode.commands.registerCommand(CMD.runnerSetToken, async (uri?: vscode.Uri) => {
       const scope = host.scopeUri(uri);

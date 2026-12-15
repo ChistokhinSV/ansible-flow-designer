@@ -15,6 +15,8 @@ import { validateFlow } from '../../../src/core/flow/validate';
 import { applyEdits } from '../../../src/core/yaml';
 import { exampleFlows, readExample } from './helpers';
 
+const parseFlow = (text: string) => ({ doc: parse(text) as FlowDocument });
+
 const EDGE = readExample('edge-baseline.flow.yaml');
 const OS = readExample('os-upgrade.flow.yaml');
 const schema = createSchemaValidator();
@@ -315,7 +317,24 @@ describe('open on purpose (decision 13)', () => {
   });
 
   it('refuses a missing reason, a wired port and a non-fail port', () => {
-    refuse(EDGE, { kind: 'setDecision', ...precheck, reason: '  ' }, 'no-reason');
+    // AFD-440: a reason is needed only where the flow's policy requires reasons.
+    const strict = apply(EDGE, {
+      kind: 'updateFlow',
+      patch: { policy: { reasons: 'required' } },
+    }).text;
+    refuse(strict, { kind: 'setDecision', ...precheck, reason: '  ' }, 'no-reason');
+    const bare = apply(EDGE, { kind: 'setDecision', ...precheck, reason: '  ' }).text;
+    expect(bare).toContain('open_on_purpose');
+    expect(validateFlow(parse(bare) as FlowDocument).findings.map((f) => f.code)).not.toContain(
+      'decision-no-reason',
+    );
+    expect(
+      validateFlow(
+        parseFlow(
+          apply(bare, { kind: 'updateFlow', patch: { policy: { reasons: 'required' } } }).text,
+        ).doc as FlowDocument,
+      ).findings.map((f) => f.code),
+    ).toContain('decision-no-reason');
     refuse(
       EDGE,
       { kind: 'setDecision', node: id(EDGE, 'push-baseline'), port: 'failed_hosts', reason: 'x' },

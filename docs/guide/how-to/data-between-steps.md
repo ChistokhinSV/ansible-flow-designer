@@ -70,7 +70,13 @@ flow input of that name.
 - **Set outside the flow:** variables something else gives at run time (AWX or Kestra extra vars,
   inventory variables, the vars a caller passes) go into `flow.external_vars`, with where they
   come from. Steps read them without an input. AWX's own `awx_*` and `tower_*` variables need no
-  entry.
+  entry. **External variables** in the flow's description (nothing selected) lists them: add one
+  with where it is set, change that, or remove it.
+- **Asked at launch:** **Ask at launch…** beside a module parameter's name turns that parameter
+  into a question the run asks. It proposes a flow input named after the parameter, with the type
+  and the words from the module's docs and the value the parameter has now as the default (empty:
+  required; a secret parameter gets no default), then adds the flow input, the step input that
+  reads it and the template in the parameter. A flow input of that name is reused.
 - **Inputs are play variables:** a fact (`set_fact`) or a register of the same name, set earlier on
   the host, wins over them, and an extra var wins over both. Give inputs names that no step sets
   as a fact, so `from:` decides what the step reads.
@@ -96,8 +102,10 @@ flow:
 - Each host that has the value at the end of the run gives it; a host without one is left out.
 - `from:` names a top-level step's output (`<step>.<output>[.path]`); it follows a renamed step or
   output.
-- A run with approvals carries only hosts past each approval, so an output of a step before one
-  has no value at the end (warning `flow-output-before-approval`).
+- A run that waits at an approval (Ansible Flow Server, an AWX workflow) runs in parts. The
+  outputs that a step input or a flow output reads are carried past each approval with the hosts,
+  so a step after the approval reads a value made before it. They are kept with the run while it
+  waits: do not pass secrets this way.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 
@@ -143,9 +151,10 @@ code
 - **Values:** a default or a literal is shown (`= 17.9.4`), cut in the middle when it is long. A
   `set_fact` value that is a template shows the template, and the variables it reads follow,
   indented. Nothing is rendered: only Ansible works out a template, when the run gets there.
-- **Secrets are never shown:** when a name on the way looks secret (password, token, key, vault),
-  a value is a vault value, or a step on the way has `no_log`, no value, default or template is
-  shown on any hop, only "secret: not shown".
+- **Secrets are never shown:** when an input on the way is marked **Secret** or a name on the way
+  looks secret (password, token, key, vault), a value is a vault value, or a step on the way has
+  `no_log`, no value, default or template is shown on any hop, only "secret: not shown". An input
+  whose **Secret** box is unticked is not a secret for its name.
 - **What the flow cannot know** says so: a name nothing in the flow sets reads "decided at run
   time (inventory, group_vars, facts or extra vars)", and an output a role sets reads "set by role
   … when it runs".
@@ -231,8 +240,10 @@ too: the flow input wins over it.
 
 What is never recorded, so it shows as **secret: not recorded**:
 
-- every input of a `no_log` step, an input with a secret-looking name (password, token, key,
-  vault, ...), and an input whose chain is secret;
+- every input of a `no_log` step, an input marked **Secret** or with a secret-looking name
+  (password, token, key, vault, ...), and an input whose chain is secret. A step input with a
+  secret-looking name still reads so after its **Secret** box is unticked; the flow's own value
+  under **In this run** is shown;
 - a value that holds a vaulted value anywhere inside it, or one of the run's secret inputs;
 - inside a recorded dictionary, the value of a secret-looking key shows as `********`.
 
@@ -282,6 +293,11 @@ one inside an earlier subflow, which each subflow on the way then lifts). In the
 same fix is the warning's quick fix, **Add … as an Input**.
 When nothing in the flow sets the name, the input has no `from:` and the name goes into
 `flow.external_vars` as set outside the flow, so the other steps that read it stop warning too.
+
+A registered result typed by hand, such as `{{ ver.stdout }}` where an earlier step registers
+`ver`, has **Wire it**: it does what choosing the result in the **@** list does. The result becomes
+an output of the step that registers it (lifted out of each subflow on the way) and an input of
+the step that reads it.
 
 ### Each step keeps its own outputs
 

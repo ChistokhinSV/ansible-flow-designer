@@ -72,6 +72,7 @@ A subflow node has a small arrow in its corner. Click it and the node grows into
 own level, with its inner steps and wires drawn inside, the entry wire from its `in` and each
 exit into the port it leaves through; click it again to close it. The setting
 `afd.canvas.expandSubflows` takes the arrow away (reopen the designer after changing it).
+A flow opens again with the subflows you left expanded.
 
 ![A subflow expanded in place](../images/subflow-expanded-light.png)
 The steps under and beside the frame move aside on screen only: nothing is written to the flow
@@ -116,6 +117,12 @@ and end nodes. A nested subflow, an approval, a parallel or join, a playbook bin
 `inventory_target`, or a step's own `serial` or `max_fail_percentage` needs plays of its own: the
 validator reports `rolling-unsupported` on that step, and the code runs the steps play by play.
 `serial` on the subflow node itself batches nothing inside; use **Rolling batch**.
+
+To batch steps that are not a subflow yet, select them and use **Run in Batches** in the selection
+panel: type the hosts per batch and choose **Extract and Run in Batches**. The steps move into a new
+rolling subflow, as **Extract into Subflow** does. When a selected step needs plays of its own, the
+panel names it and says why instead of offering the button; take that step out of the selection, or
+move it out of the chain. Agents pass `rolling` to `extract_subflow`.
 
 ## Shared subflows
 
@@ -186,8 +193,22 @@ them, with what the steps read from the flow without going through the subflow's
 
 With **Use the library's copy here** ticked, the subflow here becomes the library's copy: it keeps
 its key, wires, steps and pause points, and gains the `afs://` source. Ctrl+Z takes that back. The
-item is disabled on a copy ("Already from the library") and on a subflow with an error. VS Code
-does not offer it.
+item is disabled on a copy ("Already from the library") and on a subflow with an error.
+
+**In VS Code,** with a server set for the folder, **Save to Library…** on a subflow (its menu on
+the canvas, or its Details) saves it to a library project of that server, for people with edit access (`rw`) to the library project's workspace:
+
+1. Pick the library project (when there are several), the name and the key: the flow is saved as
+   `flows/<key>/<key>.flow.yaml`, one commit by you. A key already taken asks to replace it (the
+   next version) or to choose another.
+2. When the library lacks a role or a file the steps run, the question lists them. **Save and Copy
+   N Files** sends them from this folder into the same commit; **Save Without Them** saves the flow
+   alone, and those steps are drafts there. Only what the steps run is sent, never links, and not
+   more than 500 files or 8 MB.
+3. **Use the Library's Copy Here** then makes the subflow in this flow the library's copy, pinned
+   to that version: an edit Ctrl+Z takes back.
+
+It needs a server that takes a subflow from VS Code; an older one says so.
 
 ## Generated code
 

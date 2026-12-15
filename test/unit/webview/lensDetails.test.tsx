@@ -87,7 +87,7 @@ describe('Lens findings in Details (AFD-87)', () => {
     render(<Details id={id('rollback')} />);
     const fold = document.querySelector<HTMLDetailsElement>('[data-fold="lens-inventory"]');
     expect(fold?.open).toBe(true);
-    expect(fold?.querySelector('summary')?.textContent).toBe('Lens: Inventory · 1 on this step');
+    expect(fold?.querySelector('summary')?.textContent).toBe('Lens: Hosts · 1 on this step');
     const row = fold?.querySelector(
       `[data-node-finding="inventory:broad-target:${id('rollback')}"]`,
     );
@@ -141,7 +141,7 @@ describe('Lens findings in Details (AFD-87)', () => {
     aside.scrollTop = 0;
     act(() => useUi.getState().showLensTab(true));
     expect(aside.scrollTop).toBe(240);
-    expect(screen.getByRole('tab', { name: /Lens: Inventory/ }).getAttribute('aria-selected')).toBe(
+    expect(screen.getByRole('tab', { name: /Lens: Hosts/ }).getAttribute('aria-selected')).toBe(
       'true',
     );
   });

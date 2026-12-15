@@ -6,7 +6,8 @@ import { modelOf } from '../../core/flow/model';
 import { runtimeKind } from '../../core/flow/status';
 import type { FlowHeader } from '../../core/flow/types';
 import { needsLook, type RepoState, repoLine } from '../../core/view/flowFacts';
-import { run } from '../actions';
+import { openHandEdits } from '../../core/view/handEdits';
+import { chooseMode, run } from '../actions';
 import { send } from '../bus';
 import { StatusIcon } from '../canvas/StatusIcon';
 import { useEditable } from '../editActions';
@@ -14,6 +15,7 @@ import { SHORTCUTS } from '../shortcuts';
 import { useUi } from '../store';
 import { bannerCount, readiness, STATUS_ORDER } from '../viewModel';
 import { ContractEditor } from './ContractEditor';
+import { ExternalVars } from './ExternalVars';
 import { Fold } from './Fold';
 import { CommitField, ReadOnly } from './fields';
 
@@ -37,6 +39,7 @@ function RepoLine({ repo, hook }: { repo: RepoState | null; hook: string }) {
 export function FlowDescription() {
   const snapshot = useUi((s) => s.snapshot);
   const repo = useUi((s) => s.repo);
+  const handEdits = openHandEdits(useUi((s) => s.handEdits));
   const editable = useEditable();
   const doc = snapshot?.doc;
   if (!doc?.flow) return <p className="muted">No flow loaded.</p>;
@@ -48,6 +51,16 @@ export function FlowDescription() {
     <div className="afd-panel-body">
       <h2>Flow</h2>
       {/* X2: a flow that needs a look elsewhere is said at the top, not only under Readiness. */}
+      {/* AFD-450: this flow first, by its files; the workspace's count named no flow. */}
+      {handEdits.length > 0 ? (
+        <p className="muted" data-hand-edit-line>
+          This flow's code was edited by hand ({handEdits.map((e) => e.name).join(', ')}), so saving
+          leaves it alone:{' '}
+          <button type="button" className="link" onClick={() => chooseMode('code')}>
+            Design vs Code
+          </button>
+        </p>
+      ) : null}
       {repo && needsLook(repo) ? <RepoLine repo={repo} hook="data-repo-line" /> : null}
       <fieldset className="afd-editable" disabled={!editable}>
         <CommitField
@@ -78,6 +91,7 @@ export function FlowDescription() {
           withFrom
           hint="What a run gives back to whoever launched it (Ansible Flow Server, another flow): a step's output, per host."
         />
+        <ExternalVars vars={flow.external_vars} />
         <Fold
           id="flow-details"
           open={!SLUG.test(flow.key ?? '')}
@@ -131,6 +145,39 @@ export function FlowDescription() {
                 : 'A duration like 4h, 90m or 2h30m'
             }
           />
+          {/* AFD-440: what the flow asks of its authors. */}
+          <div className="afd-field">
+            <label htmlFor="afd-policy-fail">Unwired fail ports</label>
+            <select
+              id="afd-policy-fail"
+              value={flow.policy?.fail_ports ?? 'handle'}
+              onChange={(e) =>
+                void run({
+                  kind: 'updateFlow',
+                  patch: {
+                    policy: { fail_ports: e.target.value === 'stop' ? 'stop' : null },
+                  },
+                })
+              }
+            >
+              <option value="handle">Must be wired or accepted</option>
+              <option value="stop">Stop the failed host (Ansible's default)</option>
+            </select>
+          </div>
+          <label className="afd-check" htmlFor="afd-policy-reasons">
+            <input
+              id="afd-policy-reasons"
+              type="checkbox"
+              checked={flow.policy?.reasons === 'required'}
+              onChange={(e) =>
+                void run({
+                  kind: 'updateFlow',
+                  patch: { policy: { reasons: e.target.checked ? 'required' : null } },
+                })
+              }
+            />
+            Accepting a problem or an open port requires a reason
+          </label>
         </Fold>
       </fieldset>
       {ready.total > 0 ? (

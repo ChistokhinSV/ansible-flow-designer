@@ -114,8 +114,13 @@ The same by hand:
   set `afd.runner.project` to `<workspace>/<project>`.
 - **The launch configuration:** the server runs a flow through a launch configuration of its
   project (inventory, image, credentials, start values). The one whose flow file is this flow is
-  used; with several, you pick one, and the pick is remembered for this workspace. Without one,
-  someone with edit access on the server adds it. Nothing is written to the flow file.
+  used. Nothing is written to the flow file.
+  - **With several,** you pick one at each run. The one used last comes first, so Enter repeats
+    it; **New launch configuration…** makes another.
+  - **Without one,** Run on Server offers to make it: "<flow name> (check)", in check mode. You
+    pick the inventory when the repository has several and `ansible.cfg` names none, and the
+    credentials when the workspace has some. This needs edit access to the flow on the server;
+    without it, someone with edit access adds the configuration there.
 
 ## Run
 
@@ -148,6 +153,40 @@ you may push:
   dev run. A real run still needs your work pushed.
 - The server keeps the work for a day under a ref of its own: it never reaches the project's branch
   or the repository the project comes from.
+
+The launch dialog of a check run offers **Check My Work on Server** too: it sends the work with
+the inputs typed there, and the server runs it in the server environment and the inventory this
+folder uses (see below), in place of the launch configuration's. A server that does not take those
+runs the work in the configuration's, and the confirmation says so.
+
+## Debug on the server
+
+**Debug on Server** (under the same arrow, or the Command Palette) runs the flow on the server as a
+debug run and opens it in VS Code's debugger: it pauses at your pause points and where a host
+fails, with Variables, Watch and the Debug Console reading the run on the server. In check mode
+your work is sent first when it differs from the server's commit. See
+[Debug a flow](debug-a-flow.md#on-ansible-flow-server).
+
+## Use the server's environments
+
+**Switch Ansible Environment…** (the Inventory view, the launch dialog's **Change**, the Command
+Palette) lists the execution environments of the project's workspace under **Ansible Flow
+Server**:
+
+- **Server: _name_, modules only**: module pickers, forms and checks use the collections of that
+  environment. The server reads the plugin docs from its image and the designer fetches them; no
+  image is pulled here. The first reading of a large image takes a few minutes; the catalog's
+  status line says what it waits for. Local runs stay in your local environment.
+- **Server: _name_, and run locally in its image**: also sets the image as the local container
+  environment, so a local run matches a server run. Offered when this machine has Docker or Podman
+  and the image can be pulled: a registered image, or a built one the server pushes to a registry.
+  The first local run pulls it; sign in to the registry first if it needs it. When it cannot be
+  pulled, the first line says why (built on the server and not pushed, no good build yet).
+- **Server: no environment** goes back to the local environment's modules.
+
+The choice is kept as `afd.runner.environment` in the workspace settings. A module of a collection
+that only the server's environment has is then known: no "not in the environment" warning, and its
+parameters are checked.
 
 ## Approvals
 

@@ -2,8 +2,9 @@
 // whoever launches the flow in AWX is asked for what the flow needs. The survey we write carries a
 // fingerprint in its description; one whose content no longer matches it was edited in AWX, and
 // is replaced only after asking (product-owner decision).
+
+import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
-import { SECRET } from '../import/secrets';
 
 export interface AwxSurveyQuestion {
   question_name: string;
@@ -69,7 +70,7 @@ function questionOf(
   base: { question_name: string; required: boolean; variable: string },
 ): AwxSurveyQuestion | undefined {
   const value = field.default;
-  if (SECRET.test(name))
+  if (fieldSecret(name, field))
     return {
       ...base,
       type: 'password',

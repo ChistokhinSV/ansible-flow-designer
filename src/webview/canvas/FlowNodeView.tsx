@@ -32,12 +32,14 @@ import { mainOutputs, type PortSide } from '../../core/flow/ports';
 import { sharedAround } from '../../core/flow/refs';
 import type { FlowNode, NodeStatus, NodeType, Ulid } from '../../core/flow/types';
 import { summaryRows } from '../../core/lens';
+import { codeMark } from '../../core/lens/code';
 import type { Snapshot } from '../../core/protocol';
 import { pointDot, pointWords } from '../../core/run/debug';
 import { stepTime } from '../../core/run/view';
 import { codeState } from '../../core/view/codeState';
 import { shownOn } from '../../core/view/find';
-import { subLine } from '../../core/view/nodeFace';
+import { handEditOf } from '../../core/view/handEdits';
+import { subLine, subLineTitle } from '../../core/view/nodeFace';
 import { changeWords } from '../../core/view/outsideChanges';
 import { portHint } from '../../core/view/portHints';
 import { type ProblemBadge, problemBadges } from '../../core/view/problemBadges';
@@ -361,21 +363,68 @@ function TitleInput({ node }: { node: FlowNode }) {
 }
 
 /** Implementation mode (mockup 04): what the node runs and how it stands against the code. */
-function CodeLines({ node }: { node: FlowNode }) {
+function CodeLines({
+  node,
+  brief,
+}: {
+  node: FlowNode;
+  /** One line: the state, with what the step runs in its tooltip (a lens's chips come under). */
+  brief?: boolean;
+}) {
   const code = useUi((s) => s.drift?.nodes[node.id]);
   const issue = useUi((s) =>
     s.drift?.items.find((i) => i.node === node.id && !i.ignored && i.severity === 'warning'),
   );
   const ran = useUi((s) => (s.run?.state === 'done' ? s.run.summary : undefined));
+  // AFD-449: what the Code lens showed: the version, and where the environment lacks the binding.
+  const mark = codeMark(
+    useUi((s) => s.lensFacts.code),
+    node.id,
+  );
+  // AFD-450: the file this step's play is in was edited by hand; it comes before the environment.
+  const edited = useUi((s) => handEditOf(s.handEdits, node.id)?.name);
+  const keptEdit = useUi((s) => !!handEditOf(s.handEdits, node.id)?.accepted);
   if (!code) return <div className="afd-node-sub muted">not synced</div>;
   const { count, state, tone } = codeState(node, code, issue, ran);
+  const artifact = `${code.artifact}${mark.version ? ` ${mark.version}` : ''}`;
+  const problem = edited ? (
+    <span
+      className={`afd-chip afd-code-problem tone-${keptEdit ? 'muted' : 'warn'}`}
+      data-hand-edited={edited}
+      title={`generated/${edited} was edited by hand${keptEdit ? ' and is kept with a reason' : ''}: saving the flow leaves it alone`}
+    >
+      {keptEdit ? 'hand edit kept' : 'edited by hand'}
+    </span>
+  ) : mark.problem ? (
+    <span className="afd-chip afd-code-problem tone-warn" data-code-problem title={mark.why}>
+      {mark.problem}
+    </span>
+  ) : null;
+  if (brief)
+    return (
+      <div className="afd-node-code-row">
+        <div className={`afd-node-code tone-${tone}`} data-code-state={state} title={artifact}>
+          {count ? `${count} · ${state}` : state}
+        </div>
+        {problem}
+      </div>
+    );
   return (
     <>
-      <div className="afd-node-sub mono afd-node-artifact" title={code.artifact}>
-        {code.artifact}
+      {/* The name shortens before the version does: the version is what the lens added. */}
+      <div className="afd-node-sub mono afd-node-artifact" title={artifact}>
+        <span className="afd-node-artifact-name">{code.artifact}</span>
+        {mark.version ? (
+          <span className="afd-node-artifact-version" data-code-version>
+            {mark.version}
+          </span>
+        ) : null}
       </div>
-      <div className={`afd-node-code tone-${tone}`} data-code-state={state}>
-        {count ? `${count} · ${state}` : state}
+      <div className="afd-node-code-row">
+        <div className={`afd-node-code tone-${tone}`} data-code-state={state}>
+          {count ? `${count} · ${state}` : state}
+        </div>
+        {problem}
       </div>
     </>
   );
@@ -682,7 +731,7 @@ const NodeBody = memo(function NodeBody({
           <Title node={node} />
         </div>
         <LensChips id={node.id} />
-        <div className="afd-node-sub" title={subLine(node)}>
+        <div className="afd-node-sub" title={subLineTitle(node)}>
           {subLine(node)}
         </div>
       </>
@@ -697,6 +746,16 @@ const NodeBody = memo(function NodeBody({
         <StatusMark status={status} gap={gap} hurt={hurt} />
       )}
       <Title node={node} />
+      {/* AFD-454: the step says what reverses it; the hover card shows what. */}
+      {node.undo?.ref ? (
+        <span
+          className="afd-node-undo codicon codicon-discard"
+          role="img"
+          aria-label={`Has an undo: ${node.undo.kind}: ${node.undo.ref}`}
+          title={`Undo: ${node.undo.kind}: ${node.undo.ref}`}
+          data-node-undo
+        />
+      ) : null}
     </div>
   );
   if (near)
@@ -707,14 +766,30 @@ const NodeBody = memo(function NodeBody({
         <SummaryRows node={node} max={lens ? 1 : 3} className="afd-node-summary" />
       </>
     );
-  // A lens decides what the chips show, in every mode (D-18).
-  if (lens)
+  // AFD-448: a lens adds its chips under what the mode says of the step; it used to replace it,
+  // so Code mode lost its drift state and Run mode its hosts while a lens was on. The node keeps
+  // its height: one line of the mode, then the chips.
+  if (lens) {
+    const sub = subLine(node);
     return (
       <>
         {head}
+        {runMode ? (
+          <RunLine node={node} />
+        ) : implementation ? (
+          <CodeLines node={node} brief />
+        ) : sub ? (
+          <div
+            className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`}
+            title={sub}
+          >
+            {sub}
+          </div>
+        ) : null}
         <LensChips id={node.id} />
       </>
     );
+  }
   if (runMode)
     return (
       <>
@@ -733,7 +808,10 @@ const NodeBody = memo(function NodeBody({
   return (
     <>
       {head}
-      <div className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`} title={sub}>
+      <div
+        className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`}
+        title={subLineTitle(node)}
+      >
         {sub}
       </div>
     </>

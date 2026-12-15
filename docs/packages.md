@@ -359,6 +359,14 @@ A host that neither writes the generated code nor compiles it (Ansible Flow Serv
 Code, and Code mode does not offer Re-sync as the way to compile: the host's answer to `sync` is
 all it says. Absent, both are there, as in VS Code; an older designer ignores the field.
 
+A host that writes code can tell the canvas which generated files were edited by hand: the
+optional `handEdits` of the `repoState` message, a list of `{ name, nodes, finding?, accepted? }` (the file's name in
+`generated/`, the ids of the steps whose plays it holds, the finding id a keep-with-a-reason
+decision names, and that decision's `{ reason, by? }` when the flow records it). The canvas then lists them in Code
+mode and sends `{ type: 'handEdit', action: 'diff' | 'overwrite', file }` from their buttons. A
+host that sends no list shows nothing more, and one that ignores the message loses only the
+buttons' effect.
+
 A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrary: true` in
 `config`. Off by default, as in VS Code; an older designer ignores it.
 
@@ -380,6 +388,37 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
   it back in one step. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
   changed since is refused, as is one that is already a copy. `source`, when given, is the library
   flow's subflow and must have the same key.
+
+### Menu items the host carries out
+
+Most items of the canvas menu are edits: the designer sends a `command` and the host applies it
+with `planCommand`. A few need work only the host can do. Each sends its own message, and a host
+that drops the message leaves an item that does nothing.
+
+| Menu item                                 | Message                             | What the host does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Expand into Subflow, Update Expanded Role | `expandRole` (`node`)               | Reads the role with `expandRoleSource(io, step, newId)` from `@ansible-flow/core/import/expandRole` (`io` reads the repository's files; for an expanded subflow, `step` is the role step kept in its `expanded_from`). It applies the `expandRole` command with what that gave, using `planCommand`, sends the next `snapshot` and says the notes with `notify`. An `error` in the answer: `notify` with it, and no change. Before updating a subflow changed since it was expanded, ask the person: the update replaces its steps. |
+| Insert Shared Subflow…                    | `insertShared` (`level`, `at`)      | Lets the person pick a subflow of another flow, then applies the `addReference` command at `at` on `level`. Nothing to share: `notify`.                                                                                                                                                                                                                                                                                                                                                                                             |
+| Paste Here                                | `requestPaste` (`at`)               | Reads the clipboard and answers `clipboard` (`action: 'paste'`, the `text`, the same `at`). The designer then sends the paste as a `command`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Open in Text Editor                       | `openText` (`path`)                 | Shows the flow's text at the node's `path`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Peek Code                                 | `peekCode` (`node`)                 | Shows the node's generated play beside the canvas. Only offered in VS Code.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Run from Here, Run This Step (Skeleton)   | `runPartial` (`node`, `only`)       | Starts a skeleton run of part of the flow: `launch` with a plan, or a `run` at once.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Save to Library…                          | `saveToLibrary` (`node`)            | Opens its own dialog. Offered only with `saveToLibrary: true` in `config` (below).                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Add, Remove and Edit Pause Point          | `togglePausePoint`, `setPausePoint` | Keeps the flow's pause points. Offered only with `stepRuns` (and `debugRuns`) in `config`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+A host says which of the first six it handles with `hostActions` in `config`: a list of the message
+names (`HOST_ACTIONS` in `@ansible-flow/core/flow/canvasMenu`). The menu leaves out an item whose
+message is not listed.
+
+```ts
+listener({ type: 'config', /* … */ hostActions: ['expandRole', 'requestPaste'] });
+```
+
+- No `hostActions` at all: every item is offered, as in VS Code and for hosts written before the
+  list. An older designer ignores the field.
+- `hostActions: []`: none of the six is offered. Names the designer does not know are ignored.
+- Collapse to Role Step is a plain edit (`collapseRole`), so it stays without `expandRole`.
+- Ctrl+V still sends `requestPaste`; only the menu follows the list.
 
 A host that checks scenarios itself (Ansible Flow Server checks each commit) sets
 `scenarios: 'readonly'` in `config`. Off by default, as in VS Code; an older designer ignores it,
@@ -442,6 +481,21 @@ A run's `approvals` (`RunApproval` per approval node) show on the canvas and in 
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
 only where the person looking may decide.
 
+### Summaries
+
+An approval or an end of the flow can have a `summary`: a template the generated playbook renders
+once for the hosts that reach the step, recorded with `set_stats` as `afd_summaries` (node id ->
+text, Markdown with HTML allowed).
+
+- `recordedSummaries(custom)` from `@ansible-flow/core` reads them from a playbook's stats (the
+  `custom` of the `stats` event): text only, blank ones left out, each cut at `SUMMARY_MAX`. A
+  runner that waits at a gate reads the stats of the segment that ended there.
+- `summarizeRun` puts them in `RunSummary.summaries`; a host that shows a waiting approval before
+  the run has a summary of its own sets `RunApproval.summary`.
+- The canvas shows them in the Run panel and a step's Run tab as plain Markdown, never as HTML;
+  with `hostToolbar: true` it shows none, the page does. A page that renders the HTML must
+  sanitise it: the text comes from the flow and from values of the run.
+
 What a viewer host answers:
 
 | The designer sends          | The host answers                                                                                     |
@@ -451,6 +505,7 @@ What a viewer host answers:
 | `launchCheck`               | `launchFacts` for the hosts typed so far                                                             |
 | `launchRun`                 | `run` with a `RunView`, again as the run goes on (about twice a second), and a last one when it ends |
 | `launchCancel`              | nothing                                                                                              |
+| `launchServer`              | only when the plan has `server`: the host checks the working copy elsewhere; a `run` follows         |
 | `stopRun`                   | the last `run`                                                                                       |
 | `showRun`                   | `run` with `past: true`                                                                              |
 | `runOutput` (has a `reqId`) | `runOutputReply`                                                                                     |

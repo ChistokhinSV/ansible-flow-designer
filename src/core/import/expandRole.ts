@@ -26,6 +26,11 @@ export interface RoleExpansion {
   expanded?: Omit<ExpandedFrom, 'design' | 'step'>;
   notes: string[];
   error?: string;
+  /**
+   * AFD-436: variables the role's tasks read that neither the role nor the step sets, sorted. A
+   * host that knows the repository's variables says which of them it sets (`expansionNotes`).
+   */
+  unknown?: string[];
 }
 
 /** The role folders that shape an expansion; a change to any file in them is a change to the role. */
@@ -98,13 +103,39 @@ const readText = async (io: SourceIO, base: string) =>
   (await io.read(`${base}.yml`)) ?? (await io.read(`${base}.yaml`));
 
 /**
+ * AFD-436: a role's defaults or vars: `main.yml`, or every YAML file of a `main/` folder in name
+ * order, as Ansible reads them (a later file's value wins: YAML's last key, said by the parser
+ * only as a duplicate, so the earlier lines of a repeated name are dropped here).
+ */
+async function readVars(io: SourceIO, base: string): Promise<string | undefined> {
+  const one = await readText(io, base);
+  if (one !== undefined) return one;
+  const files = (await io.list(base))
+    .filter((e) => !e.dir && /\.ya?ml$/.test(e.name))
+    .map((e) => e.name)
+    .sort();
+  const merged: Record<string, unknown> = {};
+  for (const name of files) {
+    const text = await io.read(join(base, name));
+    const value = text === undefined ? undefined : parseAnsible(text).value;
+    if (value && typeof value === 'object' && !Array.isArray(value)) Object.assign(merged, value);
+  }
+  const names = Object.keys(merged);
+  if (!names.length) return undefined;
+  return names.map((k) => `${JSON.stringify(k)}: ${JSON.stringify(merged[k])}`).join('\n');
+}
+
+/** `{{ name }}` and nothing else: the name. */
+const WHOLE_VAR = /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
+
+/**
  * The subflow a role step expands into. `step` is the role step (or an expanded subflow being
  * updated: its `expanded_from.step`); `newId` mints the IDs of the steps (the command copies them
  * again).
  */
 export async function expandRoleSource(
   io: SourceIO,
-  step: Pick<FlowNode, 'key'> & { impl: FlowNode['impl'] },
+  step: Pick<FlowNode, 'key'> & { impl: FlowNode['impl']; inputs?: FlowNode['inputs'] },
   newId: IdFactory,
   opts: ReadOptions = {},
 ): Promise<RoleExpansion> {
@@ -165,8 +196,8 @@ export async function expandRoleSource(
   if (tasks.error || !Array.isArray(tasks.value))
     return { notes: [], error: `${dir}/tasks/main.yml is not a list of tasks` };
   const handlersText = await readText(io, `${dir}/handlers/main`);
-  const defaultsText = await readText(io, `${dir}/defaults/main`);
-  const varsText = await readText(io, `${dir}/vars/main`);
+  const defaultsText = await readVars(io, `${dir}/defaults/main`);
+  const varsText = await readVars(io, `${dir}/vars/main`);
   const passed = Object.entries(params)
     .map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`)
     .join('\n');
@@ -207,6 +238,21 @@ export async function expandRoleSource(
       ([, f]) => f?.type !== 'host_list',
     ),
   );
+  // AFD-430: a value the step passed that is one of its own inputs, whole (`{{ token }}`), is that
+  // input's value: the subflow's input takes it from where the step's input does. Read as a play
+  // variable it was a text default, never rendered (or, for a secret-looking name, required with
+  // no source at all).
+  for (const [name, value] of Object.entries(params)) {
+    const read = typeof value === 'string' ? WHOLE_VAR.exec(value.trim())?.[1] : undefined;
+    const from = read ? step.inputs?.[read] : undefined;
+    if (!from?.from) continue;
+    inputs[name] = {
+      type: from.type ?? inputs[name]?.type ?? 'string',
+      ...(from.default !== undefined ? { default: from.default } : {}),
+      from: from.from,
+      ...(inputs[name]?.description ? { description: inputs[name].description } : {}),
+    };
+  }
   for (const n of walkNodes(body.nodes)) {
     // A template reads the role's variables where the import cannot see them.
     if (n.impl?.kind === 'module' && /(^|\.)(win_)?template$/.test(n.impl.ref))
@@ -235,6 +281,7 @@ export async function expandRoleSource(
     },
     expanded: { role: impl.ref, dir, mode: 'tasks', source },
     notes,
+    ...(result.unknown?.length ? { unknown: result.unknown } : {}),
   };
 }
 
@@ -308,4 +355,34 @@ function levelOf(doc: FlowDocument): SubflowBody {
         }
       : {}),
   };
+}
+
+/** The start of the import's note on variables nothing sets (playbook.ts). */
+const UNKNOWN_NOTE = 'Read but not set in the playbook';
+
+/**
+ * AFD-436: the expansion's notes as a host that knows the repository's variables says them. The
+ * import cannot see the inventory, so its note calls every name the tasks read from group_vars an
+ * unknown variable; `setBy` says where the repository sets a name (undefined: nowhere it knows).
+ */
+export function expansionNotes(
+  notes: readonly string[],
+  unknown: readonly string[],
+  setBy: (name: string) => string | undefined,
+): string[] {
+  const set = unknown.flatMap((n) => {
+    const where = setBy(n);
+    return where ? [`${n} (${where})`] : [];
+  });
+  if (!set.length) return [...notes];
+  const left = unknown.filter((n) => !setBy(n));
+  return [
+    ...notes.filter((n) => !n.startsWith(UNKNOWN_NOTE)),
+    `Read from the repository's variables: ${set.join(', ')}.`,
+    ...(left.length
+      ? [
+          `Read but set by nothing in the repository: ${left.join(', ')}. The banner shows them as unknown variables.`,
+        ]
+      : []),
+  ];
 }

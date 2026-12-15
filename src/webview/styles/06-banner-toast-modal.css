@@ -283,6 +283,8 @@ fieldset.afd-launch-groups {
   border: 0;
   margin: 2px 0 0;
   padding: 0;
+  /* AFD-434: many groups take more lines; they ran off to the right on one. */
+  flex-wrap: wrap;
 }
 
 /* AFD-95: a visible label, inline before the group buttons. */

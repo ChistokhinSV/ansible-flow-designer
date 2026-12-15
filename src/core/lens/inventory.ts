@@ -102,6 +102,17 @@ function varName(group: string): string {
   return /^[a-z_]/.test(v) ? v : `g_${v}`;
 }
 
+/**
+ * AFD-449: with a run, a step's chip says the plan against what happened ("14 planned · 12 ran");
+ * it showed one number, and which of the two it was depended on whether a run existed.
+ */
+function planned(pattern: string, count: number | undefined, ran: number): LensChip {
+  return {
+    text: count === undefined ? `${pattern} · ${ran} ran` : `${count} planned · ${ran} ran`,
+    title: `${pattern}: ${count === undefined ? '' : `${count} in the inventory, `}${ran} at this step in the last run`,
+  };
+}
+
 export function inventoryLens(
   doc: FlowDocument,
   inv: InventoryState | undefined,
@@ -154,7 +165,10 @@ export function inventoryLens(
       const list: LensChip[] = parts.map((p) => {
         const f = pf(p);
         if (d.unresolved || !f) return { text: p, title: `declared target (${d.source})` };
-        if (f.outside === 0) return { text: `${p} · ${ran ?? f.count}` };
+        if (f.outside === 0)
+          return ran !== undefined && parts.length === 1
+            ? planned(p, f.count, ran)
+            : { text: `${p} · ${f.count}` };
         return {
           text: `+ ${p} · ${f.count}`,
           tone: 'warn',
@@ -172,15 +186,13 @@ export function inventoryLens(
       chips[node.id] = [];
       continue;
     }
-    const n = ran ?? count(targets);
     chips[node.id] = [
-      {
-        text: `${targets} · ${n ?? '?'}`,
-        title:
-          ran !== undefined
-            ? 'hosts at this node in the last run'
-            : 'at most this many hosts arrive (no run yet)',
-      },
+      ran !== undefined
+        ? planned(targets, count(targets), ran)
+        : {
+            text: `${targets} · ${count(targets) ?? '?'}`,
+            title: 'at most this many hosts arrive (no run yet)',
+          },
     ];
     for (const p of patternParts(targets)) use(p, node.id, true);
   }

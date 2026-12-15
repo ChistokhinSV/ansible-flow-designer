@@ -49,17 +49,28 @@ export interface ImportedMeta {
   goal?: string;
   imported_from: NonNullable<FlowHeader['imported_from']>;
   inputs: Contract;
+  /** AFD-440: an imported playbook takes a failed task's host stopping as meant. */
+  policy?: FlowHeader['policy'];
 }
 
 /** The document of an imported flow: the current format, flow version 1, the top level built. */
 export function importedFlow(id: Ulid, meta: ImportedMeta, top: LevelBuilder): FlowDocument {
-  const { key, name, goal, imported_from, inputs } = meta;
+  const { key, name, goal, imported_from, inputs, policy } = meta;
   // The statuses the designer would give the nodes (AFD-50); AWX credentials and environment on
   // the flow, where the template takes them (AFD-52).
   return settleDocument(
     withAwxRuntime({
       schema_version: CURRENT_FORMAT,
-      flow: { id, key, name, version: 1, ...(goal ? { goal } : {}), imported_from, inputs },
+      flow: {
+        id,
+        key,
+        name,
+        version: 1,
+        ...(goal ? { goal } : {}),
+        imported_from,
+        inputs,
+        ...(policy ? { policy } : {}),
+      },
       nodes: top.nodes,
       edges: top.edges,
     }),

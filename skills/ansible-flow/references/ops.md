@@ -22,12 +22,14 @@ Add a node. after continues from an output port: a free port is wired to the new
 - `purpose` (rollback | notify | retry | exclude): Format 2: what the node is for in failure handling (rollback, notify, retry, exclude); the patterns set it, and a Rollback is found by it.
 - `outcome` (success | failed): End nodes: success or failed.
 - `condition` (string): Decision nodes: Jinja expression evaluated per host.
+- `summary` (string): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `branches` (integer): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
 - `join_mode` (all | any): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `inputs` (map of object): Values the node needs, usually from: an earlier node or a flow input.
 - `outputs` (map of object): Values the node produces for later nodes.
 - `settings` (object): How the node runs (play keywords).
 - `impl` (object | null): What the node runs: a module, a role or a playbook. Absent: a TODO stub.
+- `undo` (object | null): What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.
 - `position` (object): Where the new node goes; leave it out for automatic placement. Where the node goes: {x, y}, or exactly one of below / above / right_of / left_of naming a node of the same level (key, or subflow/step), with an optional gap in pixels (default 56 below/above, 48 beside); a relative place steps aside until it is free. Positions are per level (the top level, or the inside of one subflow): x,y is the top-left corner of the node box in canvas pixels, y grows down; start and end nodes are 136x40, all others 208x76; flows read top-down. A node without a position is placed by the canvas (auto-layout next to its neighbours) until the first move or tidy_up stores it, so positions can be left out. Placing a node on a level that is still auto-laid out also stores where the canvas shows the others, so nothing else moves.
 
 ```json
@@ -44,11 +46,13 @@ Change fields of a node; null removes a field. A new key renames the node: from:
 - `intent` (string | null): What the node should do, in a sentence. Skeleton runs print it.
 - `status` (draft | specified | implemented): Format 2: the status follows the node (inputs or outputs make it specified, a binding implemented); set here only the status the node already has, which clears tested. Format 1: draft, specified or implemented by hand. tested comes from a passing run only.
 - `condition` (string | null): Decision nodes: Jinja test without braces, evaluated per host; it reads the node's inputs
+- `summary` (string | null): Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars.
 - `outcome` (success | failed | null): End nodes
 - `purpose` (rollback | notify | retry | exclude | null): Format 2: what the node is for in failure handling (rollback, notify, retry, exclude); the patterns set it, and a Rollback is found by it.
 - `join_mode` (all | any | null): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `branches` (integer | null): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
 - `disabled` (boolean | null): true: the node is switched off. Hosts that reach it pass straight on to where its one wired main output leads, and its tasks are not generated. Not for start and end nodes.
+- `undo` (object | null): What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.
 - `approval` (object | null): Approval nodes only: who may decide (approvers: user logins or group names), who is told (notify), what they read (message), replacing what it has; null removes them. Read by runners that wait for a person (Ansible Flow Server); AWX sets approvers in AWX.
 - `notify` (array | null): Handlers this step notifies when it changes something (Ansible notify): a handler step key on this level, or a topic handlers listen to; replaces the list, null removes it. Only a step bound to a module reports a change.
 - `notified` (object | null): Marks a step as a handler (Ansible handlers): it runs at its place for the hosts on which a step notifying it changed something; listen: topics it answers to besides its key. Null makes it a plain step. Put the handler after the steps that notify it, on the same level.
@@ -267,6 +271,7 @@ Move connected nodes of one level into a new subflow node; wires across the edge
 - `title` (string, required): Human name shown on the canvas.
 - `key` (string): Key of the new subflow; default: from the title.
 - `position` (object): Where the new subflow node goes; leave it out for automatic placement. Where the node goes: {x, y}, or exactly one of below / above / right_of / left_of naming a node of the same level (key, or subflow/step), with an optional gap in pixels (default 56 below/above, 48 beside); a relative place steps aside until it is free. Positions are per level (the top level, or the inside of one subflow): x,y is the top-left corner of the node box in canvas pixels, y grows down; start and end nodes are 136x40, all others 208x76; flows read top-down. A node without a position is placed by the canvas (auto-layout next to its neighbours) until the first move or tidy_up stores it, so positions can be left out. Placing a node on a level that is still auto-laid out also stores where the canvas shows the others, so nothing else moves.
+- `rolling` (integer | string): Run them in batches: hosts per batch (2) or a percentage ("25%"). Refused when a step needs plays of its own.
 
 ```json
 {"op":"extract_subflow","nodes":["backup","push-config","verify"],"title":"Fix NTP"}
@@ -343,6 +348,7 @@ Bind what the node runs (a module, role, playbook or script), or null for a TODO
 
 - `node` (string, required): A node by key (check-ntp), or subflow/step for a step inside a subflow (fix-ntp/push-config).
 - `impl` (object | null, required): The binding; null removes it.
+- `as` (step | undo): undo: the binding is what reverses the step (the Rollback pattern builds its undo steps from these), not what it runs. Default: step.
 
 ```json
 {"op":"bind","node":"check-ntp","impl":{"kind":"module","ref":"cisco.ios.ios_command","params":{"commands":["show ntp associations"]},"register":"ntp"}}
@@ -458,7 +464,6 @@ Lay out a level again with the auto-layout and store every position (positions o
 | status-overclaim | A status claims more than the node has (e.g. implemented without impl). | Lower the status, or add what it needs (contract for specified, impl for implemented). |
 | setting-on-flow | Format 2: credential or execution_environment on a node; the AWX template has one set, on the flow. | Set them on the flow (runtime.credentials, runtime.execution_environment), or let Set Up AWX Template ask. |
 | flow-output-unresolved | A flow output (what a run gives back) reads nothing: its from: names no top-level step, or the step has no such output. | Point from: at a top-level step's output (<step>.<output>), or give the step that output first (set_io). |
-| flow-output-before-approval | A flow output reads a step that runs before an approval. A run with approvals carries only hosts past each approval, so the output has no value at the end of the run. | Take the output from a step after the approval (one that reads the value as an input, if need be). |
 | bad-name | An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class). | Rename it, e.g. retry_count for retry-count; the readers of an output follow a rename made in the designer. |
 | keyword-is-setting | Format 2: a task keyword the flow now models as a setting (become_user). | Set it in Execution › Privilege instead; on a subflow it applies to the steps inside. |
 | renamed-field | Format 2: a node keeps a format 1 field name (handler, now purpose: it is not an Ansible handler). | Rename the key to purpose, or pick the purpose again in Details › General. |
@@ -493,6 +498,7 @@ Lay out a level again with the auto-layout and store every position (positions o
 | binding-playbook-dir | A binding reads playbook_dir. Generated plays run from the flow's generated/ folder, so paths next to the source playbook are not found there. | Write repository paths from {{ afd_repo_root }}, the repository root the generated play sets; a shared task file can use {{ afd_repo_root | default(playbook_dir) }} so it works from the source playbook too. |
 | binding-connection-local | A step runs a network module (CLI, NETCONF or REST), and the repository's inventory sets ansible_connection: local for its hosts: the run fails with "Connection type local is not valid for this module". Shown only where the designer has read the repository. | Set ansible_connection to ansible.netcommon.network_cli (or httpapi, netconf) for those hosts in the inventory, or bind a module that runs locally. |
 | binding-unknown-var | A binding parameter (assert that included) uses a variable no input provides. In an assert's that, x is defined is the test itself, not a fallback: a warning, since the assert fails wherever nothing sets x. | Add the input the message names (set_io) or fix the name. A variable set outside the flow at run time (AWX or Kestra extra vars, inventory, a caller) goes into flow.external_vars (update_flow). |
+| summary-not-shown | A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it. | Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null). |
 | condition-braces | A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error. | Write the expression without the braces: x == 1, not {{ x }} == 1. |
 | condition-unknown-var | A decision condition or until uses a variable that is not an input (or, for until, the result). | Add the input the message names (set_io) or fix the name. |
 | subflow-output-unset | A subflow output names no inner output, and no single inner step has one of that name. | Set its from to <inner_step>.<output> (set_io). |

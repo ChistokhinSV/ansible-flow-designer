@@ -7,7 +7,7 @@ import { modelOf, ROOT } from '../core/flow/model';
 import type { NodeType, PortRef, Position, Ulid } from '../core/flow/types';
 import type { VarIndex } from '../core/inventory/varIndex';
 import { lensView } from '../core/lens';
-import type { LensFacts, LensId, LensView } from '../core/lens/types';
+import { type LensFacts, type LensId, type LensView, pickedLens } from '../core/lens/types';
 import type {
   CatalogStatus,
   MergeView,
@@ -25,6 +25,7 @@ import type { ScenarioCheck } from '../core/scenario/live';
 import type { Forced, ScenarioResult } from '../core/scenario/scenarios';
 import { scenarioRun } from '../core/scenario/view';
 import type { RepoState } from '../core/view/flowFacts';
+import type { HandEdit } from '../core/view/handEdits';
 import { markedAround, type OutsideMarks } from '../core/view/outsideChanges';
 import type { ServerChange } from '../core/view/serverChange';
 import { send } from './bus';
@@ -168,6 +169,8 @@ export interface AcceptTarget {
   title: string;
   /** A problem from the design check (AFD-51, format 2) rather than a lens finding. */
   check?: { code: string; subject?: string };
+  /** AFD-451: a generated file kept as edited by hand: the dialog says Keep, not Accept. */
+  keep?: boolean;
 }
 
 /** Waiting for a node click to finish a port menu action ("Connect to another node…"). */
@@ -208,6 +211,8 @@ interface UiState {
   hostToolbar: boolean;
   /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
   saveToLibrary: boolean;
+  /** AFD-437: the menu items the host said it handles (config.hostActions); null: all of them. */
+  hostActions: string[] | null;
   /**
    * AFD-414: the host checks scenarios itself (config.scenarios 'readonly'): the Scenarios panel
    * only shows them, with the host's latest result per scenario; nothing edits or runs them here.
@@ -242,6 +247,7 @@ interface UiState {
   setDebugRuns(on: boolean): void;
   setHostToolbar(on: boolean): void;
   setSaveToLibrary(on: boolean): void;
+  setHostActions(actions: string[] | null): void;
   setHostMark(host: string | null): void;
   setPausePoints(points: Ulid[], settings?: PausePoint[], failures?: FailureFilters): void;
   setPointEdit(node: Ulid | null): void;
@@ -329,6 +335,8 @@ interface UiState {
   serverChange: ServerChange | null;
   /** AFD-93: the workspace's flows at a glance (the host's index). */
   repo: RepoState | null;
+  /** AFD-450: this flow's generated files edited by hand (none from a host that sends none). */
+  handEdits: HandEdit[];
   /** Run mode read-out per node for the current document and run (computed, never stored). */
   runNodes: Record<Ulid, NodeRun> | null;
   /** Level on the canvas: ROOT or the subflow node whose inner graph is open (D-23). */
@@ -428,7 +436,7 @@ interface UiState {
   setOutside(marks: OutsideMarks | null): void;
   setMerge(merge: MergeView | null): void;
   setServerChange(change: ServerChange | null): void;
-  setRepo(state: RepoState | null): void;
+  setRepo(state: RepoState | null, handEdits?: HandEdit[]): void;
   /** Shows a scenario on the canvas in Run mode; null goes back to the last run. */
   showScenario(name: string | null): void;
   setLaunch(plan: LaunchPlan | null, notice?: string): void;
@@ -523,6 +531,7 @@ export const useUi = create<UiState>((set, get) => ({
   debugRuns: false,
   hostToolbar: false,
   saveToLibrary: false,
+  hostActions: null,
   scenariosReadonly: false,
   mayCheckScenarios: true,
   codegen: true,
@@ -581,6 +590,7 @@ export const useUi = create<UiState>((set, get) => ({
   serverChange: null,
   outsideAround: [],
   repo: null,
+  handEdits: [],
   runNodes: null,
   level: ROOT,
   preview: null,
@@ -669,6 +679,7 @@ export const useUi = create<UiState>((set, get) => ({
   setDebugRuns: (debugRuns) => set({ debugRuns }),
   setHostToolbar: (hostToolbar) => set({ hostToolbar }),
   setSaveToLibrary: (saveToLibrary) => set({ saveToLibrary }),
+  setHostActions: (hostActions) => set({ hostActions }),
   setScenariosReadonly(on) {
     // Read-only takes back a scenario opened for editing: its what-if planting writes the file.
     if (on && get().scenarioEditing) get().editScenario(null);
@@ -826,7 +837,7 @@ export const useUi = create<UiState>((set, get) => ({
   },
   setRunAsked: (runAsked) => set({ runAsked }),
   setPastRuns: (pastRuns) => set({ pastRuns, pastRunsKnown: true }),
-  setRepo: (repo) => set({ repo }),
+  setRepo: (repo, handEdits) => set({ repo, handEdits: handEdits ?? [] }),
   setMerge(merge) {
     set({ merge });
   },
@@ -914,7 +925,9 @@ export const useUi = create<UiState>((set, get) => ({
       },
     });
   },
-  setLens(lens) {
+  setLens(asked) {
+    // AFD-449: an id that is no lens of the picker (`code`, from older state or a host) is none.
+    const lens = pickedLens(asked);
     set({
       lens,
       // A lens opens on its tab; the mode's panel stays one click away (AFD-45). With a binding

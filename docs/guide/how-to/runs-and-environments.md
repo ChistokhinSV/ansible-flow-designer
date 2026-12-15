@@ -119,7 +119,8 @@ host is a setting of its own. By hand:
   type: text, a whole number, true or false, a list with commas). A new input starts as required;
   giving it a default makes it optional, since the default then fills it;
 - host lists take hosts or groups, comma-separated; the inventory's groups are buttons under the
-  field, each with its number of hosts ("lab · 4") and their names in the tooltip. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
+  field, each with its number of hosts ("lab · 4") and their names in the tooltip; past a dozen
+  groups, **N more** shows the rest. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
   dialog says what the field reads as ("2 items: …"). Dicts take `key: value` lines or JSON;
 - the hosts the targets match in the inventory, counted again as you change them, even before
   the other inputs are filled in;
@@ -175,7 +176,9 @@ a look:
 - its errors and warnings, which the Problems panel lists too, open or not;
 - **code out of date**: its generated playbooks do not match the flow yet, and a save writes them;
 - **code edited by hand**: a generated playbook was changed in an editor, so a save leaves it alone
-  (Generate Code asks before it writes over the change);
+  (Generate Code asks before it writes over the change; the flow's Code mode lists the file, with
+  what changed in it). Kept with a reason there, it reads "code edited by hand, kept" and needs
+  no look;
 - **no code yet**.
 
 The tooltip explains the state. **Run as Skeleton** (the play button on a flow) opens it with its
@@ -254,7 +257,7 @@ change them:
   file at the root, the `inventory/` folder and its files, one folder or file for each environment
   under `inventories/`), **The default of ansible.cfg**, and **Browse…** for one kept elsewhere in
   the repository. The pick is this workspace's `afd.run.inventory`: runs, the launch dialog and the
-  Inventory lens use it from then on.
+  Hosts lens use it from then on.
 
 The launch dialog shows both too ("Runs in: … · Inventory: …"), each with **Change**. With no
 inventory picked, it names the one the folder's `ansible.cfg` names ("Inventory: inventory.ini
@@ -277,9 +280,18 @@ The vault password is asked per run (in the dialog, a field) when the inventory 
 (`afd.run.askVaultPassword`). Once the hosts are known, only the variables of the hosts the run
 targets count: a vaulted password in `host_vars/vault-01.yml` does not make a run on `fw-01` ask
 for it. It is passed through an environment variable, never stored or logged.
-Secret-looking inputs (names with password, secret, token, key or vault) are typed hidden, travel
-the same way and are never remembered. Other input values are written for the run only and deleted
-when it ends.
+Secret inputs are typed hidden, travel the same way and are never remembered. Other input values
+are written for the run only and deleted when it ends.
+
+An input is a secret when its name looks like one (password, secret, token, API key, private key or
+vault), unless the flow says otherwise. In the flow panel, open the input and tick or untick
+**Secret**:
+
+- tick it for a secret under a harmless name (`device_pin`);
+- untick it for a plain value whose name only looks secret (`api_token_ttl`, a number of seconds).
+
+The flow keeps the choice as `secret: true` or `secret: false` on the input; with neither, the name
+decides. A step's input has the same box: its value is then never recorded for the run.
 
 Inside the environment, the password and the secret inputs go into owner-only temporary files that
 are removed however the run ends, Stop included. Their variables are unset before
@@ -293,8 +305,9 @@ and facts set while the run goes. Wherever a task prints one (a failure message,
 `stderr`, the terminal, a pause reason, the kept run and what the AI tools answer) it reads
 `********`, also base64-encoded, JSON-escaped or URL-quoted, and a multi-line value line by line.
 Values shorter than four characters, templates and switches (`vault_enabled: true`) are not
-replaced. A secret under a harmless name (`snmp_community`) is not known as one: name it so it
-looks secret, or vault it.
+replaced. A variable that is a secret under a harmless name (`snmp_community`) is not known as
+one: name it so it looks secret, or vault it. A flow input can be marked **Secret** instead, as
+above.
 
 A run adds Ansible Flow's event callback to the `callbacks_enabled` and `callback_plugins` of your
 `ansible.cfg`, so your own callbacks (ARA, syslog, audit) keep recording runs started here.

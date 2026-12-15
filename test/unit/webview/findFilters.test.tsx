@@ -81,6 +81,21 @@ describe("the workspace's flows in the flow panel; what a filter lists (AFD-93)"
     expect(document.querySelector('[data-flows-link]')).toBeNull();
     expect(document.querySelector('[data-repo-line]')).toBeNull();
     unmount();
+    // AFD-450: this flow's own edited files are named, with the way to them.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo({ flows: 7, withErrors: 0, editedByHand: 1, outOfDate: 0 }, [
+          { name: 'edge-baseline.yml', nodes: [] },
+        ]),
+    );
+    const own = render(<FlowDescription />);
+    const line = document.querySelector('[data-hand-edit-line]') as HTMLElement;
+    expect(line.textContent).toContain("This flow's code was edited by hand (edge-baseline.yml)");
+    fireEvent.click(screen.getByRole('button', { name: 'Design vs Code' }));
+    expect(useUi.getState().mode).toBe('code');
+    act(() => useUi.getState().setMode('design'));
+    own.unmount();
     act(() => useUi.getState().setRepo({ flows: 7, withErrors: 1, editedByHand: 1, outOfDate: 0 }));
     render(<FlowDescription />);
     const top = document.querySelector('[data-repo-line]');
@@ -131,6 +146,30 @@ describe('input descriptions in the flow panel (AFD-95)', () => {
       kind: 'setContractField',
       field: { description: 'The release to install' },
     });
+  });
+});
+
+// AFD-442: the Secret box of an input shows what the flow treats it as, and writes only a choice
+// that goes against the name.
+describe('the Secret box of a flow input (AFD-442)', () => {
+  it('is off for a plain name; ticking it writes secret: true', () => {
+    render(<FlowDescription />);
+    for (const row of [...document.querySelectorAll<HTMLButtonElement>('.afd-contract-row')])
+      if (row.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(row);
+        if (document.querySelector('[data-input-secret]')) break;
+      }
+    const box = document.querySelector('[data-input-secret]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    const sent = () =>
+      (
+        posted.filter((m) => (m as { type: string }).type === 'command').at(-1) as
+          | { command: { kind: string; field: { secret?: boolean } } }
+          | undefined
+      )?.command;
+    posted.length = 0;
+    fireEvent.click(box);
+    expect(sent()).toMatchObject({ kind: 'setContractField', field: { secret: true } });
   });
 });
 

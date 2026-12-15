@@ -21,7 +21,7 @@ import {
   portAccepted,
 } from './decisions';
 import { canDisable } from './disabled';
-import { setFactNames } from './facts';
+import { registersAs, setFactNames } from './facts';
 import { ANNOTATION_ORDER, NODE_ORDER, purposeKey, requireFormat } from './format';
 import { CONTINUES_ON, healPlan, healSummary, spliceProblem } from './heal';
 import { type IdFactory, SLUG, slugify, uniqueKey } from './ids';
@@ -31,6 +31,7 @@ import { existingLift, liftField, liftName } from './lift';
 import { CURRENT_FORMAT, FormatError, formatOf, migrate } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
+import { reasonsRequired } from './policy';
 import {
   isExitName,
   isFailPort,
@@ -42,6 +43,7 @@ import {
   portsFor,
 } from './ports';
 import { copySubflow, parseRefFrom, refDesign, refFor } from './refs';
+import { batchObstacles, isBatchSize } from './rolling';
 import { scriptParamsProblem, scriptPathProblem } from './script';
 import { nodeDesigns, testedDropBack } from './semantic';
 import { canMarkTested, contentStatus, hasStatus, statusAfterBinding, statusFor } from './status';
@@ -93,6 +95,8 @@ export type FlowCommand =
       inputs?: Record<string, ContractField>;
       /** Bound from the start (M6 "Add to subflow": a role task file becomes a step). */
       impl?: ImplBinding;
+      /** AFD-454: what reverses the step, from the start. */
+      undo?: ImplBinding;
       position?: Position;
       /** Wire this output port to the new node's `in`. */
       connectFrom?: PortRef;
@@ -320,6 +324,11 @@ export type FlowCommand =
       freeze?: Record<Ulid, Position>;
       /** AFD-64: annotations of the level that go inside too (Notes on the nodes always do). */
       annotations?: Ulid[];
+      /**
+       * AFD-445: Run in batches: the new subflow is rolling, this many hosts (or this percentage)
+       * at a time. Refused, naming the steps, when one of them needs plays of its own.
+       */
+      rolling?: string | number;
     };
 
 /**
@@ -346,6 +355,8 @@ export interface NodePatch {
   status?: NodeStatus | null;
   condition?: string | null;
   outcome?: 'success' | 'failed' | null;
+  /** AFD-439: an approval's or an end's summary template; null or blank removes it. */
+  summary?: string | null;
   purpose?: HandlerKind | null;
   join_mode?: JoinMode | null;
   branches?: number | null;
@@ -366,6 +377,11 @@ export interface NodePatch {
   notify?: string[] | null;
   /** AFD-292: marks a handler (with the topics it listens to); null makes it a plain step. */
   notified?: NotifiedFields | null;
+  /**
+   * AFD-454: what reverses the step (a binding), replacing it; null removes it. The Rollback
+   * pattern builds its steps from these; nothing runs one by itself.
+   */
+  undo?: ImplBinding | null;
 }
 
 /** An approval's fields as written: names trimmed, empty and repeated ones left out. */
@@ -400,6 +416,11 @@ export interface FlowPatch {
    * from, null removes that name; null for the whole map removes them all.
    */
   external_vars?: Record<string, string | null> | null;
+  /** AFD-440: merged by key; a key set to null goes back to its default; null removes all. */
+  policy?: {
+    fail_ports?: 'handle' | 'stop' | null;
+    reasons?: 'optional' | 'required' | null;
+  } | null;
 }
 
 export interface CommandContext {
@@ -453,6 +474,7 @@ const FLOW_ORDER = [
   'inputs',
   'outputs',
   'external_vars',
+  'policy',
 ];
 const SUBFLOW_ORDER = ['nodes', 'edges', 'annotations', 'layout', 'boundary'];
 const ROOT_ORDER = [
@@ -539,6 +561,8 @@ function contract(field: ContractField): YamlValue {
   // AFD-100: AFD-95 read descriptions everywhere but this writer never kept one, so the flow
   // panel's box and the flow tools' set_io lost it. An empty one is no description.
   if (field.description) out.description = field.description;
+  // AFD-442: false is kept too: it says a secret-looking name is not a secret.
+  if (typeof field.secret === 'boolean') out.secret = field.secret;
   return out;
 }
 
@@ -739,6 +763,7 @@ interface NodeSpec {
   inputs?: Record<string, ContractField>;
   settings?: NodeSettings;
   impl?: ImplBinding;
+  undo?: ImplBinding;
 }
 
 /** A new node's YAML; `taken` holds the level's keys and receives the new one. */
@@ -771,6 +796,8 @@ function nodeItem(
     // AFD-232: born bound, so implemented (AFD-31); format 2 settles the status itself.
     if (node.status) node.status = 'implemented';
   }
+  if (spec.undo?.ref?.trim() && (spec.type === 'task' || spec.type === 'subflow'))
+    node.undo = implValue(spec.undo);
   return { id, item: node };
 }
 
@@ -1219,6 +1246,8 @@ function chainBody(
 
 /** Vertical gap between a pattern's handler and the end node created for it. */
 const END_BELOW = 150;
+/** AFD-439: the schema's limit of a summary template, said before the file is refused. */
+const SUMMARY_MAX = 8000;
 
 function setDecision(
   tx: YamlTransaction,
@@ -1235,20 +1264,25 @@ function setDecision(
     throw new CommandError('port-connected', `${cmd.port} is wired, so it is not open`);
   }
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why the port stays open');
+  needReason(st.doc, reason, 'Say why the port stays open');
   const decisions = st.doc.decisions ?? [];
   const index = portAccepted(st.doc, cmd.node, cmd.port)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
     const old = decisions[index];
     const ops: ((f: YamlFile) => OpResult)[] = [];
-    if (old?.reason !== reason)
+    if (reason && old?.reason !== reason)
       ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (cmd.by && old?.by !== cmd.by) ops.push((f) => setIn(f, [...base, 'by'], cmd.by as string));
     tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, 'port', cmd.port, cmd.node, reason, cmd.by));
+}
+
+/** AFD-440: a reason is asked for only by a flow whose policy requires reasons. */
+function needReason(doc: FlowDocument, reason: string, message: string): void {
+  if (!reason && reasonsRequired(doc)) throw new CommandError('no-reason', message);
 }
 
 /** A decision item at the end of `decisions` (AFD-51: in the document's format). */
@@ -1281,11 +1315,10 @@ function recordDecision(
   const index = findAccepted(st.doc, area, what, node)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
-    const ops: ((f: YamlFile) => OpResult)[] = [
-      (f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }),
-    ];
+    const ops: ((f: YamlFile) => OpResult)[] = [];
+    if (reason) ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (by) ops.push((f) => setIn(f, [...base, 'by'], by));
-    tx.applyAll(ops);
+    if (ops.length) tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, area, what, node, reason, by));
@@ -1349,7 +1382,20 @@ function updateNode(
   for (const k of ['intent', 'condition', 'outcome', 'join_mode', 'branches'] as const) {
     setField(tx, path, k, patch[k] as YamlValue | undefined, NODE_ORDER);
   }
+  if (patch.summary !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const text = patch.summary?.trim() ? patch.summary : null;
+    if (text !== null && node && node.type !== 'approval' && node.type !== 'end')
+      throw new CommandError(
+        'no-summary',
+        `${node.title} shows no summary: a summary belongs to an approval or an end`,
+      );
+    if (text !== null && text.length > SUMMARY_MAX)
+      throw new CommandError('summary-long', `A summary is at most ${SUMMARY_MAX} characters`);
+    setField(tx, path, 'summary', text, NODE_ORDER);
+  }
   if (patch.disabled !== undefined) setDisabled(tx, [cmd.id], patch.disabled === true);
+  if (patch.undo !== undefined) setUndo(tx, cmd.id, patch.undo);
   // Format 1 calls it handler (AFD-52); a format 1 name left in a format 2 node goes with the edit.
   if (patch.purpose !== undefined) {
     const key = purposeKey(state(tx).doc);
@@ -1732,6 +1778,28 @@ function implValue(impl: ImplBinding): YamlValue {
   return out;
 }
 
+/** AFD-454: what reverses a step. The same rules as its binding; it takes no task keywords. */
+function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void {
+  const { node, path } = nodeAt(state(tx), id);
+  if (!undo) {
+    setField(tx, path, 'undo', null, NODE_ORDER);
+    return;
+  }
+  if (node.type !== 'task' && node.type !== 'subflow')
+    throw new CommandError('bad-type', `A ${node.type} node has nothing to undo`);
+  if (!undo.ref?.trim())
+    throw new CommandError('bad-ref', 'Choose the module, role, playbook or script that undoes it');
+  const bad = undo.register ? varNameProblem(undo.register) : undefined;
+  if (bad) throw new CommandError('bad-name', bad);
+  if (undo.kind === 'script') {
+    requireFormat(state(tx).doc, 2, 'A script step');
+    const problem = scriptPathProblem(undo.ref) ?? scriptParamsProblem(undo.params);
+    if (problem) throw new CommandError('bad-ref', problem);
+  }
+  const { keywords: _none, ...binding } = undo;
+  setField(tx, path, 'undo', implValue({ ...binding, ref: undo.ref.trim() }), NODE_ORDER);
+}
+
 function setBinding(
   tx: YamlTransaction,
   cmd: Extract<FlowCommand, { kind: 'setBinding' }>,
@@ -1795,7 +1863,7 @@ function ignoreDrift(
   const st = state(tx);
   nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why the code and the design may differ');
+  needReason(st.doc, reason, 'Say why the code and the design may differ');
   if (!cmd.item.trim()) throw new CommandError('bad-item', 'No drift item');
   recordDecision(tx, 'drift', cmd.item, cmd.node, reason, cmd.by);
 }
@@ -2164,6 +2232,19 @@ function updateFlow(tx: YamlTransaction, patch: FlowPatch): void {
       );
     setField(tx, ['flow'], 'maintenance_window', w, FLOW_ORDER);
   }
+  if (patch.policy !== undefined) {
+    const merged: Record<string, string> = { ...(state(tx).doc.flow?.policy ?? {}) };
+    if (patch.policy === null) for (const k of Object.keys(merged)) delete merged[k];
+    for (const [k, v] of Object.entries(patch.policy ?? {})) {
+      const allowed =
+        k === 'fail_ports' ? ['handle', 'stop'] : k === 'reasons' ? ['optional', 'required'] : [];
+      if (v === null) delete merged[k];
+      else if (!allowed.includes(v))
+        throw new CommandError('bad-policy', `policy.${k} cannot be "${v}"`);
+      else merged[k] = v;
+    }
+    setField(tx, ['flow'], 'policy', Object.keys(merged).length ? merged : null, FLOW_ORDER);
+  }
   if (patch.external_vars !== undefined) {
     const merged: Record<string, string> = { ...(state(tx).doc.flow?.external_vars ?? {}) };
     if (patch.external_vars === null) for (const k of Object.keys(merged)) delete merged[k];
@@ -2190,17 +2271,16 @@ function acceptFinding(
   const st = state(tx);
   if (cmd.node) nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', 'Say why this is expected');
+  needReason(st.doc, reason, 'Say why this is expected');
   if (!cmd.finding.trim()) throw new CommandError('bad-finding', 'No finding');
   // A lens finding is keyed by its id alone (the node may go with it, for Complete IDs).
   const index = findAccepted(st.doc, 'lens', cmd.finding)?.index ?? -1;
   if (index >= 0) {
     const base: Path = ['decisions', index];
-    const ops: ((f: YamlFile) => OpResult)[] = [
-      (f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }),
-    ];
+    const ops: ((f: YamlFile) => OpResult)[] = [];
+    if (reason) ops.push((f) => setIn(f, [...base, 'reason'], reason, { before: ['by'] }));
     if (cmd.by) ops.push((f) => setIn(f, [...base, 'by'], cmd.by as string));
-    tx.applyAll(ops);
+    if (ops.length) tx.applyAll(ops);
     return;
   }
   addDecision(tx, decisionItem(st.doc, 'lens', cmd.finding, cmd.node, reason, cmd.by));
@@ -2212,7 +2292,7 @@ function acceptCheck(tx: YamlTransaction, cmd: Extract<FlowCommand, { kind: 'acc
   formatGuard(() => requireFormat(st.doc, 2, 'Accepting a problem'));
   const { node } = nodeAt(st, cmd.node);
   const reason = cmd.reason.trim();
-  if (!reason) throw new CommandError('no-reason', `Say why ${node.title} may keep this`);
+  needReason(st.doc, reason, `Say why ${node.title} may keep this`);
   recordDecision(tx, 'check', checkWhat(cmd.code, cmd.subject), cmd.node, reason, cmd.by);
 }
 
@@ -2383,6 +2463,19 @@ function extractSubflow(
     );
   const level = levelOf(st, levelId);
   const title = (id: Ulid) => st.model.nodes.get(id)?.node.title ?? id;
+  if (cmd.rolling !== undefined) {
+    if (!isBatchSize(String(cmd.rolling)))
+      throw new CommandError(
+        'bad-selection',
+        'The batch is a number of hosts, or a percentage like 25%',
+      );
+    const stops = batchObstacles(st.model, cmd.nodes);
+    if (stops.length > 0)
+      throw new CommandError(
+        'bad-selection',
+        `These steps cannot run in batches: ${stops.map((o) => `${o.node.title} (${o.why})`).join('; ')}`,
+      );
+  }
 
   // Connected, as one group (undirected).
   const inner = level.edges.filter((e) => picked.has(e.from.node) && picked.has(e.to.node));
@@ -2534,6 +2627,10 @@ function extractSubflow(
     : 'draft';
   item.status = lowest === 'specified' && lifted.size === 0 ? 'draft' : (lowest ?? 'draft');
   if (ports.length > 0) item.ports = ports;
+  if (cmd.rolling !== undefined) {
+    const size = String(cmd.rolling).trim();
+    item.settings = { rolling: /^[0-9]+$/.test(size) ? Number(size) : size };
+  }
   if (lifted.size > 0)
     item.outputs = Object.fromEntries([...lifted.values()].map((l) => [l.name, contract(l.field)]));
   const body: Record<string, YamlValue> = {
@@ -3618,7 +3715,10 @@ export function planCommand(
       const st = state(tx);
       const setter = nodeAt(st, cmd.setter).node;
       const reader = nodeAt(st, cmd.reader).node;
-      if (!setFactNames(setter.impl).includes(cmd.name))
+      // AFD-443: a registered result too (`ver` of a typed `{{ ver.stdout }}`): the whole result
+      // becomes the setter's output, as the @ list's "result of" does.
+      const registered = registersAs(setter, cmd.name);
+      if (!registered && !setFactNames(setter.impl).includes(cmd.name))
         throw new CommandError('no-fact', `${setter.title} does not set ${cmd.name}`);
       // AFD-343: a setter inside an earlier subflow is read by its path (sub/step.name), which the
       // reader's input lifts out through each subflow on the way.
@@ -3631,7 +3731,7 @@ export function planCommand(
             target: cmd.setter,
             side: 'outputs',
             name: cmd.name,
-            field: { type: 'any' },
+            field: registered ? { type: 'dict', from: 'impl.register' } : { type: 'any' },
           },
           notes,
         );
@@ -3646,7 +3746,7 @@ export function planCommand(
             target: cmd.reader,
             side: 'inputs',
             name,
-            field: { type: 'any', from },
+            field: { type: registered ? 'dict' : 'any', from },
           },
           notes,
         );

@@ -11,7 +11,7 @@ import { SLUG } from '../../core/flow/ids';
 import { BARE_KEYWORDS, keywordProblem } from '../../core/flow/keywords';
 import { errorNodes, saveToLibraryRefusal } from '../../core/flow/library';
 import type { FlowModel } from '../../core/flow/model';
-import { modelOf } from '../../core/flow/model';
+import { modelOf, ROOT } from '../../core/flow/model';
 import { portMenu } from '../../core/flow/portMenu';
 import { diffFlows } from '../../core/flow/semanticDiff';
 import { canMarkTested, contentStatus, nextStep } from '../../core/flow/status';
@@ -53,7 +53,17 @@ import { useUi } from '../store';
 import type { PortView } from '../viewModel';
 import { levelView, nextRequirement, STATUS_ORDER } from '../viewModel';
 import { ExprField } from './ExprField';
+import {
+  GROUP_NAMES,
+  KeywordExtras,
+  KeywordFolds,
+  type KeywordGroup,
+  keywordsSetIn,
+} from './KeywordFields';
+import { DetailsReadOnly, useDetailsReadOnly } from './readOnly';
 import { TimingField } from './TimingField';
+import { UndoFold } from './UndoFold';
+import { otherKeywords, WhenLoop } from './WhenLoop';
 
 const HANDLERS: (HandlerKind | '')[] = ['', 'rollback', 'notify', 'retry', 'exclude'];
 
@@ -418,17 +428,20 @@ export function TypeFields({
       return <ConditionField node={node} patch={patch} />;
     case 'end':
       return (
-        <div className="afd-field">
-          <label htmlFor="afd-outcome">Outcome</label>
-          <select
-            id="afd-outcome"
-            value={node.outcome ?? 'success'}
-            onChange={(e) => patch({ outcome: e.target.value })}
-          >
-            <option value="success">success</option>
-            <option value="failed">failed</option>
-          </select>
-        </div>
+        <>
+          <div className="afd-field">
+            <label htmlFor="afd-outcome">Outcome</label>
+            <select
+              id="afd-outcome"
+              value={node.outcome ?? 'success'}
+              onChange={(e) => patch({ outcome: e.target.value })}
+            >
+              <option value="success">success</option>
+              <option value="failed">failed</option>
+            </select>
+          </div>
+          <SummaryField node={node} patch={patch} />
+        </>
       );
     case 'join':
       return (
@@ -610,11 +623,51 @@ function ApprovalFields({
         placeholder="e.g. Check the change ticket and the maintenance window"
         onCommit={(v) => set({ message: v })}
       />
+      <SummaryField node={node} patch={patch} />
       <p className="muted" data-approval-note>
         Ansible Flow Server asks these people. AWX workflows set their approvers in AWX; local runs
         approve by themselves.
       </p>
     </>
+  );
+}
+
+/**
+ * AFD-439: what the step tells the person, computed by the run: a template rendered once with the
+ * values of the hosts that reached it.
+ */
+function SummaryField({
+  node,
+  patch,
+}: {
+  node: FlowNode;
+  patch(p: Record<string, unknown>): void;
+}) {
+  const inputs = Object.keys(node.inputs ?? {});
+  const top = useUi((s) =>
+    s.snapshot?.doc ? modelOf(s.snapshot.doc).nodes.get(node.id)?.level : undefined,
+  );
+  // An end inside a subflow is one of its exits: the run does not end there.
+  if (node.type === 'end' && top !== ROOT) return null;
+  return (
+    <CommitField
+      label="Summary"
+      help={`${
+        node.type === 'approval'
+          ? 'What the approvers read, computed by the run'
+          : 'What the finished run says, computed by the run'
+      }: Markdown with {{ }} values, rendered once for the hosts that reach this step. It reads ${
+        inputs.length ? `the inputs (${inputs.join(', ')})` : "the step's inputs"
+      } as the first host has them, afd_hosts (the hosts here) and afd_each (each host's inputs).`}
+      value={node.summary ?? ''}
+      multiline
+      placeholder={
+        node.type === 'approval'
+          ? '{{ afd_hosts | length }} hosts will reboot: {{ afd_hosts | join(", ") }}'
+          : 'Upgraded {{ afd_hosts | length }} hosts to {{ target_version }}'
+      }
+      onCommit={(v) => patch({ summary: v.trim() ? v : null })}
+    />
   );
 }
 
@@ -761,9 +814,16 @@ export function ExecutionSection({
         format <= (s.formatMax ?? format) &&
         (appliesTo(s, node) || settings[s.key] !== undefined),
     );
-  const groups = SETTING_GROUPS.filter((g) => fields(g).length > 0);
+  // AFD-453: a step that takes task keywords has fields for some in Targeting and Privilege.
+  const takesKeywords = keywords && !keywordsBlocked(node.impl);
+  const extras = (g: SettingGroup): g is KeywordGroup =>
+    takesKeywords && (g === 'Targeting' || g === 'Privilege');
+  const saveKeywords = (next: Record<string, unknown>) =>
+    void updatePatch(node.id, { keywords: Object.keys(next).length ? next : null });
+  const groups = SETTING_GROUPS.filter((g) => fields(g).length > 0 || extras(g));
   const setIn = (group: SettingGroup) =>
-    fields(group).filter((s) => settings[s.key] !== undefined).length;
+    fields(group).filter((s) => settings[s.key] !== undefined).length +
+    (extras(group) ? keywordsSetIn(group, node) : 0);
   // AFD-103 (round 3: R2): Until offers the result's fields, from the module's returns.
   const module = node.impl?.kind === 'module' && node.impl.ref ? node.impl.ref : undefined;
   const doc = useCatalog(module ? { op: 'doc', fqcn: module } : null, `doc:module:${module}`);
@@ -803,6 +863,7 @@ export function ExecutionSection({
   );
   return (
     <div className="afd-details-page">
+      {keywords ? <WhenLoopFor node={node} /> : null}
       {groups.map((group) => (
         <section className="afd-section" key={group} data-setting-group={group}>
           <Fold
@@ -817,7 +878,10 @@ export function ExecutionSection({
             defaultOpen={group === 'Timing' && !!module}
             summary={groupSummary(
               group,
-              fields(group).map((s) => inline(s.label)),
+              [
+                ...fields(group).map((s) => inline(s.label)),
+                ...(extras(group) ? GROUP_NAMES[group] : []),
+              ],
               setIn(group),
             )}
           >
@@ -900,6 +964,22 @@ export function ExecutionSection({
                 </div>
               );
             })}
+            {extras(group) ? (
+              <KeywordExtras
+                group={group}
+                node={node}
+                save={saveKeywords}
+                {...(format >= 2
+                  ? {
+                      moveBecomeUser: (user: string, rest: Record<string, unknown>) =>
+                        void updatePatch(node.id, {
+                          settings: { become_user: user },
+                          keywords: Object.keys(rest).length ? rest : null,
+                        }),
+                    }
+                  : {})}
+              />
+            ) : null}
             {/* AFD-106 (round 3: R10): keeping a become the Access lens flags needs a reason. */}
             {group === 'Privilege' && becomeFlagged ? (
               <p className="muted" data-become-flagged>
@@ -929,6 +1009,7 @@ export function ExecutionSection({
           </Fold>
         </section>
       ))}
+      {takesKeywords ? <KeywordFolds node={node} save={saveKeywords} /> : null}
       {keywords ? <TaskKeywords node={node} /> : null}
     </div>
   );
@@ -945,43 +1026,66 @@ const KEYWORD_CHIPS: readonly {
   commit?: boolean;
   select?: number;
 }[] = [
-  { key: 'when', line: 'when: ', help: 'Run only on hosts where this test holds (no braces)' },
   {
-    key: 'loop',
-    line: 'loop:\n  - ',
-    help: 'Run once for each item of a list: parameters read the item as {{ item }}',
+    key: 'throttle',
+    line: 'throttle: 1',
+    help: 'How many hosts run the task at once',
+    select: 1,
   },
   {
-    key: 'no_log',
-    line: 'no_log: true',
-    help: 'Keep what the step reads and returns out of logs and run output',
+    key: 'delegate_facts',
+    line: 'delegate_facts: true',
+    help: 'With delegate to: facts gathered go to the host the task ran on',
     commit: true,
   },
   {
-    key: 'ignore_errors',
-    line: 'ignore_errors: true',
-    help: 'A failure does not stop the host: it goes on through ok_hosts',
-    commit: true,
-  },
-  {
-    key: 'delegate_to',
-    line: 'delegate_to: localhost',
-    help: 'Run the task on another host (like localhost), once for each host that arrives',
-    select: 'localhost'.length,
-  },
-  {
-    key: 'run_once',
-    line: 'run_once: true',
-    help: 'Run the task on one host only, for all of them',
-    commit: true,
-  },
-  {
-    key: 'changed_when',
-    line: 'changed_when: false',
-    help: 'When the step counts as changed (false: never, for a step that only reads)',
-    select: 'false'.length,
+    key: 'async',
+    line: 'async: 600\npoll: 10',
+    help: 'Let a long task run in the background: at most this many seconds, checked every poll seconds',
   },
 ];
+
+/** AFD-44: why a step takes no task keywords, shown rather than hiding the fields. */
+const keywordsBlocked = (impl: FlowNode['impl']): string | undefined =>
+  !impl?.ref
+    ? 'Bind a module or role first: task keywords go on the task the binding generates.'
+    : impl.kind === 'playbook'
+      ? 'A playbook binding takes no task keywords (import_playbook has none).'
+      : undefined;
+
+/** AFD-227: what a keyword's expression can read: the node's variables and its own result. */
+function useKeywordChoices(node: FlowNode): RefChoice[] {
+  const impl = node.impl;
+  const flowDoc = useUi((s) => s.snapshot?.doc);
+  const module = impl?.kind === 'module' && impl.ref ? impl.ref : undefined;
+  const doc = useCatalog(module ? { op: 'doc', fqcn: module } : null, `doc:module:${module}`);
+  const result = registerName(node);
+  return useMemo(
+    () => [
+      ...(flowDoc ? refChoices(modelOf(flowDoc), node).filter((c) => !c.expose) : []),
+      ...(module ? [resultChoice(result, doc.data?.returns)] : []),
+    ],
+    [flowDoc, node, module, result, doc.data],
+  );
+}
+
+/** AFD-452: the keywords most steps use, as fields, first under How it runs. */
+function WhenLoopFor({ node }: { node: FlowNode }) {
+  const choices = useKeywordChoices(node);
+  return (
+    <WhenLoop
+      node={node}
+      blocked={keywordsBlocked(node.impl)}
+      choices={choices}
+      onChange={(keywords, inputs) =>
+        void updatePatch(node.id, {
+          keywords: Object.keys(keywords).length ? keywords : null,
+          ...(Object.keys(inputs).length ? { inputs } : {}),
+        })
+      }
+    />
+  );
+}
 
 /**
  * Ansible task keywords on the binding (AFD-26): when, loop, ignore_errors and the like, written on
@@ -992,37 +1096,28 @@ function TaskKeywords({ node }: { node: FlowNode }) {
   const id = useId();
   const box = useRef<YamlFieldHandle>(null);
   const impl = node.impl;
-  // AFD-227: the YAML box completes with the node's variables and its own result (changed_when
-  // reads it); a variable picked that is not an input yet is added with the keywords.
-  const flowDoc = useUi((s) => s.snapshot?.doc);
-  const module = impl?.kind === 'module' && impl.ref ? impl.ref : undefined;
-  const doc = useCatalog(module ? { op: 'doc', fqcn: module } : null, `doc:module:${module}`);
-  const result = registerName(node);
-  const choices = useMemo(
-    () => [
-      ...(flowDoc ? refChoices(modelOf(flowDoc), node).filter((c) => !c.expose) : []),
-      ...(module ? [resultChoice(result, doc.data?.returns)] : []),
-    ],
-    [flowDoc, node, module, result, doc.data],
-  );
+  // AFD-227: the YAML box completes with the node's variables and its own result; a variable
+  // picked that is not an input yet is added with the keywords.
+  const choices = useKeywordChoices(node);
   const added = useRef<Record<string, NonNullable<RefChoice['field']>>>({});
-  const present = Object.keys(impl?.keywords ?? {});
+  // AFD-452: the keywords a field shows (When and loop) are edited there; the box holds the rest.
+  const others = otherKeywords(impl?.keywords, impl?.kind);
+  const fielded = Object.fromEntries(
+    Object.entries(impl?.keywords ?? {}).filter(([k]) => !(k in others)),
+  );
+  const present = Object.keys(others);
   // AFD-44: shown, disabled, with why, rather than missing.
-  const blocked = !impl?.ref
-    ? 'Bind a module or role first: task keywords go on the task the binding generates.'
-    : impl.kind === 'playbook'
-      ? 'A playbook binding takes no task keywords (import_playbook has none).'
-      : undefined;
+  const blocked = keywordsBlocked(impl);
   return (
     <section className="afd-section" data-keywords>
       <Fold
         id="execution-keywords"
         open={present.length > 0}
-        summary={`Task keywords: when, loop, no_log…${present.length ? ` · ${present.length} set` : ''}`}
+        summary={`Other keywords: throttle, async, connection…${present.length ? ` · ${present.length} set` : ''}`}
       >
         {blocked || !impl ? (
           <div className="afd-field" data-keywords-blocked>
-            <label htmlFor={id}>Task keywords</label>
+            <label htmlFor={id}>Other keywords</label>
             <textarea
               id={id}
               className="afd-input mono"
@@ -1037,7 +1132,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
         ) : (
           <div className="afd-field">
             <label htmlFor={id}>
-              Task keywords · <span className="muted">YAML written on the generated task</span>
+              Other keywords · <span className="muted">YAML written on the generated task</span>
             </label>
             <fieldset className="afd-keyword-chips">
               <legend className="afd-sr-only">Add a task keyword</legend>
@@ -1058,7 +1153,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
             <YamlField
               ref={box}
               // Remount when the file changes underneath (undo, another editor).
-              key={JSON.stringify(impl.keywords ?? null)}
+              key={JSON.stringify(others)}
               id={id}
               rows={4}
               bareKeys={BARE_KEYWORDS}
@@ -1066,8 +1161,8 @@ function TaskKeywords({ node }: { node: FlowNode }) {
               onAddInput={(c) => {
                 if (c.field) added.current = { ...added.current, [c.name]: c.field };
               }}
-              value={impl.keywords}
-              placeholder={`when: version_check.stdout is version("17.9", "<")\nloop: "{{ interfaces }}"`}
+              value={present.length ? others : undefined}
+              placeholder={'throttle: 1\nconnection: local'}
               validate={(v) => {
                 if (v === null || v === undefined) return undefined;
                 if (typeof v !== 'object' || Array.isArray(v)) return 'A map of keyword: value';
@@ -1086,8 +1181,10 @@ function TaskKeywords({ node }: { node: FlowNode }) {
                   ),
                 );
                 added.current = {};
+                // The fields' keywords stay; one typed here too is the box's (the newer).
+                const all = { ...fielded, ...((v as Record<string, unknown> | null) ?? {}) };
                 void updatePatch(node.id, {
-                  keywords: v ?? null,
+                  keywords: Object.keys(all).length ? all : null,
                   ...(Object.keys(inputs).length ? { inputs } : {}),
                 });
               }}
@@ -1117,15 +1214,25 @@ export function BehaviorSection({
     if (at === 'execution')
       document.querySelector('[data-section="execution"]')?.scrollIntoView?.({ block: 'start' });
   }, [at]);
+  // AFD-452: Code mode changes what a step's task says, as its binding, not the graph: ports and
+  // failure handling only read there.
+  const outer = useDetailsReadOnly();
+  const graphOnly = useUi((s) => s.mode === 'code');
+  const flowDoc = useUi((s) => s.snapshot?.doc);
   return (
     <div className="afd-details-page">
-      <PortsSection id={node.id} />
-      {handled ? (
-        <section className="afd-section" data-section="handling">
-          <h3>Failures and handlers</h3>
-          <HandlingFields node={node} patch={patch} />
-        </section>
-      ) : null}
+      <DetailsReadOnly.Provider value={outer || graphOnly}>
+        <fieldset className="afd-editable" disabled={graphOnly} data-graph-part>
+          <PortsSection id={node.id} />
+          {handled ? (
+            <section className="afd-section" data-section="handling">
+              <h3>Failures and handlers</h3>
+              <HandlingFields node={node} patch={patch} />
+            </section>
+          ) : null}
+        </fieldset>
+      </DetailsReadOnly.Provider>
+      {handled && flowDoc ? <UndoFold node={node} model={modelOf(flowDoc)} /> : null}
       {designable ? (
         <section className="afd-section" data-section="execution">
           <h3>How it runs</h3>

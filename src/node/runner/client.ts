@@ -7,6 +7,14 @@ import * as http from 'node:http';
 import * as https from 'node:https';
 import type { LibrarySubflow } from '../../core/flow/library';
 import type { FlowNode } from '../../core/flow/types';
+import type {
+  FailureFilters,
+  InspectAnswer,
+  InspectArgs,
+  InspectOp,
+  PointSpec,
+  StepCommand,
+} from '../../core/run/step';
 import { cleartextTo } from '../awx/client';
 import { TIMEOUTS } from '../timeouts';
 
@@ -51,6 +59,23 @@ export interface RunnerConfig {
   commit?: string;
 }
 
+/** What a new launch configuration is made of; the server fills in the rest. */
+export interface NewRunnerConfig {
+  name: string;
+  flowFile: string;
+  mode: 'check' | 'real';
+  inventory?: string;
+  credentials?: string[];
+}
+
+/** What the server offers for a first configuration (its first-check offer; AFD-441). */
+export interface RunnerConfigOffer {
+  inventories: string[];
+  /** The inventory ansible.cfg names: what a configuration without one runs with. */
+  cfgInventory?: string;
+  credentials: { id: string; name: string; kind: string }[];
+}
+
 /** What a launch would run (the server's PreparedLaunch, without its inputs). */
 export interface RunnerLaunch {
   commit: string;
@@ -73,7 +98,26 @@ export interface RunnerRun {
   endedAt?: string;
   /** AFD-282: a check run of someone's unpushed work. */
   dev?: true;
+  /** AFD-446: who launched it: only they (or an admin) drive and inspect a debug run. */
+  requestedBy?: { login?: string; name?: string };
 }
+
+/** AFD-446: what a launch's `step` asks for: a step-by-step run, a debug run with `debug`. */
+export interface StepAsk {
+  /** Pause before every step; the server's default when no point is named. */
+  every?: boolean;
+  points?: PointSpec[];
+  debug?: boolean;
+  failures?: FailureFilters;
+}
+
+/** AFD-446: a run as it happens (the server's run event stream). */
+export type RunEvent =
+  | { type: 'run'; run: RunnerRun }
+  | { type: 'view'; view: Record<string, unknown> }
+  | { type: 'end'; state?: string }
+  /** The stream is gone for good: the token is refused, or the run is not there. */
+  | { type: 'gone'; status?: number };
 
 export interface RunnerGate {
   node: { id: string; key: string; title: string };
@@ -89,6 +133,86 @@ export interface LaunchRequest {
   limit?: string;
   /** The flow's inputs as typed text, by name. */
   inputs?: Record<string, string>;
+  /** AFD-438: a dev run only: the server environment (its id) and the inventory (a path) it uses. */
+  environment?: string;
+  inventory?: string;
+  /** AFD-446: run it step by step (a debug run with `debug`). */
+  step?: StepAsk;
+}
+
+/** AFD-438: an execution environment of a workspace, as much as the designer uses of it. */
+export interface RunnerEnvironment {
+  id: string;
+  name: string;
+  kind: 'spec' | 'image';
+  /** The image a run on the server gets now. */
+  current?: string;
+  /** The image as this machine pulls it, or why it cannot. */
+  pull?: { image?: string; why?: string };
+  catalog?: { ansibleCore?: string; collections?: Record<string, string> };
+}
+
+/** AFD-438: the collections whose plugin docs the server read from an environment's image. */
+export interface RunnerEnvCatalog {
+  state: 'ready' | 'loading' | 'error';
+  image?: string;
+  error?: string;
+  collections?: { name: string; version: string }[];
+}
+
+/** AFD-446: a library project of the server; `mayWrite`: this token may save a subflow to it. */
+export interface RunnerLibraryProject {
+  workspace: string;
+  project: string;
+  name: string;
+  mayWrite?: boolean;
+}
+
+/** AFD-446: a subflow of the flow sent, to save to a library project. */
+export interface LibrarySaveRequest {
+  flow: string;
+  file: string;
+  /** What this side calls where the flow is (the folder's name). */
+  source?: string;
+  node: string;
+  /** `<workspace>/<project>`. */
+  library: string;
+  key?: string;
+  name?: string;
+  replace?: boolean;
+  /** Copy what the steps run, from `files`, where the library lacks it. */
+  copy?: boolean;
+  files?: { path: string; base64: string; executable?: boolean }[];
+}
+
+/** AFD-446: what a save would do; nothing is saved. */
+export interface LibraryPlan {
+  library: string;
+  file: string;
+  key: string;
+  name: string;
+  version: number;
+  taken?: { version: number; by?: string; at?: string };
+  needs: {
+    step: string;
+    title: string;
+    kind: 'playbook' | 'role' | 'file';
+    path: string;
+    missing: boolean;
+  }[];
+}
+
+export interface LibrarySaved {
+  library: {
+    project: string;
+    file: string;
+    commit: string;
+    from: string;
+    version: number;
+    copied?: number;
+  };
+  /** What makes the step here the library's copy (`adoptReference`). */
+  adopt?: { design: string; source: FlowNode };
 }
 
 /** The REST API this client speaks. */
@@ -168,19 +292,62 @@ export class RunnerClient {
    * once and after each reconnect, so a move missed while away is noticed.
    */
   follow(project: string, onEvent: (e: ProjectEvent) => void): () => void {
+    return this.stream(
+      () => `/api/v1/projects/${enc(project)}/events`,
+      (type, data) => {
+        if (type !== 'commit' && type !== 'moved') return;
+        onEvent({ type, ...(data as object) } as ProjectEvent);
+      },
+    );
+  }
+
+  /**
+   * AFD-446: follows a run as it happens until `stop` is called or the run ends: its record, the
+   * designer's view of it (with the pause it waits at), and its end. Goes back after a dropped
+   * connection, from the output it had, so a long run's output is not sent again.
+   */
+  watch(run: string, onEvent: (e: RunEvent) => void): () => void {
+    let next: number | undefined;
+    const stop = this.stream(
+      () => `/api/v1/runs/${enc(run)}/events${next === undefined ? '' : `?from=${next}`}`,
+      (type, data) => {
+        if (type === 'output') next = (data as { next?: number }).next ?? next;
+        else if (type === 'run') onEvent({ type, run: data as RunnerRun });
+        else if (type === 'view') onEvent({ type, view: data as Record<string, unknown> });
+        else if (type === 'end') {
+          stop();
+          onEvent({ type, state: (data as { state?: string }).state });
+        }
+      },
+      (status) => onEvent({ type: 'gone', status }),
+    );
+    return stop;
+  }
+
+  /**
+   * A server-sent event stream, read until `stop` is called: each event's name and JSON data.
+   * Goes back after a dropped connection (5 s, then up to a minute between tries); a token the
+   * server refuses or a thing gone ends it (`gone`), since trying again changes nothing.
+   */
+  private stream(
+    path: () => string,
+    onEvent: (type: string, data: unknown) => void,
+    gone?: (status?: number) => void,
+  ): () => void {
     let stopped = false;
     let req: http.ClientRequest | undefined;
     let retry: NodeJS.Timeout | undefined;
     let wait = 5_000;
-    const url = new URL(`${this.base}/api/v1/projects/${enc(project)}/events`);
-    const problem = this.guard(url);
     const again = () => {
       if (stopped) return;
+      clearTimeout(retry);
       retry = setTimeout(connect, wait);
       wait = Math.min(wait * 2, 60_000);
     };
     const connect = () => {
-      if (stopped || problem) return;
+      if (stopped) return;
+      const url = new URL(`${this.base}${path()}`);
+      if (this.guard(url)) return;
       const lib = url.protocol === 'https:' ? https : http;
       req = lib.request(
         url,
@@ -194,8 +361,11 @@ export class RunnerClient {
         (res) => {
           if (res.statusCode !== 200) {
             res.resume();
-            // A token the server refuses, or a project gone: trying again changes nothing.
-            if (res.statusCode === 401 || res.statusCode === 403 || res.statusCode === 404) return;
+            if (res.statusCode === 401 || res.statusCode === 403 || res.statusCode === 404) {
+              stopped = true;
+              gone?.(res.statusCode);
+              return;
+            }
             again();
             return;
           }
@@ -209,12 +379,15 @@ export class RunnerClient {
               buffer = buffer.slice(at + 2);
               const type = /^event: (.*)$/m.exec(block)?.[1];
               const data = /^data: (.*)$/m.exec(block)?.[1];
-              if (!data || (type !== 'commit' && type !== 'moved')) continue;
+              if (!type || !data || stopped) continue;
+              let json: unknown;
               try {
-                onEvent({ type, ...JSON.parse(data) } as ProjectEvent);
+                json = JSON.parse(data);
               } catch {
-                // A line it cannot read: the next event says where the branch is.
+                // A line it cannot read: the next event says where things are.
+                continue;
               }
+              onEvent(type, json);
             }
           });
           res.on('end', again);
@@ -323,7 +496,17 @@ export class RunnerClient {
 
   meta = () => this.request<RunnerMeta>('GET', '/api/v1/meta');
   /** AFD-295: the subflows of the server's library this token may read. */
-  library = () => this.request<{ subflows: LibrarySubflow[] }>('GET', '/api/v1/library/subflows');
+  library = () =>
+    this.request<{ subflows: LibrarySubflow[]; projects?: RunnerLibraryProject[] }>(
+      'GET',
+      '/api/v1/library/subflows',
+    );
+  /** AFD-446: what saving a subflow to a library would do (servers with `library-save`). */
+  libraryPlan = (req: LibrarySaveRequest) =>
+    this.request<LibraryPlan>('POST', '/api/v1/library/save', { ...req, preview: true });
+  /** AFD-446: saves it: one commit in the library project. */
+  librarySave = (req: LibrarySaveRequest) =>
+    this.request<LibrarySaved>('POST', '/api/v1/library/save', req);
   /** AFD-295: one library subflow as it is now, to copy. */
   librarySubflow = (from: string) =>
     this.request<LibrarySubflow & { node: FlowNode }>(
@@ -345,6 +528,22 @@ export class RunnerClient {
   project = (id: string) => this.request<RunnerProject>('GET', `/api/v1/projects/${enc(id)}`);
   configs = (project: string) =>
     this.request<RunnerConfig[]>('GET', `/api/v1/projects/${enc(project)}/launch-configs`);
+  /** AFD-441: a launch configuration made from here (edit access on the flow). */
+  createConfig = (project: string, config: NewRunnerConfig) =>
+    this.request<RunnerConfig>('POST', `/api/v1/projects/${enc(project)}/launch-configs`, config);
+  /**
+   * AFD-441: the repository's inventories and the workspace's machine credentials, to make a
+   * first configuration; undefined when the server does not say (no edit access on the
+   * workspace, an older server): the configuration is then made with the server's defaults.
+   */
+  configOffer = (project: string) =>
+    this.request<RunnerConfigOffer>('GET', `/api/v1/projects/${enc(project)}/first-check`).catch(
+      (e: unknown) => {
+        if ((e as RunnerError).status && ((e as RunnerError).status as number) < 500)
+          return undefined;
+        throw e;
+      },
+    );
   check = async (config: string, req: LaunchRequest) =>
     (
       await this.request<{ launch: RunnerLaunch }>(
@@ -355,6 +554,16 @@ export class RunnerClient {
     ).launch;
   launch = (config: string, req: LaunchRequest) =>
     this.request<RunnerRun>('POST', `/api/v1/launch-configs/${enc(config)}/launch`, req);
+  /** AFD-438: the workspace's environments (servers with the `environments` feature say `pull`). */
+  environments = (workspace: string) =>
+    this.request<RunnerEnvironment[]>('GET', `/api/v1/workspaces/${enc(workspace)}/environments`);
+  environmentCatalog = (id: string) =>
+    this.request<RunnerEnvCatalog>('GET', `/api/v1/environments/${enc(id)}/catalog`);
+  collectionDocs = (id: string, name: string) =>
+    this.request<unknown>(
+      'GET',
+      `/api/v1/environments/${enc(id)}/catalog/collections/${enc(name)}`,
+    );
   run = (id: string) => this.request<RunnerRun>('GET', `/api/v1/runs/${enc(id)}`);
   /** How the run went, as the designer shows it (the server's RunView); 404 until it has one. */
   view = async (id: string) => {
@@ -365,6 +574,14 @@ export class RunnerClient {
       throw e;
     }
   };
+  /** AFD-446: Step, Continue, Pause, Retry or Stop, new pause points or failure filters. */
+  step = (
+    id: string,
+    body: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+  ) => this.request<RunnerRun>('POST', `/api/v1/runs/${enc(id)}/step`, body);
+  /** AFD-446: a question about the pause a debug run waits at (variables, evaluate, watch). */
+  inspect = (id: string, op: InspectOp, args: InspectArgs = {}) =>
+    this.request<InspectAnswer>('POST', `/api/v1/runs/${enc(id)}/inspect`, { ...args, op });
   gates = (id: string) => this.request<RunnerGate[]>('GET', `/api/v1/runs/${enc(id)}/approvals`);
   cancel = (id: string) => this.request<RunnerRun>('POST', `/api/v1/runs/${enc(id)}/cancel`);
   decide = (id: string, node: string, decision: 'approved' | 'rejected', comment?: string) =>

@@ -24,7 +24,8 @@ import {
   unknownNotifyNames,
 } from './notify';
 import { openFailPorts } from './openPorts';
-import { isRollback } from './patterns';
+import { isRollback, undone } from './patterns';
+import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
 import { refDesign } from './refs';
 import { rollingObstacles } from './rolling';
@@ -153,6 +154,7 @@ export function validateFlow(
   checkReferences(model, add);
   checkDecisions(model, add);
   checkUnreachableRollback(model, add);
+  checkUndoMissing(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -169,7 +171,7 @@ export function validateFlow(
       // AFD-72: what happens to the hosts, and the two ways out, in plain words.
       message: quiet
         ? `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go; the step ignores errors (ignore_errors or failed_when: false), so only an undefined variable or a module that cannot run fails its hosts`
-        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept with Reason… to keep it open`,
+        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
       path: entry?.path ?? [],
       node: open.node,
       port: open.port,
@@ -401,12 +403,10 @@ function checkEdges(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 /**
- * AFD-309: a flow output reads a top-level step's output. A run with approvals carries only host
- * sets past each approval, so an output of a step before one has no value at the end.
+ * AFD-309: a flow output reads a top-level step's output. One of a step before an approval has
+ * its value at the end too: a run in parts carries the outputs that are read (AFD-420).
  */
 function checkFlowOutputs(model: FlowModel, add: (f: Finding) => void): void {
-  const root = model.levels.get(ROOT);
-  const gates = (root?.nodes ?? []).filter((n): n is FlowNode => n?.type === 'approval');
   for (const [name, field] of Object.entries(model.doc.flow?.outputs ?? {})) {
     const src = resolveFlowOutput(model, field?.from);
     if ('problem' in src) {
@@ -416,17 +416,7 @@ function checkFlowOutputs(model: FlowModel, add: (f: Finding) => void): void {
         message: `Flow output ${name} ${src.problem}`,
         path: ['flow', 'outputs', name, 'from'],
       });
-      continue;
     }
-    const before = gates.find((g) => upstreamNodes(model, g.id).some((u) => u.id === src.node.id));
-    if (before)
-      add({
-        code: 'flow-output-before-approval',
-        severity: 'warning',
-        message: `Flow output ${name} reads ${src.node.title}, which runs before the approval ${before.title}: a run carries only hosts past an approval, so the output has no value at the end. Take it from a step after the approval.`,
-        path: ['flow', 'outputs', name, 'from'],
-        node: src.node.id,
-      });
   }
 }
 
@@ -906,6 +896,22 @@ function checkConditions(
       });
     }
   };
+  // AFD-439: a summary is rendered where the run asks a person or ends: nowhere else is it shown.
+  if (
+    typeof node.summary === 'string' &&
+    node.summary.trim() &&
+    !(node.type === 'approval' || (node.type === 'end' && level === ROOT))
+  )
+    add({
+      code: 'summary-not-shown',
+      severity: 'warning',
+      message:
+        node.type === 'end'
+          ? `${label(node)} has a summary, and it is an exit of a subflow: the run does not end there, so nothing renders or shows it`
+          : `${label(node)} has a summary, and only an approval or an end of the flow shows one`,
+      path: [...path, 'summary'],
+      node: node.id,
+    });
   if (node.type === 'decision' && typeof node.condition === 'string') {
     check(node.condition, [...path, 'condition'], 'condition');
     // AFD-146: the generator puts the condition inside a Jinja expression of its own.
@@ -1022,8 +1028,27 @@ function checkUnfed(
   external: Set<string>,
   add: (f: Finding) => void,
 ): void {
-  if (node.type !== 'task' && node.type !== 'approval') return;
   const field = node.inputs?.[name];
+  if (node.type === 'subflow') {
+    // AFD-430: a subflow's input feeds its inner steps, and one without a source is read from the
+    // hosts' own variables, which is how a role's variables are set: no problem. One marked
+    // required says a value must be given, and nothing gives it (Expand Role made such inputs of
+    // secret-looking variables; the steps inside then failed on an undefined name).
+    if (!field?.required || field.from?.trim() || field.default !== undefined) return;
+    if (external.has(name)) return;
+    const flow = flowInputs.has(name);
+    add({
+      code: 'input-unfed',
+      severity: 'warning',
+      brief: `Required input ${name} gets no value. ${flow ? `Set its source to flow.${name}.` : 'Pick its source with @, give it a default, or clear Required if the inventory sets it.'}`,
+      message: `${label(node)} inputs.${name}: required, and nothing gives it a value (no from, no default)${flow ? `: flow input "${name}" has the same name: set from: flow.${name}` : ": its steps read it from the hosts' own variables, and fail when no host sets it"}`,
+      path: [...path, 'inputs', name],
+      node: node.id,
+      subject: name,
+    });
+    return;
+  }
+  if (node.type !== 'task' && node.type !== 'approval') return;
   if (!field || field.default !== undefined || field.optional || field.type === 'host_list') return;
   // AFD-336: a name set outside the flow (flow.external_vars) feeds an input without a from: the
   // generated task reads the host's own variable of that name.
@@ -1643,6 +1668,34 @@ function checkShadowed(
   });
 }
 
+/**
+ * AFD-454: a step a Rollback reverses that does not say how. The pattern builds "Undo <step>" from
+ * each step's `undo`; without one it leaves a step to build, and nothing said which.
+ */
+function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
+  const told = new Set<Ulid>();
+  for (const { edge } of model.edges.values()) {
+    const target = model.nodes.get(edge?.to?.node);
+    if (!target || !isRollback(target.node) || !isFailPort(edge?.from?.port ?? '')) continue;
+    const source = model.nodes.get(edge.from.node);
+    const level = source && model.levels.get(source.level);
+    if (!source || !level) continue;
+    for (const n of undone(level, source.node)) {
+      // A step with nothing bound is a TODO already; a subflow's own steps say theirs.
+      if (told.has(n.id) || n.undo?.ref || n.type !== 'task' || !n.impl?.ref || n.disabled)
+        continue;
+      told.add(n.id);
+      add({
+        code: 'undo-missing',
+        severity: 'info',
+        message: `${label(n)} is reversed by ${label(target.node)} but does not say what undoes it: set it in Behavior › Undo, or leave it if the step changes nothing`,
+        path: model.nodes.get(n.id)?.path ?? ['nodes'],
+        node: n.id,
+      });
+    }
+  }
+}
+
 /** D-09: you cannot roll back a device you cannot reach. */
 function checkUnreachableRollback(model: FlowModel, add: (f: Finding) => void): void {
   for (const { edge, path } of model.edges.values()) {
@@ -1726,7 +1779,8 @@ function checkDecisions(model: FlowModel, add: (f: Finding) => void): void {
           node: a.node,
         });
     }
-    if (!a.reason?.trim())
+    // AFD-440: only a flow that requires reasons reports a decision without one.
+    if (!a.reason?.trim() && reasonsRequired(model.doc))
       add({
         code: 'decision-no-reason',
         severity: 'warning',

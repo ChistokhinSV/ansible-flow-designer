@@ -206,7 +206,7 @@ Runs from the MCP server show in **Run shown** in Run mode once they end.
   credentials, and a task marked `check_mode: false` runs for real even then, so a flow with such
   a step (in a binding, or in a role or playbook of the repository it calls) is refused; the check
   lists them. Run it yourself from VS Code.
-- **See a secret.** A secret-looking input is never taken as an argument, and a flow that needs
+- **See a secret.** A secret input (marked **Secret**, or secret by its name) is never taken as an argument, and a flow that needs
   one is refused. The vault password comes from a file you name in `afd.ai.vaultPasswordFile`: the
   run reads it, the agent never sees it; without the setting, a flow that needs it is refused.
   Variables come back masked with the reason ("masked: vault"), lookups are refused, and the

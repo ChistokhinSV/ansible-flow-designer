@@ -31,6 +31,11 @@ export interface ContractField {
   description?: string;
   /** AFD-187: node inputs: may be undefined when the step runs; the step checks it itself. */
   optional?: boolean;
+  /**
+   * AFD-442: inputs: a secret (true) or not one (false), whatever the name looks like. Absent:
+   * guessed from the name (flow/secretInput).
+   */
+  secret?: boolean;
 }
 
 export type Contract = Record<string, ContractField>;
@@ -211,6 +216,12 @@ export interface FlowNode {
   undo?: ImplBinding | null;
   condition?: string;
   outcome?: 'success' | 'failed';
+  /**
+   * AFD-439: approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per
+   * run with the values of the hosts that reached the step, and shown to the person: what an
+   * approver decides on, what a finished run says.
+   */
+  summary?: string;
   settings?: NodeSettings;
   /** AFD-273: approval nodes: who may decide, who is told, what they read. */
   approval?: ApprovalFields;
@@ -303,6 +314,13 @@ export interface FlowHeader {
   outputs?: Contract;
   /** AFD-185: variables set outside the flow at run time (AWX/Kestra extra vars): name -> where. */
   external_vars?: Record<string, string>;
+  /** AFD-440: what the flow asks of its authors (flow/policy.ts). */
+  policy?: {
+    /** An unwired fail port of a step: `handle` (wire or accept it, the default) or `stop`. */
+    fail_ports?: 'handle' | 'stop';
+    /** Accepting something must say why: `optional` (the default) or `required`. */
+    reasons?: 'optional' | 'required';
+  };
 }
 
 export interface FlowDocument {

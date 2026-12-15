@@ -10,6 +10,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GenerateResult } from '../../core/engine/types';
 import { modelOf } from '../../core/flow/model';
+import { flowInputSecret } from '../../core/flow/secretInput';
 import { nodeDesigns } from '../../core/flow/semantic';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
@@ -89,6 +90,8 @@ export interface RunFlowRequest {
   recordInputs?: boolean;
   /** AFD-244: the run is of a part of the flow; its code is in a folder of its own. */
   partial?: RunView['partial'];
+  /** AFD-451: generated files the run uses as edited by hand and kept with a reason. */
+  keptCode?: string[];
   /** AFD-247: paths the SSH copy needs that Git does not list (a partial run's folder). */
   syncAlso?: string[];
   /**
@@ -177,7 +180,7 @@ export interface RunFlowHooks {
 
 /** Runs the flow's code and resolves with the finished run (also reported). Never rejects. */
 export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Promise<RunView> {
-  const { id, mode, doc, code, startedAt, vaultPassword, partial } = request;
+  const { id, mode, doc, code, startedAt, vaultPassword, partial, keptCode } = request;
   const fail = (error: string): RunView => {
     const run: RunView = { id, mode, state: 'error', startedAt, error };
     hooks.report(run);
@@ -187,7 +190,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   const runDir = join(runsDir(request.storage, doc.flow.id), id);
   await mkdir(runDir, { recursive: true });
   // Secret inputs travel in an environment variable only; vars.json goes when the run ends.
-  const { plain, secret } = splitInputs(request.inputs);
+  const { plain, secret } = splitInputs(request.inputs, (name) => flowInputSecret(doc, name));
   const secrets = Object.keys(secret).length > 0;
   await writeFile(join(runDir, 'vars.json'), JSON.stringify(plain, null, 2), 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(
@@ -275,6 +278,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     flowVersion: doc.flow.version,
     design: nodeDesigns(doc),
     ...(partial ? { partial } : {}),
+    ...(keptCode?.length ? { keptCode } : {}),
   };
   hooks.report(running);
 

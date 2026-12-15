@@ -64,16 +64,16 @@ describe('M8 acceptance: lenses and semantic zoom', () => {
     await showLens(null);
   });
 
-  it('Data, Code and Timing swap the chips and draw data wires; the flow is not edited', async () => {
+  it('Data and Timing swap the chips and draw data wires; the flow is not edited', async () => {
     const doc = await openDesigner(LENS);
     const before = doc.getText();
-    const [precheck, upgrade, post] = await Promise.all(['precheck', 'upgrade', 'post'].map(idOf));
+    const [precheck, post] = await Promise.all(['precheck', 'post'].map(idOf));
     const data = await showLens('data', (d) => d.lens?.dataWires === 2);
     assert.deepEqual(data.lens?.chips[precheck as string], ['in: devices', 'out: report']);
     assert.ok(data.lens?.findings.includes(`data:unresolved:${post}.ref`));
+    // AFD-449: `code` is no lens any more: an older caller that asks for it gets none.
     const code = await showLens('code');
-    // No catalog in this workspace: the binding shows without a version.
-    assert.equal(code.lens?.chips[upgrade as string]?.[0], 'ios_config');
+    assert.equal(code.lens, undefined);
     const timing = await showLens('timing');
     assert.deepEqual(timing.lens?.chips[precheck as string], ['serial 2 · 10m']);
     const none = await showLens(null);

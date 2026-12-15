@@ -123,11 +123,6 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A flow output (what a run gives back) reads nothing: its from: names no top-level step, or the step has no such output.',
     fix: "Point from: at a top-level step's output (<step>.<output>), or give the step that output first (set_io).",
   },
-  'flow-output-before-approval': {
-    meaning:
-      'A flow output reads a step that runs before an approval. A run with approvals carries only hosts past each approval, so the output has no value at the end of the run.',
-    fix: 'Take the output from a step after the approval (one that reads the value as an input, if need be).',
-  },
   'bad-name': {
     meaning:
       'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class).',
@@ -287,6 +282,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       "A binding parameter (assert that included) uses a variable no input provides. In an assert's that, x is defined is the test itself, not a fallback: a warning, since the assert fails wherever nothing sets x.",
     fix: 'Add the input the message names (set_io) or fix the name. A variable set outside the flow at run time (AWX or Kestra extra vars, inventory, a caller) goes into flow.external_vars (update_flow).',
+  },
+  'summary-not-shown': {
+    meaning:
+      'A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it.',
+    fix: 'Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null).',
   },
   'condition-braces': {
     meaning:

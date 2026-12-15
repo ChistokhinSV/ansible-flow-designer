@@ -192,6 +192,15 @@ export function installKeyboard(): () => void {
     } else if (e.altKey && !mod && !e.shiftKey && MODE_KEYS[e.code]) {
       consume();
       chooseMode(MODE_KEYS[e.code] as Mode);
+    } else if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyL') {
+      // AFD-448: the lens picker, from the keyboard. Absent for a viewer and on an empty flow.
+      const picker = document.querySelector<HTMLButtonElement>(
+        '.afd-lens-pick > button[aria-haspopup="menu"]',
+      );
+      if (!picker) return;
+      consume();
+      picker.focus();
+      if (picker.getAttribute('aria-expanded') !== 'true') picker.click();
     }
   };
   // The Menu key or Shift+F10 with the focus on the page itself: our menu, not VS Code's. On a

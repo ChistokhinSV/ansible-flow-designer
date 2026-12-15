@@ -143,6 +143,17 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     setVault('');
     useUi.getState().setLaunch(null);
   };
+  // AFD-438: the working copy, checked on Ansible Flow Server with what the dialog holds.
+  const onServer = () => {
+    const r = readFields(plan.fields, texts);
+    if ('error' in r) {
+      setProblem({ field: r.field, text: r.error });
+      document.getElementById(`afd-launch-${r.field}`)?.focus();
+      return;
+    }
+    send({ type: 'launchServer', token: plan.token, inputs: r.inputs });
+    useUi.getState().setLaunch(null);
+  };
   // AFD-300: the inputs as typed, kept by the host as a launch configuration; secrets never are.
   const save = () => {
     const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
@@ -257,6 +268,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
             </div>
           ) : null}
           <Facts plan={plan} />
+          <RealInCheck plan={plan} />
           {/* AFD-376: the tick stays in view with Run (it hid under the footer below a vault field). */}
           <div className="afd-launch-footer">
             {plan.steps ? (
@@ -299,6 +311,21 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
               {plan.canSave ? (
                 <button type="button" className="secondary" onClick={save} data-launch-save>
                   Save as Launch Configuration…
+                </button>
+              ) : null}
+              {plan.server && !real && !debug ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={onServer}
+                  data-launch-server
+                  title={
+                    plan.server.environment
+                      ? `Sends your work and checks it on Ansible Flow Server, in its environment ${plan.server.environment}`
+                      : 'Sends your work and checks it on Ansible Flow Server'
+                  }
+                >
+                  Check My Work on Server
                 </button>
               ) : null}
               <button type="button" className="secondary" onClick={close}>
@@ -375,6 +402,9 @@ function FlowErrors({ onGo }: { onGo: () => void }) {
 }
 
 /** "lab: 4 hosts: lab-rt-11, lab-rt-12, …" for a group's button (AFD-95). */
+/** AFD-434: the groups a host field offers before "N more". */
+const GROUPS_SHOWN = 12;
+
 function groupTitle(name: string, info: { count: number; hosts: string[] } | undefined): string {
   if (!info) return `Add the inventory group ${name}`;
   const more = info.count > info.hosts.length ? ', …' : '';
@@ -404,6 +434,13 @@ function Field({
   const hint = TYPE_HINT[type];
   const preview = field.type === 'list' || field.type === 'dict' ? parsedPreview(type, text) : '';
   const words = text.split(/[,\s]+/).filter(Boolean);
+  // AFD-434: a dozen groups at first, the chosen ones always among them; the rest one press away
+  // (they were cut off for good, and an inventory with 20 groups could not pick its 13th here).
+  const [allGroups, setAllGroups] = useState(false);
+  const shownGroups = allGroups
+    ? groups
+    : groups.filter((g, i) => i < GROUPS_SHOWN || words.includes(g));
+  const moreGroups = groups.length - shownGroups.length;
   // AFS-208: the host list's help says what it is; its origin line does not say it again.
   const told =
     type === 'host_list' ? origin?.replace(/^The hosts the run starts on(; |\.?$)/, '') : origin;
@@ -459,7 +496,7 @@ function Field({
           <legend className="muted afd-launch-groups-label">
             Inventory groups<span className="afd-sr-only"> for {field.name}</span>
           </legend>
-          {groups.slice(0, 12).map((g) => (
+          {shownGroups.map((g) => (
             <button
               key={g}
               type="button"
@@ -484,6 +521,17 @@ function Field({
               ) : null}
             </button>
           ))}
+          {moreGroups > 0 || (allGroups && groups.length > GROUPS_SHOWN) ? (
+            <button
+              type="button"
+              className="chip-button"
+              aria-expanded={allGroups}
+              data-launch-groups-more
+              onClick={() => setAllGroups(!allGroups)}
+            >
+              {allGroups ? 'Fewer' : `${moreGroups} more`}
+            </button>
+          ) : null}
         </fieldset>
       ) : null}
       <span className={`afd-help${problem ? ' tone-warn' : ''}`} data-launch-help>
@@ -509,6 +557,49 @@ function Field({
 }
 
 /** What the run will touch, as the inventory says now; a real run's confirmation, in words. */
+/**
+ * AFD-445: the steps a check run cannot promise for: they, or tasks of their role or playbook, run
+ * for real in a check. Named here, beside Run, so a dry run that changes hosts is no surprise.
+ */
+function RealInCheck({ plan }: { plan: LaunchPlan }) {
+  const r = plan.realInCheck;
+  if (plan.mode !== 'check' || !r || r.steps.length + r.unchecked.length === 0) return null;
+  return (
+    <div className="afd-launch-facts tone-warn" role="status" data-launch-real={r.steps.length}>
+      {r.steps.length ? (
+        <>
+          <strong>
+            {r.steps.length === 1 ? 'This step changes' : 'These steps change'} hosts in this check
+            run too:
+          </strong>
+          <ul>
+            {r.steps.map((s) => (
+              <li key={s} className="mono">
+                {s}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {r.unchecked.length ? (
+        <>
+          <span>
+            Not read (their tasks are not in this repository), so they may change hosts in a check
+            run:
+          </span>
+          <ul data-launch-unread={r.unchecked.length}>
+            {r.unchecked.map((s) => (
+              <li key={s} className="mono">
+                {s}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function Facts({ plan }: { plan: LaunchPlan }) {
   if (plan.factsError)
     return (

@@ -109,8 +109,9 @@ export async function writeCode(
     else vscode.window.setStatusBarMessage(`$(warning) ${outcome.error}`, 6000);
     return outcome;
   }
-  if (outcome.kept.length > 0) {
-    const names = outcome.kept.map((u) => vscode.workspace.asRelativePath(u)).join(', ');
+  // AFD-451: a file kept with a reason is skipped without a question.
+  if (outcome.open.length > 0) {
+    const names = outcome.open.map((u) => vscode.workspace.asRelativePath(u)).join(', ');
     const overwrite = 'Overwrite';
     const asked = vscode.window.showWarningMessage(
       `Generated code was edited by hand and was not updated: ${names}`,
@@ -151,7 +152,7 @@ function saveCodegenFailed(doc: vscode.TextDocument, e: unknown): CodegenOutcome
     `Generated code for ${vscode.workspace.asRelativePath(doc.uri)} failed on save: ${error}`,
   );
   vscode.window.setStatusBarMessage(`$(warning) Generated code not written: ${error}`, 8000);
-  return { ok: false, error, written: [], kept: [], removed: [] };
+  return { ok: false, error, written: [], kept: [], open: [], accepted: [], removed: [] };
 }
 
 async function diskText(uri: vscode.Uri): Promise<string | undefined> {

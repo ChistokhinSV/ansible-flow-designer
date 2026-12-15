@@ -25,6 +25,14 @@ Choose **Module**, **Role**, **Playbook** or **Script**.
 - Badges: _in EE_, _check mode_, _diff_, _read-only_, _other platform_ (dimmed), _deprecated_.
 - **Roles** come from your `roles_path`, with their `meta/argument_specs.yml`; **playbooks** from
   the repository.
+- **Roles of collections** are listed too, by full name (`acme.network.lab`) with their collection
+  and version: those of the collections your environment sees and of a `collections/` folder in
+  the repository. A full name that is not listed can be typed and used with `Enter` (the
+  collection must then be installed where the flow runs).
+- **A role without an argument spec** offers the variables of its `defaults/main.yml` (or
+  `defaults/main/*.yml`) as optional parameters: the type is that of the value, the comment
+  above a variable is its description, and a secret-looking name shows no default. A parameter
+  left empty is not passed. The variables the role's `vars` set are listed as not to be passed.
 - **A script** is named by its path in the repository: type it and press Enter or **Use Script**
   ([run a script from the repository](script-steps.md)).
 
@@ -85,7 +93,7 @@ While the flow file has YAML errors or missing IDs, the Details are read-only; f
 
 ## Jinja in fields
 
-Parameter values, list items, variables and facts, the Timing fields, the Task keywords box, a
+Parameter values, list items, variables and facts, the Timing fields, the When and loop fields, the Other keywords box, a
 decision's Condition and Until show their Jinja in VS Code's default colours: delimiters,
 variables, functions and filters, strings, numbers and keywords, and the `%` codes of a date
 format.
@@ -120,14 +128,61 @@ Inside `{{ }}`, `{% %}`, or a field that is a test without braces, a list opens 
 
 ## Task keywords
 
-The **Behavior** tab's **How it runs** part has a fold of its own, **Task keywords**: a YAML map written on the generated
-task as is, for what a playbook task would say. Examples: `when`, `loop` (or `with_items`),
-`ignore_errors`, `changed_when`, `failed_when`, `delegate_to`, `run_once`, `no_log`,
-`become_user`, `environment`. Imported playbooks keep their tasks' keywords here.
+A step's task keywords are what a playbook task would say beside its module: `when`, `loop`,
+`ignore_errors`, `delegate_to` and the like. They are written on the generated task as they are,
+and imported playbooks keep their tasks' keywords. The **Behavior** tab's **How it runs** part
+edits them in two folds.
 
-- **One click for the common ones:** `+ no_log`, `+ ignore_errors` and `+ run_once` add their line
-  and save it; `+ when`, `+ loop`, `+ delegate_to` and `+ changed_when` add theirs and put the
-  cursor where the value goes. A keyword already set has its button greyed out.
+**When and loop**, the first fold, has a field for each of the ones most steps use:
+
+| Field           | Keyword         | What to type                                                             |
+| --------------- | --------------- | ------------------------------------------------------------------------ |
+| Run when        | `when`          | a test without braces: `ansible_network_os == "ios"`                     |
+| Repeat for each | `loop`          | a list, as a template: `{{ uplinks }}`; parameters read `{{ item }}`     |
+| Changed when    | `changed_when`  | a test; `false` for a step that only reads                               |
+| Failed when     | `failed_when`   | a test                                                                   |
+| On failure      | `ignore_errors` | the host stops and takes the failed port, or carries on through ok_hosts |
+- Under **Repeat for each**, once the step has a loop, the fold **More: loop variable and label**
+  sets `loop_control`: **Loop variable** (`loop_var`) is the name parameters read each item by
+  instead of `item`, and **Label** (`label`) is what the output shows for each item. A
+  `loop_control` with anything else (`index_var`, `pause`, `extended`) stays as YAML under **Other
+  keywords**.
+- On the canvas a step with a condition or a loop says "when", "loop" or "when + loop" under its
+  title. Hover that line to read the condition and what it repeats for.
+- An emptied field removes its keyword. The tests complete as [Jinja in fields](#jinja-in-fields)
+  does, with the step's inputs and its own result.
+- A value a field cannot hold (several conditions as a list, a loop written as a list, a
+  `with_items` loop) stays as YAML under **Other keywords**, and the field says so. A `with_list`
+  loop offers **Change to loop**.
+- These fields, like the rest of **How it runs**, can also be changed in Code mode: they change
+  what the step's task says, not the graph.
+
+More keywords have a field in the fold that asks their question:
+
+| Fold                      | Field             | Keyword         |
+| ------------------------- | ----------------- | --------------- |
+| Targeting                 | Delegate to       | `delegate_to`   |
+| Targeting                 | Run once          | `run_once`      |
+| Privilege                 | Become method     | `become_method` |
+| Privilege                 | Hide output       | `no_log`        |
+| Check and diff            | In a check run    | `check_mode`    |
+| Check and diff            | Show what changed | `diff`          |
+| Variables and environment | Variables         | `vars`          |
+| Variables and environment | Environment       | `environment`   |
+- **In a check run** says what each choice does: as the run, never change hosts (`true`), or run
+  for real in a check too (`false`), which changes hosts.
+- **Variables** and **Environment** are rows of a name and a value: type both and press **Add**;
+  change a value in its row, or remove the row. A role step has no Variables rows: a role's
+  variables are its parameters, in the **Binding** tab. Never put a secret in a value: use a
+  vaulted variable or a credential.
+- A `become_user` written as a keyword is pointed out in **Privilege** with **Move to Become
+  user**, which makes it the field's value (flow format 2).
+
+**Other keywords** is a YAML map for the rest: `throttle`, `async` and `poll`, `connection`,
+`delegate_facts` and any other task keyword.
+
+- **One click for some:** `+ delegate_facts` adds its line and saves it; `+ throttle` and
+  `+ async` add theirs for you to change. A keyword already set has its button greyed out.
 - **The box helps as an editor does:** keys, strings, values and comments are coloured, and the
   Jinja in values too (`when`, `changed_when` and `failed_when` as tests), with the completion list
   of [Jinja in fields](#jinja-in-fields); the line a YAML error names is underlined while you type
@@ -135,8 +190,8 @@ task as is, for what a playbook task would say. Examples: `when`, `loop` (or `wi
   continues a list after `- item`, and ends the list on an empty item.
 
 ```yaml
-when: version_check.stdout is version('17.9', '<')
-loop: "{{ uplinks }}"
+throttle: 1
+connection: local
 ```
 
 - **Hosts a condition skips**, and hosts whose failure `ignore_errors` lets pass, leave through

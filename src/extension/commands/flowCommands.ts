@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { slugify } from '../../core/flow/ids';
 import { CURRENT_FORMAT } from '../../core/flow/migrate';
 import { buildModel } from '../../core/flow/model';
+import { reasonsRequired } from '../../core/flow/policy';
 import { newFlowText } from '../../core/flow/template';
 import { problemFix } from '../../core/view/nodeProblems';
 import { besideFlowIn, nestedRepos } from '../../node/runner/nestedRepos';
@@ -14,6 +15,7 @@ import { ExpandedRoleActions, expandRole } from '../expandRole';
 import { askForFolder } from '../help';
 import type { Host } from '../host';
 import { dirOf } from '../runner/flowsGit';
+import { saveSubflowToLibrary } from '../runner/saveToLibrary';
 import { insertShared, SharedSubflowActions, unlinkShared, updateShared } from '../sharedSubflows';
 import { UseFactActions } from '../useFactAction';
 import { CMD } from './ids';
@@ -104,6 +106,10 @@ export function registerFlowCommands(host: Host): vscode.Disposable[] {
       new SharedSubflowActions(),
       { providedCodeActionKinds: SharedSubflowActions.kinds },
     ),
+    // AFD-446: from a subflow's menu on the canvas.
+    vscode.commands.registerCommand(CMD.saveToLibrary, (uri?: vscode.Uri, node?: string) =>
+      saveSubflowToLibrary(host, uri, node),
+    ),
     vscode.commands.registerCommand(
       CMD.insertShared,
       (uri?: vscode.Uri, where?: Parameters<typeof insertShared>[2]) =>
@@ -131,9 +137,10 @@ export function registerFlowCommands(host: Host): vscode.Disposable[] {
         if (!doc) return undefined;
         const session = host.sessionFor(doc);
         // The diagnostic carries only its code and words; the session knows the node and subject.
-        const found = (await session.snapshot()).findings.find(
-          (f) => f.code === code && f.message === message,
-        );
+        const snapshot = await session.snapshot();
+        const found = snapshot.findings.find((f) => f.code === code && f.message === message);
+        // AFD-440: the reason is asked for, and needed only when the flow's policy says so.
+        const needed = reasonsRequired(snapshot.doc);
         if (!found?.node) {
           void vscode.window.showErrorMessage('That problem is no longer in the flow');
           return undefined;
@@ -143,10 +150,10 @@ export function registerFlowCommands(host: Host): vscode.Disposable[] {
           (await vscode.window.showInputBox({
             title: 'Accept with Reason',
             prompt: message,
-            placeHolder: 'Why it stays as it is (recorded in the flow with your Git user name)',
-            validateInput: (v) => (v.trim() ? undefined : 'Say why'),
+            placeHolder: `Why it stays as it is (${needed ? 'required' : 'optional'}; recorded in the flow with your Git user name)`,
+            validateInput: (v) => (v.trim() || !needed ? undefined : 'Say why'),
           }));
-        if (!why) return undefined;
+        if (why === undefined) return undefined;
         const outcome = await session.runCommand({
           kind: 'acceptCheck',
           node: found.node,

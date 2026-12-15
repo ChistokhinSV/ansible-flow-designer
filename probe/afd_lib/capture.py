@@ -214,6 +214,30 @@ def secret_inputs(play) -> set[str]:
     return found
 
 
+def _index(key: object) -> int | None:
+    """A list index out of a path item: a whole number, or its digits as text.
+
+    AFD-435: a caller's JSON layer may turn 0 into "0" (a web host's request validation did, and
+    a tool's caller types text), and "no such variable: name/0" was the answer for every list.
+    """
+    if isinstance(key, bool):
+        return None
+    if isinstance(key, int):
+        return key if key >= 0 else None
+    if isinstance(key, str) and key.isascii() and key.isdigit():
+        return int(key)
+    return None
+
+
+def _where(path: list) -> str:
+    """A path as a person writes it: name.key[0]."""
+    out = ""
+    for p in path:
+        index = _index(p) if out else None
+        out += f"[{index}]" if index is not None else (f".{p}" if out else str(p))
+    return out
+
+
 class HostView:
     """A host's variables at one pause: masked and made plain once, then listed and paged."""
 
@@ -325,11 +349,12 @@ class HostView:
         for i, key in enumerate(path):
             if isinstance(node, dict) and type_of(node) == "dict" and str(key) in node:
                 node = node[str(key)]
-            elif isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node):
-                node = node[key]
+            elif (
+                isinstance(node, list) and (index := _index(key)) is not None and index < len(node)
+            ):
+                node = node[index]
             else:
-                where = "/".join(str(p) for p in path[: i + 1])
-                return {"error": f"no such variable: {where}"}
+                return {"error": f"no such variable: {_where(path[: i + 1])}"}
         kind = type_of(node)
         if path and kind not in ("dict", "list"):
             return entry(path[-1], node)

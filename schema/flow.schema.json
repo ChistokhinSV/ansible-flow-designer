@@ -127,6 +127,21 @@
             "description": "Where the variable comes from (AWX extra vars, Kestra, inventory, a caller)."
           },
           "description": "Variables the flow reads that something outside it sets at run time (AWX or Kestra extra vars, inventory variables, the vars a caller passes): name -> where it comes from. Steps may read them without an input; they are not run inputs and get no survey question."
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "fail_ports": {
+              "enum": ["handle", "stop"],
+              "description": "What an unwired fail port of a step means. handle (the default): an open port to wire or accept. stop: Ansible's own behaviour is meant, the host stops there and fails the run, and no problem is reported. An approval's ports are always to be wired or accepted. Imported playbooks start with stop."
+            },
+            "reasons": {
+              "enum": ["optional", "required"],
+              "description": "Whether accepting something (an open port, a problem, a drift item, a lens finding) must give a reason. optional is the default."
+            }
+          },
+          "additionalProperties": false,
+          "description": "What the flow asks of its authors."
         }
       },
       "additionalProperties": false,
@@ -344,6 +359,10 @@
           "description": {
             "type": "string",
             "description": "Flow inputs: what the input is for, in words. The launch dialog, the run prompts and the AWX survey show it."
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "Inputs: true: a secret whatever its name (typed hidden, never remembered, stored or shown); false: not a secret, although its name looks like one. Left out: decided by the name (password, secret, token, api_key, private_key, vault)."
           }
         },
         "required": [
@@ -855,6 +874,11 @@
             "failed"
           ],
           "description": "End nodes"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per run when hosts reach the step, and shown to the person (an approver before deciding, the run's result at an end). It reads the node's inputs (of the first host there), afd_hosts (the hosts that reached the step), afd_each (host -> the node's inputs for that host) and hostvars."
         },
         "disabled": {
           "type": "boolean",
