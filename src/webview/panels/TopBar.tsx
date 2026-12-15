@@ -24,7 +24,7 @@ import { chooseMode } from '../actions';
 import { send } from '../bus';
 import type { UiMenuEntry } from '../menu/Menu';
 import { MenuButton } from '../menu/MenuButton';
-import { MODES } from '../modes';
+import { CODE_READS, MODES } from '../modes';
 import { startDebugRun, startRun, startStepRun } from '../runActions';
 import { waitsForApproval } from '../runApproval';
 import { IS_MAC, keysOf } from '../shortcuts';
@@ -283,7 +283,7 @@ export function readOnlyReason(mode: Mode): string | undefined {
   return mode === 'run'
     ? 'Run mode only reads: switch to Design to change the flow'
     : mode === 'code'
-      ? 'The graph is read-only in Code mode (bindings stay editable): switch to Design'
+      ? `${CODE_READS} Switch to Design to change the graph.`
       : undefined;
 }
 

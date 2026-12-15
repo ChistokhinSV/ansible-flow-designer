@@ -759,12 +759,24 @@ async function onMessage(m: WebviewMessage) {
   }
 }
 
+// `?keep`: the canvas state survives a reload, as VS Code keeps it for a hidden panel (AFD-455).
+const KEEP = new URLSearchParams(location.search).has('keep') ? 'afd-harness-state' : null;
 let state: unknown;
+try {
+  if (KEEP) state = JSON.parse(sessionStorage.getItem(KEEP) ?? 'null') ?? undefined;
+} catch {
+  state = undefined;
+}
 (window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
   postMessage: (m: WebviewMessage) => void onMessage(m),
   getState: () => state,
   setState: (s: unknown) => {
     state = s;
+    try {
+      if (KEEP) sessionStorage.setItem(KEEP, JSON.stringify(s));
+    } catch {
+      // A full or blocked store: the state lasts until the reload, as without ?keep.
+    }
   },
 });
 

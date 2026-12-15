@@ -418,7 +418,14 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     );
   });
   lastCorner.current = corner;
-  const [miniAsked, setMiniAsked] = useState(false);
+  // AFD-455: kept with the panel state, so a reload does not hide the map a person asked for.
+  const [miniAsked, setMiniAsked] = useState(
+    () => loadState<{ miniMap?: boolean }>().miniMap === true,
+  );
+  const askMini = (miniMap: boolean) => {
+    setMiniAsked(miniMap);
+    saveState({ ...loadState<Record<string, unknown>>(), miniMap });
+  };
   const partly = useStore((s) => {
     if (!contentBounds || s.width <= 0) return false;
     const [x, y, zoom] = s.transform;
@@ -1642,7 +1649,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
         </ControlButton>
         {partly && !corner ? (
           <ControlButton
-            onClick={() => setMiniAsked(!miniAsked)}
+            onClick={() => askMini(!miniAsked)}
             aria-label={miniAsked ? 'Hide Mini Map' : 'Show Mini Map'}
             title={miniAsked ? 'Hide Mini Map' : 'Show Mini Map: it would cover steps here'}
           >

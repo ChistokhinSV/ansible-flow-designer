@@ -51,7 +51,8 @@ export function rightPanelLabel(panel: RightPanel): string {
       return 'Design vs code';
     case 'wireRun':
     case 'run':
-      return 'Run results';
+      // AFD-455: the panel's own title, so the tab and the panel go by one name.
+      return 'Run';
     case 'selection':
       return 'Selected nodes';
     case 'details':
