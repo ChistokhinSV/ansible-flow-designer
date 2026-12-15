@@ -44,5 +44,10 @@ export function subLine(node: FlowNode): string {
       ? `${NODE_TYPE_LABEL.task} · not implemented yet`
       : NODE_TYPE_LABEL[node.type]);
   const shared = node.ref ? `shared v${node.ref.version}` : undefined;
-  return [what, shared, purposeOf(node), keywordHint(node.impl)].filter(Boolean).join(' · ');
+  // AFD-459: what a host that ends here came to, and a step that checks a host after a rollback.
+  const result = node.type === 'end' ? node.result?.trim() : undefined;
+  const verifies = node.verifies_recovery ? 'verifies recovery' : undefined;
+  return [what, result, shared, purposeOf(node), verifies, keywordHint(node.impl)]
+    .filter(Boolean)
+    .join(' · ');
 }

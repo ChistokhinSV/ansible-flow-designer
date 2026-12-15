@@ -63,6 +63,12 @@ export interface RunSummary {
    * since 1.3), so a run where nothing changed has `{}`; absent from older runs.
    */
   changed?: Record<Ulid, string[]>;
+  /**
+   * AFD-459: per node, the hosts its own task was skipped for (a `when` that was false, a script
+   * in a check run): they left by a port without the step doing its work. Known for a step that
+   * is one task (the task carries the play's name); absent when no host was skipped.
+   */
+  skipped?: Record<Ulid, string[]>;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -242,6 +248,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let pausedSince: { node: string; ts: number } | undefined;
   const problems: Record<Ulid, Record<string, RunProblem>> = {};
   let playNode: string | null = null;
+  let playName = '';
+  const skipped: Record<Ulid, Set<string>> = {};
   let finished = false;
   let outputs: RunSummary['outputs'];
   let outputsTooLarge = false;
@@ -328,6 +336,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (e.event === 'play') {
       settle();
       playNode = e.node ?? null;
+      playName = e.name ?? '';
       clock(e.ts);
       outcomePlay = (e.name ?? '').endsWith('] Outcome');
       sawOutcome ||= outcomePlay;
@@ -335,6 +344,14 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event !== 'result' || !e.host) return;
     clock(e.ts);
+    // AFD-459: a step's own task has its play's name. Skipped for a host, the step did no work
+    // for it, whatever port the host then leaves by; a later result of the task (a retry) undoes it.
+    if (playNode && e.task && e.task === playName) {
+      const hosts = skipped[playNode] ?? new Set<string>();
+      skipped[playNode] = hosts;
+      if (e.status === 'skipped') hosts.add(e.host);
+      else hosts.delete(e.host);
+    }
     // The generator's own plays run on localhost and name no node; a step's play on localhost
     // (Ansible's implicit localhost as the target, AFD-281) is a host of the run.
     if (e.host !== 'localhost' || (e.node ?? playNode)) hosts.add(e.host);
@@ -417,6 +434,15 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           }
         : {}),
       ...(inputsOff ? { inputsOff: true } : {}),
+      ...(Object.values(skipped).some((h) => h.size)
+        ? {
+            skipped: Object.fromEntries(
+              Object.entries(skipped)
+                .filter(([, h]) => h.size)
+                .map(([k, h]) => [k, [...h].sort()]),
+            ),
+          }
+        : {}),
       ...(changed
         ? {
             changed: Object.fromEntries(

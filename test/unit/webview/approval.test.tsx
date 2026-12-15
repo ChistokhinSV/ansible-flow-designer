@@ -49,8 +49,9 @@ const run = (status: 'waiting' | 'denied'): RunView => ({
     nodes: { [id('check')]: { ok_hosts: ['h01', 'h02'] } },
     outcome: {},
     failures: [],
+    unreachable: [],
     stoppedEarly: false,
-  } as unknown as RunView['summary'],
+  } satisfies RunView['summary'],
 });
 
 beforeEach(() => {
@@ -412,11 +413,14 @@ describe('a summary the run computed (AFD-439)', () => {
     expect(blocks[0]?.textContent).toContain('Changed <b>2</b> hosts.');
     expect(blocks[0]?.querySelector('b')).toBeNull();
     expect(blocks[0]?.querySelectorAll('li')).toHaveLength(2);
+    // AFD-459: an ended run says where its hosts ended, each counted once.
+    expect(document.querySelector('[data-run-counts]')?.textContent).toMatch(/^2 hosts: /);
     cleanup();
     // A host with its own run page shows it there: the canvas says nothing.
     act(() => useUi.setState({ hostToolbar: true }));
     render(<RunPanel />);
     expect(document.querySelector('[data-run-summaries]')).toBeNull();
+    expect(document.querySelector('[data-run-ends]')).toBeNull();
     act(() => useUi.setState({ hostToolbar: false }));
   });
 });

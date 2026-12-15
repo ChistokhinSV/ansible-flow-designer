@@ -330,6 +330,10 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
+- When the run has ended, the Run panel's **Where hosts ended** counts each host once by the end
+  it reached ("5 hosts: 2 upgraded · 2 skipped · 1 rolled back") and says, for each host a
+  rollback ran for, whether its recovery was verified. See
+  [Say what the hosts came to](ports-and-failure-patterns.md#say-what-the-hosts-came-to-and-check-a-rollback).
 - In **Run** mode, nodes show "3 hosts · 1 failed · 2.1 s", wires show how many hosts took them.
   Select a node or a wire to list the hosts and why they failed. For a local run, **Output** on a
   host's row shows what each task of that step printed for it: `msg`, `stdout` and `stderr` (up to

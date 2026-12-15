@@ -82,6 +82,9 @@ export type Op =
       outcome?: 'success' | 'failed';
       condition?: string;
       summary?: string;
+      /** AFD-459 */
+      result?: string;
+      verifies_recovery?: boolean;
       branches?: number;
       join_mode?: JoinMode;
       inputs?: Record<string, ContractField>;
@@ -101,6 +104,9 @@ export type Op =
       status?: NodeStatus;
       condition?: string | null;
       summary?: string | null;
+      /** AFD-459 */
+      result?: string | null;
+      verifies_recovery?: boolean | null;
       outcome?: 'success' | 'failed' | null;
       purpose?: HandlerKind | null;
       /** Format 1 name of purpose, kept for one release. */
@@ -1098,6 +1104,10 @@ export async function applyOps(
           const patch = {
             ...(extra?.condition !== undefined ? { condition: extra.condition } : {}),
             ...(extra?.summary !== undefined ? { summary: extra.summary } : {}),
+            ...(extra?.result !== undefined ? { result: extra.result } : {}),
+            ...(extra?.verifies_recovery !== undefined
+              ? { verifies_recovery: extra.verifies_recovery }
+              : {}),
             ...(extra?.branches !== undefined ? { branches: extra.branches } : {}),
             ...(extra?.join_mode !== undefined ? { join_mode: extra.join_mode } : {}),
             ...(extra?.settings !== undefined ? { settings: extra.settings } : {}),

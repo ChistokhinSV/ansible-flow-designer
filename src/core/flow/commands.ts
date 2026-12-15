@@ -357,6 +357,10 @@ export interface NodePatch {
   outcome?: 'success' | 'failed' | null;
   /** AFD-439: an approval's or an end's summary template; null or blank removes it. */
   summary?: string | null;
+  /** AFD-459: an end's result label; null or blank removes it. */
+  result?: string | null;
+  /** AFD-459: the step verifies a recovery; false or null takes the mark off. */
+  verifies_recovery?: boolean | null;
   purpose?: HandlerKind | null;
   join_mode?: JoinMode | null;
   branches?: number | null;
@@ -1248,6 +1252,8 @@ function chainBody(
 const END_BELOW = 150;
 /** AFD-439: the schema's limit of a summary template, said before the file is refused. */
 const SUMMARY_MAX = 8000;
+/** AFD-459: the schema's limit of an end's result label: it is shown in a count. */
+const RESULT_MAX = 40;
 
 function setDecision(
   tx: YamlTransaction,
@@ -1393,6 +1399,25 @@ function updateNode(
     if (text !== null && text.length > SUMMARY_MAX)
       throw new CommandError('summary-long', `A summary is at most ${SUMMARY_MAX} characters`);
     setField(tx, path, 'summary', text, NODE_ORDER);
+  }
+  if (patch.result !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const text = patch.result?.trim() ? patch.result.trim() : null;
+    if (text !== null && node && node.type !== 'end')
+      throw new CommandError('no-result', 'A result label belongs to an end of the flow');
+    if (text !== null && (text.length > RESULT_MAX || /[\r\n]/.test(text)))
+      throw new CommandError(
+        'result-long',
+        `A result label is one line, at most ${RESULT_MAX} characters`,
+      );
+    setField(tx, path, 'result', text, NODE_ORDER);
+  }
+  if (patch.verifies_recovery !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const on = patch.verifies_recovery === true;
+    if (on && node && node.type !== 'task' && node.type !== 'subflow')
+      throw new CommandError('no-verify', 'Only a task or a subflow verifies a recovery');
+    setField(tx, path, 'verifies_recovery', on ? true : null, NODE_ORDER);
   }
   if (patch.disabled !== undefined) setDisabled(tx, [cmd.id], patch.disabled === true);
   if (patch.undo !== undefined) setUndo(tx, cmd.id, patch.undo);

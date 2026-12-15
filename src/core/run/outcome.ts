@@ -11,6 +11,13 @@
 // such a host stays failed (`ok` false) and the run still fails, but it reads "put back". Only a
 // host a rollback took to an end that did not fail counts as going well (`ok`), as Ansible Flow
 // Server's host sets count it (its ADR-0038). Its run page and the run view say these.
+//
+// AFD-459: "put back as it was" promised more than a run knows: a rollback step that did not fail
+// says nothing about the device. So each host also carries the end of the flow it reached (with
+// the end's result label) and, when a rollback ran for it, its recovery: verified only when it
+// then passed a step marked `verifies_recovery`, failed when it failed one, not verified
+// otherwise. `putBack` and `ok` keep their meaning for those who read them; `outcomeCounts` and
+// `recoveryText` are the words to show.
 import { purposeOf } from '../flow/format';
 import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
@@ -50,9 +57,28 @@ export interface HostOutcome {
   putBack: boolean;
   /** It had a failure a wired fail port took on to an end that did not fail. */
   handled?: true;
+  /**
+   * AFD-459: the end of the flow it reached (a top-level end; a subflow's end is an exit), with
+   * the word a count shows for it: the end's result label, or its title.
+   */
+  end?: { id: Ulid; key: string; title: string; label: string; failed: boolean };
+  /**
+   * AFD-459: a rollback step ran for it (it left one by any port, or failed in one). Wider than
+   * `putBack`, which a failed rollback does not set.
+   */
+  rolledBack?: true;
+  /** AFD-459: set when `rolledBack`: what is known of the device afterwards. */
+  recovery?: Recovery;
   /** The first failed task's message for the host, masked and cut. */
   error?: string;
 }
+
+/**
+ * AFD-459: after a rollback. `verified`: the host then passed a step that verifies the recovery.
+ * `failed`: it failed one, or the rollback itself failed. `not verified`: the flow has no such
+ * step, the host did not reach one, or the step was skipped for it.
+ */
+export type Recovery = 'verified' | 'failed' | 'not verified';
 
 export interface HostOutcomeOptions {
   /** Every host the run was for (its limit or inventory): those it never reached are listed. */
@@ -103,6 +129,28 @@ function atEnds(doc: FlowDocument, s: RunSummary, all: readonly string[]) {
     }
   }
   return { good, bad };
+}
+
+/** AFD-459: the top-level end each host reached, by the wires into the flow's ends. */
+function endsReached(doc: FlowDocument, s: RunSummary) {
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  const out = new Map<string, NonNullable<HostOutcome['end']>>();
+  for (const e of doc.edges) {
+    const end = byId.get(e.to.node);
+    if (end?.type !== 'end') continue;
+    const from = byId.get(e.from.node);
+    const hosts = from?.type === 'start' ? s.hosts : (s.nodes[e.from.node]?.[e.from.port] ?? []);
+    const title = end.title || end.key;
+    for (const h of hosts)
+      out.set(h, {
+        id: end.id,
+        key: end.key,
+        title,
+        label: end.result?.trim() || title,
+        failed: end.outcome === 'failed',
+      });
+  }
+  return out;
 }
 
 /** How each host of a run ended: the run's hosts in order, then the ones it never reached. */
@@ -157,6 +205,27 @@ export function hostOutcomes(
   /** A rollback step let it go by a port that is not a failure. */
   const rolledBack = (host: string) =>
     rollbacks.some((r) => left(r, host, (port) => !isFailPort(port)));
+
+  const verifiers = [...steps.values()]
+    .filter((i) => i.node.verifies_recovery === true)
+    .map((i) => i.node.id);
+  const failedIn = (node: Ulid, host: string) =>
+    left(node, host, isFailPort) || (!!s.problems?.[node]?.[host] && !left(node, host));
+  /** AFD-459: what a rollback left known of the host; undefined when none ran for it. */
+  const recoveryOf = (host: string): Recovery | undefined => {
+    const ran = rollbacks.filter((r) => left(r, host) || !!s.problems?.[r]?.[host]);
+    if (!ran.length) return undefined;
+    if (ran.some((r) => failedIn(r, host))) return 'failed';
+    const since = Math.min(...ran.map((r) => s.timings?.[r]?.start ?? 0));
+    // A check that ran before the rollback says nothing about the device after it.
+    const after = verifiers.filter((v) => (s.timings?.[v]?.start ?? since) >= since);
+    if (after.some((v) => failedIn(v, host))) return 'failed';
+    const passed = after.some(
+      (v) => left(v, host, (port) => !isFailPort(port)) && !s.skipped?.[v]?.includes(host),
+    );
+    return passed ? 'verified' : 'not verified';
+  };
+  const endOf = endsReached(doc, s);
 
   const out = new Map<string, HostOutcome>();
   const wrong = (host: string, p: Found | undefined, fallback: { node?: Ulid; msg?: string }) => {
@@ -241,6 +310,15 @@ export function hostOutcomes(
       ...(error ? { error } : {}),
     });
   }
+  for (const h of out.values()) {
+    const end = endOf.get(h.name);
+    if (end && h.outcome !== 'stopped') h.end = end;
+    const recovery = h.outcome === 'unreachable' ? undefined : recoveryOf(h.name);
+    if (recovery) {
+      h.rolledBack = true;
+      h.recovery = recovery;
+    }
+  }
   const list = s.hosts.map((h) => out.get(h)).filter((h): h is HostOutcome => !!h);
   // Hosts named only by a failure or the outcome (a run that ended before their first result).
   for (const [name, h] of out) if (!s.hosts.includes(name)) list.push(h);
@@ -260,4 +338,59 @@ export function outcomeText(h: Pick<HostOutcome, 'outcome' | 'step' | 'stoppedWh
   if (h.outcome === 'failed') return `failed at ${h.step.title}`;
   if (h.outcome === 'stopped') return `stopped ${h.stoppedWhere ?? 'before'} ${h.step.title}`;
   return h.outcome;
+}
+
+/** AFD-459: "rollback ran · recovery not verified": what a rollback left known, or undefined. */
+export function recoveryText(h: Pick<HostOutcome, 'recovery'>): string | undefined {
+  return h.recovery ? `rollback ran · recovery ${h.recovery}` : undefined;
+}
+
+export interface OutcomeCount {
+  /** `end:<id>` for an end of the flow, else the fixed word. */
+  key: string;
+  /** The word shown: an end's result label or title, or the fixed word. */
+  label: string;
+  hosts: string[];
+}
+
+/**
+ * AFD-459: the run's hosts counted once each by where they ended, so the counts add up to the
+ * total ("5 devices: 2 upgraded · 1 rolled back · 2 skipped"). A host a rollback ran for is
+ * "rolled back", also when it then reached a failed end: the end stays in its row. The others are
+ * counted by the end of the flow they reached (keyed by the end, shown by its label), and a host
+ * without one by a fixed word: unreachable, stopped, not reached, failed, or unknown (it went
+ * well and the run does not say where). Ends first, in the flow's order, then the fixed words.
+ */
+export function outcomeCounts(doc: FlowDocument, outcomes: readonly HostOutcome[]): OutcomeCount[] {
+  const counts = new Map<string, OutcomeCount>();
+  const add = (key: string, label: string, host: string) => {
+    const c = counts.get(key) ?? { key, label, hosts: [] };
+    counts.set(key, c);
+    c.hosts.push(host);
+  };
+  for (const h of outcomes) {
+    if (h.outcome === 'unreachable' || h.outcome === 'stopped' || h.outcome === 'not reached')
+      add(h.outcome, h.outcome, h.name);
+    else if (h.rolledBack) add('rolled back', 'rolled back', h.name);
+    else if (h.end) add(`end:${h.end.id}`, h.end.label, h.name);
+    else if (h.outcome === 'failed') add('failed', 'failed', h.name);
+    else add('unknown', 'unknown', h.name);
+  }
+  const order = [
+    ...doc.nodes.filter((n) => n.type === 'end').map((n) => `end:${n.id}`),
+    'rolled back',
+    'failed',
+    'unreachable',
+    'stopped',
+    'not reached',
+    'unknown',
+  ];
+  return order.map((k) => counts.get(k)).filter((c): c is OutcomeCount => !!c);
+}
+
+/** AFD-459: the counts in a line: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped". */
+export function outcomeCountsText(counts: readonly OutcomeCount[], noun = 'host'): string {
+  const total = counts.reduce((n, c) => n + c.hosts.length, 0);
+  const parts = counts.map((c) => `${c.hosts.length} ${c.label}`);
+  return `${total} ${noun}${total === 1 ? '' : 's'}${parts.length ? `: ${parts.join(' · ')}` : ''}`;
 }

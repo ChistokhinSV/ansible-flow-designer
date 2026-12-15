@@ -875,6 +875,16 @@
           ],
           "description": "End nodes"
         },
+        "result": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[^\\r\\n]+$",
+          "description": "Ends of the flow: a few words for what a host that ends here came to (upgraded, skipped). A run counts hosts by the end they reached and shows this word, else the end's title."
+        },
+        "verifies_recovery": {
+          "type": "boolean",
+          "description": "Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified."
+        },
         "summary": {
           "type": "string",
           "maxLength": 8000,

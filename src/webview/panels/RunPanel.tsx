@@ -7,7 +7,12 @@ import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
-import { hostOutcomes } from '../../core/run/outcome';
+import {
+  hostOutcomes,
+  outcomeCounts,
+  outcomeCountsText,
+  recoveryText,
+} from '../../core/run/outcome';
 import { pastRunLabel, runHosts } from '../../core/run/pastRuns';
 import {
   arrivals,
@@ -617,6 +622,7 @@ export function RunPanel() {
           ) : null}
         </section>
       ) : null}
+      {s && run.state !== 'running' ? <RunEnds summary={s} stopped={!!run.stoppedAt} /> : null}
       {s?.summaries ? <RunSummaries summaries={s.summaries} /> : null}
       {s?.outputs || s?.outputsTooLarge ? <RunOutputs summary={s} /> : null}
       <Proposal run={run} />
@@ -1176,7 +1182,46 @@ function HostOutputRow({ node, host }: { node: Ulid; host: string }) {
   );
 }
 
-/** AFD-309: what the run gave back (the flow's outputs), per host. */
+/**
+ * AFD-459: where the run's hosts ended, each counted once by the end it reached, and what a
+ * rollback left known of a host: that it ran, and whether a step verified the recovery.
+ */
+function RunEnds({
+  summary,
+  stopped,
+}: {
+  summary: NonNullable<RunView['summary']>;
+  stopped: boolean;
+}) {
+  const doc = useUi((s) => s.snapshot?.doc);
+  // A host with its own run page says it there.
+  const hostToolbar = useUi((s) => s.hostToolbar);
+  if (!doc || hostToolbar || summary.hosts.length === 0) return null;
+  const outcomes = hostOutcomes(doc, summary, { stopped });
+  const counts = outcomeCounts(doc, outcomes);
+  const rolledBack = outcomes.filter((h) => h.recovery);
+  return (
+    <section className="afd-section" data-run-ends={counts.length}>
+      <h3>Where hosts ended</h3>
+      <p data-run-counts>{outcomeCountsText(counts)}</p>
+      {rolledBack.length ? (
+        <ul className="afd-run-recovery" data-run-recovery={rolledBack.length}>
+          {rolledBack.map((h) => (
+            <li
+              key={h.name}
+              data-host={h.name}
+              className={h.recovery === 'verified' ? '' : 'tone-warn'}
+            >
+              <span className="mono">{h.name}</span>: {recoveryText(h)}
+              {h.end ? ` · ended at ${h.end.title}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * AFD-439: what the run's end steps (and approvals) said, as the run rendered it. Markdown as the
  * notes on the canvas show it: HTML in it stays text here (a server's page renders it).

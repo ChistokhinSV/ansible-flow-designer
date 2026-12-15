@@ -288,6 +288,20 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it.',
     fix: 'Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null).',
   },
+  'result-not-shown': {
+    meaning:
+      'A result label on a node that is not an end of the flow (an end inside a subflow is an exit): no count shows it.',
+    fix: 'Move it to the top-level end (update_node result), or remove it (result: null).',
+  },
+  'verifies-not-step': {
+    meaning: 'A node marked as verifying a recovery is not a task or a subflow: it checks nothing.',
+    fix: 'Take the mark off (update_node verifies_recovery: null).',
+  },
+  'rollback-not-verified': {
+    meaning:
+      'The flow rolls back, and no step verifies the recovery: a run says the rollback ran, not that the host is sound again ("recovery not verified").',
+    fix: 'Add a step that checks the host after the rollback and mark it (update_node verifies_recovery: true), or accept the note.',
+  },
   'condition-braces': {
     meaning:
       'A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error.',

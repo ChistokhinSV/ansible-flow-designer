@@ -6,7 +6,13 @@ import { describe, expect, it } from 'vitest';
 import type { Route } from '../../../src/core/engine/types';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
-import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
+import {
+  hostOutcomes,
+  outcomeCounts,
+  outcomeCountsText,
+  outcomeText,
+  recoveryText,
+} from '../../../src/core/run/outcome';
 
 const ID = {
   start: '01JD0000000000000000000001',
@@ -84,11 +90,26 @@ describe('hostOutcomes', () => {
   it('a word per host, where it went wrong, the first error masked', () => {
     const out = hostOutcomes(doc, summary, { secrets: ['s3cr3t'], hosts: ['sw-edge-03'] });
     const step = { id: ID.apply, key: 'apply', title: 'Apply config' };
+    // AFD-459: each also says the end of the flow it reached, and what its rollback left known.
+    const end = (id: string, key: string, title: string, failed = false) => ({
+      end: { id, key, title, label: title, failed },
+    });
+    const done = end(ID.done, 'done', 'Done');
     expect(out).toEqual([
       // Its rollback failed too, to a failed end: it failed where it first failed.
-      { name: 'fw-01', outcome: 'failed', ok: false, step, putBack: false, error: 'Commit failed' },
-      { name: 'sw-edge-01', outcome: 'changed', ok: true, putBack: false },
-      { name: 'sw-edge-02', outcome: 'not changed', ok: true, putBack: false },
+      {
+        name: 'fw-01',
+        outcome: 'failed',
+        ok: false,
+        step,
+        putBack: false,
+        error: 'Commit failed',
+        ...end(ID.failed, 'failed', 'Failed', true),
+        rolledBack: true,
+        recovery: 'failed',
+      },
+      { name: 'sw-edge-01', outcome: 'changed', ok: true, putBack: false, ...done },
+      { name: 'sw-edge-02', outcome: 'not changed', ok: true, putBack: false, ...done },
       {
         name: 'sw-edge-04',
         outcome: 'failed',
@@ -97,6 +118,11 @@ describe('hostOutcomes', () => {
         putBack: true,
         handled: true,
         error: 'Login with ******** refused',
+        ...end(ID.putBack, 'put_back', 'Put back'),
+        rolledBack: true,
+        // The flow has no step that verifies a recovery: a rollback that did not fail proves
+        // nothing about the device.
+        recovery: 'not verified',
       },
       {
         name: 'sw-edge-05',
@@ -223,5 +249,192 @@ describe('the summary records what changed', () => {
     // Events that never say (an older callback): unknown, not "nothing changed".
     const old = text.replace(/,"changed":(true|false)/g, '');
     expect(summarizeRun(old, routes).changed).toBeUndefined();
+  });
+});
+
+// AFD-459: hosts counted once each by the end they reached, a rollback said as what it is, and a
+// recovery called verified only when a step that checks it passed.
+describe('where hosts ended and what a rollback left known', () => {
+  const N = {
+    start: '01JE0000000000000000000001',
+    precheck: '01JE0000000000000000000002',
+    upgrade: '01JE0000000000000000000003',
+    rollback: '01JE0000000000000000000004',
+    verify: '01JE0000000000000000000005',
+    upgraded: '01JE0000000000000000000006',
+    skipped: '01JE0000000000000000000007',
+    restored: '01JE0000000000000000000008',
+    broken: '01JE0000000000000000000009',
+  };
+  /**
+   * Start → Pre-check → Upgrade → Upgraded. Pre-check's unchanged → Skipped. Upgrade's failures →
+   * Roll back → Verify (verifies the recovery) → Restored; a failure of either → Broken.
+   */
+  const flow: FlowDocument = {
+    schema_version: 2,
+    flow: { key: 'os-upgrade', name: 'OS upgrade', version: 1 } as FlowDocument['flow'],
+    nodes: [
+      { id: N.start, key: 'start', type: 'start', title: 'Start' },
+      { id: N.precheck, key: 'precheck', type: 'task', title: 'Pre-check' },
+      { id: N.upgrade, key: 'upgrade', type: 'task', title: 'Upgrade' },
+      { id: N.rollback, key: 'roll_back', type: 'task', title: 'Roll back', purpose: 'rollback' },
+      { id: N.verify, key: 'verify', type: 'task', title: 'Verify', verifies_recovery: true },
+      {
+        id: N.upgraded,
+        key: 'upgraded',
+        type: 'end',
+        title: 'Done',
+        outcome: 'success',
+        result: 'upgraded',
+      },
+      {
+        id: N.skipped,
+        key: 'skipped',
+        type: 'end',
+        title: 'Already current',
+        outcome: 'success',
+        result: 'skipped',
+      },
+      { id: N.restored, key: 'restored', type: 'end', title: 'Restored', outcome: 'success' },
+      { id: N.broken, key: 'broken', type: 'end', title: 'Broken', outcome: 'failed' },
+    ],
+    edges: [
+      { id: 'e1', from: { node: N.start, port: 'ok_hosts' }, to: { node: N.precheck } },
+      { id: 'e2', from: { node: N.precheck, port: 'ok_hosts' }, to: { node: N.upgrade } },
+      { id: 'e3', from: { node: N.precheck, port: 'unchanged' }, to: { node: N.skipped } },
+      { id: 'e4', from: { node: N.upgrade, port: 'ok_hosts' }, to: { node: N.upgraded } },
+      { id: 'e5', from: { node: N.upgrade, port: 'failed_hosts' }, to: { node: N.rollback } },
+      { id: 'e6', from: { node: N.rollback, port: 'ok_hosts' }, to: { node: N.verify } },
+      { id: 'e7', from: { node: N.rollback, port: 'failed_hosts' }, to: { node: N.broken } },
+      { id: 'e8', from: { node: N.verify, port: 'ok_hosts' }, to: { node: N.restored } },
+      { id: 'e9', from: { node: N.verify, port: 'failed_hosts' }, to: { node: N.broken } },
+    ] as FlowDocument['edges'],
+  };
+  const problem = (msg: string) => ({ task: 'Upgrade', status: 'failed' as const, msg });
+  /** Five hosts: two upgraded, two skipped, one rolled back; `over` says how the one fared. */
+  const run = (
+    over: Partial<RunSummary> = {},
+    verify: Record<string, string[]> = { ok_hosts: ['fw-03'] },
+  ) =>
+    base({
+      hosts: ['fw-01', 'fw-02', 'fw-03', 'fw-04', 'fw-05'],
+      nodes: {
+        [N.precheck]: { ok_hosts: ['fw-01', 'fw-02', 'fw-03'], unchanged: ['fw-04', 'fw-05'] },
+        [N.upgrade]: { ok_hosts: ['fw-01', 'fw-02'], failed_hosts: ['fw-03'] },
+        [N.rollback]: { ok_hosts: ['fw-03'] },
+        [N.verify]: verify,
+      },
+      timings: {
+        [N.upgrade]: { start: 10, end: 20 },
+        [N.rollback]: { start: 21, end: 30 },
+        [N.verify]: { start: 31, end: 40 },
+      },
+      problems: { [N.upgrade]: { 'fw-03': problem('Image rejected') } },
+      ...over,
+    });
+  const of = (s: RunSummary, d = flow) => hostOutcomes(d, s);
+  const host = (s: RunSummary, name: string, d = flow) =>
+    of(s, d).find((h) => h.name === name) as ReturnType<typeof hostOutcomes>[number];
+
+  it("counts each host once by the end it reached, by the end's label, adding up to the total", () => {
+    const counts = outcomeCounts(flow, of(run()));
+    expect(outcomeCountsText(counts, 'device')).toBe(
+      '5 devices: 2 upgraded · 2 skipped · 1 rolled back',
+    );
+    expect(counts.map((c) => [c.key, c.hosts])).toEqual([
+      [`end:${N.upgraded}`, ['fw-01', 'fw-02']],
+      [`end:${N.skipped}`, ['fw-04', 'fw-05']],
+      ['rolled back', ['fw-03']],
+    ]);
+    // An end without a label counts by its title; the key is the end, so two ends that share a
+    // word stay apart.
+    expect(host(run(), 'fw-03').end).toMatchObject({ key: 'restored', label: 'Restored' });
+    expect(host(run(), 'fw-04').end).toMatchObject({ key: 'skipped', label: 'skipped' });
+  });
+
+  it('a recovery is verified only when the host passed the step that checks it', () => {
+    expect(host(run(), 'fw-03')).toMatchObject({ rolledBack: true, recovery: 'verified' });
+    expect(recoveryText(host(run(), 'fw-03'))).toBe('rollback ran · recovery verified');
+    // A host no rollback ran for says nothing of one.
+    expect(host(run(), 'fw-01').recovery).toBeUndefined();
+    expect(recoveryText(host(run(), 'fw-01'))).toBeUndefined();
+  });
+
+  it('the check failed: recovery failed, counted once as rolled back though it ends failed', () => {
+    const s = run(
+      {
+        outcome: { 'fw-03': 'Failed at [verify] Verify (outcome: failed)' },
+        problems: {
+          [N.upgrade]: { 'fw-03': problem('Image rejected') },
+          [N.verify]: { 'fw-03': problem('BGP down') },
+        },
+      },
+      { failed_hosts: ['fw-03'] },
+    );
+    expect(host(s, 'fw-03')).toMatchObject({
+      outcome: 'failed',
+      ok: false,
+      recovery: 'failed',
+      end: { key: 'broken', failed: true },
+    });
+    expect(outcomeCountsText(outcomeCounts(flow, of(s)))).toBe(
+      '5 hosts: 2 upgraded · 2 skipped · 1 rolled back',
+    );
+  });
+
+  it('the check was skipped for the host, or ran before the rollback: not verified', () => {
+    expect(host(run({ skipped: { [N.verify]: ['fw-03'] } }), 'fw-03').recovery).toBe(
+      'not verified',
+    );
+    const early = run({
+      timings: {
+        [N.verify]: { start: 5, end: 9 },
+        [N.upgrade]: { start: 10, end: 20 },
+        [N.rollback]: { start: 21, end: 30 },
+      },
+    });
+    expect(host(early, 'fw-03').recovery).toBe('not verified');
+    // A flow whose rollback goes straight to an end has nothing that checks.
+    const plain: FlowDocument = {
+      ...flow,
+      nodes: flow.nodes.map((n) =>
+        n.id === N.verify ? { ...n, verifies_recovery: undefined } : n,
+      ),
+    };
+    expect(host(run(), 'fw-03', plain).recovery).toBe('not verified');
+  });
+
+  it('hosts without an end are counted by a fixed word', () => {
+    const s = base({
+      hosts: ['fw-01', 'fw-02', 'fw-03'],
+      nodes: { [N.precheck]: { ok_hosts: ['fw-01'] }, [N.upgrade]: { ok_hosts: ['fw-01'] } },
+      failures: [{ host: 'fw-02', node: N.precheck, task: 'Pre-check', msg: 'No route' }],
+      unreachable: ['fw-03'],
+    });
+    const counts = outcomeCounts(flow, hostOutcomes(flow, s, { hosts: ['fw-09'] }));
+    expect(outcomeCountsText(counts)).toBe(
+      '4 hosts: 1 upgraded · 1 failed · 1 unreachable · 1 not reached',
+    );
+  });
+});
+
+// AFD-459: the summarizer records the hosts a step's own task was skipped for.
+describe('skipped steps in the run summary', () => {
+  const play = (node: string, name: string) => JSON.stringify({ event: 'play', node, name, ts: 1 });
+  const result = (host: string, task: string, status: string, extra: object = {}) =>
+    JSON.stringify({ event: 'result', host, task, status, ts: 2, ...extra });
+  it('a host whose own task was skipped is recorded; a helper task or a later result is not', () => {
+    const name = '[verify] Verify';
+    const events = [
+      play(ID.apply, name),
+      result('fw-01', name, 'skipped', { changed: false }),
+      result('fw-02', name, 'ok', { changed: false }),
+      result('fw-02', '[verify] keep output count', 'skipped', { changed: false }),
+      // Skipped, then run again (a retry of the step): it did its work.
+      result('fw-03', name, 'skipped', { changed: false }),
+      result('fw-03', name, 'ok', { changed: true }),
+    ].join('\n');
+    expect(summarizeRun(events, {}).skipped).toEqual({ [ID.apply]: ['fw-01'] });
+    expect(summarizeRun(play(ID.apply, name), {}).skipped).toBeUndefined();
   });
 });
