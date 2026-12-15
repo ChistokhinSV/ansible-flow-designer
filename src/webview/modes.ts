@@ -20,3 +20,10 @@ export const MODES = [
     hint: 'The last run on the canvas: how many hosts took each wire, and which steps failed',
   },
 ] as { id: Mode; label: string; hint: string; soon?: string }[];
+
+/**
+ * AFD-455: what Code mode lets a person change, in one wording. The caption over the canvas and
+ * the reasons on disabled actions said it three ways, one of them that nothing could be changed.
+ */
+export const CODE_READS = 'The graph only reads here. Bindings and task settings can be changed.';
+export const RUN_READS = 'The graph only reads here; Design changes it.';

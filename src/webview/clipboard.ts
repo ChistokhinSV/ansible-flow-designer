@@ -6,6 +6,7 @@
 import { copyNodes } from '../core/flow/clipboard';
 import type { Position, Ulid } from '../core/flow/types';
 import { command, send } from './bus';
+import { CODE_READS } from './modes';
 import { useUi } from './store';
 import { levelView, unplacedPositions } from './viewModel';
 
@@ -54,7 +55,9 @@ export async function pasteText(text: string, spot?: Position): Promise<Ulid[]> 
   if (!ui.snapshot?.doc) return [];
   if (ui.mode !== 'design') {
     ui.setError(
-      `The graph is read-only in ${ui.mode === 'run' ? 'Run' : 'Code'} mode: switch to Design to paste`,
+      ui.mode === 'run'
+        ? 'The graph is read-only in Run mode: switch to Design to paste'
+        : `${CODE_READS} Switch to Design to paste.`,
     );
     return [];
   }

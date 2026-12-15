@@ -428,6 +428,8 @@ export async function runFlow(
       // AFD-341: the values each step's inputs had, per host (redacted, size-limited).
       ...(config.get<boolean>('run.recordInputs', true) ? {} : { recordInputs: false }),
       ...(partial ? { partial, syncAlso: [relative(codeDir)] } : {}),
+      // A partial run executes a trimmed copy generated for it, not the kept files.
+      ...(!partial && generated.accepted.length ? { keptCode: generated.accepted } : {}),
       // AFD-346: paused before every step; Continue runs on to the flow's pause points.
       ...(options.debug
         ? {

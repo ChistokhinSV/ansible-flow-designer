@@ -14,9 +14,11 @@ import type { CatalogRequest, HostMessage, Snapshot } from '../../../src/core/pr
 import { App, forgetViewRestored } from '../../../src/webview/App';
 import { setTransport } from '../../../src/webview/bus';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
+import { pasteText } from '../../../src/webview/clipboard';
 import { Lifecycle } from '../../../src/webview/details/sections';
 import { Banner } from '../../../src/webview/panels/Banner';
 import { cardPlace } from '../../../src/webview/panels/PreviewCard';
+import { readOnlyReason } from '../../../src/webview/panels/TopBar';
 import { useUi } from '../../../src/webview/store';
 import { vscodeTransport } from '../../../src/webview/transport';
 import { posted } from './setup';
@@ -283,6 +285,34 @@ describe('the mode and the lens are remembered (AFD-448)', () => {
     act(() => useUi.getState().setPanelWidth(410));
     const last = kept.at(-1) as { mode?: string; lens?: string; panelWidth?: number };
     expect([last.panelWidth, last.mode, last.lens]).toEqual([410, 'code', 'access']);
+  });
+
+  it('AFD-455: subflows left expanded open expanded again, in a viewer too; a change is kept', async () => {
+    useUi.setState({ expandedSubflows: [] });
+    const { kept } = await open(
+      { expandedSubflows: ['S1', 'S2'], panelWidth: 380 },
+      { expandSubflows: true, viewer: true },
+    );
+    expect(useUi.getState().expandedSubflows).toEqual(['S1', 'S2']);
+    act(() => useUi.getState().toggleExpanded('S1'));
+    expect(kept.at(-1)).toMatchObject({ expandedSubflows: ['S2'], panelWidth: 380 });
+  });
+
+  it('AFD-455: a host with expanding off shows none, and does not wipe what was kept', async () => {
+    useUi.setState({ expandedSubflows: [] });
+    const { kept } = await open({ expandedSubflows: ['S1'] }, { expandSubflows: false });
+    expect(useUi.getState().expandedSubflows).toEqual([]);
+    act(() => useUi.getState().setPanelWidth(420));
+    expect(kept.at(-1)).toMatchObject({ panelWidth: 420, expandedSubflows: ['S1'] });
+  });
+
+  it('AFD-455: Code mode says one thing in the caption and on what it disables', async () => {
+    await open({ mode: 'code' });
+    const says = 'The graph only reads here. Bindings and task settings can be changed.';
+    expect(document.querySelector('[data-caption-mode="code"]')?.textContent).toContain(says);
+    expect(readOnlyReason('code')).toBe(`${says} Switch to Design to change the graph.`);
+    await pasteText('{}');
+    expect(useUi.getState().toasts.at(-1)?.text).toBe(`${says} Switch to Design to paste.`);
   });
 
   it('a saved value that is no mode or lens is ignored', async () => {

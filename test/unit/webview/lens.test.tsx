@@ -198,6 +198,25 @@ describe('Lenses (M8)', () => {
     );
     expect(node().querySelector('[data-code-version]')?.textContent).toBe('1.4.0');
     expect(node().querySelector('[data-code-problem]')?.textContent).toBe('not in environment');
+    // AFD-450: a step whose file was edited by hand says that first.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [{ name: 'lens-e2e.yml', nodes: [id('drain'), id('upgrade')] }]),
+    );
+    expect(node().querySelector('[data-hand-edited]')?.textContent).toBe('edited by hand');
+    expect(node().querySelector('[data-code-problem]')).toBeNull();
+    // AFD-451: kept with a reason, it is said quietly.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [
+          { name: 'lens-e2e.yml', nodes: [id('drain')], finding: 'f', accepted: { reason: 'r' } },
+        ]),
+    );
+    expect(node().querySelector('[data-hand-edited]')?.textContent).toBe('hand edit kept');
+    expect(node().querySelector('[data-hand-edited]')?.className).toContain('tone-muted');
+    act(() => useUi.getState().setRepo(null));
     act(() => useUi.setState({ mode: 'design', drift: null }));
   });
 

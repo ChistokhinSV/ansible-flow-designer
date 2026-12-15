@@ -175,7 +175,9 @@ a look:
 - its errors and warnings, which the Problems panel lists too, open or not;
 - **code out of date**: its generated playbooks do not match the flow yet, and a save writes them;
 - **code edited by hand**: a generated playbook was changed in an editor, so a save leaves it alone
-  (Generate Code asks before it writes over the change);
+  (Generate Code asks before it writes over the change; the flow's Code mode lists the file, with
+  what changed in it). Kept with a reason there, it reads "code edited by hand, kept" and needs
+  no look;
 - **no code yet**.
 
 The tooltip explains the state. **Run as Skeleton** (the play button on a flow) opens it with its

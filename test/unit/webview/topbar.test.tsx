@@ -72,6 +72,27 @@ describe('top bar', () => {
     expect(lens('Changes')).toMatch(/^What changed since another version/);
   });
 
+  it('Generate Code has a dot while a generated file is edited by hand (AFD-450)', () => {
+    render(<TopBar />);
+    const plain = screen.getByRole('button', { name: 'Generate Code' });
+    expect(plain.hasAttribute('data-marked')).toBe(false);
+    act(() => useUi.getState().setRepo(null, [{ name: 'edge-baseline.yml', nodes: [] }]));
+    const marked = screen.getByRole('button', { name: /^Generate Code: Edited by hand/ });
+    expect(marked.hasAttribute('data-marked')).toBe(true);
+    expect(marked.title).toContain('edge-baseline.yml');
+    // AFD-451: a file kept with a reason needs no look.
+    act(() =>
+      useUi
+        .getState()
+        .setRepo(null, [
+          { name: 'edge-baseline.yml', nodes: [], finding: 'f', accepted: { reason: 'r' } },
+        ]),
+    );
+    expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
+    act(() => useUi.getState().setRepo(null));
+    expect(screen.getByRole('button', { name: 'Generate Code' })).toBeTruthy();
+  });
+
   it('Run on Server is offered once a server is set up (AFD-276)', () => {
     act(() => useUi.getState().setRunner(true));
     render(<TopBar />);

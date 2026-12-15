@@ -6,6 +6,7 @@ import type { DriftItem, NodeCode } from '../../core/drift/types';
 import { modelOf } from '../../core/flow/model';
 import { lensView } from '../../core/lens';
 import type { RunView } from '../../core/protocol';
+import { openHandEdits } from '../../core/view/handEdits';
 import { run } from '../actions';
 import { send } from '../bus';
 import { ago } from '../constants';
@@ -13,7 +14,7 @@ import { runDriftAction } from '../driftActions';
 import { useUi } from '../store';
 import { Fold } from './Fold';
 import { HelpLink } from './HelpLink';
-import { findingNodes, LensFindingRow, listNamesPlaces } from './LensFinding';
+import { findingNodes, hoverProps, LensFindingRow, listNamesPlaces } from './LensFinding';
 import { LensItemRow } from './LensPanel';
 import { ReasonDialog } from './ReasonDialog';
 
@@ -125,6 +126,104 @@ function LastRun({ run: last, nodes }: { run: RunView | null; nodes: NodeCode[] 
 }
 
 /**
+ * AFD-450: generated files edited by hand, first: a save leaves them alone, so the code no longer
+ * follows the design there, and nothing on the canvas said so.
+ */
+function HandEdits() {
+  const edits = useUi((s) => s.handEdits);
+  const doc = useUi((s) => s.snapshot?.doc);
+  const reveal = useUi((s) => s.reveal);
+  const setAccept = useUi((s) => s.setAccept);
+  if (edits.length === 0) return null;
+  const model = doc ? modelOf(doc) : undefined;
+  return (
+    <section className="afd-section" data-hand-edits={openHandEdits(edits).length}>
+      <h3>Edited by hand</h3>
+      <ul className="afd-drift-list">
+        {edits.map((e) => {
+          const steps = e.nodes.filter((id) => model?.nodes.has(id));
+          return (
+            <li
+              key={e.name}
+              className={`afd-drift-item afd-hand-edit${e.accepted ? ' ignored' : ''}`}
+              data-hand-edit={e.name}
+              data-kept={e.accepted ? 'true' : undefined}
+              {...hoverProps(steps)}
+            >
+              <div className="afd-drift-head">
+                <strong className="mono">generated/{e.name}</strong>
+              </div>
+              <p className="afd-drift-detail">
+                Saving the flow leaves this file alone, so it no longer follows the design.
+              </p>
+              {/* AFD-451: kept with a reason: it stops warning and no longer holds a run back. */}
+              {e.accepted ? (
+                <p className="muted afd-drift-ignored" data-hand-edit-kept>
+                  Kept{e.accepted.by ? ` by ${e.accepted.by}` : ''}: {e.accepted.reason}. A run uses
+                  the file as it is; an edit to it or to its steps asks again.{' '}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() =>
+                      void run({ kind: 'clearFindingAccept', finding: e.finding as string })
+                    }
+                  >
+                    Reopen
+                  </button>
+                </p>
+              ) : null}
+              {steps.length > 0 ? (
+                <p className="afd-hand-edit-steps" data-hand-edit-steps>
+                  <span className="muted">Holds the code of</span>
+                  {steps.map((id) => (
+                    <button key={id} type="button" className="link" onClick={() => reveal(id)}>
+                      {model?.nodes.get(id)?.node.title ?? id}
+                    </button>
+                  ))}
+                </p>
+              ) : null}
+              <div className="afd-drift-actions">
+                <button
+                  type="button"
+                  title="What Generate Code would write, against the file as it is"
+                  onClick={() => send({ type: 'handEdit', action: 'diff', file: e.name })}
+                >
+                  Show Changes
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  title="Write this file again from the flow; the edits made by hand are lost"
+                  onClick={() => send({ type: 'handEdit', action: 'overwrite', file: e.name })}
+                >
+                  Overwrite…
+                </button>
+                {e.finding && !e.accepted ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    title="Keep the file as edited: it stops warning and a run uses it, until it or its steps change"
+                    onClick={() =>
+                      setAccept({
+                        id: e.finding as string,
+                        title: `generated/${e.name} stays as edited by hand`,
+                        keep: true,
+                      })
+                    }
+                  >
+                    Keep, with Reason…
+                  </button>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * AFD-449: what the environment cannot run as bound (the Code lens's findings and its lists),
  * beside the drift it belongs with. Shown before a sync too: it needs the catalog, not a compile.
  */
@@ -218,6 +317,7 @@ export function DriftPanel() {
           environment, then compare them with the design.
         </p>
       ) : null}
+      <HandEdits />
       <Environment />
       {drift ? (
         <>
