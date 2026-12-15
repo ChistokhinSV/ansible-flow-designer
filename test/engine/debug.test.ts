@@ -885,7 +885,8 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(fails[1]?.failed).toEqual([
       { host: 'h07', task: '', msg: 'Unreachable', unreachable: true },
     ]);
-    expect(fails[2]?.failed?.map((f) => f.host)).toEqual(['h03', 'h04']);
+    // Hosts of one task fail in the order Ansible's workers report them: either may come first.
+    expect(fails[2]?.failed?.map((f) => f.host).sort()).toEqual(['h03', 'h04']);
   });
 
   it('retry: the step succeeds the second time and the host goes on by ok', () => {
