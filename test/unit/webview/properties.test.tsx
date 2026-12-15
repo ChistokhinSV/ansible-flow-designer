@@ -624,6 +624,64 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       ]);
     });
 
+    it('AFD-456: loop variable and label are fields under the loop; other loop_control stays YAML', async () => {
+      withKeywords({ loop: '{{ interfaces }}', throttle: 1 });
+      const id = await openExecution();
+      const more = () =>
+        [...whenFold().querySelectorAll('details')].find((d) =>
+          d.querySelector('summary')?.textContent?.startsWith('More: loop variable'),
+        ) as HTMLDetailsElement;
+      expect(more().open).toBe(false);
+      more().open = true;
+      const name = screen.getByRole('textbox', { name: /^Loop variable/ });
+      fireEvent.change(name, { target: { value: 'port' } });
+      fireEvent.blur(name);
+      expect(commands()).toEqual([
+        {
+          kind: 'updateNode',
+          id,
+          patch: {
+            keywords: { loop: '{{ interfaces }}', throttle: 1, loop_control: { loop_var: 'port' } },
+          },
+        },
+      ]);
+      cleanup();
+      posted.length = 0;
+
+      // Set: the fold is open and counts them, the YAML box does not repeat them, emptying both
+      // removes the keyword.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { label: '{{ item.name }}' } });
+      await openExecution();
+      expect(more().open).toBe(true);
+      expect(more().querySelector('summary')?.textContent).toBe(
+        'More: loop variable and label · 1 set',
+      );
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toBe('');
+      const label = screen.getByRole('textbox', { name: /^Label/ }) as HTMLInputElement;
+      expect(label.value).toBe('{{ item.name }}');
+      fireEvent.change(label, { target: { value: '' } });
+      fireEvent.blur(label);
+      expect(commands().map((c) => (c as { patch: unknown }).patch)).toEqual([
+        { keywords: { loop: '{{ interfaces }}' } },
+      ]);
+      cleanup();
+
+      // A part with no field keeps the whole map in the YAML box, and the fold says where.
+      withKeywords({ loop: '{{ interfaces }}', loop_control: { loop_var: 'port', pause: 2 } });
+      await openExecution();
+      expect(more().querySelector('[data-keyword-elsewhere="loop_control"]')).toBeTruthy();
+      expect(screen.queryByRole('textbox', { name: /^Loop variable/ })).toBeNull();
+      expect((screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement).value).toContain(
+        'pause: 2',
+      );
+    });
+
+    it('AFD-456: a step without a loop has no loop variable to set', async () => {
+      withKeywords({ when: 'x is defined' });
+      await openExecution();
+      expect(whenFold().textContent).not.toContain('More: loop variable');
+    });
+
     it('keeps the other keywords and their order; an emptied field removes its keyword', async () => {
       withKeywords({
         throttle: 1,

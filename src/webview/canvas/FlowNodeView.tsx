@@ -37,7 +37,7 @@ import { pointDot, pointWords } from '../../core/run/debug';
 import { stepTime } from '../../core/run/view';
 import { codeState } from '../../core/view/codeState';
 import { shownOn } from '../../core/view/find';
-import { subLine } from '../../core/view/nodeFace';
+import { subLine, subLineTitle } from '../../core/view/nodeFace';
 import { changeWords } from '../../core/view/outsideChanges';
 import { portHint } from '../../core/view/portHints';
 import { type ProblemBadge, problemBadges } from '../../core/view/problemBadges';
@@ -682,7 +682,7 @@ const NodeBody = memo(function NodeBody({
           <Title node={node} />
         </div>
         <LensChips id={node.id} />
-        <div className="afd-node-sub" title={subLine(node)}>
+        <div className="afd-node-sub" title={subLineTitle(node)}>
           {subLine(node)}
         </div>
       </>
@@ -743,7 +743,10 @@ const NodeBody = memo(function NodeBody({
   return (
     <>
       {head}
-      <div className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`} title={sub}>
+      <div
+        className={`afd-node-sub${node.impl?.ref || node.condition ? ' mono' : ''}`}
+        title={subLineTitle(node)}
+      >
         {sub}
       </div>
     </>
