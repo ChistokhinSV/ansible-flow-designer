@@ -12,6 +12,7 @@ import {
   outcomeCounts,
   outcomeCountsText,
   recoveryText,
+  stopAllText,
 } from '../../core/run/outcome';
 import { pastRunLabel, runHosts } from '../../core/run/pastRuns';
 import {
@@ -1200,10 +1201,16 @@ function RunEnds({
   const outcomes = hostOutcomes(doc, summary, { stopped });
   const counts = outcomeCounts(doc, outcomes);
   const rolledBack = outcomes.filter((h) => h.recovery);
+  const stopAll = stopAllText(doc, summary, outcomes);
   return (
     <section className="afd-section" data-run-ends={counts.length}>
       <h3>Where hosts ended</h3>
       <p data-run-counts>{outcomeCountsText(counts)}</p>
+      {stopAll ? (
+        <p className="tone-warn" data-run-stop-all>
+          {stopAll}
+        </p>
+      ) : null}
       {rolledBack.length ? (
         <ul className="afd-run-recovery" data-run-recovery={rolledBack.length}>
           {rolledBack.map((h) => (

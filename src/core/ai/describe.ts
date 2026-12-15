@@ -64,7 +64,9 @@ function nodeLine(node: FlowNode, layout?: ShownLayout): string {
     node.disabled ? 'DISABLED (hosts pass through, nothing is generated)' : '',
     node.intent ? `intent: ${node.intent}` : '',
     node.condition ? `condition: ${node.condition}` : '',
-    node.outcome ? `outcome: ${node.outcome}` : '',
+    node.outcome
+      ? `outcome: ${node.outcome}${node.stops_run ? ', STOPS THE RUN for all hosts' : ''}`
+      : '',
     node.result ? `result: ${node.result}` : '',
     node.verifies_recovery ? 'verifies the recovery' : '',
     node.summary ? `summary: ${node.summary.replace(/\s+/g, ' ').trim()}` : '',

@@ -922,6 +922,14 @@ function checkConditions(
       path: [...path, 'result'],
       node: node.id,
     });
+  if (node.stops_run === true && !(node.type === 'end' && node.outcome === 'failed'))
+    add({
+      code: 'stops-not-failed-end',
+      severity: 'warning',
+      message: `${label(node)} is marked to stop the run, and only an end with outcome failed does`,
+      path: [...path, 'stops_run'],
+      node: node.id,
+    });
   if (node.verifies_recovery === true && node.type !== 'task' && node.type !== 'subflow')
     add({
       code: 'verifies-not-step',

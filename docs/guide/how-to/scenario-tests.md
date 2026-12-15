@@ -122,7 +122,9 @@ where every host reaches the end. A scenario has:
 - `approvals`: per approval, `approved` (the default), `rejected`, or `timeout` when the approval
   has that port.
 - `groups`: hosts for the patterns an `inventory_target` names.
-- `expect`: per host, the end node it reaches (`done`, or `subflow/end`), or `<step>.<port>` for an
+- `expect`: per host, the end node it reaches (`done`, or `subflow/end`), `(stopped)` for a host
+  that was still going when [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host),
+  or `<step>.<port>` for an
   output nobody wired, where the host stops. A wired port is no place to stop: the host goes on, so
   expect the end it reaches.
 

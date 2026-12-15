@@ -23,7 +23,13 @@ import {
   retryWarning,
 } from '../run/debug';
 import { type LaunchFacts, parseInput } from '../run/launch';
-import { hostOutcomes, outcomeCounts, outcomeCountsText, recoveryText } from '../run/outcome';
+import {
+  hostOutcomes,
+  outcomeCounts,
+  outcomeCountsText,
+  recoveryText,
+  stopAllText,
+} from '../run/outcome';
 import {
   type FailureFilters,
   type InspectAnswer,
@@ -804,6 +810,11 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
     if (view.state !== 'running' && s.hosts.length) {
       const outcomes = hostOutcomes(model.doc, s, { stopped: !!view.stoppedAt });
       lines.push('', `Where hosts ended: ${outcomeCountsText(outcomeCounts(model.doc, outcomes))}`);
+      const stop = stopAllText(model.doc, s, outcomes);
+      if (stop) lines.push(stop);
+      for (const h of outcomes)
+        if (stop && h.outcome === 'stopped' && h.step)
+          lines.push(`- ${h.name}: stopped ${h.stoppedWhere ?? 'before'} ${h.step.title}`);
       for (const h of outcomes) {
         const recovery = recoveryText(h);
         if (recovery) lines.push(`- ${h.name}: ${recovery}`);

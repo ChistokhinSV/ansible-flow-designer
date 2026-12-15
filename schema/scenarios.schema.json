@@ -99,7 +99,7 @@
           },
           "expect": {
             "type": "object",
-            "description": "Host -> where it must end: an end node key (subflow/end inside a subflow), or <step>.<port> for an output nobody wired.",
+            "description": "Host -> where it must end: an end node key (subflow/end inside a subflow), <step>.<port> for an output nobody wired, or (stopped) for a host still going when an end stopped the run.",
             "additionalProperties": {
               "type": "string"
             }

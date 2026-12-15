@@ -133,7 +133,10 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
   };
 
   let aborted = false;
+  // AFD-460: an end stopped the run: the plays after it take no host.
+  let stoppedAll: RunSummary['stoppedAll'];
   for (const step of plan.steps) {
+    if (stoppedAll) break;
     const hosts = inv.hosts.filter((h) =>
       step.hosts.some((t) => ('start' in t ? start.includes(h) : of(t.group).has(h))),
     );
@@ -276,6 +279,17 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
       }
     }
     if (aborted) break;
+    for (const [port, end] of Object.entries(step.stops ?? {})) {
+      if (stoppedAll || !hosts.some((h) => of(p[port]).has(h))) continue;
+      stoppedAll = { node: end };
+      // Ansible takes a rolling level batch by batch: the hosts of later batches never start.
+      if (step.attribute !== step.node || step.serial)
+        needs.push({
+          code: 'stop-in-batches',
+          node: step.node,
+          message: `${step.label} can stop the run while hosts go in batches: which hosts had started is Ansible's`,
+        });
+    }
   }
 
   const outcome: Record<string, string> = {};
@@ -296,6 +310,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
       unreachable: [],
       hosts: [...seen].sort(),
       stoppedEarly: aborted && failures.length > 0,
+      ...(stoppedAll ? { stoppedAll } : {}),
       timings: {},
       problems,
     },

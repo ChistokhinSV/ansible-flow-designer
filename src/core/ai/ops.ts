@@ -82,6 +82,8 @@ export type Op =
       outcome?: 'success' | 'failed';
       condition?: string;
       summary?: string;
+      /** AFD-460 */
+      stops_run?: boolean;
       /** AFD-459 */
       result?: string;
       verifies_recovery?: boolean;
@@ -104,6 +106,8 @@ export type Op =
       status?: NodeStatus;
       condition?: string | null;
       summary?: string | null;
+      /** AFD-460 */
+      stops_run?: boolean | null;
       /** AFD-459 */
       result?: string | null;
       verifies_recovery?: boolean | null;
@@ -1105,6 +1109,7 @@ export async function applyOps(
             ...(extra?.condition !== undefined ? { condition: extra.condition } : {}),
             ...(extra?.summary !== undefined ? { summary: extra.summary } : {}),
             ...(extra?.result !== undefined ? { result: extra.result } : {}),
+            ...(extra?.stops_run !== undefined ? { stops_run: extra.stops_run } : {}),
             ...(extra?.verifies_recovery !== undefined
               ? { verifies_recovery: extra.verifies_recovery }
               : {}),

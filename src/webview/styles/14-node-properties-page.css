@@ -1174,3 +1174,20 @@
 .afd-batches {
   margin-top: 12px;
 }
+
+/* AFD-460: the question before an end is set to stop the run. */
+.afd-stop-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--afd-failed, currentColor);
+  border-radius: 4px;
+}
+
+.afd-stop-ask-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

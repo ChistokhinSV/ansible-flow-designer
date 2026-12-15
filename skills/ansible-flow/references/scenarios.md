@@ -11,7 +11,7 @@ A scenario says which hosts fail where and the end each host must reach. They li
   - a subflow with steps is forced through its steps.
 - **approvals:** per approval key, `approved` (default), `rejected`, or `timeout` when it has that port, for the whole run.
 - **groups:** inventory groups for an `inventory_target` pattern.
-- **expect:** per host, the end node it reaches (key, or `subflow/end`), or `<step>.<port>` for an output with no wire, where the host stops. A wired port is no place to stop.
+- **expect:** per host, the end node it reaches (key, or `subflow/end`), or `<step>.<port>` for an output with no wire, where the host stops. A wired port is no place to stop. A host still going when an end with `stops_run` stopped the run: `(stopped)`.
 
 How to work with them:
 

@@ -35,6 +35,12 @@ export interface SegmentOutcome {
   waiting: boolean;
   /** The gate had no host: the flow goes on with `finish`. */
   empty: boolean;
+  /**
+   * AFD-460: an end stopped the run before the gate (`afd_stopped_all`): nobody is asked, also
+   * when hosts wait there, and the flow only finishes. `empty` is true too, so a runner that
+   * does not know this word still goes to `finish`.
+   */
+  stopped: boolean;
 }
 
 /** The carried data of a segment's run, from its events (the last stats event's `custom`). */
@@ -47,8 +53,15 @@ export function segmentOutcome(segment: SegmentFile, events: string): SegmentOut
       if (e.event === 'stats' && e.custom) carried = e.custom;
     } catch {}
   }
-  const empty = String(carried.afd_gate_empty).toLowerCase() === 'true';
-  return { carried, waiting: !!segment.gate && !empty && 'afd_hostsets' in carried, empty };
+  const yes = (v: unknown) => String(v).toLowerCase() === 'true';
+  const stopped = yes(carried.afd_stopped_all);
+  const empty = yes(carried.afd_gate_empty) || stopped;
+  return {
+    carried,
+    waiting: !!segment.gate && !empty && 'afd_hostsets' in carried,
+    empty,
+    stopped,
+  };
 }
 
 /**
@@ -244,6 +257,10 @@ function mergeLive(
     unreachable: [...new Set([...earlier.unreachable, ...live.unreachable])],
     // AFD-341: the input values the segments before recorded, and this one's so far.
     ...(earlier.inputs || live.inputs ? { inputs: mergeInputs(earlier.inputs, live.inputs) } : {}),
+    // AFD-460: an end that stopped the run in a segment before this one.
+    ...((earlier.stoppedAll ?? live.stoppedAll)
+      ? { stoppedAll: earlier.stoppedAll ?? live.stoppedAll }
+      : {}),
   });
 }
 

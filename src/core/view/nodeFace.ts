@@ -46,8 +46,10 @@ export function subLine(node: FlowNode): string {
   const shared = node.ref ? `shared v${node.ref.version}` : undefined;
   // AFD-459: what a host that ends here came to, and a step that checks a host after a rollback.
   const result = node.type === 'end' ? node.result?.trim() : undefined;
+  // AFD-460: said in words wherever the node's line is read (the canvas marks it itself).
+  const stops = node.type === 'end' && node.stops_run ? 'stops all' : undefined;
   const verifies = node.verifies_recovery ? 'verifies recovery' : undefined;
-  return [what, result, shared, purposeOf(node), verifies, keywordHint(node.impl)]
+  return [what, stops, result, shared, purposeOf(node), verifies, keywordHint(node.impl)]
     .filter(Boolean)
     .join(' · ');
 }

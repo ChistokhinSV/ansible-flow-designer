@@ -717,6 +717,16 @@ const NodeBody = memo(function NodeBody({
       <>
         <Title node={node} />
         {BAR.has(node.type) ? null : <LensChips id={node.id} />}
+        {node.type === 'end' && node.outcome === 'failed' && node.stops_run ? (
+          // AFD-460: said in words on the canvas: this end stops every host, not only its own.
+          <span
+            className="afd-end-stops"
+            data-end-stops
+            title="A host that ends here stops the run for every host"
+          >
+            stops all
+          </span>
+        ) : null}
         {node.type === 'end' && node.result?.trim() ? (
           // AFD-459: the word a run counts the hosts that end here by, under the end.
           <span

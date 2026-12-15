@@ -293,6 +293,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A result label on a node that is not an end of the flow (an end inside a subflow is an exit): no count shows it.',
     fix: 'Move it to the top-level end (update_node result), or remove it (result: null).',
   },
+  'stops-not-failed-end': {
+    meaning:
+      'A node marked as stopping the run is not an end with outcome failed: nothing stops there.',
+    fix: 'Set the end to failed (update_node outcome: failed), or take the mark off (stops_run: null).',
+  },
   'verifies-not-step': {
     meaning: 'A node marked as verifying a recovery is not a task or a subflow: it checks nothing.',
     fix: 'Take the mark off (update_node verifies_recovery: null).',

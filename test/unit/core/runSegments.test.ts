@@ -89,6 +89,8 @@ describe('AFD-272: segments outside AWX', () => {
       carried,
       waiting: true,
       empty: false,
+      // AFD-460: no end stopped the run.
+      stopped: false,
     });
     expect(segmentOutcome(start, stats({ ...carried, afd_gate_empty: 'True' }))).toMatchObject({
       waiting: false,

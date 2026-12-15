@@ -115,6 +115,34 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   when nothing can be checked.
 - The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.
 
+### Stop the run for every host
+
+By default a failure concerns the host that failed: it goes down its fail port, and the other
+hosts go on. When one failure must halt the whole change (the first upgraded device does not come
+back, a pre-check finds the wrong maintenance window), wire it to an end that stops the run.
+
+1. Select the end and open **Details**.
+2. Set **Outcome** to **failed, and stops the run**, and confirm with **Stop the Run Here**.
+
+The end shows **stops all** on the canvas. When a host reaches it:
+
+- steps that have not started are not started, for any host. A task that is already running
+  finishes: Ansible does not interrupt it;
+- in a subflow that runs in batches, the hosts of the batches still to come never start;
+- an approval after it asks nobody, also when hosts already wait there;
+- the run ends failed. The host that reached the end reads failed; each host that was still going
+  reads **stopped before** its next step. Nothing is rolled back unless a step did it before the
+  end: wire the rollback in front of the end when the hosts need one.
+
+Hosts on a branch beside the failing step may already have passed their step when the stop comes:
+the stop takes effect at the next step that starts.
+
+- Only an end with outcome failed stops a run. On any other node the mark is reported
+  (`stops-not-failed-end`) and does nothing.
+- In the file it is `stops_run: true` on the end. The AI tools set it with `stops_run` on
+  `add_node` and `update_node`.
+- In a [scenario test](scenario-tests.md), a host the stop left behind is expected as `(stopped)`.
+
 ## Choose what an unwired fail port means
 
 A flow says what its authors must do about failures, in the flow's description (click the flow's

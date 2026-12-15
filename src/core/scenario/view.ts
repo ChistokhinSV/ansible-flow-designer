@@ -6,7 +6,7 @@ import { modelOf } from '../flow/model';
 import type { FlowDocument, Ulid } from '../flow/types';
 import type { RunView } from '../protocol';
 import { arrivals } from '../run/view';
-import { byPath, DROPPED, type ScenarioResult } from './scenarios';
+import { byPath, DROPPED, type ScenarioResult, STOPPED } from './scenarios';
 
 /**
  * Where a scenario's host is, in words (AFD-94: round 2, S9, the panel said `reported` and
@@ -15,6 +15,7 @@ import { byPath, DROPPED, type ScenarioResult } from './scenarios';
  */
 export function endWords(doc: FlowDocument, where: string): string {
   if (where === DROPPED) return 'dropped out of the run';
+  if (where === STOPPED) return 'stopped with the run';
   const nodes = byPath(doc);
   const node = nodes.get(where);
   if (node) return node.title || node.key;
@@ -54,9 +55,11 @@ export function missWords(
   const ended =
     m.actual === DROPPED
       ? 'dropped out of the run'
-      : m.actual === 'not run' || m.actual === 'no run'
-        ? 'did not run'
-        : `ended at ${say(m.actual)}`;
+      : m.actual === STOPPED
+        ? 'was stopped with the run'
+        : m.actual === 'not run' || m.actual === 'no run'
+          ? 'did not run'
+          : `ended at ${say(m.actual)}`;
   return `${ended}; the scenario expected ${say(m.expected)}`;
 }
 

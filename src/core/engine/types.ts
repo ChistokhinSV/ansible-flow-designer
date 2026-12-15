@@ -110,6 +110,11 @@ interface StepBase {
   ports: Record<string, string>;
   /** `serial` set on the play (batches). */
   serial: boolean;
+  /**
+   * AFD-460: the ports that lead to an end that stops the run, with that end: a host that takes
+   * one stops the run for every host.
+   */
+  stops?: Record<string, Ulid>;
 }
 
 export type PlanStep =
