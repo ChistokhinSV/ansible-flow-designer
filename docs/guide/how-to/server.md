@@ -154,6 +154,14 @@ the inputs typed there, and the server runs it in the server environment and the
 folder uses (see below), in place of the launch configuration's. A server that does not take those
 runs the work in the configuration's, and the confirmation says so.
 
+## Debug on the server
+
+**Debug on Server** (under the same arrow, or the Command Palette) runs the flow on the server as a
+debug run and opens it in VS Code's debugger: it pauses at your pause points and where a host
+fails, with Variables, Watch and the Debug Console reading the run on the server. In check mode
+your work is sent first when it differs from the server's commit. See
+[Debug a flow](debug-a-flow.md#on-ansible-flow-server).
+
 ## Use the server's environments
 
 **Switch Ansible Environment…** (the Inventory view, the launch dialog's **Change**, the Command

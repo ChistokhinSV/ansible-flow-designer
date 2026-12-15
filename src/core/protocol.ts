@@ -639,6 +639,8 @@ export type WebviewMessage =
   | { type: 'launchAwx' }
   /** AFD-276: run the flow on Ansible Flow Server. */
   | { type: 'launchRunner' }
+  /** AFD-446: debug the flow on Ansible Flow Server (hosts with `runner` and `debugRuns`). */
+  | { type: 'debugRunner' }
   /** AFD-39: stop the run going (terminal task or AWX job). */
   | { type: 'stopRun' }
   /**

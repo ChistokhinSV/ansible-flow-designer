@@ -186,8 +186,22 @@ them, with what the steps read from the flow without going through the subflow's
 
 With **Use the library's copy here** ticked, the subflow here becomes the library's copy: it keeps
 its key, wires, steps and pause points, and gains the `afs://` source. Ctrl+Z takes that back. The
-item is disabled on a copy ("Already from the library") and on a subflow with an error. VS Code
-does not offer it.
+item is disabled on a copy ("Already from the library") and on a subflow with an error.
+
+**In VS Code,** with a server set for the folder, **Save to Library…** on a subflow (its menu on
+the canvas, or its Details) saves it to a library project of that server, for people with edit access (`rw`) to the library project's workspace:
+
+1. Pick the library project (when there are several), the name and the key: the flow is saved as
+   `flows/<key>/<key>.flow.yaml`, one commit by you. A key already taken asks to replace it (the
+   next version) or to choose another.
+2. When the library lacks a role or a file the steps run, the question lists them. **Save and Copy
+   N Files** sends them from this folder into the same commit; **Save Without Them** saves the flow
+   alone, and those steps are drafts there. Only what the steps run is sent, never links, and not
+   more than 500 files or 8 MB.
+3. **Use the Library's Copy Here** then makes the subflow in this flow the library's copy, pinned
+   to that version: an edit Ctrl+Z takes back.
+
+It needs a server that takes a subflow from VS Code; an older one says so.
 
 ## Generated code
 

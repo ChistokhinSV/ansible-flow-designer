@@ -784,6 +784,8 @@ export class FlowSession implements vscode.Disposable {
               .get<boolean>('canvas.expandSubflows') !== false,
           // AFD-276: Run on Server is offered once a server is set up.
           runner: runnerConfigured(this.document.uri),
+          // AFD-446: with a server set up, a subflow can be saved to its library.
+          ...(past || !runnerConfigured(this.document.uri) ? {} : { saveToLibrary: true }),
           wireStyle: wireStyleOf(this.document.uri),
           // AFD-346: VS Code runs flows step by step (a past version is not run).
           ...(past ? {} : { stepRuns: true, debugRuns: true }),
@@ -1094,6 +1096,12 @@ export class FlowSession implements vscode.Disposable {
         break;
       case 'launchRunner':
         await vscode.commands.executeCommand(CMD.runnerLaunch, this.uri);
+        break;
+      case 'saveToLibrary':
+        await vscode.commands.executeCommand(CMD.saveToLibrary, this.uri, m.node);
+        break;
+      case 'debugRunner':
+        await vscode.commands.executeCommand(CMD.runnerDebug, this.uri);
         break;
       case 'stopRun':
         await vscode.commands.executeCommand(CMD.stopRun, this.uri);

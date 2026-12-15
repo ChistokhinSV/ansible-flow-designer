@@ -389,6 +389,12 @@
         "icon": "$(cloud-upload)"
       },
       {
+        "command": "afd.runner.debug",
+        "title": "Debug on Server",
+        "category": "Ansible Flow",
+        "icon": "$(debug-alt)"
+      },
+      {
         "command": "afd.runner.setToken",
         "title": "Set Server Token",
         "category": "Ansible Flow"
@@ -973,6 +979,10 @@
         },
         {
           "command": "afd.runner.launch",
+          "when": "config.afd.runner.url"
+        },
+        {
+          "command": "afd.runner.debug",
           "when": "config.afd.runner.url"
         },
         {
@@ -4854,6 +4864,35 @@
               "inputs": {
                 "type": "object",
                 "description": "Flow input values; the ones left out are asked for. Never put secrets here."
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "server"
+                ],
+                "default": "local",
+                "description": "local: the run goes in this folder's Ansible environment; server: on Ansible Flow Server (afd.runner.url), in its network. In check mode your work is sent when it differs from the server's."
+              },
+              "config": {
+                "type": "string",
+                "description": "target server: the launch configuration's name, when the flow has several."
+              }
+            }
+          },
+          "attach": {
+            "required": [
+              "flow"
+            ],
+            "properties": {
+              "flow": {
+                "type": "string",
+                "description": "The .flow.yaml whose debug run on Ansible Flow Server to attach to.",
+                "default": "${file}"
+              },
+              "run": {
+                "type": "string",
+                "description": "The run's id on the server; left out, the flow's last debug run started from here."
               }
             }
           }
@@ -4877,6 +4916,28 @@
               "name": "Debug flow",
               "flow": "^\"${file}\"",
               "mode": "check"
+            }
+          },
+          {
+            "label": "Ansible Flow: Debug a flow on Ansible Flow Server",
+            "description": "Debug a .flow.yaml in a run on the server, in check mode",
+            "body": {
+              "type": "ansible-flow",
+              "request": "launch",
+              "name": "Debug flow on server",
+              "flow": "^\"${file}\"",
+              "mode": "check",
+              "target": "server"
+            }
+          },
+          {
+            "label": "Ansible Flow: Attach to a debug run on Ansible Flow Server",
+            "description": "Attach to the flow's debug run that goes on the server",
+            "body": {
+              "type": "ansible-flow",
+              "request": "attach",
+              "name": "Attach to server run",
+              "flow": "^\"${file}\""
             }
           }
         ]

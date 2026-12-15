@@ -58,6 +58,14 @@ export interface DebugLaunchArgs {
   inputs?: Record<string, unknown>;
   /** A launch the designer's dialog prepared (its answers, kept by the host, never in the config). */
   launch?: string;
+  /** AFD-446: where the run goes: here (the default) or on Ansible Flow Server. */
+  target?: 'local' | 'server';
+  /** AFD-446: the server's launch configuration, by name, when the flow has several. */
+  config?: string;
+  /** AFD-446: an attach request: the server run's id (the flow's last debug run when left out). */
+  run?: string;
+  /** AFD-446: set by the adapter for an attach request. */
+  attach?: boolean;
 }
 
 export interface DebugFlow {
@@ -82,6 +90,8 @@ export interface DebugHost {
   start(args: DebugLaunchArgs, hooks: DebugRunHooks): Promise<RunView>;
   /** Ends the run going (it is not paused). */
   stop(): Promise<void>;
+  /** AFD-446: leaves a run on a server going, and stops following it. */
+  detach?(): void;
   /** Two file paths name the same file (case-insensitive on Windows). */
   samePath(a: string, b: string): boolean;
   /**
@@ -221,6 +231,8 @@ export class FlowDebugAdapter {
           supportsExceptionInfoRequest: true,
           supportsDelayedStackTraceLoading: true,
           supportsTerminateRequest: true,
+          // AFD-446: an attached session can leave the server's run going (Disconnect).
+          supportTerminateDebuggee: true,
           supportsEvaluateForHovers: false,
           exceptionBreakpointFilters: [
             {
@@ -238,7 +250,9 @@ export class FlowDebugAdapter {
           ],
         });
       case 'launch':
-        return this.launch(req, a as DebugLaunchArgs);
+        return this.launch(req, { ...(a as DebugLaunchArgs), attach: false });
+      case 'attach':
+        return this.launch(req, { ...(a as DebugLaunchArgs), attach: true });
       case 'setBreakpoints':
         return this.setBreakpoints(req, a);
       case 'setFunctionBreakpoints':
@@ -344,8 +358,11 @@ export class FlowDebugAdapter {
       this.event('terminated');
       return;
     }
+    const name = this.flow.doc.flow.name;
     this.output(
-      `Debugging ${this.flow.doc.flow.name} (${this.args.mode === 'real' ? 'real run' : 'check mode'})`,
+      this.args.attach
+        ? `Attaching to the run of ${name} on Ansible Flow Server`
+        : `Debugging ${name}${this.args.target === 'server' ? ' on Ansible Flow Server' : ''} (${this.args.mode === 'real' ? 'real run' : 'check mode'})`,
     );
     this.running = this.host
       .start(this.args, {
@@ -375,6 +392,22 @@ export class FlowDebugAdapter {
   }
 
   private async end(req: Request): Promise<void> {
+    // AFD-446: Disconnect from an attached run leaves it going on the server.
+    if (
+      this.args.attach &&
+      this.host.detach &&
+      req.command === 'disconnect' &&
+      req.arguments?.terminateDebuggee !== true &&
+      this.running &&
+      !this.ended
+    ) {
+      this.ended = true;
+      this.host.detach();
+      this.output('Detached: the run goes on on the server');
+      this.respond(req);
+      this.event('terminated');
+      return;
+    }
     if (this.running && !this.ended) {
       if (this.driver?.paused()) await this.driver.send('stop');
       else await this.host.stop();

@@ -82,6 +82,24 @@ describe('top bar', () => {
     act(() => useUi.getState().setRunner(false));
   });
 
+  it('Debug on Server is offered where debug runs and a server are (AFD-446)', () => {
+    act(() => {
+      useUi.getState().setRunner(true);
+      useUi.getState().setStepRuns(true);
+      useUi.getState().setDebugRuns(true);
+    });
+    render(<TopBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
+    expect(items()).toContain('Debug on Server');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Debug on Server' }));
+    expect(posted.at(-1)).toEqual({ type: 'debugRunner' });
+    act(() => {
+      useUi.getState().setRunner(false);
+      useUi.getState().setStepRuns(false);
+      useUi.getState().setDebugRuns(false);
+    });
+  });
+
   it('runs, exports and the "…" menu; what cannot run says why', () => {
     act(() => useUi.getState().setMode('design'));
     render(<TopBar />);

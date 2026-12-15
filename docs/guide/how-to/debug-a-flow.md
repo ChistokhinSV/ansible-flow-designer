@@ -38,9 +38,56 @@ shown.
 | `mode`        | `check` (check mode, the default) or `real` (asks first, naming the hosts, as Run for Real) |
 | `stopOnEntry` | pause before the first step                                                                 |
 | `inputs`      | flow input values; the ones left out are asked for. Never put a secret here                 |
+| `target`      | `local` (the default) or `server`: see [on Ansible Flow Server](#on-ansible-flow-server)    |
+| `config`      | with `target` `server`: the launch configuration's name, when the flow has several          |
 
 A debug run in check mode is like any check mode run: bound steps report what they would change,
 and a step set to run even in a check (`check_mode: false`) changes the hosts.
+
+## On Ansible Flow Server
+
+A flow that only works in the server's network (its inventory, its credentials, hosts your machine
+cannot reach) is debugged there, from VS Code. Set the server up first:
+[Run on Ansible Flow Server](server.md).
+
+- **Run ▾ › Debug on Server** in the designer's top bar, **Ansible Flow: Debug on Server** in the
+  Command Palette, or a launch configuration with `"target": "server"`.
+- The run goes on the server, with the flow's launch configuration; the session is VS Code's
+  debugger as for a local run: pause points, Step, Continue, Retry, Variables, Watch, the Debug
+  Console and the canvas all work the same.
+- **In check mode your work is sent** when it differs from the server's commit (HEAD not pushed,
+  or uncommitted changes), as **Check My Work on Server** does, so you debug what you see. A real
+  run (`"mode": "real"`) runs the server's commit, asks first, and is refused while your work
+  differs: push it.
+- **With no pause point the run pauses before every step,** the first one included: a run on the
+  server pauses at pause points or at every step.
+- The server decides who may: starting a debug run needs edit access to the flow (or run access
+  where the workspace lets operators debug), and only who started it drives and inspects it. Its
+  secrets stay masked, as on the server's pages.
+
+**Stop** stops the run on the server. To leave it going, attach instead:
+
+```json
+{
+  "type": "ansible-flow",
+  "request": "attach",
+  "name": "Attach to server run",
+  "flow": "${file}"
+}
+```
+
+| Attribute | Meaning                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------- |
+| `flow`    | the `.flow.yaml` whose debug run to attach to                                            |
+| `run`     | the run's id on the server; left out, the flow's last debug run started from this folder |
+
+While attached:
+
+- An attached session takes VS Code's pause points to the run. **Disconnect** leaves the run going
+  on the server; **Stop** ends it.
+- **After a window reload** VS Code attaches again by itself to a debug run it was following, if
+  the run still goes. A pause waits as long as the server allows (an hour unless set otherwise),
+  then the run stops.
 
 ## At a pause
 
