@@ -53,8 +53,16 @@ import { useUi } from '../store';
 import type { PortView } from '../viewModel';
 import { levelView, nextRequirement, STATUS_ORDER } from '../viewModel';
 import { ExprField } from './ExprField';
+import {
+  GROUP_NAMES,
+  KeywordExtras,
+  KeywordFolds,
+  type KeywordGroup,
+  keywordsSetIn,
+} from './KeywordFields';
 import { DetailsReadOnly, useDetailsReadOnly } from './readOnly';
 import { TimingField } from './TimingField';
+import { UndoFold } from './UndoFold';
 import { otherKeywords, WhenLoop } from './WhenLoop';
 
 const HANDLERS: (HandlerKind | '')[] = ['', 'rollback', 'notify', 'retry', 'exclude'];
@@ -763,9 +771,16 @@ export function ExecutionSection({
         format <= (s.formatMax ?? format) &&
         (appliesTo(s, node) || settings[s.key] !== undefined),
     );
-  const groups = SETTING_GROUPS.filter((g) => fields(g).length > 0);
+  // AFD-453: a step that takes task keywords has fields for some in Targeting and Privilege.
+  const takesKeywords = keywords && !keywordsBlocked(node.impl);
+  const extras = (g: SettingGroup): g is KeywordGroup =>
+    takesKeywords && (g === 'Targeting' || g === 'Privilege');
+  const saveKeywords = (next: Record<string, unknown>) =>
+    void updatePatch(node.id, { keywords: Object.keys(next).length ? next : null });
+  const groups = SETTING_GROUPS.filter((g) => fields(g).length > 0 || extras(g));
   const setIn = (group: SettingGroup) =>
-    fields(group).filter((s) => settings[s.key] !== undefined).length;
+    fields(group).filter((s) => settings[s.key] !== undefined).length +
+    (extras(group) ? keywordsSetIn(group, node) : 0);
   // AFD-103 (round 3: R2): Until offers the result's fields, from the module's returns.
   const module = node.impl?.kind === 'module' && node.impl.ref ? node.impl.ref : undefined;
   const doc = useCatalog(module ? { op: 'doc', fqcn: module } : null, `doc:module:${module}`);
@@ -820,7 +835,10 @@ export function ExecutionSection({
             defaultOpen={group === 'Timing' && !!module}
             summary={groupSummary(
               group,
-              fields(group).map((s) => inline(s.label)),
+              [
+                ...fields(group).map((s) => inline(s.label)),
+                ...(extras(group) ? GROUP_NAMES[group] : []),
+              ],
               setIn(group),
             )}
           >
@@ -903,6 +921,22 @@ export function ExecutionSection({
                 </div>
               );
             })}
+            {extras(group) ? (
+              <KeywordExtras
+                group={group}
+                node={node}
+                save={saveKeywords}
+                {...(format >= 2
+                  ? {
+                      moveBecomeUser: (user: string, rest: Record<string, unknown>) =>
+                        void updatePatch(node.id, {
+                          settings: { become_user: user },
+                          keywords: Object.keys(rest).length ? rest : null,
+                        }),
+                    }
+                  : {})}
+              />
+            ) : null}
             {/* AFD-106 (round 3: R10): keeping a become the Access lens flags needs a reason. */}
             {group === 'Privilege' && becomeFlagged ? (
               <p className="muted" data-become-flagged>
@@ -932,6 +966,7 @@ export function ExecutionSection({
           </Fold>
         </section>
       ))}
+      {takesKeywords ? <KeywordFolds node={node} save={saveKeywords} /> : null}
       {keywords ? <TaskKeywords node={node} /> : null}
     </div>
   );
@@ -949,28 +984,21 @@ const KEYWORD_CHIPS: readonly {
   select?: number;
 }[] = [
   {
-    key: 'no_log',
-    line: 'no_log: true',
-    help: 'Keep what the step reads and returns out of logs and run output',
+    key: 'throttle',
+    line: 'throttle: 1',
+    help: 'How many hosts run the task at once',
+    select: 1,
+  },
+  {
+    key: 'delegate_facts',
+    line: 'delegate_facts: true',
+    help: 'With delegate to: facts gathered go to the host the task ran on',
     commit: true,
   },
   {
-    key: 'delegate_to',
-    line: 'delegate_to: localhost',
-    help: 'Run the task on another host (like localhost), once for each host that arrives',
-    select: 'localhost'.length,
-  },
-  {
-    key: 'run_once',
-    line: 'run_once: true',
-    help: 'Run the task on one host only, for all of them',
-    commit: true,
-  },
-  {
-    key: 'check_mode',
-    line: 'check_mode: false',
-    help: 'false: the step runs even in a check (it changes hosts there); true: it never changes them',
-    select: 'false'.length,
+    key: 'async',
+    line: 'async: 600\npoll: 10',
+    help: 'Let a long task run in the background: at most this many seconds, checked every poll seconds',
   },
 ];
 
@@ -1030,7 +1058,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
   const choices = useKeywordChoices(node);
   const added = useRef<Record<string, NonNullable<RefChoice['field']>>>({});
   // AFD-452: the keywords a field shows (When and loop) are edited there; the box holds the rest.
-  const others = otherKeywords(impl?.keywords);
+  const others = otherKeywords(impl?.keywords, impl?.kind);
   const fielded = Object.fromEntries(
     Object.entries(impl?.keywords ?? {}).filter(([k]) => !(k in others)),
   );
@@ -1042,7 +1070,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
       <Fold
         id="execution-keywords"
         open={present.length > 0}
-        summary={`Other keywords: no_log, delegate_to, run_once…${present.length ? ` · ${present.length} set` : ''}`}
+        summary={`Other keywords: throttle, async, connection…${present.length ? ` · ${present.length} set` : ''}`}
       >
         {blocked || !impl ? (
           <div className="afd-field" data-keywords-blocked>
@@ -1091,7 +1119,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
                 if (c.field) added.current = { ...added.current, [c.name]: c.field };
               }}
               value={present.length ? others : undefined}
-              placeholder={'no_log: true\ndelegate_to: localhost'}
+              placeholder={'throttle: 1\nconnection: local'}
               validate={(v) => {
                 if (v === null || v === undefined) return undefined;
                 if (typeof v !== 'object' || Array.isArray(v)) return 'A map of keyword: value';
@@ -1147,6 +1175,7 @@ export function BehaviorSection({
   // failure handling only read there.
   const outer = useDetailsReadOnly();
   const graphOnly = useUi((s) => s.mode === 'code');
+  const flowDoc = useUi((s) => s.snapshot?.doc);
   return (
     <div className="afd-details-page">
       <DetailsReadOnly.Provider value={outer || graphOnly}>
@@ -1160,6 +1189,7 @@ export function BehaviorSection({
           ) : null}
         </fieldset>
       </DetailsReadOnly.Provider>
+      {handled && flowDoc ? <UndoFold node={node} model={modelOf(flowDoc)} /> : null}
       {designable ? (
         <section className="afd-section" data-section="execution">
           <h3>How it runs</h3>

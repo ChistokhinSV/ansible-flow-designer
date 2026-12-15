@@ -168,6 +168,16 @@ export function isRollback(node: FlowNode | undefined): boolean {
  * that step's `undo` binding when it has one, else a step to build.
  */
 function undoSteps(level: Level, source: FlowNode): NodeRecipe[] {
+  return undone(level, source).map((n) => ({
+    type: 'task',
+    title: `Undo ${n.title}`,
+    intent: `Reverse ${n.title} for the failed hosts`,
+    ...(n.undo?.ref ? { impl: n.undo } : {}),
+  }));
+}
+
+/** The steps a Rollback from `source` reverses, newest first: `source` and what led to it. */
+export function undone(level: Level, source: FlowNode): FlowNode[] {
   const byId = new Map(level.nodes.filter(Boolean).map((n) => [n.id, n]));
   const order = [source];
   const seen = new Set([source.id]);
@@ -181,14 +191,7 @@ function undoSteps(level: Level, source: FlowNode): NodeRecipe[] {
       order.push(prev);
     }
   }
-  return order
-    .filter((n) => (n.type === 'task' || n.type === 'subflow') && !isRollback(n))
-    .map((n) => ({
-      type: 'task',
-      title: `Undo ${n.title}`,
-      intent: `Reverse ${n.title} for the failed hosts`,
-      ...(n.undo?.ref ? { impl: n.undo } : {}),
-    }));
+  return order.filter((n) => (n.type === 'task' || n.type === 'subflow') && !isRollback(n));
 }
 
 /** Rollback handler of a level (D-11: one per level walks the undo chain). */

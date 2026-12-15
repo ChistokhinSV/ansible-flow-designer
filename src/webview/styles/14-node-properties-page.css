@@ -935,6 +935,37 @@
   text-decoration-skip-ink: none;
 }
 
+/* AFD-453: name and value rows of a keyword that holds a map (vars, environment). */
+.afd-keyword-pairs {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.afd-keyword-pairs > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+.afd-keyword-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 6px;
+}
+.afd-keyword-pair > :first-child,
+.afd-keyword-pair > .afd-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+/* AFD-454: the undo's own Save and Cancel, under the binding picker it borrows. */
+.afd-undo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
 /* The common task keywords, one click each (AFD-103, round 3: R3). */
 .afd-keyword-chips {
   display: flex;

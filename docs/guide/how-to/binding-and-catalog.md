@@ -134,6 +134,13 @@ edits them in two folds.
 | Changed when    | `changed_when`  | a test; `false` for a step that only reads                               |
 | Failed when     | `failed_when`   | a test                                                                   |
 | On failure      | `ignore_errors` | the host stops and takes the failed port, or carries on through ok_hosts |
+- Under **Repeat for each**, once the step has a loop, the fold **More: loop variable and label**
+  sets `loop_control`: **Loop variable** (`loop_var`) is the name parameters read each item by
+  instead of `item`, and **Label** (`label`) is what the output shows for each item. A
+  `loop_control` with anything else (`index_var`, `pause`, `extended`) stays as YAML under **Other
+  keywords**.
+- On the canvas a step with a condition or a loop says "when", "loop" or "when + loop" under its
+  title. Hover that line to read the condition and what it repeats for.
 - An emptied field removes its keyword. The tests complete as [Jinja in fields](#jinja-in-fields)
   does, with the step's inputs and its own result.
 - A value a field cannot hold (several conditions as a list, a loop written as a list, a
@@ -142,12 +149,32 @@ edits them in two folds.
 - These fields, like the rest of **How it runs**, can also be changed in Code mode: they change
   what the step's task says, not the graph.
 
-**Other keywords** is a YAML map for the rest: `delegate_to`, `run_once`, `no_log`, `check_mode`,
-`environment`, `vars` (module steps) and any other task keyword.
+More keywords have a field in the fold that asks their question:
 
-- **One click for the common ones:** `+ no_log` and `+ run_once` add their line and save it;
-  `+ delegate_to` and `+ check_mode` add theirs and select the value to replace. A keyword already
-  set has its button greyed out.
+| Fold                      | Field             | Keyword         |
+| ------------------------- | ----------------- | --------------- |
+| Targeting                 | Delegate to       | `delegate_to`   |
+| Targeting                 | Run once          | `run_once`      |
+| Privilege                 | Become method     | `become_method` |
+| Privilege                 | Hide output       | `no_log`        |
+| Check and diff            | In a check run    | `check_mode`    |
+| Check and diff            | Show what changed | `diff`          |
+| Variables and environment | Variables         | `vars`          |
+| Variables and environment | Environment       | `environment`   |
+- **In a check run** says what each choice does: as the run, never change hosts (`true`), or run
+  for real in a check too (`false`), which changes hosts.
+- **Variables** and **Environment** are rows of a name and a value: type both and press **Add**;
+  change a value in its row, or remove the row. A role step has no Variables rows: a role's
+  variables are its parameters, in the **Binding** tab. Never put a secret in a value: use a
+  vaulted variable or a credential.
+- A `become_user` written as a keyword is pointed out in **Privilege** with **Move to Become
+  user**, which makes it the field's value (flow format 2).
+
+**Other keywords** is a YAML map for the rest: `throttle`, `async` and `poll`, `connection`,
+`delegate_facts` and any other task keyword.
+
+- **One click for some:** `+ delegate_facts` adds its line and saves it; `+ throttle` and
+  `+ async` add theirs for you to change. A keyword already set has its button greyed out.
 - **The box helps as an editor does:** keys, strings, values and comments are coloured, and the
   Jinja in values too (`when`, `changed_when` and `failed_when` as tests), with the completion list
   of [Jinja in fields](#jinja-in-fields); the line a YAML error names is underlined while you type
@@ -155,8 +182,8 @@ edits them in two folds.
   continues a list after `- item`, and ends the list on an empty item.
 
 ```yaml
-delegate_to: localhost
-run_once: true
+throttle: 1
+connection: local
 ```
 
 - **Hosts a condition skips**, and hosts whose failure `ignore_errors` lets pass, leave through
