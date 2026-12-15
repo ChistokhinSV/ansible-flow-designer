@@ -239,6 +239,58 @@
   min-width: 0;
 }
 
+/* AFD-458: where a script runs and the fields its text declares. */
+.afd-script-takes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+
+.afd-script-takes > p {
+  margin: 0;
+}
+
+.afd-script-fields-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.afd-script-fields-head > h4 {
+  margin: 0;
+}
+
+.afd-script-fields {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Name and facts wrap; the button keeps the row's end; the help text takes a row of its own. */
+.afd-script-fields > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.afd-script-fields > li > button,
+.afd-script-field-added {
+  margin-left: auto;
+}
+
+.afd-script-field-doc {
+  flex-basis: 100%;
+}
+
 .afd-results {
   list-style: none;
   margin: 0;

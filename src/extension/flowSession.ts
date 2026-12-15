@@ -17,6 +17,8 @@ import { openFailPorts } from '../core/flow/openPorts';
 import { quietRepoReads, repoFindings } from '../core/flow/origin';
 import { versionEditFor } from '../core/flow/save';
 import type { SchemaValidator } from '../core/flow/schema';
+import { scriptPath, scriptPathProblem } from '../core/flow/script';
+import { SCRIPT_READ_LIMIT } from '../core/flow/scriptFields';
 import { newFlowText } from '../core/flow/template';
 import type { FlowDocument, Position, Ulid } from '../core/flow/types';
 import { validateFlow } from '../core/flow/validate';
@@ -31,6 +33,7 @@ import type {
   MergeView,
   Notice,
   RunView,
+  ScriptInfo,
   Snapshot,
   WebviewMessage,
 } from '../core/protocol';
@@ -1258,11 +1261,31 @@ export class FlowSession implements vscode.Disposable {
         return catalog.roles(folder);
       case 'playbooks':
         return catalog.playbooks(folder);
+      case 'script':
+        return this.scriptInfo(folder, request.path);
       case 'rebuild':
         await catalog.ready(folder, true);
         return catalog.status(folder);
       case 'names':
         return catalog.names(folder, request.type);
+    }
+  }
+
+  /** AFD-458: a repository script's text; null when it cannot be read. */
+  private async scriptInfo(
+    folder: vscode.WorkspaceFolder,
+    ref: string,
+  ): Promise<ScriptInfo | null> {
+    if (scriptPathProblem(ref)) return null;
+    const path = scriptPath(ref);
+    const file = vscode.Uri.joinPath(folder.uri, path);
+    try {
+      const stat = await vscode.workspace.fs.stat(file);
+      if (stat.type !== vscode.FileType.File || stat.size > SCRIPT_READ_LIMIT) return null;
+      const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
+      return { path, text };
+    } catch {
+      return null;
     }
   }
 

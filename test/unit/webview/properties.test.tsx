@@ -372,6 +372,73 @@ describe('Details: Binding (AFD-43)', () => {
     expect(doc.querySelector('[data-role-vars]')?.textContent).toContain('worker_unit');
   });
 
+  // AFD-458: the fields a script declares are offered; one press makes a field an input of the
+  // step and, for an argument, a part of the command line that reads it.
+  it('offers the fields found in a script and adds one as an input with its argument', async () => {
+    open('post-checks');
+    await answer(catalog);
+    fireEvent.click(screen.getByRole('button', { name: 'Script' }));
+    fireEvent.change(screen.getByLabelText('Script path in the repository'), {
+      target: { value: 'scripts/check_bgp.py' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Use Script' }));
+    await answer((r) =>
+      r.op === 'script'
+        ? {
+            path: r.path,
+            text: [
+              'import argparse, json, os',
+              'p = argparse.ArgumentParser()',
+              'p.add_argument("--site", required=True, help="Site the report is for")',
+              'data = json.loads(os.environ["AFD_INPUT"])',
+              'print(data.get("vrf"))',
+            ].join('\n'),
+          }
+        : catalog(r),
+    );
+    const takes = document.querySelector('[data-script-takes]') as HTMLElement;
+    expect(takes.querySelector('[data-script-runs]')?.getAttribute('data-script-runs')).toBe(
+      'targets',
+    );
+    expect(takes.querySelector('[data-script-field="site"]')?.textContent).toContain('--site');
+    fireEvent.click(within(takes).getByRole('button', { name: 'Add site as an input' }));
+    // Added: no button for it any more, the other field still offers one.
+    expect(takes.querySelector('[data-add-field="site"]')).toBeNull();
+    expect(takes.querySelector('[data-add-field="vrf"]')).toBeTruthy();
+    await act(() => new Promise((r) => setTimeout(r, 800)));
+    const sent = commands()
+      .filter((c) => c.kind === 'setBinding')
+      .at(-1);
+    expect(sent).toMatchObject({
+      kind: 'setBinding',
+      impl: { kind: 'script', params: { args: '--site {{ site | string | quote }}' } },
+      inputs: {
+        site: { type: 'string', required: true, description: 'Site the report is for' },
+      },
+    });
+  });
+
+  it('says so when a script declares nothing or cannot be read', async () => {
+    open('post-checks');
+    await answer(catalog);
+    fireEvent.click(screen.getByRole('button', { name: 'Script' }));
+    const use = (path: string) => {
+      fireEvent.change(screen.getByLabelText('Script path in the repository'), {
+        target: { value: path },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Use Script' }));
+    };
+    use('scripts/hello.py');
+    await answer((r) =>
+      r.op === 'script' ? { path: r.path, text: 'print("hello")\n' } : catalog(r),
+    );
+    expect(document.querySelector('[data-script-nofields]')).toBeTruthy();
+    // A file the host cannot read: nothing to offer, said as that.
+    use('scripts/gone.py');
+    await answer((r) => (r.op === 'script' ? null : catalog(r)));
+    expect(document.querySelector('[data-script-unread]')).toBeTruthy();
+  });
+
   // AFD-416: a script path the flow cannot run is refused at the field, and one the host refuses
   // is not left staged as if bound: the path field shows again.
   it('a script path that cannot run stays in the field; a refused one is not staged', async () => {
