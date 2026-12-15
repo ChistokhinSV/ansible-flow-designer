@@ -8,6 +8,7 @@ export const CMD = {
   completeIds: 'afd.flow.completeIds',
   upgradeFormat: 'afd.flow.upgradeFormat',
   insertShared: 'afd.flow.insertShared',
+  saveToLibrary: 'afd.flow.saveToLibrary',
   updateShared: 'afd.flow.updateShared',
   unlinkShared: 'afd.flow.unlinkShared',
   /** AFD-293: Expand into Subflow on a role step, or Update Expanded Role; from the designer. */
