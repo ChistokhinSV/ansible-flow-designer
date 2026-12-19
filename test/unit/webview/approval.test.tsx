@@ -387,7 +387,7 @@ describe('a summary the run computed (AFD-439)', () => {
     );
     render(<NodeRunPanel id={id('gate')} />);
     const shown = document.querySelector(`[data-run-summary="${id('gate')}"]`);
-    expect(shown?.textContent).toBe('2 hosts will change: h01, h02');
+    expect(shown?.textContent?.trim()).toBe('2 hosts will change: h01, h02');
     expect(shown?.querySelector('strong')?.textContent).toBe('2 hosts');
     cleanup();
 
@@ -399,8 +399,9 @@ describe('a summary the run computed (AFD-439)', () => {
           ...(base.summary as NonNullable<RunView['summary']>),
           summaries: {
             [id('gate')]: '2 hosts will change: h01, h02',
-            // HTML stays text here: a server's page renders it.
-            [id('done')]: 'Changed <b>2</b> hosts.\n\n- h01\n- h02',
+            // AFD-464: its HTML as a server's page shows it; styles only when trusted.
+            [id('done')]:
+              '<p style="color:red;">Changed <b>2</b> hosts.</p><script>window.hit = 1</script>\n\n- h01\n- h02',
           },
         },
       }),
@@ -410,9 +411,17 @@ describe('a summary the run computed (AFD-439)', () => {
     const blocks = [...all.querySelectorAll('[data-run-summary]')];
     // The end first: it is the run's result.
     expect(blocks.map((b) => b.getAttribute('data-run-summary'))).toEqual([id('done'), id('gate')]);
-    expect(blocks[0]?.textContent).toContain('Changed <b>2</b> hosts.');
-    expect(blocks[0]?.querySelector('b')).toBeNull();
+    expect(blocks[0]?.textContent).toContain('Changed 2 hosts.');
+    expect(blocks[0]?.querySelector('b')?.textContent).toBe('2');
+    expect(blocks[0]?.querySelector('script, [style]')).toBeNull();
     expect(blocks[0]?.querySelectorAll('li')).toHaveLength(2);
+    // Trusted (afd.run.summaryHtml): the style stays; a script never.
+    act(() => useUi.setState({ summaryHtml: 'trusted' }));
+    expect(blocks[0]?.isConnected).toBe(true);
+    const styled = document.querySelector(`[data-run-summary="${id('done')}"] .afd-summary-html p`);
+    expect(styled?.getAttribute('style')).toBe('color:red;');
+    expect(document.querySelector('[data-run-summaries] script')).toBeNull();
+    act(() => useUi.setState({ summaryHtml: 'safe' }));
     // AFD-459: an ended run says where its hosts ended, each counted once.
     expect(document.querySelector('[data-run-counts]')?.textContent).toMatch(/^2 hosts: /);
     cleanup();

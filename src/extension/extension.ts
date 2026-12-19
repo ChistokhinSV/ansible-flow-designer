@@ -193,6 +193,9 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
       // AFD-294: open designers redraw their wires at once.
       if (e.affectsConfiguration('afd.canvas.wireStyle'))
         for (const s of host.sessions.values()) s.wireStyleChanged();
+      // AFD-464: open designers render summaries at the new level.
+      if (e.affectsConfiguration('afd.run.summaryHtml'))
+        for (const s of host.sessions.values()) s.summaryHtmlChanged();
       // AFD-284: a server set up now: open designers follow it.
       if (e.affectsConfiguration('afd.runner')) host.server.retry();
       // AFD-438: another server environment: its modules are the catalog now.

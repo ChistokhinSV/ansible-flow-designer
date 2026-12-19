@@ -23,6 +23,9 @@ import type { OutsideMarks } from './view/outsideChanges';
 import type { ServerChange } from './view/serverChange';
 import type { Path } from './yaml/parse';
 
+/** AFD-464: how much HTML a run's summaries may use: safe (the default) or trusted. */
+export type SummaryHtml = 'safe' | 'trusted';
+
 export interface Snapshot {
   /** TextDocument version this snapshot was built from. */
   docVersion: number;
@@ -417,6 +420,12 @@ export type HostMessage =
       /** AFD-294 (`afd.canvas.wireStyle`): how the canvas draws wires. */
       wireStyle?: 'stepped' | 'curved';
       /**
+       * AFD-464 (`afd.run.summaryHtml`): how much HTML the run's summaries may use. Unset: safe
+       * (text marks, lists, tables, links); trusted also keeps styles and pictures. The host's
+       * page must allow style attributes and https pictures for trusted to show them.
+       */
+      summaryHtml?: SummaryHtml;
+      /**
        * AFD-346: the host runs flows step by step (VS Code): Run Step by Step, Step, Continue,
        * Pause and pause points show. A server's pages do not set it yet (AFS-177).
        */
@@ -481,6 +490,8 @@ export type HostMessage =
   | { type: 'pausePoints'; points: Ulid[]; settings?: PausePoint[]; failures?: FailureFilters }
   /** AFD-294: the wire style setting changed. */
   | { type: 'wireStyle'; style: 'stepped' | 'curved' }
+  /** AFD-464: the summary HTML setting changed. */
+  | { type: 'summaryHtml'; level: SummaryHtml }
   /** AFD-73: the user's first-flow progress (tour keys reached) and whether the checklist is hidden. */
   | { type: 'firstFlow'; hidden: boolean; done: string[] }
   /** Test mode: asks the webview for a summary of its DOM. */

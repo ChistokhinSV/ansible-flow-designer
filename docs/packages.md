@@ -494,9 +494,15 @@ text, Markdown with HTML allowed).
   runner that waits at a gate reads the stats of the segment that ended there.
 - `summarizeRun` puts them in `RunSummary.summaries`; a host that shows a waiting approval before
   the run has a summary of its own sets `RunApproval.summary`.
-- The canvas shows them in the Run panel and a step's Run tab as plain Markdown, never as HTML;
-  with `hostToolbar: true` it shows none, the page does. A page that renders the HTML must
-  sanitise it: the text comes from the flow and from values of the run.
+- The canvas shows them in the Run panel and a step's Run tab as Markdown and HTML through an
+  allowlist; with `hostToolbar: true` it shows none, the page does. A page that renders the HTML
+  must sanitise it too: the text comes from the flow and from values of the run.
+- `summaryHtml` in `config` says how much HTML: `safe` (the default: text marks, lists, tables,
+  headings, links) or `trusted` (also `style` and `class` attributes and pictures from `https` or
+  inline `data:` images). Scripts, event handlers, forms, frames and `<style>` elements are
+  removed at both levels. A host that sends `trusted` must let its page load style attributes
+  (`style-src-attr 'unsafe-inline'`) and `https:` pictures, or they stay hidden. A
+  `{ type: 'summaryHtml', level }` message changes it later; designers before 1.4 ignore both.
 
 What a viewer host answers:
 

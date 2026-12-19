@@ -40,7 +40,9 @@ const MCP_BUDGET = 1280 * 1024;
 // End result labels and recovery (AFD-459) had 32 bytes left: the product owner raised it to
 // 1,440 KB for the End that stops a run (AFD-460).
 const EXTENSION_BUDGET = 1440 * 1024;
-const WEBVIEW_BUDGET = 1216 * 1024;
+// AFD-464: summaries rendered as the server's pages do (marked and DOMPurify, about 62 KB) took
+// the webview to 1,262 KB: the product owner raised its budget to 1,280 KB.
+const WEBVIEW_BUDGET = 1280 * 1024;
 
 /** Fails a production build when a bundle grew past its budget. */
 function checkBudget(file, budget) {
