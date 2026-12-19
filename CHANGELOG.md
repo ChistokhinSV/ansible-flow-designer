@@ -57,6 +57,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- Runs in a WSL distribution failed at the start with "Local RPC server did not start" with recent ansible-core in WSL 1: the run's temporary files now stay inside the distribution.
 - The launch dialog's inventory groups wrap onto more lines instead of running off to the right, and an inventory with more than a dozen groups offers the rest under **N more** (they could not be picked there).
 - Debugging: a list item asked for by an index sent as text (`"0"`, as some hosts and tool callers send it) is found, not answered with "no such variable"; a missing item is named as it is written (`cabling[3].tor`).
 - An input's default that holds a template (`{{ groups['lab'] }}`, `registry.example.com/app:{{ version }}`) is rendered in the generated code; it reached the step as the template's text, so a role expanded into a subflow broke its templated defaults.
