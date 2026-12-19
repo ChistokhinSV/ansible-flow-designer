@@ -46,7 +46,7 @@ import {
 import { shownOn, trailOf } from '../../core/view/find';
 import { run as runCommand } from '../actions';
 import { send } from '../bus';
-import { MarkdownView } from '../canvas/MarkdownView';
+import { SummaryHtml } from '../canvas/SummaryHtml';
 import { ago } from '../constants';
 import { useEditable } from '../editActions';
 import { HostInputsRow } from '../properties/RunValues';
@@ -641,6 +641,7 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
   const run = useUi((s) => s.run);
   const r = useUi((s) => s.runNodes?.[id]);
   const hostToolbar = useUi((s) => s.hostToolbar);
+  const summaryLevel = useUi((s) => s.summaryHtml);
   const approval = approvalOf(run, id);
   // AFD-439: what this step told the person, from the run's stats or, while it waits, the host.
   const said = run?.summary?.summaries?.[id] ?? run?.approvals?.[id]?.summary;
@@ -922,7 +923,7 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
       )}
       {said && !hostToolbar ? (
         <section className="afd-run-summary" data-run-summary={id}>
-          <MarkdownView text={said} />
+          <SummaryHtml text={said} level={summaryLevel} />
         </section>
       ) : null}
       {approval && run?.awx ? (
@@ -1230,11 +1231,12 @@ function RunEnds({
 }
 
 /**
- * AFD-439: what the run's end steps (and approvals) said, as the run rendered it. Markdown as the
- * notes on the canvas show it: HTML in it stays text here (a server's page renders it).
+ * AFD-439: what the run's end steps (and approvals) said, as the run rendered it. AFD-464: its
+ * Markdown and HTML as a server's page shows it, at the level of `afd.run.summaryHtml`.
  */
 function RunSummaries({ summaries }: { summaries: Record<Ulid, string> }) {
   const doc = useUi((s) => s.snapshot?.doc);
+  const level = useUi((s) => s.summaryHtml);
   // A host with its own run page says it there.
   const hostToolbar = useUi((s) => s.hostToolbar);
   const model = doc ? modelOf(doc) : undefined;
@@ -1251,7 +1253,7 @@ function RunSummaries({ summaries }: { summaries: Record<Ulid, string> }) {
           {said.length > 1 || s.node?.type !== 'end' ? (
             <p className="muted">{s.node?.title ?? s.id}</p>
           ) : null}
-          <MarkdownView text={s.text} />
+          <SummaryHtml text={s.text} level={level} />
         </div>
       ))}
     </section>

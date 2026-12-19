@@ -430,6 +430,12 @@ export class FlowSession implements vscode.Disposable {
 
   /** Builds again for the same text: a file it depends on changed (a shared subflow's source). */
   /** AFD-294: the wire style setting changed: open panels redraw their wires. */
+  /** AFD-464: open designers render summaries at the new level (the page's policy at reopening). */
+  summaryHtmlChanged(): void {
+    const level = summaryHtmlOf();
+    for (const p of this.readyPanels) this.post(p, { type: 'summaryHtml', level });
+  }
+
   wireStyleChanged(): void {
     const style = wireStyleOf(this.document.uri);
     for (const p of this.readyPanels) this.post(p, { type: 'wireStyle', style });
@@ -632,7 +638,7 @@ export class FlowSession implements vscode.Disposable {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview')],
     };
-    panel.webview.html = webviewHtml(panel.webview, this.deps.extensionUri);
+    panel.webview.html = webviewHtml(panel.webview, this.deps.extensionUri, summaryHtmlOf());
     const sub = panel.webview.onDidReceiveMessage((m: WebviewMessage) => {
       // AFD-165: a message of the wrong shape is refused before any handler reads it.
       const bad = messageProblem(m);
@@ -811,6 +817,7 @@ export class FlowSession implements vscode.Disposable {
           // AFD-446: with a server set up, a subflow can be saved to its library.
           ...(past || !runnerConfigured(this.document.uri) ? {} : { saveToLibrary: true }),
           wireStyle: wireStyleOf(this.document.uri),
+          summaryHtml: summaryHtmlOf(),
           // AFD-346: VS Code runs flows step by step (a past version is not run).
           ...(past ? {} : { stepRuns: true, debugRuns: true }),
           ...(past
@@ -963,9 +970,13 @@ export class FlowSession implements vscode.Disposable {
         // page makes up: the webview shows the file's own text.
         const doc = this.built?.parsed.doc;
         const known =
-          doc &&
-          [...modelOf(doc).annotations.values()].some((e) =>
-            linksOf(e.annotation.text).includes(m.url),
+          (doc &&
+            [...modelOf(doc).annotations.values()].some((e) =>
+              linksOf(e.annotation.text).includes(m.url),
+            )) ||
+          // AFD-464: or a link in what the run's ends and approvals said, which the panel shows.
+          Object.values(this.lastRun?.summary?.summaries ?? {}).some(
+            (text) => typeof text === 'string' && !!m.url && text.includes(m.url),
           );
         if (known && isWebLink(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url));
         break;
@@ -1881,6 +1892,15 @@ export function layoutDirection(): LayoutDirection {
   return vscode.workspace.getConfiguration('afd.canvas').get<LayoutDirection>('direction') === 'LR'
     ? 'LR'
     : 'TB';
+}
+
+/**
+ * AFD-464: how much HTML a run's summaries may use (`afd.run.summaryHtml`). The user's own
+ * setting only: a workspace's flows must not raise their own trust.
+ */
+export function summaryHtmlOf(): 'safe' | 'trusted' {
+  const set = vscode.workspace.getConfiguration('afd.run').inspect<string>('summaryHtml');
+  return set?.globalValue === 'trusted' ? 'trusted' : 'safe';
 }
 
 /** AFD-294: how the canvas draws wires (`afd.canvas.wireStyle`). */

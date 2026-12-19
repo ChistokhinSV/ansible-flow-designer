@@ -142,3 +142,10 @@ the extension host and the MCP server, and the run-value reduction into the host
 candidate 1.0.2-rc.3 crossed both budgets: `extension.js` at 1,268 KB of 1,248 KB, `mcp.js` at
 1,249 KB of 1,216 KB. The product owner raised them to 1,312 KB and 1,280 KB rather than load the
 index lazily. The webview stays at 1,216 KB (999 KB used).
+
+## Amendment: webview 1,280 KB (AFD-464, 2026-12-19)
+
+The Run panel renders a run's summaries as Markdown and HTML through an allowlist, with the same
+two libraries as Ansible Flow Server's pages (marked and DOMPurify, about 62 KB), so a summary
+reads the same in both. The webview's `index.js` reached 1,262 KB of 1,216 KB. The product owner
+raised its budget to 1,280 KB rather than keep a renderer of the designer's own.

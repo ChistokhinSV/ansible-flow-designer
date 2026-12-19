@@ -257,6 +257,8 @@ interface UiState {
   expandSubflows: boolean;
   /** AFD-294 (`afd.canvas.wireStyle`): wires stepped (right angles) or curved. */
   wireStyle: 'stepped' | 'curved';
+  /** AFD-464 (`afd.run.summaryHtml`): how much HTML the run's summaries may use. */
+  summaryHtml: 'safe' | 'trusted';
   setWireStyle(style: 'stepped' | 'curved'): void;
   /** The subflows expanded in place: a view, never stored. */
   expandedSubflows: Ulid[];
@@ -547,6 +549,7 @@ export const useUi = create<UiState>((set, get) => ({
   embed: { runShown: false, mayRun: true, mayStop: true, words: 'designer', pastShown: false },
   expandSubflows: false,
   wireStyle: 'stepped',
+  summaryHtml: 'safe',
   expandedSubflows: [],
   firstFlow: null,
   selection: {},

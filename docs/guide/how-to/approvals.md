@@ -67,6 +67,11 @@ one too: what the finished run says. Set it in the node's Details (**Summary**),
 - Where it shows: for an approval, with the question, where the runner asks a person (Ansible Flow
   Server), and in the step's Run tab; for an end, in the Run panel under **Summary**. AWX keeps
   showing the `message` as the approval's description: it cannot render one per run.
+- What it may use: Markdown and HTML for text marks, lists, tables, headings and links. Styles and
+  pictures (`<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`, `<img>` from
+  `https`) show only when you trust the HTML: the setting **Ansible Flow: Run: Summary HTML**
+  (`afd.run.summaryHtml`) set to `trusted` in VS Code, and **Summary HTML** set to `trusted` on
+  Ansible Flow Server. Scripts, forms and frames are always removed.
 - On any other step, or on an end inside a subflow (an exit), nothing shows it
   (`summary-not-shown`).
 
