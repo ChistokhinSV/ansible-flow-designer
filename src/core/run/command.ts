@@ -93,6 +93,20 @@ export interface Paths {
 const join = (a: string, b: string) => `${a.replace(/[\\/]+$/, '')}/${b}`;
 
 /**
+ * AFD-463: the run's temporary folder. In WSL it is the distribution's own /tmp, not the run's
+ * folder on this machine's drive (/mnt/c...): ansible-core's controller binds a Unix socket in
+ * TMPDIR at start, which WSL 1 cannot make on a Windows drive ("Local RPC server did not start").
+ * Named by the run's folder, not the run's process name, so WSL_STOP's search never matches it.
+ */
+const tempIn = (env: Environment, runDir: string): string =>
+  env.kind === 'wsl'
+    ? `/tmp/afd-tmp-${runDir
+        .replace(/[\\/]+$/, '')
+        .split(/[\\/]/)
+        .pop()}`
+    : join(runDir, 'tmp');
+
+/**
  * A Windows path as WSL sees it (AFD-75): `C:\x` is `/mnt/c/x`, and a path inside a distribution
  * (`\\wsl$\Ubuntu\home`, `\\wsl.localhost\Ubuntu\home`) is `/home`. Anything else stays as it is.
  */
@@ -471,7 +485,7 @@ export function runProcess(
   const trap = `trap 'rm -rf ${temps.join(' ')}' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
   const script = setup.length ? `${trap}; ${setup.join(' && ')} && ${line}` : line;
   const variables = runEnv(probeDir, runDir, root, request);
-  if (own) variables.TMPDIR = variables.ANSIBLE_LOCAL_TEMP = join(runDir, 'tmp');
+  if (own) variables.TMPDIR = variables.ANSIBLE_LOCAL_TEMP = tempIn(env, runDir);
   if (inContainer) {
     const args = containerBase(env, paths, name);
     args.push('-v', `${request.runDir}:${CONTAINER.run}`);
@@ -527,7 +541,7 @@ export function runProcess(
       args: [...wslArgs(env, root), 'env', ...vars, 'sh', '-c', `${WSL_PROFILE}; ${script}`, name],
       env: pass.length ? { WSLENV: pass.join(':') } : {},
       stop: wslStop(env, name),
-      temp: join(request.runDir, 'tmp'),
+      // The folder is inside the distribution: the trap and WSL_STOP remove it there.
     };
   }
   return {

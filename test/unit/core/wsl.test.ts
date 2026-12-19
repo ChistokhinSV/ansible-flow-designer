@@ -107,6 +107,31 @@ describe('the WSL environment (AFD-75)', () => {
     expect(spec.cwd).toBeUndefined();
   });
 
+  it('AFD-463: the run temporary folder is the distribution own /tmp, not a Windows drive', () => {
+    const spec = runProcess(
+      env,
+      paths,
+      {
+        playbook: 'g/x.yml',
+        check: true,
+        runDir: 'C:\\runs\\01RUN',
+        vault: false,
+        hasConfig: false,
+      },
+      'afd-run-01run',
+    );
+    // ansible-core binds a Unix socket in TMPDIR at start: WSL 1 cannot on /mnt/c.
+    expect(spec.args).toContain('TMPDIR=/tmp/afd-tmp-01RUN');
+    expect(spec.args).toContain('ANSIBLE_LOCAL_TEMP=/tmp/afd-tmp-01RUN');
+    expect(spec.args.join(' ')).not.toMatch(/TMPDIR=\/mnt\//);
+    // The run shell makes it and its trap removes it; nothing on this machine to remove.
+    expect(spec.args.at(-2)).toContain(`trap 'rm -rf "$TMPDIR"' EXIT;`);
+    expect(spec.args.at(-2)).toContain('mkdir -p "$TMPDIR"');
+    expect(spec.temp).toBeUndefined();
+    // Not named like the run process, so the stop search never takes it for the run.
+    expect(spec.args.filter((a) => a.startsWith('TMPDIR=')).join()).not.toContain('afd-run-01run');
+  });
+
   it('the catalog cache and a scenario run folder on /mnt too', () => {
     expect(insidePaths(env, { ...paths, run: 'C:\\runs\\2', cache: 'C:\\cache' })).toEqual({
       root: '/mnt/c/HOME/my repo',
