@@ -34,6 +34,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- **Where a run goes is said:** with Ansible Flow Server set up, the run menu reads **Run on Server (afs.example.com)**, and **Run** and **Run for Real…** name the local environment they run in (`WSL: Debian`). **Switch Ansible Environment…** shows its two choices under **Runs here** and **Modules and checks from Ansible Flow Server (runs stay here)**.
 - **Operations, and Ansible Flow Server 1.4:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 1.4 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
   - "Launch configuration" reads "Operation" in the pick, the confirmations and the messages; **New launch configuration…** is **New operation…**.
   - **Save as Launch Configuration…** in the launch dialog is **Save as Operation…**.

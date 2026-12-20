@@ -59,7 +59,11 @@ export async function switchEnvironment(
   const serverItems: Pick[] = [];
   if (folder && secrets && runnerConfigured(folder.uri)) {
     const listed = await serverEnvironments(folder.uri, secrets);
-    serverItems.push({ label: 'Ansible Flow Server', kind: vscode.QuickPickItemKind.Separator });
+    // AFD-465: a second tick here is not where runs go: the header says so.
+    serverItems.push({
+      label: 'Modules and checks from Ansible Flow Server (runs stay here)',
+      kind: vscode.QuickPickItemKind.Separator,
+    });
     if ('error' in listed)
       serverItems.push({
         label: "The server's environments are not offered",
@@ -81,6 +85,10 @@ export async function switchEnvironment(
         });
   }
   const items: Pick[] = [
+    // AFD-465: where Run goes; Run on Server, in the run menu, goes to the server.
+    ...(serverItems.length
+      ? [{ label: 'Runs here', kind: vscode.QuickPickItemKind.Separator } as Pick]
+      : []),
     ...choices.map(
       (choice): Pick => ({
         label: choice.label,

@@ -114,7 +114,10 @@ function useHost() {
         ui.setExpandSubflows(m.expandSubflows === true);
         if (m.expandSubflows === true) restoreExpanded();
         if (m.wireStyle) ui.setWireStyle(m.wireStyle);
-        useUi.setState({ summaryHtml: m.summaryHtml === 'trusted' ? 'trusted' : 'safe' });
+        useUi.setState({
+          summaryHtml: m.summaryHtml === 'trusted' ? 'trusted' : 'safe',
+          runWhere: m.runWhere ?? {},
+        });
         if (m.past) enterPast(m.past);
         else if (m.viewer) enterViewer();
         ui.setEmbed(m.embed);
@@ -122,6 +125,8 @@ function useHost() {
         ui.setWireStyle(m.style);
       } else if (m.type === 'summaryHtml') {
         useUi.setState({ summaryHtml: m.level === 'trusted' ? 'trusted' : 'safe' });
+      } else if (m.type === 'runWhere') {
+        useUi.setState({ runWhere: m.where });
       } else if (m.type === 'firstFlow') {
         ui.setFirstFlow({ hidden: m.hidden, done: m.done });
       } else if (m.type === 'reveal' || m.type === 'revealNode') {

@@ -33,6 +33,7 @@ import type {
   MergeView,
   Notice,
   RunView,
+  RunWhere,
   ScriptInfo,
   Snapshot,
   WebviewMessage,
@@ -68,7 +69,7 @@ import type { CatalogService } from './catalog/catalogService';
 import { generatedDir } from './codegen';
 import { CMD } from './commands/ids';
 import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
-import type { ProbeManager } from './env/environment';
+import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
 import { choose, finish, mergeView, type WaitingMerge, waitingMerge } from './flowMerge';
 import { authorName } from './gitHead';
@@ -428,14 +429,34 @@ export class FlowSession implements vscode.Disposable {
     return !!doc && [...modelOf(doc).nodes.values()].some((e) => !!e.node.ref);
   }
 
-  /** Builds again for the same text: a file it depends on changed (a shared subflow's source). */
-  /** AFD-294: the wire style setting changed: open panels redraw their wires. */
   /** AFD-464: open designers render summaries at the new level (the page's policy at reopening). */
   summaryHtmlChanged(): void {
     const level = summaryHtmlOf();
     for (const p of this.readyPanels) this.post(p, { type: 'summaryHtml', level });
   }
 
+  /** AFD-465: where Run and Run on Server go, for the run menu's words. */
+  private runWhere(): RunWhere {
+    const env = environmentFor(this.document.uri);
+    const url = vscode.workspace
+      .getConfiguration('afd', this.document.uri)
+      .get<string>('runner.url');
+    let server: string | undefined;
+    try {
+      server = url ? new URL(url).host : undefined;
+    } catch {
+      server = undefined;
+    }
+    return { ...(env.ok ? { here: env.env.label } : {}), ...(server ? { server } : {}) };
+  }
+
+  /** AFD-465: the local environment or the server set up changed: the run menu says so. */
+  runWhereChanged(): void {
+    const where = this.runWhere();
+    for (const p of this.readyPanels) this.post(p, { type: 'runWhere', where });
+  }
+
+  /** AFD-294: the wire style setting changed: open panels redraw their wires. */
   wireStyleChanged(): void {
     const style = wireStyleOf(this.document.uri);
     for (const p of this.readyPanels) this.post(p, { type: 'wireStyle', style });
@@ -456,6 +477,7 @@ export class FlowSession implements vscode.Disposable {
     return library.cached(this.uri);
   }
 
+  /** Builds again for the same text: a file it depends on changed (a shared subflow's source). */
   async recheck(): Promise<void> {
     this.built = undefined;
     this.building = undefined;
@@ -818,6 +840,7 @@ export class FlowSession implements vscode.Disposable {
           ...(past || !runnerConfigured(this.document.uri) ? {} : { saveToLibrary: true }),
           wireStyle: wireStyleOf(this.document.uri),
           summaryHtml: summaryHtmlOf(),
+          runWhere: this.runWhere(),
           // AFD-346: VS Code runs flows step by step (a past version is not run).
           ...(past ? {} : { stepRuns: true, debugRuns: true }),
           ...(past

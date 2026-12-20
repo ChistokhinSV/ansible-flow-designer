@@ -103,6 +103,28 @@ describe('top bar', () => {
     act(() => useUi.getState().setRunner(false));
   });
 
+  it('says where Run and Run on Server go (AFD-465)', () => {
+    act(() => {
+      useUi.getState().setRunner(true);
+      useUi.setState({ runWhere: { here: 'WSL: Debian', server: 'afs.example.com' } });
+    });
+    render(<TopBar />);
+    const run = document.querySelector('.afd-split > button') as HTMLElement;
+    expect(run.title).toContain('here, in the local Ansible environment (WSL: Debian)');
+    expect(run.title).toContain('Run on Server is in the menu');
+    fireEvent.click(screen.getByRole('button', { name: 'More run options' }));
+    expect(items()).toContain('Run on Server (afs.example.com)');
+    expect(screen.getByRole('menuitem', { name: 'Run for Real…' }).getAttribute('title')).toContain(
+      'here (WSL: Debian)',
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Run on Server (afs.example.com)' }));
+    expect(posted.at(-1)).toEqual({ type: 'launchRunner' });
+    act(() => {
+      useUi.getState().setRunner(false);
+      useUi.setState({ runWhere: {} });
+    });
+  });
+
   it('Debug on Server is offered where debug runs and a server are (AFD-446)', () => {
     act(() => {
       useUi.getState().setRunner(true);
