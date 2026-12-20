@@ -207,6 +207,19 @@ export function yamlColours(line: string, bare = false): ColouredText[] {
 }
 
 /**
+ * AFD-466: a line of template text (a summary, an approval's message): `{{ }}`, `{% %}` and `{# #}`
+ * in colours, the rest as written. Each line is read on its own, as the YAML box reads values.
+ */
+export function textColours(line: string): ColouredText[] {
+  return JINJA.test(line) ? jinjaPieces(line, false, undefined, undefined) : [{ text: line }];
+}
+
+/** AFD-466: the Jinja the caret is in on a line of template text: the whole line, as a template. */
+export function textJinjaAt(line: string): { text: string; base: number; opts: ScanOptions } {
+  return { text: line, base: 0, opts: { mode: 'template' } };
+}
+
+/**
  * The top-level key each line belongs to (AFD-224): its own, or the one above it for an indented
  * line or a list item, so the items of `when:` are bare expressions too.
  */

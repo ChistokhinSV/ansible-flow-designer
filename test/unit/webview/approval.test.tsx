@@ -371,6 +371,69 @@ describe('a summary the run computed (AFD-439)', () => {
     expect(screen.queryByLabelText('Summary')).toBeNull();
   });
 
+  it('AFD-466: the message is shown as the run rendered it, Markdown and HTML, and edited with {{ }}', () => {
+    act(() =>
+      useUi.getState().setRun(
+        said({
+          approvals: {
+            [id('gate')]: {
+              status: 'waiting',
+              mayDecide: true,
+              message: 'Check **2** hosts: <b>h01</b>, h02<script>window.hit = 1</script>',
+            },
+          },
+        }),
+      ),
+    );
+    render(<NodeRunPanel id={id('gate')} />);
+    const shown = document.querySelector('[data-approval-message]') as HTMLElement;
+    expect(shown.textContent?.trim()).toBe('Check 2 hosts: h01, h02');
+    expect(shown.querySelector('strong')?.textContent).toBe('2');
+    expect(shown.querySelector('b')?.textContent).toBe('h01');
+    expect(shown.querySelector('script')).toBeNull();
+    cleanup();
+    // Edited as the summary is: a box that colours {{ }}, saved when the focus leaves.
+    render(<Details id={id('gate')} />);
+    const field = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'Check {{ afd_hosts | length }} hosts' } });
+    fireEvent.blur(field);
+    expect(posted.at(-1)).toMatchObject({
+      type: 'command',
+      command: {
+        kind: 'updateNode',
+        id: id('gate'),
+        patch: { approval: { message: 'Check {{ afd_hosts | length }} hosts' } },
+      },
+    });
+  });
+
+  it('AFD-466: Expand opens the field large; Ctrl+Enter keeps, Escape drops', () => {
+    render(<Details id={id('gate')} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Summary' }));
+    const dialog = screen.getByRole('dialog', { name: 'Summary' });
+    const big = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    fireEvent.change(big, { target: { value: 'Dropped' } });
+    fireEvent.keyDown(big, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(posted.some((m) => JSON.stringify(m).includes('Dropped'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Summary' }));
+    const again = screen
+      .getByRole('dialog', { name: 'Summary' })
+      .querySelector('textarea') as HTMLTextAreaElement;
+    fireEvent.change(again, { target: { value: 'Kept {{ afd_hosts | length }}' } });
+    // The large box colours {{ }} as the fields do.
+    expect(
+      screen.getByRole('dialog').querySelector('.afd-yaml-layer [class^="afd-syn-"]'),
+    ).toBeTruthy();
+    fireEvent.keyDown(again, { key: 'Enter', ctrlKey: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(posted.at(-1)).toMatchObject({
+      command: { kind: 'updateNode', patch: { summary: 'Kept {{ afd_hosts | length }}' } },
+    });
+    // A plain multi-line field opens large too.
+    expect(screen.getByRole('button', { name: 'Expand What it does' })).toBeTruthy();
+  });
+
   it("shows in the step's Run tab while the approval waits, and under Summary once the run has it", () => {
     act(() =>
       useUi.getState().setRun(

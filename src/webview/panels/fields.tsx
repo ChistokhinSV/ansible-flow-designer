@@ -1,6 +1,7 @@
 // Inputs that commit on Enter or blur and revert on Escape, so each edit is one command (one undo
 // step) instead of one per keystroke.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { ExpandButton, TextDialog } from '../details/TextDialog';
 import { useFocusRequest } from '../focus';
 import type { FocusRequest } from '../store';
 
@@ -47,6 +48,8 @@ export function CommitField({
   useFocusRequest(focusKey, ref);
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
+  // AFD-466: a multi-line field opens large; what is kept there is saved as one edit.
+  const [large, setLarge] = useState(false);
   // Escape blurs the field; the blur must not commit what Escape just reverted (AFD-30).
   const reverting = useRef(false);
   const error = draft !== value ? validate?.(draft) : problem;
@@ -92,7 +95,28 @@ export function CommitField({
   };
   return (
     <div className="afd-field">
-      <label htmlFor={id}>{label}</label>
+      {multiline ? (
+        <div className="afd-field-head">
+          <label htmlFor={id}>{label}</label>
+          <ExpandButton label={label} onClick={() => setLarge(true)} />
+        </div>
+      ) : (
+        <label htmlFor={id}>{label}</label>
+      )}
+      {large ? (
+        <TextDialog
+          title={label}
+          value={draft}
+          {...(placeholder ? { placeholder } : {})}
+          {...(help ? { help } : {})}
+          keep={(text) => {
+            setDraft(text);
+            if (text !== value && !validate?.(text)) onCommit(text);
+          }}
+          // The dialog gives the focus back to Expand.
+          close={() => setLarge(false)}
+        />
+      ) : null}
       {multiline ? (
         <textarea {...common} rows={3} onChange={(e) => setDraft(e.target.value)} />
       ) : (

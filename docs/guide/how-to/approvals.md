@@ -24,8 +24,9 @@ them in the node's Details (Approvers, Notify, Message), or in the flow file:
   runner lets approve. On Ansible Flow Server's pages an empty **Approvers** says who that is
   ("Asks: change-board, Sam Reyes").
 - `notify`: users or groups told it waits, beside the approvers.
-- `message`: what the approvers read before deciding. In AWX it becomes the approval's
-  description.
+- `message`: what the approvers read before deciding. Like a summary (below) it is Markdown with
+  `{{ }}` values that the run renders when hosts reach the approval, so it can name the hosts and
+  values it is about. In AWX the text as written becomes the approval's description.
 
 [Ansible Flow Server](https://github.com/ChistokhinSV/ansible-flow-server) reads them. AWX sets
 its approvers in AWX, and local runs approve by themselves. Who approves is not part of what the
@@ -33,8 +34,7 @@ node does: changing it keeps the node tested.
 
 ## A summary computed by the run
 
-`message` is fixed text. A **summary** is a template the run renders, so the approvers read what
-the flow found: which hosts will change, how large the difference is. An **end** of the flow takes
+A **summary** is a template the run renders, so the approvers read what the flow found: which hosts will change, how large the difference is. An **end** of the flow takes
 one too: what the finished run says. Set it in the node's Details (**Summary**), or in the file:
 
 ```yaml
@@ -72,6 +72,11 @@ one too: what the finished run says. Set it in the node's Details (**Summary**),
   `https`) show only when you trust the HTML: the setting **Ansible Flow: Run: Summary HTML**
   (`afd.run.summaryHtml`) set to `trusted` in VS Code, and **Summary HTML** set to `trusted` on
   Ansible Flow Server. Scripts, forms and frames are always removed.
+- **Message** and **Summary** are edited in a box that colours `{{ }}`, offers the variables the
+  step can read (with `afd_hosts` and `afd_each`) as you type, and shows where a name's value comes
+  from when you hover it. A variable picked that the step does not have yet becomes one of its
+  inputs. The expand button beside the label opens the box large: `Ctrl+Enter` (or **Keep**) keeps
+  the text, `Escape` drops it. Every field of several lines in Details has that button.
 - On any other step, or on an end inside a subflow (an exit), nothing shows it
   (`summary-not-shown`).
 

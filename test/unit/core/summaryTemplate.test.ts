@@ -96,6 +96,34 @@ describe('a summary template', () => {
     expect(plain.files.map((f) => f.text).join('\n')).not.toContain('afd_summar');
   });
 
+  it('AFD-466: renders an approval message as a summary is, and keeps it by node', () => {
+    const MSG = 'Check **{{ afd_hosts | length }}** hosts against the change window';
+    const text = plan(SEG, {
+      kind: 'updateNode',
+      id: GATE,
+      patch: { approval: { message: MSG } },
+    });
+    const code = optionA.generate(doc(text), { source: 'approval.flow.yaml' });
+    const gated = code.segments?.find((g) => g.gate === GATE);
+    const before = code.files.find((f) => f.name === gated?.file)?.text ?? '';
+    // Before the gate, in the job that ends there: who asks a person has it rendered.
+    const at = before.indexOf('- name: "[gate] summary"');
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(before.indexOf('[gate] wait for a decision'));
+    const tasks = before.slice(at, before.indexOf('[gate] wait for a decision'));
+    expect(tasks).toContain('afd_messages:');
+    expect(tasks).toContain('{{ afd_hosts | length }}');
+    expect(tasks).not.toContain('afd_summaries:');
+    const stats = JSON.stringify({
+      event: 'stats',
+      hosts: { 'fw-01': {} },
+      custom: { afd_messages: { [GATE]: 'Check **2** hosts against the change window' } },
+    });
+    const run = summarizeRun(stats, {});
+    expect(run.messages).toEqual({ [GATE]: 'Check **2** hosts against the change window' });
+    expect(run.summaries).toBeUndefined();
+  });
+
   it("reaches the run's summary by node, cut when too long", () => {
     const stats = (custom: unknown) =>
       JSON.stringify({ event: 'stats', hosts: { 'fw-01': {} }, custom });

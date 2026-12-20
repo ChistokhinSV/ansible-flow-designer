@@ -106,6 +106,19 @@ textarea {
   color: var(--afd-muted);
 }
 
+/* AFD-466: a multi-line field's label with Expand at its end. */
+.afd-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.afd-field-head button.afd-expand {
+  flex: none;
+}
+
 .afd-field-error {
   font-size: var(--afd-fs-11);
   color: var(--vscode-errorForeground, var(--afd-failed));

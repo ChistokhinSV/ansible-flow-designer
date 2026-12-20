@@ -225,6 +225,23 @@
   margin-top: 12px;
 }
 
+/* AFD-466: a text field opened large: as wide as the window allows, the box tall. */
+.afd-modal.afd-text-dialog {
+  width: min(820px, calc(100vw - 24px));
+  box-sizing: border-box;
+}
+
+.afd-text-dialog .afd-yaml-text,
+.afd-text-dialog .afd-yaml-layer {
+  min-height: 40vh;
+}
+
+.afd-text-dialog-keys {
+  margin-right: auto;
+  align-self: center;
+  font-size: var(--afd-fs-11);
+}
+
 /* The launch dialog (AFD-82): a run's inputs, the hosts it will touch, Run. */
 .afd-modal.afd-launch {
   width: min(560px, 92vw);

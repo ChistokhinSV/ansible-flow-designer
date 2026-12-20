@@ -645,6 +645,8 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
   const approval = approvalOf(run, id);
   // AFD-439: what this step told the person, from the run's stats or, while it waits, the host.
   const said = run?.summary?.summaries?.[id] ?? run?.approvals?.[id]?.summary;
+  // AFD-466: the message as the run rendered it, or as the host has it while the run waits.
+  const asked = run?.summary?.messages?.[id] ?? run?.approvals?.[id]?.message;
   const model = doc ? modelOf(doc) : undefined;
   const node = model?.nodes.get(id)?.node;
   if (!model || !node) return null;
@@ -944,7 +946,9 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
           id={id}
           title={node.title}
           approval={approval}
-          message={node.approval?.message}
+          // A message the run did not render yet shows as written, values unfilled.
+          message={asked ?? node.approval?.message}
+          level={summaryLevel}
         />
       ) : null}
       {run && !run.scenario ? <OpenRun run={run} /> : null}
@@ -961,11 +965,13 @@ function ApprovalDecision({
   title,
   approval,
   message,
+  level,
 }: {
   id: Ulid;
   title: string;
   approval: ShownApproval;
   message?: string;
+  level: 'safe' | 'trusted';
 }) {
   const [comment, setComment] = useState('');
   const [sent, setSent] = useState<'approved' | 'rejected'>();
@@ -1017,7 +1023,12 @@ function ApprovalDecision({
         {when ? `, ${when}` : ''}
       </p>
       {approval.comment ? <blockquote>{approval.comment}</blockquote> : null}
-      {message && approval.status === 'waiting' ? <p className="muted">{message}</p> : null}
+      {/* AFD-466: Markdown and HTML, as summaries are. */}
+      {message && approval.status === 'waiting' ? (
+        <div className="afd-approval-message" data-approval-message>
+          <SummaryHtml text={message} level={level} />
+        </div>
+      ) : null}
       {approval.status === 'waiting' && approval.mayDecide ? (
         sent ? (
           <p role="status">Sent: {sent}. The run goes on once the server has it.</p>
