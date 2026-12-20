@@ -131,6 +131,11 @@ The same by hand:
 **Run on Server** (under the arrow of **Run as Skeleton** in the top bar, once `afd.runner.url` is
 set, or the Command Palette):
 
+> **Run** and **Run for Real…** always run here, in your local Ansible environment; only **Run on
+> Server** and **Debug on Server** run on the server. With a server set up, the run menu names
+> both: the main button's tooltip and **Run for Real…** say the local environment
+> (`WSL: Debian`), and the menu item reads **Run on Server (afs.example.com)**. Choosing a server
+> environment in **Switch Ansible Environment…** does not move runs to the server (see below).
 1. Asks for the flow inputs, as a local run does. Secrets are asked each time and sent to the server
    over its connection only.
 2. Asks the server what the launch would run, and confirms it: the server, the launch
@@ -174,8 +179,10 @@ your work is sent first when it differs from the server's commit. See
 ## Use the server's environments
 
 **Switch Ansible Environment…** (the Inventory view, the launch dialog's **Change**, the Command
-Palette) lists the execution environments of the project's workspace under **Ansible Flow
-Server**:
+Palette) lists the execution environments of the project's workspace under **Modules and checks
+from Ansible Flow Server (runs stay here)**, below the **Runs here** group of local environments.
+Each group has its own tick: one says where your runs go, the other whose modules the pickers and
+checks use.
 
 - **Server: _name_, modules only**: module pickers, forms and checks use the collections of that
   environment. The server reads the plugin docs from its image and the designer fetches them; no

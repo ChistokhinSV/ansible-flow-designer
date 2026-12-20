@@ -45,7 +45,7 @@ export function serverChoices(
       : ` Local runs in its image: no. ${e.pull?.why ?? 'It has no image another machine can pull'}.`;
     out.push({
       label: `Server: ${e.name}, modules only`,
-      detail: `Pickers and checks use ${count(e)} of the server's environment; local runs stay where they are.${noImage}`,
+      detail: `Pickers and checks use ${count(e)} of the server's environment.${noImage}`,
       current: used && !inImage,
       environment: e.name,
     });

@@ -259,6 +259,8 @@ interface UiState {
   wireStyle: 'stepped' | 'curved';
   /** AFD-464 (`afd.run.summaryHtml`): how much HTML the run's summaries may use. */
   summaryHtml: 'safe' | 'trusted';
+  /** AFD-465: where the run menu's runs go, in words (unset: not said). */
+  runWhere: { here?: string; server?: string };
   setWireStyle(style: 'stepped' | 'curved'): void;
   /** The subflows expanded in place: a view, never stored. */
   expandedSubflows: Ulid[];
@@ -550,6 +552,7 @@ export const useUi = create<UiState>((set, get) => ({
   expandSubflows: false,
   wireStyle: 'stepped',
   summaryHtml: 'safe',
+  runWhere: {},
   expandedSubflows: [],
   firstFlow: null,
   selection: {},

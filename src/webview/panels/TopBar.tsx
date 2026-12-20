@@ -486,6 +486,9 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
   const debugRuns = useUi((s) => s.debugRuns);
   const runScenarios = useUi((s) => s.runScenarios);
   const mayCheckScenarios = useUi((s) => s.mayCheckScenarios);
+  // AFD-465: Run goes to the local environment, Run on Server to the server: each says which.
+  const where = useUi((s) => s.runWhere);
+  const here = where.here ? ` (${where.here})` : '';
   const busy = running ? 'A run is going: stop it first' : undefined;
   // AFD-381: while a step-by-step run goes, the host page's toolbar has Stop; no second one here.
   const hostToolbar = useUi((s) => s.hostToolbar);
@@ -503,7 +506,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
               ? 'Stop the run: end the local run, or cancel the job or workflow in AWX'
               : viewer
                 ? 'Run the flow in check mode: bound steps report what they would change'
-                : 'Generate the code and run it in check mode in the local Ansible environment'
+                : `Generate the code and run it in check mode here, in the local Ansible environment${here}${runner ? '; Run on Server is in the menu' : ''}`
           }
         >
           <span
@@ -520,8 +523,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
               type: 'item',
               label: 'Run for Real…',
               icon: 'debug-alt',
-              title:
-                'Run for real (not check mode), after a confirmation naming inventory and hosts',
+              title: `Run for real (not check mode) here${here}, after a confirmation naming inventory and hosts`,
               disabled: busy,
               onSelect: () => startRun('real'),
             },
@@ -584,10 +586,9 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
                     ? [
                         {
                           type: 'item',
-                          label: 'Run on Server',
+                          label: where.server ? `Run on Server (${where.server})` : 'Run on Server',
                           icon: 'cloud-upload',
-                          title:
-                            "Run the flow on Ansible Flow Server: its operation, at the server's commit, followed here",
+                          title: `Run the flow on Ansible Flow Server${where.server ? ` ${where.server}` : ''}, not here: its operation, at the server's commit, followed here`,
                           disabled: busy,
                           onSelect: () => send({ type: 'launchRunner' }),
                         },

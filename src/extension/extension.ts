@@ -198,6 +198,13 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
         for (const s of host.sessions.values()) s.summaryHtmlChanged();
       // AFD-284: a server set up now: open designers follow it.
       if (e.affectsConfiguration('afd.runner')) host.server.retry();
+      // AFD-465: the run menu names where runs go.
+      if (
+        e.affectsConfiguration('afd.environment') ||
+        e.affectsConfiguration('ansible') ||
+        e.affectsConfiguration('afd.runner.url')
+      )
+        for (const s of host.sessions.values()) s.runWhereChanged();
       // AFD-438: another server environment: its modules are the catalog now.
       if (e.affectsConfiguration('afd.runner.environment')) host.catalog.environmentChanged();
     }),

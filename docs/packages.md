@@ -504,6 +504,15 @@ text, Markdown with HTML allowed).
   (`style-src-attr 'unsafe-inline'`) and `https:` pictures, or they stay hidden. A
   `{ type: 'summaryHtml', level }` message changes it later; designers before 1.4 ignore both.
 
+### Where runs go
+
+`runWhere` in `config` names where the run menu's runs go: `here`, the local environment in
+words (`WSL: Debian`), and `server`, the Ansible Flow Server set up (its host). The main Run
+button's tooltip and **Run for Real…** name `here`; **Run on Server** reads
+`Run on Server (<server>)`. Both are optional; a `{ type: 'runWhere', where }` message changes
+them later. Designers before 1.4 ignore both. A viewer host that runs flows itself has no need
+of it.
+
 What a viewer host answers:
 
 | The designer sends          | The host answers                                                                                     |
