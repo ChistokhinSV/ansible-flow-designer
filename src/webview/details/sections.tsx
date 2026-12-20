@@ -61,6 +61,7 @@ import {
   keywordsSetIn,
 } from './KeywordFields';
 import { DetailsReadOnly, useDetailsReadOnly } from './readOnly';
+import { TemplateField } from './TemplateField';
 import { TimingField } from './TimingField';
 import { UndoFold } from './UndoFold';
 import { otherKeywords, WhenLoop } from './WhenLoop';
@@ -622,13 +623,19 @@ function ApprovalFields({
         placeholder="e.g. netops-oncall"
         onCommit={(v) => set({ notify: namesOf(v) })}
       />
-      <CommitField
+      {/* AFD-466: rendered by the run as a summary is: Markdown with {{ }} values. */}
+      <TemplateField
+        node={node}
         label="Message"
-        help="What the approvers check before deciding."
+        help="What the approvers check before deciding: Markdown with {{ }} values, rendered by the run as the summary is."
         value={fields.message ?? ''}
-        multiline
-        placeholder="e.g. Check the change ticket and the maintenance window"
-        onCommit={(v) => set({ message: v })}
+        placeholder="Check the change ticket and the window for {{ afd_hosts | length }} hosts"
+        onCommit={(v, inputs) =>
+          patch({
+            approval: { ...fields, message: v },
+            ...(Object.keys(inputs).length ? { inputs } : {}),
+          })
+        }
       />
       <SummaryField node={node} patch={patch} />
       <p className="muted" data-approval-note>
@@ -738,7 +745,8 @@ function SummaryField({
   // An end inside a subflow is one of its exits: the run does not end there.
   if (node.type === 'end' && top !== ROOT) return null;
   return (
-    <CommitField
+    <TemplateField
+      node={node}
       label="Summary"
       help={`${
         node.type === 'approval'
@@ -748,13 +756,17 @@ function SummaryField({
         inputs.length ? `the inputs (${inputs.join(', ')})` : "the step's inputs"
       } as the first host has them, afd_hosts (the hosts here) and afd_each (each host's inputs).`}
       value={node.summary ?? ''}
-      multiline
       placeholder={
         node.type === 'approval'
           ? '{{ afd_hosts | length }} hosts will reboot: {{ afd_hosts | join(", ") }}'
           : 'Upgraded {{ afd_hosts | length }} hosts to {{ target_version }}'
       }
-      onCommit={(v) => patch({ summary: v.trim() ? v : null })}
+      onCommit={(v, inputs) =>
+        patch({
+          summary: v.trim() ? v : null,
+          ...(Object.keys(inputs).length ? { inputs } : {}),
+        })
+      }
     />
   );
 }

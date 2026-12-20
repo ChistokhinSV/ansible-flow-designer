@@ -1556,10 +1556,16 @@ class Generator {
    * and recorded with the run's stats (afd_summaries, by node id), as the flow's outputs are. The
    * template reads the node's inputs as the first host has them, `afd_hosts` (who is there),
    * `afd_each` (each host's inputs) and `hostvars`. A summary that cannot be rendered never fails
-   * a host: the run goes on without it.
+   * a host: the run goes on without it. AFD-466: an approval's message is rendered the same way,
+   * into afd_messages.
    */
   private summaryTasks(node: FlowNode): Out[] {
-    if (!node.summary?.trim() || this.opts.stubAll) return [];
+    const summary = node.summary?.trim() ? node.summary : undefined;
+    const message =
+      node.type === 'approval' && node.approval?.message?.trim()
+        ? node.approval.message
+        : undefined;
+    if ((!summary && !message) || this.opts.stubAll) return [];
     const inputs = Object.keys(node.inputs ?? {});
     const there = 'ansible_play_hosts';
     return [
@@ -1576,7 +1582,10 @@ class Generator {
       {
         name: `[${node.key}] summary`,
         'ansible.builtin.set_stats': {
-          data: { afd_summaries: { [node.id]: node.summary } },
+          data: {
+            ...(summary ? { afd_summaries: { [node.id]: summary } } : {}),
+            ...(message ? { afd_messages: { [node.id]: message } } : {}),
+          },
           per_host: false,
           aggregate: true,
         },

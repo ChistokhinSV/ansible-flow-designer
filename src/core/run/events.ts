@@ -50,6 +50,8 @@ export interface RunSummary {
    * allowed: whoever shows it sanitises it). Absent when no step with a summary was reached.
    */
   summaries?: Record<Ulid, string>;
+  /** AFD-466: per approval node, its message as the run rendered it (Markdown, HTML allowed). */
+  messages?: Record<Ulid, string>;
   /**
    * AFD-341: per node, per host, per input: the value the step had (the afd_events `inputs`
    * events). A run without any has none: the run did not record them.
@@ -101,8 +103,12 @@ export const SUMMARY_MAX = 20_000;
  * Ansible turned into something else than text (a template that renders a number, a list) is
  * given as its JSON; a blank one is left out.
  */
-export function recordedSummaries(custom: unknown): Record<Ulid, string> {
-  const said = (custom as { afd_summaries?: unknown } | null | undefined)?.afd_summaries;
+export function recordedSummaries(
+  custom: unknown,
+  /** AFD-466: `afd_messages`, the approvals' rendered messages. */
+  key: 'afd_summaries' | 'afd_messages' = 'afd_summaries',
+): Record<Ulid, string> {
+  const said = (custom as Record<string, unknown> | null | undefined)?.[key];
   const out: Record<Ulid, string> = {};
   if (!said || typeof said !== 'object' || Array.isArray(said)) return out;
   for (const [node, value] of Object.entries(said)) {
@@ -135,7 +141,7 @@ interface Event {
   hosts?: Record<string, unknown>;
   ts?: number;
   /** set_stats data (per_host: false) of the run, on the stats event. */
-  custom?: { afd_outputs?: unknown; afd_summaries?: unknown };
+  custom?: { afd_outputs?: unknown; afd_summaries?: unknown; afd_messages?: unknown };
   /** AFD-341: an inputs event's values; the start event's switch. */
   inputs?: Record<string, RecordedInput>;
   record_inputs?: boolean;
@@ -266,6 +272,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let outputs: RunSummary['outputs'];
   let outputsTooLarge = false;
   let summaries: RunSummary['summaries'];
+  let messages: RunSummary['messages'];
   const inputs: NonNullable<RunSummary['inputs']> = {};
   let inputsOff = false;
   /** AFD-397: undefined until a result says whether it changed its host. */
@@ -344,6 +351,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       }
       const said = recordedSummaries(e.custom);
       if (Object.keys(said).length) summaries = { ...summaries, ...said };
+      const asked = recordedSummaries(e.custom, 'afd_messages');
+      if (Object.keys(asked).length) messages = { ...messages, ...asked };
     }
     if (e.event === 'play') {
       settle();
@@ -444,6 +453,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(outputs ? { outputs } : {}),
       ...(outputsTooLarge ? { outputsTooLarge: true } : {}),
       ...(summaries ? { summaries } : {}),
+      ...(messages ? { messages } : {}),
       ...(Object.keys(inputs).length
         ? {
             inputs: Object.fromEntries(

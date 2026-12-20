@@ -32,6 +32,8 @@ import { placeMenu } from '../../core/view/menuPlace';
 import {
   type ColouredText,
   enterText,
+  textColours,
+  textJinjaAt,
   yamlColours,
   yamlJinjaAt,
   yamlKeyContext,
@@ -58,6 +60,15 @@ interface Problem {
   message: string;
   /** 1-based line of a parse error. */
   line?: number;
+}
+
+/** AFD-466: template text has no syntax of its own to check here; only what `validate` says. */
+function textCheck(
+  text: string,
+  validate?: (v: unknown) => string | undefined,
+): Problem | undefined {
+  const problem = text.trim() ? validate?.(text) : undefined;
+  return problem ? { message: problem } : undefined;
 }
 
 function check(text: string, validate?: (v: unknown) => string | undefined): Problem | undefined {
@@ -140,12 +151,35 @@ export const YamlField = forwardRef<
     choices?: RefChoice[];
     /** A chosen variable that is not an input yet: it stages one. */
     onAddInput?(choice: RefChoice): void;
+    /**
+     * AFD-466: template text, not YAML (a summary, an approval's message): the value is the text,
+     * `{{ }}` is coloured and completed on any line, and Enter is a plain line break.
+     */
+    text?: boolean;
+    /** AFD-466: every change is told at once (a dialog that keeps or drops it as a whole). */
+    live?: boolean;
+    /** AFD-466: the name read for the box (a field whose label is elsewhere). */
+    label?: string;
   }
 >(function YamlField(
-  { id, value, onChange, validate, rows = 3, placeholder, bareKeys, choices, onAddInput },
+  {
+    id,
+    value,
+    onChange,
+    validate,
+    rows = 3,
+    placeholder,
+    bareKeys,
+    choices,
+    onAddInput,
+    text: plain,
+    live,
+    label,
+  },
   ref,
 ) {
-  const text = value === undefined ? '' : stringify(value).trimEnd();
+  const text =
+    value === undefined || value === null ? '' : plain ? String(value) : stringify(value).trimEnd();
   const [draft, setDraft] = useState(text);
   const [error, setError] = useState<Problem>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -168,9 +202,12 @@ export const YamlField = forwardRef<
 
   // Checked as the person types, saved only on blur (a half-typed line is not a change).
   useEffect(() => {
-    const t = setTimeout(() => setError(check(draft, rule.current)), 300);
+    const t = setTimeout(
+      () => setError(plain ? textCheck(draft, rule.current) : check(draft, rule.current)),
+      300,
+    );
     return () => clearTimeout(t);
-  }, [draft]);
+  }, [draft, plain]);
 
   useLayoutEffect(() => {
     if (!caret.current || !box.current) return;
@@ -184,9 +221,9 @@ export const YamlField = forwardRef<
       onChange(undefined);
       return;
     }
-    const problem = check(next, validate);
+    const problem = plain ? textCheck(next, validate) : check(next, validate);
     setError(problem);
-    if (!problem) onChange(parse(next));
+    if (!problem) onChange(plain ? next : parse(next));
   };
 
   useImperativeHandle(ref, () => ({
@@ -209,7 +246,9 @@ export const YamlField = forwardRef<
     const lineText = text.slice(line, lineEnd < 0 ? undefined : lineEnd);
     const index = text.slice(0, line).split('\n').length - 1;
     const keyOf = bareKeys ? yamlKeyContext(text.split('\n'))[index] : undefined;
-    const j = yamlJinjaAt(lineText, caretAt - line, !!bareKeys?.has(keyOf ?? ''));
+    const j = plain
+      ? textJinjaAt(lineText)
+      : yamlJinjaAt(lineText, caretAt - line, !!bareKeys?.has(keyOf ?? ''));
     return j ? { ...j, line, index, col: caretAt - line } : undefined;
   };
 
@@ -287,7 +326,8 @@ export const YamlField = forwardRef<
       })
     )
       return;
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    // AFD-466: in template text Enter is a line break, without YAML's indent.
+    if (plain || e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.nativeEvent.isComposing) return;
     const el = e.currentTarget;
     const at = el.selectionStart;
@@ -363,7 +403,7 @@ export const YamlField = forwardRef<
                 className={error?.line === i + 1 ? 'afd-yaml-line error' : 'afd-yaml-line'}
               >
                 {layerLine(
-                  yamlColours(line, !!bareKeys?.has(keys[i] ?? '')),
+                  plain ? textColours(line) : yamlColours(line, !!bareKeys?.has(keys[i] ?? '')),
                   at,
                   assist?.index === i ? assist.col : undefined,
                   <span ref={marker} key="caret" className="afd-yaml-caret" />,
@@ -386,8 +426,10 @@ export const YamlField = forwardRef<
           aria-autocomplete="list"
           aria-controls={assist ? listId : undefined}
           aria-activedescendant={assist ? `${listId}-${assist.active}` : undefined}
+          {...(label ? { 'aria-label': label } : {})}
           onChange={(e) => {
             setDraft(e.target.value);
+            if (live) onChange(e.target.value.trim() ? e.target.value : undefined);
             setTip(null);
             // Typing opens the list as VS Code's suggestions open; deleting keeps an open one current.
             const native = (e as FormEvent).nativeEvent as InputEvent;

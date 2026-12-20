@@ -494,6 +494,11 @@ text, Markdown with HTML allowed).
   runner that waits at a gate reads the stats of the segment that ended there.
 - `summarizeRun` puts them in `RunSummary.summaries`; a host that shows a waiting approval before
   the run has a summary of its own sets `RunApproval.summary`.
+- An approval's `message` is rendered the same way, into `afd_messages` (node id -> text):
+  `recordedSummaries(custom, 'afd_messages')` reads it, `summarizeRun` puts it in
+  `RunSummary.messages`, and a host sets `RunApproval.message` to show it before the run's summary
+  has it. The canvas shows the rendered message as it shows a summary; without one it shows the
+  `message` as written.
 - The canvas shows them in the Run panel and a step's Run tab as Markdown and HTML through an
   allowlist; with `hostToolbar: true` it shows none, the page does. A page that renders the HTML
   must sanitise it too: the text comes from the flow and from values of the run.

@@ -6,6 +6,9 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Message** of an approval works like **Summary**: Markdown with `{{ }}` values the run renders when hosts reach the approval, shown as HTML in the step's Run tab. Both fields colour `{{ }}`, offer the step's variables as you type and say where a value comes from on hover.
+- Fields of several lines in a step's Details have an expand button that opens them in a larger editor: `Ctrl+Enter` keeps the text, `Escape` drops it.
+
 - The Run panel shows the HTML of a run's summaries (it showed the tags as text). The setting **Run: Summary HTML** set to `trusted` also keeps styles and pictures, for flows from your own sources; `safe`, the default, keeps text marks, lists, tables and links.
 - **An end that stops the run:** an end's **Outcome** has a third choice, **failed, and stops the run**. When a host reaches such an end, steps that have not started are not started for any host, later batches of a rolling subflow never start, an approval after it asks nobody, and the run ends failed. The end shows "stops all" on the canvas; a finished run names the end and says which step each remaining host stopped before. A scenario test expects such a host as `(stopped)`. The default is unchanged: a failed host goes down its fail port and the others go on.
 - **Result label** on the ends of a flow: a few words for what a host that ends there came to ("upgraded", "skipped"). A finished run counts each host once by the end it reached, in those words: "5 hosts: 2 upgraded · 2 skipped · 1 rolled back". The Run panel shows it under **Where hosts ended**, and the AI tools' run status says the same.
