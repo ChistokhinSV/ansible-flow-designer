@@ -143,7 +143,8 @@ scenarios:
       sw-02: failed
 ```
 
-The Hello and Edge baseline samples (**Open Sample Flow…**) come with scenarios like this one.
+The Hello, Edge baseline and Device report samples (**Open Sample Flow…**) come with scenarios like
+this one.
 
 ## With an AI assistant
 

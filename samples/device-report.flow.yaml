@@ -1,0 +1,200 @@
+# Sample flow (Ansible Flow Designer): steps that run scripts from the repository. One asks the
+# change calendar once for all devices, one reads each device; both only read, so they run in
+# check runs too. The devices are fictional: the scripts answer from tables and run on the
+# controller. See docs/guide/how-to/script-steps.md.
+schema_version: 2
+flow:
+  id: 01MAC1V0M9RX4KR9JZJGTM8QMP
+  key: device-report
+  name: Device report
+  version: 1
+  goal: Report each device's model and firmware with scripts from the repository, find the devices below the minimum version, and name the site's next maintenance window.
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+    site:
+      type: string
+      default: lab
+      description: The site the devices are at (lab or hq in the sample)
+    min_version:
+      type: string
+      default: 7.2.0
+      description: Devices below this firmware version are due an upgrade
+nodes:
+- id: 01MAC1V0MAYGE10KQXST8Z945X
+  key: start
+  type: start
+  title: Start
+- id: 01MAC1V0MAYGE10KQXST8Z945Y
+  key: done
+  type: end
+  title: Up to date
+  outcome: success
+  summary: |
+    Up to date: **{{ afd_hosts | length }}** of the devices read.
+
+    | Device | Model | Firmware | Up (days) |
+    | --- | --- | --- | --- |
+    {% for host, has in afd_each | dictsort %}
+    | {{ host }} | {{ has.model }} | {{ has.os_version }} | {{ has.uptime_days }} |
+    {% endfor %}
+  inputs:
+    model:
+      type: string
+      from: facts.model
+    os_version:
+      type: string
+      from: facts.os_version
+    uptime_days:
+      type: integer
+      from: facts.uptime_days
+- id: 01MAC1V9KGWGYECTW0E1ZJ6ZGS
+  key: window
+  type: task
+  title: Find the maintenance window
+  status: implemented
+  intent: Ask the change calendar once, for all the devices of the run, when the site's next window is.
+  inputs:
+    site:
+      type: string
+      from: flow.site
+    run_hosts:
+      type: list
+      default: '{{ ansible_play_hosts_all }}'
+  outputs:
+    window:
+      type: string
+    devices_in_window:
+      type: integer
+  impl:
+    kind: script
+    ref: scripts/maintenance_window.py
+    params:
+      run_on: controller
+    keywords:
+      run_once: true
+      check_mode: false
+- id: 01MAC1V9KZNA64H6ER82K3DGJ6
+  key: facts
+  type: task
+  title: Read device facts
+  status: implemented
+  intent: Read each device's model, firmware version and uptime.
+  inputs:
+    device:
+      type: string
+      default: '{{ inventory_hostname }}'
+    site:
+      type: string
+      from: flow.site
+  outputs:
+    model:
+      type: string
+    os_version:
+      type: string
+    uptime_days:
+      type: integer
+  impl:
+    kind: script
+    ref: scripts/device_facts.py
+    params:
+      run_on: controller
+      args: '--device {{ device | string | quote }} --site {{ site | string | quote }}'
+    keywords:
+      check_mode: false
+- id: 01MAC1V9MF7898H1FQJVEN0SVX
+  key: behind
+  type: decision
+  title: Below the minimum version?
+  status: implemented
+  condition: os_version is version(min_version, '<')
+  inputs:
+    os_version:
+      type: string
+      from: facts.os_version
+    min_version:
+      type: string
+      from: flow.min_version
+- id: 01MAC1V9N4507533J2CJHJ7J7D
+  key: upgrade-due
+  type: end
+  title: Upgrade due
+  outcome: success
+  summary: |
+    Below {{ min_version }}: **{{ afd_hosts | length }}**. Next maintenance window: {{ window }}.
+
+    | Device | Model | Firmware |
+    | --- | --- | --- |
+    {% for host, has in afd_each | dictsort %}
+    | {{ host }} | {{ has.model }} | {{ has.os_version }} |
+    {% endfor %}
+  inputs:
+    model:
+      type: string
+      from: facts.model
+    os_version:
+      type: string
+      from: facts.os_version
+    min_version:
+      type: string
+      from: flow.min_version
+    window:
+      type: string
+      from: window.window
+- id: 01MAC1V9NFEM95DS5Y0FS9Y76X
+  key: not-read
+  type: end
+  title: Not read
+  outcome: failed
+edges:
+- id: 01MAC1V0MB9N6PE7JYHC1S8BPQ
+  from:
+    node: 01MAC1V0MAYGE10KQXST8Z945X
+    port: ok_hosts
+  to:
+    node: 01MAC1V9KGWGYECTW0E1ZJ6ZGS
+    port: in
+- id: 01MAC1V9KQY84PTKHD9W23W1YF
+  from:
+    node: 01MAC1V9KGWGYECTW0E1ZJ6ZGS
+    port: ok_hosts
+  to:
+    node: 01MAC1V9KZNA64H6ER82K3DGJ6
+    port: in
+- id: 01MAC1V9M5YMGQP3E30JYR7CS6
+  from:
+    node: 01MAC1V9KZNA64H6ER82K3DGJ6
+    port: ok_hosts
+  to:
+    node: 01MAC1V9MF7898H1FQJVEN0SVX
+    port: in
+- id: 01MAC1V9MQ4FBBZN7QG9WPPXZ8
+  from:
+    node: 01MAC1V9MF7898H1FQJVEN0SVX
+    port: 'true'
+  to:
+    node: 01MAC1V9N4507533J2CJHJ7J7D
+    port: in
+- id: 01MAC1V9NCBKT5N8C2GBCHVQX9
+  from:
+    node: 01MAC1V9MF7898H1FQJVEN0SVX
+    port: 'false'
+  to:
+    node: 01MAC1V0MAYGE10KQXST8Z945Y
+    port: in
+- id: 01MAC1V9NKMGAQ1MTC154NF27R
+  from:
+    node: 01MAC1V9KGWGYECTW0E1ZJ6ZGS
+    port: failed_hosts
+  to:
+    node: 01MAC1V9NFEM95DS5Y0FS9Y76X
+    port: in
+- id: 01MAC1V9NQ389SB819Y88APXMG
+  from:
+    node: 01MAC1V9KZNA64H6ER82K3DGJ6
+    port: failed_hosts
+  to:
+    node: 01MAC1V9NFEM95DS5Y0FS9Y76X
+    port: in

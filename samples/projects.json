@@ -56,6 +56,25 @@
           "inputs": { "devices": ["localhost"], "target_version": "7.4.3" }
         }
       ]
+    },
+    {
+      "key": "device-report",
+      "name": "Device report",
+      "description": "Steps that run Python scripts from the repository: one asks for the site's maintenance window once for all devices, one reads each device's model and firmware. Fictional devices; the scripts only read, so a check run runs them.",
+      "files": [
+        { "from": "device-report.flow.yaml", "to": "flows/device-report/device-report.flow.yaml" },
+        { "from": "device-report.scenarios.yaml", "to": "flows/device-report/device-report.scenarios.yaml" },
+        { "from": "device-report", "to": "" }
+      ],
+      "launchConfigs": [
+        {
+          "name": "Report on the lab devices",
+          "description": "The three fictional devices of devices.ini at site lab. The scripts answer from tables on the controller; nothing connects to a device.",
+          "flowFile": "flows/device-report/device-report.flow.yaml",
+          "inventory": "devices.ini",
+          "inputs": { "devices": ["all"], "site": "lab", "min_version": "7.2.0" }
+        }
+      ]
     }
   ]
 }

@@ -169,6 +169,37 @@ nodes:
   title: Change approval
   status: implemented
   intent: The engineer on duty confirms the pre-check report and the maintenance window.
+  ports: [timeout]
+  settings:
+    timeout: 4h
+  inputs:
+    fw_version:
+      type: string
+      from: precheck.fw_version
+    target_version:
+      type: string
+      from: flow.target_version
+    backup_file:
+      type: string
+      from: backup.backup_file
+  # No approvers are named, so whoever the runner lets approve decides (on Ansible Flow Server,
+  # Details says who that is). Name users or groups under approval.approvers, and under
+  # approval.notify who else is told, once they exist where the flow runs.
+  approval:
+    message: |
+      Upgrade the firewalls in the summary to {{ target_version }}? Check that the change ticket
+      is approved and that the maintenance window is open now.
+  summary: |
+    Passed the pre-checks: **{{ afd_hosts | length }}**. They go to **{{ target_version }}** one at
+    a time; one that fails the post-checks is rolled back from its backup.
+
+    | Firewall | Now | Backup |
+    | --- | --- | --- |
+    {% for host, has in afd_each | dictsort %}
+    | {{ host }} | {{ has.fw_version or 'not read' }} | {{ has.backup_file or 'none' }} |
+    {% endfor %}
+
+    Firewalls already on {{ target_version }} do not wait here: they left as unchanged.
 - id: 01M67T3CFKMVBF5BVBNRBM9F9R
   key: upgrade
   type: subflow
@@ -343,6 +374,9 @@ edges:
   to: {node: 01M67T3CFKMVBF5BVBNRBM9F9R, port: in}
 - id: 01M67T3CFKMVBF5BVBNRBM9FAK
   from: {node: 01M67T3CFKMVBF5BVBNRBM9F9Q, port: rejected}
+  to: {node: 01M67T3CFKMVBF5BVBNRBM9F9Z, port: in}
+- id: 01MAC22Q8AVXNQKJ60CN9CFEFE
+  from: {node: 01M67T3CFKMVBF5BVBNRBM9F9Q, port: timeout}
   to: {node: 01M67T3CFKMVBF5BVBNRBM9F9Z, port: in}
 - id: 01M67T3CFKMVBF5BVBNRBM9FAM
   from: {node: 01M67T3CFKMVBF5BVBNRBM9F9R, port: ok_hosts}

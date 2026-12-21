@@ -155,6 +155,13 @@ The approval in this flow approves by itself in a local run. To try the reject p
 generated playbook from a terminal with `-e '{"afd_approvals": {"approve": "rejected"}}'`
 ([approvals](../how-to/approvals.md)).
 
+Select **Change approval** to see what a person reads where a runner waits for one (Ansible Flow
+Server): its **Message** asks whether to upgrade to the target version, and its **Summary**, which
+the run fills in, lists each firewall that passed the pre-checks with its version now and its
+backup. While the steps are still drafts, the values they would read show as `TODO`. The approval
+names no approvers, so whoever the runner lets approve decides; it gives up after **4h** and sends
+those firewalls to **Not approved**, as a rejection does.
+
 Every launch goes to a local audit log (**Ansible Flow: Show Run Audit Log**), without input values.
 After a passing real run of this flow version, the run panel offers **Mark N nodes tested**.
 

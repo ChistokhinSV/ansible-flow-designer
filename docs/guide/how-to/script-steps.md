@@ -143,5 +143,20 @@ A script step needs flow format 2 (**Ansible Flow: Upgrade Flow Format**).
       args: "--site {{ site | string | quote }}"
 ```
 
+## Try it on a sample
+
+**Ansible Flow: Open Sample Flow…** → **Device report** copies a flow with two script steps, its
+scripts (`scripts/`) and an inventory of fictional devices (`devices.ini`):
+
+- **Find the maintenance window** runs `scripts/maintenance_window.py` on the controller once for
+  all the devices (Run once, with `run_hosts`); the script reads its inputs from `AFD_INPUT`.
+- **Read device facts** runs `scripts/device_facts.py` on the controller once for each device; its
+  fields come from the script's `argparse` arguments.
+- Both only read, so they set `check_mode: false` and run in check runs too. The ends **Up to
+  date** and **Upgrade due** have summaries that list each device with its model and firmware.
+
+On Ansible Flow Server, a project made from the sample has a launch configuration that runs it at
+once.
+
 See also: [Bind a step to a module, role or playbook](binding-and-catalog.md),
 [Files, templates and variables in the repository](repository-files.md).
