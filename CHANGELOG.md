@@ -6,6 +6,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Device report** sample: a flow with two script steps from the repository, one that asks for the site's maintenance window once for all devices and one that reads each device's model and firmware, with its scripts, scenarios and fictional devices. Ansible Flow Server offers it as a sample project that runs at once.
+- The **Firewall firmware upgrade** sample's **Change approval** says what it asks: a message, a summary the run fills in with each firewall's version now and its backup, and a 4h timeout that counts as not approved.
 - **Message** of an approval works like **Summary**: Markdown with `{{ }}` values the run renders when hosts reach the approval, shown as HTML in the step's Run tab. Both fields colour `{{ }}`, offer the step's variables as you type and say where a value comes from on hover.
 - Fields of several lines in a step's Details have an expand button that opens them in a larger editor: `Ctrl+Enter` keeps the text, `Escape` drops it.
 

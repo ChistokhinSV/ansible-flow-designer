@@ -1,0 +1,34 @@
+# Scenario tests for Device report: where each device must end when chosen steps fail. The designer's
+# Scenarios tab shows them (the chip in the top bar); right-click a step to plant another failure.
+flow: device-report
+scenarios:
+  - name: Every device is read and sorted by its firmware
+    inputs:
+      devices: [fw-01, fw-02, sw-edge-01]
+    force:
+      behind:
+        false: [fw-01, sw-edge-01]
+    expect:
+      fw-01: done
+      fw-02: upgrade-due
+      sw-edge-01: done
+  - name: A device that does not answer is not read
+    inputs:
+      devices: [fw-01, fw-09]
+    force:
+      facts:
+        failed: [fw-09]
+      behind:
+        false: [fw-01]
+    expect:
+      fw-01: done
+      fw-09: not-read
+  - name: No window booked for the site stops every device
+    inputs:
+      devices: [fw-01, sw-edge-01]
+    force:
+      window:
+        failed: [fw-01, sw-edge-01]
+    expect:
+      fw-01: not-read
+      sw-edge-01: not-read

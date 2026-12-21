@@ -30,7 +30,12 @@ const { projects } = JSON.parse(readFileSync(join(SAMPLES, 'projects.json'), 'ut
 
 describe('sample projects', () => {
   it('lists Hello first, each with a name, a description and files', () => {
-    expect(projects.map((p) => p.key)).toEqual(['hello', 'edge-baseline', 'firewall-upgrade']);
+    expect(projects.map((p) => p.key)).toEqual([
+      'hello',
+      'edge-baseline',
+      'firewall-upgrade',
+      'device-report',
+    ]);
     for (const p of projects) {
       expect(p.name && p.description, p.key).toBeTruthy();
       expect(p.files.length, p.key).toBeGreaterThan(0);

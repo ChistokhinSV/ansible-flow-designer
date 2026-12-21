@@ -142,7 +142,11 @@ describe('the samples come with scenarios (AFD-118)', () => {
   it('every sample scenarios file fits its flow and passes in the simulation', () => {
     const dir = join(__dirname, '../../../samples');
     const files = readdirSync(dir).filter((f) => f.endsWith('.scenarios.yaml'));
-    expect(files.sort()).toEqual(['edge-baseline.scenarios.yaml', 'hello.scenarios.yaml']);
+    expect(files.sort()).toEqual([
+      'device-report.scenarios.yaml',
+      'edge-baseline.scenarios.yaml',
+      'hello.scenarios.yaml',
+    ]);
     for (const f of files) {
       const doc = parse(
         readFileSync(join(dir, f.replace('.scenarios.yaml', '.flow.yaml')), 'utf8'),
