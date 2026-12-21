@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Edit Role as Flow:** open a role of the repository as a flow, from its folder in the Explorer, a step bound to it or the Command Palette. Its tasks are steps in order, its handlers follow, blocks and included task files are subflows and its defaults are inputs. Save writes only what changed into the role's own files, keeping comments, key order and the keys the designer does not show; what a role cannot hold, such as a decision or a failure wire to another step, is refused with the reason. See [Roles in a flow](docs/guide/how-to/roles.md#edit-role-as-flow).
 - **Device report** sample: a flow with two script steps from the repository, one that asks for the site's maintenance window once for all devices and one that reads each device's model and firmware, with its scripts, scenarios and fictional devices. Ansible Flow Server offers it as a sample project that runs at once.
 - The **Firewall firmware upgrade** sample's **Change approval** says what it asks: a message, a summary the run fills in with each firewall's version now and its backup, and a 4h timeout that counts as not approved.
 - **Message** of an approval works like **Summary**: Markdown with `{{ }}` values the run renders when hosts reach the approval, shown as HTML in the step's Run tab. Both fields colour `{{ }}`, offer the step's variables as you type and say where a value comes from on hover.

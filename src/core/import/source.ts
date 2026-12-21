@@ -263,7 +263,7 @@ const TASK_KEYS = new Set([
   'always',
 ]);
 
-const isTaskKey = (k: string) => TASK_KEYS.has(k) || /^with_[a-z_]+$/.test(k);
+export const isTaskKey = (k: string) => TASK_KEYS.has(k) || /^with_[a-z_]+$/.test(k);
 
 /** What blocks and plays hand down to their tasks. */
 interface Scope {
@@ -456,7 +456,11 @@ const FREE_FORM: Record<string, string> = {
 const FREE_OPTIONS = new Set(['chdir', 'creates', 'removes', 'executable', 'stdin', 'warn']);
 
 /** Module arguments from the task value: a map, k=v text, or a free-form command line. */
-function moduleArgs(module: string, value: unknown, extra: unknown): Record<string, unknown> {
+export function moduleArgs(
+  module: string,
+  value: unknown,
+  extra: unknown,
+): Record<string, unknown> {
   const short = shortName(module).replace(/^ansible\.windows\./, '');
   let params: Record<string, unknown> = {};
   if (isMapping(value)) params = toValue(value) as Record<string, unknown>;

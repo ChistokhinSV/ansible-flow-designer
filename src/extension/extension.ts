@@ -27,6 +27,7 @@ import { Host, isFlow, VIEW_TYPE } from './host';
 import { registerInventoryView } from './inventoryView';
 import { logChannel } from './log';
 import { registerOutline } from './outline';
+import { registerRoleDocuments } from './role/roleDocs';
 import { launchFacts, runFlow } from './run/runner';
 import { ScenarioLive } from './run/scenarioLive';
 import { ScenarioTests } from './run/testController';
@@ -218,6 +219,7 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     ...registerDocuments(host),
     ...registerOutline(host),
     ...registerFlowCommands(host),
+    ...registerRoleDocuments(),
     ...registerRunCommands(host),
     ...registerDebugger(host),
     host.scenarioLive,

@@ -169,6 +169,9 @@ export function runCanvasAction(
     case 'expandRole':
       send({ type: 'expandRole', node: action.node });
       return;
+    case 'openRole':
+      send({ type: 'openRole', node: action.node });
+      return;
     case 'collapseRole':
       void run({ kind: 'collapseRole', id: action.node });
       return;

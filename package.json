@@ -66,6 +66,7 @@
   "activationEvents": [
     "workspaceContains:**/*.flow.yaml",
     "onStartupFinished",
+    "onFileSystem:afd-role",
     "onDebugResolve:ansible-flow"
   ],
   "contributes": {
@@ -297,6 +298,11 @@
       {
         "command": "afd.flow.expandRole",
         "title": "Expand Role into Subflow",
+        "category": "Ansible Flow"
+      },
+      {
+        "command": "afd.role.openAsFlow",
+        "title": "Edit Role as Flow",
         "category": "Ansible Flow"
       },
       {
@@ -1157,6 +1163,11 @@
           "command": "afd.import.playbooks",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.ya?ml$/ && !(resourceFilename =~ /\\.flow\\.yaml$/)",
           "group": "7_afd_import@1"
+        },
+        {
+          "command": "afd.role.openAsFlow",
+          "when": "explorerResourceIsFolder && resourceDirname =~ /[\\/\\\\]roles$/",
+          "group": "7_afd_import@2"
         }
       ]
     },

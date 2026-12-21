@@ -125,6 +125,27 @@ async function readVars(io: SourceIO, base: string): Promise<string | undefined>
   return names.map((k) => `${JSON.stringify(k)}: ${JSON.stringify(merged[k])}`).join('\n');
 }
 
+/**
+ * The repository folder of a role, as a play at the repository root finds it (roles/, then
+ * roles_path), and whether its main only includes task files (`split`). Undefined for a role
+ * that is not in the repository (a collection's).
+ */
+export async function roleFolder(
+  io: SourceIO,
+  ref: string,
+  opts: ReadOptions = {},
+): Promise<{ dir: string; split: boolean } | undefined> {
+  const finder = withFile(
+    io,
+    VIRTUAL,
+    `- hosts: all\n  roles:\n    - role: ${JSON.stringify(ref)}\n`,
+  );
+  const found = await readPlaybook(finder, VIRTUAL, opts);
+  const play = found.playbook?.plays[0];
+  const form = play?.kind === 'play' ? (play.roles[0] as RoleForm | undefined) : undefined;
+  return form?.dir ? { dir: form.dir, split: !!form.split } : undefined;
+}
+
 /** `{{ name }}` and nothing else: the name. */
 const WHOLE_VAR = /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
 

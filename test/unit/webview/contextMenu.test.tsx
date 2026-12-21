@@ -270,6 +270,28 @@ describe('canvas context menu', () => {
     expect(sent('expandRole')).toEqual([{ type: 'expandRole', node: id('validate') }]);
   });
 
+  it('a role step: Edit Role as Flow asks the host to open the role (AFD-447)', () => {
+    const roles = structuredClone(doc);
+    const step = roles.nodes.find((n) => n.key === 'validate') as FlowDocument['nodes'][number];
+    step.impl = { kind: 'role', ref: 'web' };
+    act(() =>
+      useUi.getState().setSnapshot({
+        docVersion: 2,
+        doc: roles,
+        stale: false,
+        findings: [],
+        openPorts: openFailPorts(buildModel(roles)),
+        autoPositions: {},
+      }),
+    );
+    mount();
+    act(() => {
+      fireEvent.contextMenu(node('validate'), { clientX: 200, clientY: 150 });
+    });
+    act(() => screen.getByRole('menuitem', { name: 'Edit Role as Flow' }).click());
+    expect(sent('openRole')).toEqual([{ type: 'openRole', node: id('validate') }]);
+  });
+
   it('config.hostActions: the pane menu leaves out what the host does not handle (AFD-437)', () => {
     act(() => useUi.getState().setHostActions(['requestPaste']));
     mount();

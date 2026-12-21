@@ -11,7 +11,7 @@ subflow.
 | --------------------- | -------------------------------------------- | -------------------------------------------------- |
 | What it is            | Ansible's unit: tasks, handlers, files, vars | steps of another flow, copied here                 |
 | Routing inside        | none: the role runs whole                    | per step: each step has its ports                  |
-| Where it is edited    | its folder under `roles/` (or a collection)  | the flow it comes from, then Update Shared Subflow |
+| Where it is edited    | its folder under `roles/`, or as a flow      | the flow it comes from, then Update Shared Subflow |
 | Used outside the flow | yes: any playbook can run it                 | no: flows only                                     |
 
 Keep a role for what configures one thing and travels with its files. Use a
@@ -50,6 +50,31 @@ expanded.
 
 While the subflow is as it was made, **Collapse to Role Step** turns it back into the role step,
 with its binding and inputs as before. Once its steps were changed, it stays a subflow.
+
+## Edit Role as Flow
+
+To change a role itself, open it as a flow: right-click its folder under `roles/` in the Explorer,
+right-click a step bound to it, or run **Ansible Flow: Edit Role as Flow** and pick it. The
+designer shows the role's tasks in order, one step per task, and its handlers after them:
+
+- A block is a subflow; its `rescue` and `always` are subflows wired to its failure and after it.
+- A task file the role includes once (`include_tasks: users.yml`) is a subflow of that file's tasks.
+- The role's defaults are the flow's inputs. A vaulted default shows as a required input, never its
+  value.
+- `tags`, `become`, `timeout`, `retries`, `delay` and `until` are the step's settings.
+
+Save writes the change into the role's own files, and only what changed: comments, key order,
+blank lines and keys the designer does not show stay as written. You can rename a task, change its
+module, parameters and keywords, add, delete and reorder tasks and handlers, and change, add or
+remove defaults. Blocks and includes keep their shape, but their tasks can be edited.
+
+A role holds tasks that run one after another, so Save refuses what it cannot hold and says why,
+and the files stay as they were: a decision, an approval or a new subflow, a step off the path from
+the start, or a failure wire to anything but the end (or a block's rescue). If the role's files were
+changed elsewhere since you opened it, close it and open it again.
+
+A role opened as a flow is not run or turned into code: run the flows and playbooks that use it.
+A role of a collection is not in the repository and cannot be opened.
 
 ## For agents
 
