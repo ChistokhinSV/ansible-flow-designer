@@ -77,6 +77,8 @@ const SAME_FACT = 'test/fixtures/engine/same-fact.flow.yaml';
 const REPO_ROOT = 'test/fixtures/engine/repo-root-failures.flow.yaml';
 /** AFD-275: script steps on the controller and the targets. */
 const SCRIPTS = 'test/fixtures/engine/script-steps.flow.yaml';
+/** AFD-469: a run_once script or module step that fails, failing every host. */
+const RUN_ONCE = 'test/fixtures/engine/run-once-failure.flow.yaml';
 /** AFD-416: a script skipped by creates, text that is not JSON, a skipped script's output read. */
 const SCRIPT_EDGES = 'test/fixtures/engine/script-edges.flow.yaml';
 /** What a failed result of `task` on `host` said. */
@@ -1040,6 +1042,39 @@ const SCENARIOS: Scenario[] = [
       );
       expect(failSome?.[1]).toEqual(['h01', 'h03']);
     },
+  },
+  // AFD-469: a run_once step that fails sends every host to failed_hosts, not only the host it
+  // ran on (the others used to leave the play with no end), with the script's own failure kept.
+  {
+    name: 'run once that fails: a script fails every host',
+    flow: RUN_ONCE,
+    transform: byKey,
+    vars: { devices: ['h01', 'h02', 'h03'], site: 'lab', script_fails_on: 'h01' },
+    root: '../../content',
+    rc: 2,
+    expect: Object.fromEntries(
+      ['h01', 'h02', 'h03'].map((h) => [
+        h,
+        { ports: ['once-script.failed_hosts'], outcome: '[stopped] Stopped' },
+      ]),
+    ),
+  },
+  {
+    name: 'run once that fails: a module fails every host; one that passes lets all go on',
+    flow: RUN_ONCE,
+    transform: byKey,
+    vars: { devices: ['h01', 'h02', 'h03'], site: 'lab', module_fails: true },
+    root: '../../content',
+    rc: 2,
+    expect: Object.fromEntries(
+      ['h01', 'h02', 'h03'].map((h) => [
+        h,
+        {
+          ports: ['once-script.ok_hosts', 'once-module.failed_hosts'],
+          outcome: '[stopped] Stopped',
+        },
+      ]),
+    ),
   },
   // AFD-275: Python and shell scripts from the repository, on the controller and on the targets.
   {

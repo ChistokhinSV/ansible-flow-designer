@@ -40,6 +40,40 @@ export function isIncludeTasks(ref: string | undefined): boolean {
   return /^(ansible\.(builtin|legacy)\.)?include_tasks$/.test(ref ?? '');
 }
 
+/** Whether a keyword value reads as true; a Jinja template may be, so it counts as true. */
+function keywordOn(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return /^(true|yes|on|1)$/i.test(text) || text.includes('{{');
+}
+
+/**
+ * AFD-469: a module or script step with run_once whose failure must reach every host. Ansible
+ * fails only the host a run_once task ran on: the others leave the block without its rescue, so
+ * they took no fail port and reached no end. Steps that ignore errors already go on everywhere.
+ */
+export function sharesRunOnceFailure(impl: ImplBinding | null | undefined): boolean {
+  if (impl?.kind !== 'module' && impl?.kind !== 'script') return false;
+  const keywords = (impl.keywords ?? {}) as Record<string, unknown>;
+  return keywordOn(keywords.run_once) && !keywordOn(keywords.ignore_errors);
+}
+
+/**
+ * The run_once task runs with ignore_errors (its registered result is every host's), then this
+ * task fails each host on that result, so every host enters the rescue and takes failed_hosts.
+ */
+export function runOnceFailure(node: FlowNode, reg: string): OutMap {
+  return {
+    name: `[${node.key}] the run-once result fails every host`,
+    // The message the one run failed with, and what it wrote to stderr (a script says why there).
+    'ansible.builtin.debug': {
+      msg: `{{ ${reg}.msg | default('The step failed') }}{{ (': ' ~ ${reg}.stderr) if (${reg}.stderr | default('')) else '' }}`,
+    },
+    failed_when: `${reg} is failed`,
+  };
+}
+
 /** The module task or include_role of a bound node (without Option A's routing around it). */
 export function bindingTask(node: FlowNode, impl: ImplBinding, timeout?: number | string): OutMap {
   const tag = `node_${node.id}`;

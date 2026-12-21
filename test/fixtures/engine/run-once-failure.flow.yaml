@@ -1,0 +1,76 @@
+# Engine test flow (AFD-469; written by key): a run_once step that fails sends every host of the
+# batch to failed_hosts, a script step and a module step alike. Ansible fails only the host a
+# run_once task ran on, so without the shared failure the others reached no end.
+schema_version: 2
+flow:
+  key: run-once-failure
+  name: Engine test · run once that fails
+  version: 1
+  owner: netops
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+    site:
+      type: string
+      default: lab
+    script_fails_on:
+      type: string
+      default: none
+    module_fails:
+      type: boolean
+      default: false
+nodes:
+  - key: start
+    type: start
+    title: Start
+  - key: once-script
+    type: task
+    title: Script once for all
+    status: implemented
+    inputs:
+      site: {type: string, from: flow.site}
+      fail_on: {type: string, from: flow.script_fails_on}
+    outputs:
+      greeting: {type: string}
+    impl:
+      kind: script
+      ref: scripts/greet.py
+      params:
+        run_on: controller
+        args: "{{ inventory_hostname }}"
+      keywords:
+        run_once: true
+  - key: once-module
+    type: task
+    title: Module once for all
+    status: implemented
+    inputs:
+      module_fails: {type: boolean, from: flow.module_fails}
+    impl:
+      kind: module
+      ref: ansible.builtin.command
+      params:
+        cmd: "{{ 'false' if module_fails | bool else 'true' }}"
+      keywords:
+        run_once: true
+  - key: done
+    type: end
+    title: Done
+    outcome: success
+  - key: stopped
+    type: end
+    title: Stopped
+    outcome: failed
+edges:
+  - from: {node: start, port: ok_hosts}
+    to: {node: once-script, port: in}
+  - from: {node: once-script, port: ok_hosts}
+    to: {node: once-module, port: in}
+  - from: {node: once-module, port: ok_hosts}
+    to: {node: done, port: in}
+  - from: {node: once-script, port: failed_hosts}
+    to: {node: stopped, port: in}
+  - from: {node: once-module, port: failed_hosts}
+    to: {node: stopped, port: in}
