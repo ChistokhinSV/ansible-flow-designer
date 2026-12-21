@@ -80,6 +80,36 @@ const INPUT_JSON = "{{ {'site': site | default(none)} | to_json }}";
 const CHECK_MODE = "{{ ansible_check_mode | ternary('true', 'false') }}";
 
 describe('script step code', () => {
+  // AFD-469: Ansible fails only the host a run_once task ran on; the others left the block without
+  // its rescue and reached no end. The task now ignores its error and a task after it fails every
+  // host on the shared result, so all of them take failed_hosts.
+  it('run once: the failure of the one run fails every host, unless errors are ignored', () => {
+    for (const impl of [
+      '{kind: script, ref: scripts/collect.py, params: {run_on: controller}, keywords: {run_once: true}}',
+      '{kind: module, ref: ansible.builtin.command, params: {cmd: "true"}, keywords: {run_once: true}}',
+    ]) {
+      const tasks = stepTasks(flowWith(impl));
+      const at = tasks.findIndex((t) => t.name === '[collect] Collect facts');
+      expect(tasks[at]?.run_once, impl).toBe(true);
+      expect(tasks[at]?.ignore_errors, impl).toBe(true);
+      expect(tasks[at + 1], impl).toEqual({
+        name: '[collect] the run-once result fails every host',
+        'ansible.builtin.debug': {
+          msg: "{{ collect_result.msg | default('The step failed') }}{{ (': ' ~ collect_result.stderr) if (collect_result.stderr | default('')) else '' }}",
+        },
+        failed_when: 'collect_result is failed',
+      });
+    }
+    const ignored = stepTasks(
+      flowWith(
+        '{kind: script, ref: scripts/collect.py, params: {run_on: controller}, keywords: {run_once: true, ignore_errors: true}}',
+      ),
+    );
+    expect(ignored.some((t) => String(t.name).includes('run-once result'))).toBe(false);
+    const each = stepTasks(flowWith('{kind: script, ref: scripts/collect.py}'));
+    expect(each.find((t) => t.name === '[collect] Collect facts')?.ignore_errors).toBeUndefined();
+  });
+
   it('on the controller: command, delegated to localhost, inputs on stdin and in AFD_INPUT', () => {
     const tasks = stepTasks(
       flowWith(

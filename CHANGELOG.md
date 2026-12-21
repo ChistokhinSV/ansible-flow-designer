@@ -64,6 +64,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- A step set to **Run once** that failed sent only the first host to its fail port: the other hosts left the run without reaching an end, and were not counted as failed. Now every host goes down the fail port, with the error the one run gave.
 - Runs in a WSL distribution failed at the start with "Local RPC server did not start" with recent ansible-core in WSL 1: the run's temporary files now stay inside the distribution.
 - The launch dialog's inventory groups wrap onto more lines instead of running off to the right, and an inventory with more than a dozen groups offers the rest under **N more** (they could not be picked there).
 - Debugging: a list item asked for by an index sent as text (`"0"`, as some hosts and tool callers send it) is found, not answered with "no such variable"; a missing item is named as it is written (`cabling[3].tor`).

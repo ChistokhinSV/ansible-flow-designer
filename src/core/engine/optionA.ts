@@ -36,8 +36,10 @@ import {
   inputVars,
   isIncludeTasks,
   jinjaValue,
+  runOnceFailure,
   scriptOutput,
   scriptOutputCheck,
+  sharesRunOnceFailure,
   sourceExpr,
   stubFacts,
 } from './binding';
@@ -915,8 +917,13 @@ class Generator {
       const reg = registerName(node, impl);
       const extra: Out[] = [];
       let body: OutMap;
-      if (impl && kind !== 'todo') body = bindingTask(node, impl, timeout);
-      else {
+      if (impl && kind !== 'todo') {
+        body = bindingTask(node, impl, timeout);
+        if (sharesRunOnceFailure(impl)) {
+          body.ignore_errors = true;
+          extra.push(runOnceFailure(node, reg));
+        }
+      } else {
         const facts = stubFacts(node);
         if (facts) extra.push(facts);
         this.todo = true;
@@ -965,7 +972,11 @@ class Generator {
                     : failedOnTarget,
                 },
               },
-              failureRecord(node, [...ctx.path, node.key].join('/')),
+              failureRecord(
+                node,
+                [...ctx.path, node.key].join('/'),
+                kind !== 'todo' && sharesRunOnceFailure(impl) ? reg : undefined,
+              ),
             ],
           },
         ],
@@ -1323,8 +1334,13 @@ class Generator {
 
     let body: OutMap;
     const extra: Out[] = [];
+    const runOnce = kind !== 'todo' && sharesRunOnceFailure(impl);
     if (kind !== 'todo' && impl) {
       body = bindingTask(node, impl, timeout);
+      if (runOnce) {
+        body.ignore_errors = true;
+        extra.push(runOnceFailure(node, reg));
+      }
       // AFD-292: a handler runs for the hosts on which a step notifying it changed something.
       if (node.notified) {
         const changed = notifiersOf(node, ctx.level.nodes)
@@ -1371,7 +1387,12 @@ class Generator {
 
     const failChoices: Choice[] = [];
     if (enabled.has('timeout')) {
-      const test = sim ? simIn('timeout') : '(ansible_failed_result.timedout | default(false))';
+      // AFD-469: a shared run_once failure is the registered result, not the failed task's.
+      const test = sim
+        ? simIn('timeout')
+        : runOnce
+          ? `(ansible_failed_result.timedout | default(false)) or (${reg}.timedout | default(false))`
+          : '(ansible_failed_result.timedout | default(false))';
       failChoices.push({ test, group: on('timeout'), port: 'timeout' });
     }
     // AFD-144: max_fail_percentage counts the hosts this step failed, in a group of its own. The
@@ -1394,7 +1415,7 @@ class Generator {
       ),
       ...counted,
       choose(node, failChoices, { group: on('failed_hosts'), port: 'failed_hosts' }),
-      failureRecord(node, [...ctx.path, node.key].join('/')),
+      failureRecord(node, [...ctx.path, node.key].join('/'), runOnce ? reg : undefined),
     ];
     const countUnreachable: Out[] =
       failedHere && unreachableHere
@@ -1867,11 +1888,16 @@ function allOf(...tests: (string | undefined)[]): string | undefined {
  * The failure as host facts (AFD-186): every step is its own play, so the step its failed_hosts
  * lead to cannot see ansible_failed_result. Written after the routing, and never fails the rescue.
  */
-function failureRecord(node: FlowNode, keyPath: string): OutMap {
+function failureRecord(node: FlowNode, keyPath: string, shared?: string): OutMap {
+  // AFD-469: after a shared run_once failure, the failure is the step's own result (its rc and
+  // stderr), not the task that passed it on to each host.
+  const result = shared
+    ? `{{ ${shared} if (${shared} | default({})) is failed else (ansible_failed_result | default({})) }}`
+    : '{{ ansible_failed_result | default({}) }}';
   return {
     name: `[${node.key}] keep the failure`,
     'ansible.builtin.set_fact': {
-      afd_failed_result: '{{ ansible_failed_result | default({}) }}',
+      afd_failed_result: result,
       afd_failed_task: "{{ ansible_failed_task.name | default('') }}",
       afd_failed_node: keyPath,
     },
