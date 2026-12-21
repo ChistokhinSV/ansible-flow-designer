@@ -94,6 +94,8 @@ export type CanvasAction =
   /** AFD-293: a role step into a subflow of the role's work (the host reads the role), and back. */
   | { do: 'expandRole'; node: Ulid }
   | { do: 'collapseRole'; node: Ulid }
+  /** AFD-447: the role a role step runs, opened as a flow of its own (the host opens it). */
+  | { do: 'openRole'; node: Ulid }
   /** AFD-238: every step the hosts came through to reach this one, or can reach from it. */
   | { do: 'selectFlow'; node: Ulid; dir: 'up' | 'down' }
   | { do: 'zoomSelection' }
@@ -134,6 +136,7 @@ export type CanvasAction =
 export const HOST_ACTIONS = [
   'expandRole',
   'insertShared',
+  'openRole',
   'openText',
   'peekCode',
   'requestPaste',
@@ -506,6 +509,10 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
       ),
     );
   }
+  // AFD-447: the role's own tasks, edited as a flow and saved into the role (every flow using it
+  // runs the change).
+  if (edit && node.type === 'task' && node.impl?.kind === 'role' && handled(ctx, 'openRole'))
+    design.push(item('Edit Role as Flow', { do: 'openRole', node: id }, { icon: 'edit' }));
   if (edit && node.expanded_from) {
     // AFD-293: the way back, while the subflow is as it was made.
     const edited = refDesign(node) !== node.expanded_from.design;

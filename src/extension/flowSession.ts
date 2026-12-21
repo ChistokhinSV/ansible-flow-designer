@@ -77,6 +77,7 @@ import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
 import { webviewHtml } from './html';
 import { logChannel } from './log';
+import { openRoleOfStep, roleFolderOf } from './role/roleDocs';
 import { checkLaunch, dropLaunch, planLaunch } from './run/launch';
 import { listRuns, loadRun } from './run/pastRuns';
 import type { RunDeps } from './run/runner';
@@ -504,7 +505,7 @@ export class FlowSession implements vscode.Disposable {
    */
   private async updateVars(doc: FlowDocument): Promise<void> {
     const service = this.deps.vars;
-    const folder = vscode.workspace.getWorkspaceFolder(this.uri);
+    const folder = this.catalogFolder;
     if (!service || !folder || pastOf(this.document.uri)) return;
     const inventory = inventoryPath(
       vscode.workspace.getConfiguration('afd', this.uri).get<string>('run.inventory', ''),
@@ -855,6 +856,17 @@ export class FlowSession implements vscode.Disposable {
                 },
               }
             : {}),
+          // AFD-447: a role is edited, not run: Save writes the role's files and nothing else.
+          ...(roleFolderOf(this.uri)
+            ? {
+                codegen: false,
+                stepRuns: false,
+                debugRuns: false,
+                saveToLibrary: false,
+                embed: { mayRun: false },
+                hostActions: ['openRole', 'openText', 'requestPaste'],
+              }
+            : {}),
         });
         this.post(panel, { type: 'firstFlow', ...firstFlowState() });
         this.post(panel, { type: 'snapshot', snapshot: await this.snapshot() });
@@ -934,6 +946,13 @@ export class FlowSession implements vscode.Disposable {
       case 'expandRole':
         void vscode.commands.executeCommand(CMD.expandRole, this.uri, m.node);
         break;
+      case 'openRole': {
+        const snap = await this.snapshot();
+        const node = snap.doc ? modelOf(snap.doc).nodes.get(m.node)?.node : undefined;
+        const ref = node?.impl?.kind === 'role' ? node.impl.ref : undefined;
+        if (ref) await openRoleOfStep(roleFolderOf(this.uri) ?? this.uri, ref);
+        break;
+      }
       case 'insertShared':
         // AFD-402: nothing to share, or a failure, is said on the canvas that asked.
         void vscode.commands
@@ -1277,7 +1296,8 @@ export class FlowSession implements vscode.Disposable {
   }
 
   private get catalogFolder(): vscode.WorkspaceFolder | undefined {
-    return vscode.workspace.getWorkspaceFolder(this.uri);
+    // AFD-447: a role document's folder is the role's, on disk.
+    return vscode.workspace.getWorkspaceFolder(roleFolderOf(this.uri) ?? this.uri);
   }
 
   /** Answers a catalog request of the properties page (also the test API's entry). */

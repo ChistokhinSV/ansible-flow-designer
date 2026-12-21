@@ -489,8 +489,8 @@ export type HostMessage =
       codegen?: boolean;
       /**
        * AFD-437: the canvas menu items this host carries out, by the message each sends
-       * (`HOST_ACTIONS` in flow/canvasMenu: expandRole, insertShared, openText, peekCode,
-       * requestPaste, runPartial). An item not listed is left out of the menu. Absent: all of
+       * (`HOST_ACTIONS` in flow/canvasMenu: expandRole, insertShared, openRole, openText,
+       * peekCode, requestPaste, runPartial). An item not listed is left out of the menu. Absent: all of
        * them are offered (VS Code, older hosts); names it does not know are ignored.
        */
       hostActions?: string[];
@@ -731,6 +731,8 @@ export type WebviewMessage =
   | { type: 'insertShared'; level: string; at?: Position }
   /** AFD-293: Expand into Subflow (or Update Expanded Role): the host reads the role. */
   | { type: 'expandRole'; node: Ulid }
+  /** AFD-447: Edit Role as Flow on a role step: the host opens the role it runs as a flow. */
+  | { type: 'openRole'; node: Ulid }
   /**
    * Run ▾ › Run Scenarios (AFD-58): the flow's scenario tests in the run environment. AFD-116:
    * `names` runs only those (Verify in Ansible).

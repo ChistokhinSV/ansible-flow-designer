@@ -13,6 +13,8 @@ export const CMD = {
   unlinkShared: 'afd.flow.unlinkShared',
   /** AFD-293: Expand into Subflow on a role step, or Update Expanded Role; from the designer. */
   expandRole: 'afd.flow.expandRole',
+  /** AFD-447: a role folder (Explorer, palette) or a role step's role, as a flow of its own. */
+  openRoleAsFlow: 'afd.role.openAsFlow',
   /** The Problems panel's quick fix on a warning (AFD-51); not in the Command Palette. */
   acceptProblem: 'afd.flow.acceptProblem',
   /** AFD-378: the quick fix on a flow that shares its ID with another; not in the Command Palette. */
