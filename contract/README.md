@@ -40,6 +40,11 @@ The `version` at the top changes when a pattern's meaning changes.
   `/api/v1/projects/<id>/operations` and `/api/v1/operations/<id>/check` and `/launch`, the old
   `launch-configs` routes are gone, and `meta.features` names `operations`, which a client tests
   for before it calls them. New pattern `$includes`.
+- **3:** the server's 2.0 API: every route is under `/api/v2`, and the first exchange is
+  `GET /api/meta`, whose `apis.v2.features` a client reads before any other call (it refuses a
+  server without v2). A request may name `headers` the server must get: a launch sends an
+  `Idempotency-Key` (the value here is the replay's; a client sends one of its own). A check
+  answers `expect`, the fingerprint a real launch of the same body sends back.
 
 ## `repo/`
 

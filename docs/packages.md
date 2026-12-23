@@ -79,6 +79,8 @@ import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
   them against its routes, a client against a mock; `contract/README.md` says how to read them.
   Version 2 of the contract speaks of operations (`/operations` routes, the `operations` feature
   in `meta`), as Ansible Flow Server 1.4 does; a client tests for that feature before it calls them.
+  Version 3 speaks the server's 2.0 API: `/api/v2` routes, `GET /api/meta` read first, an
+  `Idempotency-Key` header on a launch and the `expect` a check answers.
 
 ## `@ansible-flow/node`
 

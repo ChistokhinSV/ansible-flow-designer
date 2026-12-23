@@ -5,9 +5,14 @@ team's server for flows, and follow them on the canvas. The server runs flows fr
 (git repositories), with operations, access levels, approvals and an audit log; this
 page is about running one from VS Code.
 
-**This version needs Ansible Flow Server 1.4 or newer.** From 1.4 the server calls its launch
-configurations **operations** and answers on new addresses. Against an older server Run on Server
-says so and stops; update the server, or keep the extension version that goes with it.
+**This version needs Ansible Flow Server 2.0 or newer.** It speaks the server's 2.0 API
+(`/api/v2`) and asks the server which APIs it speaks before anything else. Against an older server
+Run on Server, the Flows pane and Connect say which version the server is and stop, before
+anything is sent; update the server, or keep the extension version that goes with it.
+
+A real run on the server runs what its confirmation showed: if the commit or the devices changed
+in between, it does not start and says so. Each run start carries a key of its own, so a launch
+sent again after a lost answer never starts a second run.
 
 ## Connect
 

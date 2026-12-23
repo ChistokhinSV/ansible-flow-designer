@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   incompatible,
+  OLD_SERVER,
   RunnerClient,
   RunnerError,
   type RunnerMeta,
@@ -15,7 +16,13 @@ import {
 
 interface Exchange {
   name: string;
-  request: { method: string; path: string; token?: string; body?: unknown };
+  request: {
+    method: string;
+    path: string;
+    token?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  };
   response: { status: number; body?: unknown };
   capture?: Record<string, string>;
 }
@@ -95,6 +102,10 @@ beforeAll(async () => {
         answers.get(`${req.method} ${req.url} ${token ?? ''} ${body}`) ??
         answers.get(`${req.method} ${req.url}  ${body}`);
       if (!x) return void res.writeHead(404).end('{"error":"not_found","message":"No such thing"}');
+      // A header the contract sends must come from the client too (its value is the client's).
+      for (const name of Object.keys(x.request.headers ?? {}))
+        if (!req.headers[name.toLowerCase()])
+          return void res.writeHead(428).end(`{"error":"header_expected","message":"${name}"}`);
       res.writeHead(x.response.status, { 'content-type': 'application/json' });
       res.end(x.response.body === undefined ? '' : JSON.stringify(x.response.body));
     });
@@ -110,7 +121,8 @@ describe('the server client, against the contract', () => {
 
   it('reads what the server is, and fits a flow it reads', async () => {
     const meta = await omar().meta();
-    expect(meta).toMatchObject({ name: 'Ansible Flow Server', api: 'v1' });
+    expect(meta).toMatchObject({ name: 'Ansible Flow Server', api: 'v2' });
+    expect(meta.features).toContain('operations');
     expect(incompatible(meta, meta.designer.format)).toBeUndefined();
   });
 
@@ -119,8 +131,10 @@ describe('the server client, against the contract', () => {
     expect(project).toMatchObject({ key: 'edge', gitPath: '/git/net/edge.git' });
     const [config] = await omar().configs(project?.id as string);
     expect(config).toMatchObject({ name: 'Hello', flowFile: 'flows/hello.flow.yaml' });
-    const launch = await omar().check(config?.id as string, { mode: 'check' });
-    expect(launch).toMatchObject({ mode: 'check', targets: ['fw-edge-01'] });
+    const checked = await omar().checkPlan(config?.id as string, { mode: 'check' });
+    expect(checked.launch).toMatchObject({ mode: 'check', targets: ['fw-edge-01'] });
+    // AFD-473: the fingerprint a real launch of the same body sends back.
+    expect(checked.expect).toContain('sha256:');
   });
 
   it("says why a launch cannot run, by input, in the server's words", async () => {
@@ -136,6 +150,11 @@ describe('the server client, against the contract', () => {
   it('launches, reads the run and its approvals, stops it', async () => {
     const run = await omar().launch(captured.config as string, { mode: 'check' });
     expect(run).toMatchObject({ number: 1, state: 'queued' });
+    // AFD-473: a new key for each launch; a resend names the same one.
+    const sent = seen.filter((r) => r.method === 'POST' && r.url?.endsWith('/launch'));
+    expect(sent.at(-1)?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+    await omar().launch(captured.config as string, { mode: 'check' }, 'resend-1');
+    expect(seen.at(-1)?.headers['idempotency-key']).toBe('resend-1');
     expect(await omar().run(run.id)).toMatchObject({ state: 'queued' });
     expect(await omar().gates(run.id)).toEqual([]);
     expect(await omar().cancel(run.id)).toMatchObject({ state: 'cancelled' });
@@ -166,7 +185,7 @@ describe('the server client, against the contract', () => {
 
   it('a token the server does not take says to set it again', async () => {
     const e = await new RunnerClient(base, 'afs_unknown')
-      .request('GET', '/api/v1/workspaces')
+      .request('GET', '/api/v2/workspaces')
       .catch((x: unknown) => x);
     expect((e as Error).message).toMatch(/does not take the token/);
   });
@@ -176,14 +195,14 @@ describe('the server client refuses', () => {
   const meta = (extra: Partial<RunnerMeta> = {}): RunnerMeta => ({
     name: 'Ansible Flow Server',
     version: '0.1.0',
-    api: 'v1',
+    api: 'v2',
     designer: { version: '0.85.0', format: 2, formats: [1, 2] },
     features: ['operations'],
     ...extra,
   });
 
   it("a server of another API, or that does not read the flow's format", () => {
-    expect(incompatible(meta({ api: 'v2' }), 2)).toMatch(/speaks API v2/);
+    expect(incompatible(meta({ api: 'v1' }), 2)).toMatch(/speaks API v1/);
     expect(incompatible(meta(), 3)).toMatch(/format 3.*upgrade the server/);
     expect(incompatible(meta({ name: 'Something else' }), 2)).toMatch(/not an Ansible Flow Server/);
     // AFD-461: a server from before operations would answer 404 to every call: said up front.
@@ -207,5 +226,51 @@ describe('the server client refuses', () => {
     await new RunnerClient(base, TOKENS.omar as string).meta();
     expect(seen.length).toBe(before + 1);
     expect(seen.at(-1)?.headers.authorization).toBe(`Bearer ${TOKENS.omar}`);
+  });
+});
+
+describe('AFD-473: a server that does not speak v2', () => {
+  // A 1.4 server: /api/meta is not there, /api/v1/meta says what it is.
+  const asked: string[] = [];
+  let old: Server;
+  let at: string;
+  beforeAll(async () => {
+    old = createServer((req, res) => {
+      asked.push(`${req.method} ${req.url}`);
+      if (req.url === '/api/v1/meta')
+        return void res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            name: 'Ansible Flow Server',
+            version: '1.4.0',
+            api: 'v1',
+            features: ['operations'],
+          }),
+        );
+      res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"not_found"}');
+    });
+    await new Promise<void>((r) => old.listen(0, '127.0.0.1', r));
+    const a = old.address();
+    at = `http://127.0.0.1:${typeof a === 'object' && a ? a.port : 0}`;
+  });
+  afterAll(() => new Promise<void>((r) => old.close(() => r())));
+
+  it('is refused before anything is written, naming its version', async () => {
+    const client = new RunnerClient(at, 'afs_x');
+    const e = await client.launch('c1', { mode: 'real' }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(RunnerError);
+    expect(e).toMatchObject({ code: OLD_SERVER });
+    expect((e as Error).message).toMatch(/Ansible Flow Server 1\.4\.0 is older .* API v2/);
+    expect(asked).toEqual(['GET /api/meta', 'GET /api/v1/meta']);
+    // Reads are refused too: nothing falls back to v1.
+    await expect(client.projects('net')).rejects.toMatchObject({ code: OLD_SERVER });
+    expect(asked.filter((a) => !a.includes('meta'))).toEqual([]);
+  });
+
+  it('its streams end at once instead of trying again', async () => {
+    const gone = await new Promise<{ type: string }>((resolve) => {
+      new RunnerClient(at, 'afs_x').watch('r1', (e) => resolve(e));
+    });
+    expect(gone).toMatchObject({ type: 'gone' });
+    expect(asked.some((a) => a.includes('/events'))).toBe(false);
   });
 });

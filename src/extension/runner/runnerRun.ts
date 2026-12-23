@@ -678,9 +678,12 @@ export async function launchOnServer(
 
   // What the server would run; its problems are the server's words, by input.
   let mode = options.mode ?? config.mode;
+  const checked = mode;
   let launch: Awaited<ReturnType<Client['check']>>;
+  // AFD-473: the fingerprint of what the check showed; a real launch runs only that plan.
+  let expect: string | undefined;
   try {
-    launch = await client.check(config.id, { mode, inputs: asText });
+    ({ launch, expect } = await client.checkPlan(config.id, { mode, inputs: asText }));
   } catch (e) {
     const problems = e instanceof RunnerError ? (e.problems ?? []) : [];
     return fail(
@@ -766,6 +769,26 @@ export async function launchOnServer(
   }
   if (devRun) mode = 'check';
 
+  // AFD-473: a real run says which plan it runs (`expect`). Chosen real after a check in check
+  // mode, it is asked again as real; it runs only when the commit and devices are those shown.
+  if (mode === 'real' && checked !== 'real') {
+    try {
+      const again = await client.checkPlan(config.id, { mode, inputs: asText });
+      const same =
+        again.launch.commit === launch.commit &&
+        again.launch.targets.join('\n') === launch.targets.join('\n');
+      if (!same)
+        return fail(
+          'What the run would do changed since it was shown (the commit or the devices): run it again to see it',
+          undefined,
+          mode,
+        );
+      expect = again.expect;
+    } catch (e) {
+      return fail((e as Error).message, undefined, mode);
+    }
+  }
+
   // AFD-282: the work, as a bundle the server keeps for a while, then launched as a dev run.
   let dev: string | undefined;
   if (devRun) {
@@ -783,6 +806,8 @@ export async function launchOnServer(
       mode,
       inputs: asText,
       ...(dev ? { dev, ...chosen } : {}),
+      // A dev run runs the work sent, not the commit checked: its plan differs by design.
+      ...(mode === 'real' && !dev && expect ? { expect } : {}),
       // With no pause point the server pauses before every step: `every` is left to it then.
       ...(options.debug
         ? {

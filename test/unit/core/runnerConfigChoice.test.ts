@@ -66,12 +66,18 @@ describe('making an operation on the server', () => {
           res.writeHead(status, { 'content-type': 'application/json' });
           res.end(JSON.stringify(body));
         };
-        if (req.method === 'POST' && req.url === '/api/v1/projects/p1/operations') {
+        if (req.url === '/api/meta')
+          return json(200, {
+            name: 'Ansible Flow Server',
+            version: '2.0.0',
+            apis: { v2: { features: ['operations'] } },
+          });
+        if (req.method === 'POST' && req.url === '/api/v2/projects/p1/operations') {
           const body = JSON.parse(text);
           posted.push(body);
           return json(201, { id: 'c1', ...body });
         }
-        if (req.method === 'GET' && req.url === '/api/v1/projects/p1/first-check')
+        if (req.method === 'GET' && req.url === '/api/v2/projects/p1/first-check')
           return json(offer.status, offer.body);
         json(404, { error: 'not_found', message: 'No such thing' });
       });
