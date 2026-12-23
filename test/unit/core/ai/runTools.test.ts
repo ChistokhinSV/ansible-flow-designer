@@ -219,6 +219,21 @@ describe('AFD-398: before a run', () => {
     ).toMatch(/cannot be read/);
     expect(checkText(p, settings, false)).toMatch(/In the way:\n- /);
     expect(checkText(preflight(), settings, false)).toMatch(/Nothing in the way/);
+    // AFD-474: the impact, as the launch dialog and the server say it.
+    expect(
+      checkText(
+        preflight({
+          impact: [
+            'It reports what would change',
+            'These steps change devices even in a check: Save',
+          ],
+        }),
+        settings,
+        false,
+      ),
+    ).toContain(
+      'What it may change: It reports what would change. These steps change devices even in a check: Save.',
+    );
   });
 
   // AFD-416: a check run skips scripts, so a step reading one's printed output fails there.

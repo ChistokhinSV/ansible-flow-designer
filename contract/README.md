@@ -51,3 +51,16 @@ The `version` at the top changes when a pattern's meaning changes.
 The project's files: a flow (`hello`), a flow with a subflow the library offers (`shared`), an
 inventory, and a flow in a format newer than any server reads, which the server must refuse to
 run.
+
+## `impact.json` and `flows/`
+
+The impact model: what a run of a flow may do, read from the flow before it runs
+(`impactOf` in `@ansible-flow/core/run/impact`). `codes` lists its codes in order:
+`may-change`, `runs-in-check`, `unknown` and `approvals-skipped`. Each of `cases` names a flow
+(a path in this folder) with the `contact` it has, its `steps` under each part of the impact (by
+key path) and, for a `check` and a `real` run, the `codes` and the `lines` that say them. The
+designer's tests hold the cases against `impactOf`. The server shows the same codes with the
+same words.
+
+`flows/impact.flow.yaml` has one step of each kind. It is outside `repo/`, so the exchanges never
+see it.

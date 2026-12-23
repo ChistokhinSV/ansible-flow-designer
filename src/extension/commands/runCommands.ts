@@ -2,7 +2,9 @@
 // catalog, and AWX (launch, template, token). Errors carry the command that fixes them.
 
 import * as vscode from 'vscode';
+import { parseFlow } from '../../core/flow/document';
 import type { Notice, NoticeLevel, RunView } from '../../core/protocol';
+import { impactLines, impactOf } from '../../core/run/impact';
 import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stepRefusal } from '../../core/run/step';
 import { runVerdict } from '../../core/run/view';
@@ -319,8 +321,15 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
       const design = problems.length
         ? `The design has no errors (${problems.length} warning${problems.length === 1 ? '' : 's'})`
         : 'The design has no problems';
+      // AFD-474: what a check run would do, in the words the launch dialog and the server use.
+      const flow = parseFlow(doc.getText()).doc;
+      const impact = flow
+        ? ` In a check run: ${impactLines(impactOf(flow), 'check')
+            .join('. ')
+            .replace(/^./, (c) => c.toLowerCase())}.`
+        : '';
       if (outcome.ok)
-        return tell('success', `${design}. ${outcome.message}.`, (t) =>
+        return tell('success', `${design}. ${outcome.message}.${impact}`, (t) =>
           vscode.window.showInformationMessage(t),
         );
       if (isCancelled(outcome.message)) return undefined;
