@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "about": "The impact model: what a run of a flow may do, read from the flow before it runs (designer core, impactOf). The server and the designer show these codes with these words.",
+  "codes": [
+    { "code": "may-change", "says": "steps that report what would change" },
+    {
+      "code": "runs-in-check",
+      "says": "steps with check_mode not true: they run for real even in a check"
+    },
+    {
+      "code": "unknown",
+      "says": "code whose effect the flow cannot show: a playbook, a script, or the shell, command, raw and script modules"
+    },
+    { "code": "approvals-skipped", "says": "approvals a check passes by itself" }
+  ],
+  "cases": [
+    {
+      "flow": "flows/impact.flow.yaml",
+      "contact": "yes",
+      "steps": {
+        "mayChange": ["set-ntp"],
+        "runsInCheck": ["save"],
+        "unknown": ["tidy"],
+        "approvalsSkipped": ["gate"],
+        "unbound": ["report"]
+      },
+      "check": {
+        "codes": ["may-change", "runs-in-check", "unknown", "approvals-skipped"],
+        "lines": [
+          "It reports what would change",
+          "These steps change devices even in a check: Save the running config",
+          "It cannot be known from the flow whether Tidy the temp files changes anything",
+          "No approval wait in a check: its approvals pass by themselves"
+        ]
+      },
+      "real": {
+        "codes": ["may-change", "unknown"],
+        "lines": [
+          "It may change the devices",
+          "It cannot be known from the flow whether Tidy the temp files changes anything"
+        ]
+      }
+    },
+    {
+      "flow": "repo/flows/hello.flow.yaml",
+      "contact": "yes",
+      "steps": {
+        "mayChange": ["ping", "facts", "say-hello"],
+        "runsInCheck": [],
+        "unknown": [],
+        "approvalsSkipped": [],
+        "unbound": []
+      },
+      "check": { "codes": ["may-change"], "lines": ["It reports what would change"] },
+      "real": { "codes": ["may-change"], "lines": ["It may change the devices"] }
+    }
+  ]
+}

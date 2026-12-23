@@ -1,7 +1,11 @@
 // AFD-82: the launch dialog. Every input with what it reads as, the inventory's groups for host
 // lists, the facts of the run, Run with one message; secrets never leave the dialog's own state.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import type { FlowDocument } from '../../../src/core/flow/types';
 import type { LaunchPlan } from '../../../src/core/run/launch';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { useUi } from '../../../src/webview/store';
@@ -200,6 +204,34 @@ describe('launch dialog', () => {
       expect(text).toContain('steps set to run even in a check change hosts');
       expect(text).not.toMatch(/change nothing|nothing changes/i);
     }
+  });
+
+  it("AFD-474: says what this flow may change, in the impact model's words", () => {
+    const doc = parse(
+      readFileSync(join(__dirname, '../../../contract/flows/impact.flow.yaml'), 'utf8'),
+    ) as FlowDocument;
+    act(() =>
+      useUi.setState({
+        snapshot: {
+          docVersion: 1,
+          doc,
+          stale: false,
+          findings: [],
+          openPorts: [],
+          autoPositions: {},
+        } as unknown as ReturnType<typeof useUi.getState>['snapshot'],
+      }),
+    );
+    const check = open({ ...plan, mode: 'check' }).querySelector('[data-launch-impact]');
+    expect(check?.textContent?.trim()).toBe(
+      'Check mode. It reports what would change. These steps change devices even in a check: Save the running config. It cannot be known from the flow whether Tidy the temp files changes anything. No approval wait in a check: its approvals pass by themselves.',
+    );
+    cleanup();
+    const real = open({ ...plan, mode: 'real' }).querySelector('[data-launch-impact]');
+    expect(real?.textContent?.trim()).toBe(
+      'Not check mode. It may change the devices. It cannot be known from the flow whether Tidy the temp files changes anything.',
+    );
+    act(() => useUi.setState({ snapshot: null }));
   });
 
   it('groups say how many hosts and which; an input says what it is for (AFD-95)', () => {

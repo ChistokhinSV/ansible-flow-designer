@@ -22,6 +22,7 @@ import {
   reasonLine,
   retryWarning,
 } from '../run/debug';
+import { runsForReal } from '../run/impact';
 import { type LaunchFacts, parseInput } from '../run/launch';
 import {
   hostOutcomes,
@@ -443,12 +444,8 @@ export function agentInputs(
   return { inputs, missing, secretNeeded, problems };
 }
 
-/** Whether a task's check_mode keyword lets it run for real in check mode (anything but true). */
-export function runsForReal(value: unknown): boolean {
-  if (value === true) return false;
-  if (typeof value === 'string' && /^\s*(true|yes|on)\s*$/i.test(value)) return false;
-  return true;
-}
+// AFD-474: one reading of check_mode, the impact model's.
+export { runsForReal };
 
 /** `check_mode: false` (or no, or a template) on a line of task YAML. */
 const CHECK_MODE_LINE = /^\s*-?\s*check_mode\s*:\s*(.+?)\s*(#.*)?$/gm;
@@ -557,6 +554,8 @@ export interface RunPreflight {
   inputProblems: string[];
   /** Steps that run for real in check mode, with why. */
   checkModeFalse: string[];
+  /** AFD-474: what a check run of the flow may change, as the impact model says it. */
+  impact?: string[];
   /** Role and playbook steps whose tasks could not be read for check_mode. */
   unchecked: string[];
   /** AFD-416: steps that read what a script step prints, which a check run leaves unset. */
@@ -635,6 +634,7 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
       `Vault: ${f.vault ? (s.vaultFile ? 'needed; read from the file of afd.ai.vaultPasswordFile' : 'needed') : s.vaultFile ? 'not needed (the file of afd.ai.vaultPasswordFile is passed all the same)' : 'not needed'}`,
     );
   }
+  if (p.impact?.length) lines.push(`What it may change: ${p.impact.join('. ')}.`);
   lines.push(
     `Steps with check_mode: false: ${p.checkModeFalse.length ? p.checkModeFalse.join(', ') : 'none'}`,
   );

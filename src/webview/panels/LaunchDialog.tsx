@@ -6,6 +6,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import type { ContractType } from '../../core/flow/types';
+import { impactLines, impactOf } from '../../core/run/impact';
 import {
   checkInputs,
   type LaunchField,
@@ -49,6 +50,7 @@ export function LaunchDialog() {
 function Dialog({ plan }: { plan: LaunchPlan }) {
   const notice = useUi((s) => s.launchNotice);
   const flowErrors = useUi((s) => s.snapshot?.findings.some((f) => f.severity === 'error'));
+  const flowDoc = useUi((s) => s.snapshot?.doc);
   const box = useRef<HTMLDivElement>(null);
   const trap = useDialogFocus(box);
   const title = useId();
@@ -196,10 +198,13 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
         <h2 id={title}>
           {runLabel}: {plan.flow}
         </h2>
-        <p className="muted">
-          {real
-            ? 'Not check mode: bound steps change the devices.'
-            : 'Check mode: bound steps report what they would change; steps set to run even in a check change hosts.'}{' '}
+        <p className="muted" data-launch-impact>
+          {/* AFD-474: the flow's impact, in the words Ansible Flow Server says it. */}
+          {flowDoc
+            ? `${real ? 'Not check mode' : 'Check mode'}. ${impactLines(impactOf(flowDoc), real ? 'real' : 'check').join('. ')}.`
+            : real
+              ? 'Not check mode: bound steps change the devices.'
+              : 'Check mode: bound steps report what they would change; steps set to run even in a check change hosts.'}{' '}
         </p>
         <p className="muted afd-launch-where">
           Runs in: <span data-launch-environment>{plan.environment}</span>{' '}

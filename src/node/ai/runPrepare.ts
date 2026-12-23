@@ -19,6 +19,7 @@ import { type FlowModel, modelOf } from '../../core/flow/model';
 import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import { validateFlow } from '../../core/flow/validate';
+import { impactLines, impactOf } from '../../core/run/impact';
 import { scanExternal } from './checkModeScan';
 
 export interface ReadForRun {
@@ -99,6 +100,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     secretNeeded: given.secretNeeded,
     inputProblems: given.problems,
     checkModeFalse: [...checkModeSteps(runModel), ...external.found],
+    impact: impactLines(impactOf(runDoc), 'check'),
     unchecked: external.unchecked,
     scriptReads: scriptOutputReads(runModel),
     ...(generateError ? { generateError } : {}),

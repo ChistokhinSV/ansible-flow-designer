@@ -723,6 +723,30 @@ const lines = hostOutcomes(doc, view.summary, {
   step that was running, which the canvas then reads as "stopped while running" (with no hosts
   there yet) or "stopped · N hosts".
 
+### What a run may do
+
+`run/impact` reads from a flow what a run of it may do, before it runs: which steps report what
+they would change, which run for real even in a check (`check_mode` not true), which the flow
+cannot vouch for (a playbook, a script, or the shell, command, raw and script modules), the
+approvals a check passes by itself, and whether the run reaches the devices at all. The launch
+dialog, Check Flow and the AI tools say it in these words, and so does Ansible Flow Server. No
+reading says a run changes nothing. The codes and cases are in the contract (`impact.json`).
+
+| Module       | Main exports                                                                                         |
+| ------------ | ---------------------------------------------------------------------------------------------------- |
+| `run/impact` | `impactOf`, `impactCodes`, `impactLines`, `contactText`, `runsForReal`, `IMPACT_CODES`, `FlowImpact` |
+
+```ts
+import { impactCodes, impactLines, impactOf } from '@ansible-flow/core/run/impact';
+
+const impact = impactOf(doc);
+impactCodes(impact, 'check'); // ['may-change', 'runs-in-check', 'approvals-skipped']
+impactLines(impact, 'check');
+// ['It reports what would change',
+//  'These steps change devices even in a check: Save the running config',
+//  'No approval wait in a check: its approvals pass by themselves']
+```
+
 ## Publishing
 
 The `npm` job of `.github/workflows/publish.yml` publishes the tarballs the build job made, a

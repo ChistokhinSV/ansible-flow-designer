@@ -86,7 +86,10 @@ environment. Steps without code print their TODO, and bound modules run in check
 what they would change, and only a task set to run even in a check (`check_mode: false`) changes the
 hosts. The launch dialog names those steps before you run: the steps set so in the flow, the role
 and playbook steps with such a task inside, and the role and playbook steps whose tasks are not in
-the repository (a collection's role), which it could not read. **Run mode** then shows how many hosts took each wire. Hello's steps are
+the repository (a collection's role), which it could not read. It also says which steps nobody can
+tell the effect of from the flow (a playbook, a script, a shell or command task), and that a check
+passes the flow's approvals by itself. Check Flow and Ansible Flow Server say the same, in the same
+words, and none of them says a run changes nothing. **Run mode** then shows how many hosts took each wire. Hello's steps are
 already bound to builtin modules, so its skeleton run on `localhost` says hello for real.
 
 ## Design and code stay apart
