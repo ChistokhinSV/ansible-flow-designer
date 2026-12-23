@@ -485,6 +485,14 @@ A run's `approvals` (`RunApproval` per approval node) show on the canvas and in 
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
 only where the person looking may decide.
 
+An approval's optional `evidence` (`ApprovalEvidence`) is how the run compares with the earlier
+check of its operation, as Ansible Flow Server keeps it: `state`, `version`, and `checkRun` with
+its `number` and `compared` facts (`commit`, `inputs`, `selection`, `devices`, `inventory`, each
+`same`, `differs` or `not verified`). While the approval waits the card shows it in one line that
+names the facts, never their values, and `approve` sends `evidenceVersion` back, the `version` it
+showed. A host passes it to the server, which refuses a decision made on evidence that has changed
+since. A host without evidence leaves it out; an older designer ignores it.
+
 ### Summaries
 
 An approval or an end of the flow can have a `summary`: a template the generated playbook renders
@@ -522,20 +530,20 @@ of it.
 
 What a viewer host answers:
 
-| The designer sends          | The host answers                                                                                     |
-| --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `ready`                     | `config` (with `viewer: true`), `catalogStatus`, `snapshot`, and `runs` when there are earlier runs  |
-| `run` (`check` or `real`)   | `launch` with a `LaunchPlan` (the dialog), or a `run` at once                                        |
-| `launchCheck`               | `launchFacts` for the hosts typed so far                                                             |
-| `launchRun`                 | `run` with a `RunView`, again as the run goes on (about twice a second), and a last one when it ends |
-| `launchCancel`              | nothing                                                                                              |
-| `launchServer`              | only when the plan has `server`: the host checks the working copy elsewhere; a `run` follows         |
-| `stopRun`                   | the last `run`                                                                                       |
-| `showRun`                   | `run` with `past: true`                                                                              |
-| `runOutput` (has a `reqId`) | `runOutputReply`                                                                                     |
-| `showRunOutput`             | the host's own page for the run's log, if it has one                                                 |
-| `approve`                   | decides the approval (`node`, `approved` or `rejected`, `comment`), then a `run` showing it decided  |
-| `catalog` (has a `reqId`)   | `catalogReply`, `ok: false` when it has no catalog                                                   |
+| The designer sends          | The host answers                                                                                                       |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `ready`                     | `config` (with `viewer: true`), `catalogStatus`, `snapshot`, and `runs` when there are earlier runs                    |
+| `run` (`check` or `real`)   | `launch` with a `LaunchPlan` (the dialog), or a `run` at once                                                          |
+| `launchCheck`               | `launchFacts` for the hosts typed so far                                                                               |
+| `launchRun`                 | `run` with a `RunView`, again as the run goes on (about twice a second), and a last one when it ends                   |
+| `launchCancel`              | nothing                                                                                                                |
+| `launchServer`              | only when the plan has `server`: the host checks the working copy elsewhere; a `run` follows                           |
+| `stopRun`                   | the last `run`                                                                                                         |
+| `showRun`                   | `run` with `past: true`                                                                                                |
+| `runOutput` (has a `reqId`) | `runOutputReply`                                                                                                       |
+| `showRunOutput`             | the host's own page for the run's log, if it has one                                                                   |
+| `approve`                   | decides the approval (`node`, `approved` or `rejected`, `comment`, `evidenceVersion`), then a `run` showing it decided |
+| `catalog` (has a `reqId`)   | `catalogReply`, `ok: false` when it has no catalog                                                                     |
 
 A `catalog` request names what it asks in `request.op`. `script` (with `path`, a repository path)
 asks for a script's text, from which the canvas reads what the script takes: answer

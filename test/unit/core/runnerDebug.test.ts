@@ -165,3 +165,21 @@ describe('AFD-446: the driver of a debug run on the server', () => {
     });
   });
 });
+
+describe('AFD-473: deciding an approval', () => {
+  it('sends the version of the evidence shown, and leaves it out when there was none', async () => {
+    answer = () => ({ status: 200, body: {} });
+    await client().decide('r1', 'gate', 'approved', '  ok  ', 'ev-7');
+    await client().decide('r1', 'gate', 'rejected', 'no window');
+    // Only the decisions: a stream an earlier test left may still knock.
+    const decisions = asked.filter((a) => a.url.includes('/approvals/'));
+    expect(decisions.map((a) => [a.method, a.url, a.body])).toEqual([
+      [
+        'POST',
+        '/api/v2/runs/r1/approvals/gate',
+        { decision: 'approved', comment: 'ok', evidenceVersion: 'ev-7' },
+      ],
+      ['POST', '/api/v2/runs/r1/approvals/gate', { decision: 'rejected', comment: 'no window' }],
+    ]);
+  });
+});

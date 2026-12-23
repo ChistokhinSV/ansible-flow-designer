@@ -443,7 +443,8 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
         node: string,
         decision: 'approved' | 'rejected',
         comment?: string,
-      ) => decideOnServer(uri, host.context.secrets, run, node, decision, comment),
+        evidenceVersion?: string,
+      ) => decideOnServer(uri, host.context.secrets, run, node, decision, comment, evidenceVersion),
     ),
     vscode.commands.registerCommand(
       CMD.runnerHostOutput,

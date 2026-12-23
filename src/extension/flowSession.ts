@@ -1196,6 +1196,7 @@ export class FlowSession implements vscode.Disposable {
           m.node,
           m.decision,
           m.comment,
+          m.evidenceVersion,
         );
         this.tell(
           panel,

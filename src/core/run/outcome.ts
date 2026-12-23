@@ -37,6 +37,24 @@ export type HostOutcomeKind =
   /** One of the run's hosts (`options.hosts`) the run never got to. */
   | 'not reached';
 
+/**
+ * AFD-473: every host outcome code, in order: the codes of Ansible Flow Server's 2.0 API (its
+ * contract fixture `outcomes.json` lists the same). A code is added here, never renamed or removed.
+ */
+export const HOST_OUTCOME_KINDS = [
+  'changed',
+  'not changed',
+  'went well',
+  'failed',
+  'unreachable',
+  'stopped',
+  'not reached',
+] as const satisfies readonly HostOutcomeKind[];
+// Each kind is listed: a kind added to the type and not here fails to compile.
+type Unlisted = Exclude<HostOutcomeKind, (typeof HOST_OUTCOME_KINDS)[number]>;
+const _everyKindListed: [Unlisted] extends [never] ? true : never = true;
+void _everyKindListed;
+
 export interface HostOutcome {
   name: string;
   outcome: HostOutcomeKind;

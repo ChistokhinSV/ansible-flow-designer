@@ -205,6 +205,36 @@ export interface RunApproval {
   hosts?: string[];
   /** AFD-329: the step each decision sends the waiting hosts to, by its title. */
   next?: { approved?: string; rejected?: string; timeout?: string };
+  /**
+   * AFD-473: what the deciders weigh, as the host keeps it (Ansible Flow Server's gate evidence).
+   * The canvas says it in a line and sends its `version` back with a decision.
+   */
+  evidence?: ApprovalEvidence;
+}
+
+/**
+ * AFD-473: an approval's evidence: how this run compares with the earlier check of the same
+ * operation, kept when the approval started waiting (Ansible Flow Server's `evidence`).
+ */
+export interface ApprovalEvidence {
+  /**
+   * `recorded`: kept when it started waiting; `current`: read now (it waited before evidence was
+   * kept); `none`: no earlier check; `unverifiable`: it could not be read; `legacy`: not recorded.
+   */
+  state: 'recorded' | 'current' | 'none' | 'unverifiable' | 'legacy';
+  /** Sent back with a decision; the host refuses one made on other evidence. */
+  version?: string;
+  /** The earlier check it compares with, and each fact compared. */
+  checkRun?: {
+    number: number;
+    sameCommit?: boolean;
+    compared?: Record<
+      string,
+      { is: 'same' | 'differs' | 'not verified'; how?: string } | undefined
+    >;
+  };
+  /** Why there is nothing to compare, in the host's words. */
+  why?: string;
 }
 
 export interface AwxApproval {
@@ -720,7 +750,14 @@ export type WebviewMessage =
    * AFD-273: decide an approval of the run shown, with a comment. Only a host that can decide
    * (it marks approvals `mayDecide`) is sent it: Ansible Flow Server, not VS Code.
    */
-  | { type: 'approve'; node: Ulid; decision: 'approved' | 'rejected'; comment?: string }
+  | {
+      type: 'approve';
+      node: Ulid;
+      decision: 'approved' | 'rejected';
+      comment?: string;
+      /** AFD-473: the version of the evidence the card showed (`RunApproval.evidence.version`). */
+      evidenceVersion?: string;
+    }
   /** Opens a repository file at a line (drift "Open code"). */
   | { type: 'openCode'; path: string; line?: number }
   /** Drift actions the host carries out (stubs, specs, re-sync), answered by `ack`. */
