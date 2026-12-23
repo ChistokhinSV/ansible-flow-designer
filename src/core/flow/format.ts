@@ -50,6 +50,7 @@ export const NODE_ORDER = [
   'handler',
   'purpose',
   'verifies_recovery',
+  'verifies_change',
   'join_mode',
   'branches',
   'ports',

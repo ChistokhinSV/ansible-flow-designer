@@ -233,6 +233,12 @@ export interface FlowNode {
    */
   verifies_recovery?: boolean;
   /**
+   * AFD-476: task and subflow nodes: the step checks that a host is as the flow meant it to be
+   * after a change. A host whose real changes all came before a step like this that it passed
+   * reads "effect verified" after a run.
+   */
+  verifies_change?: boolean;
+  /**
    * AFD-439: approval and end nodes: a Jinja template (Markdown, HTML allowed) rendered once per
    * run with the values of the hosts that reached the step, and shown to the person: what an
    * approver decides on, what a finished run says.

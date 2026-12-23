@@ -366,6 +366,8 @@ export interface NodePatch {
   result?: string | null;
   /** AFD-459: the step verifies a recovery; false or null takes the mark off. */
   verifies_recovery?: boolean | null;
+  /** AFD-476: the step verifies a change; false or null takes the mark off. */
+  verifies_change?: boolean | null;
   purpose?: HandlerKind | null;
   join_mode?: JoinMode | null;
   branches?: number | null;
@@ -1436,6 +1438,13 @@ function updateNode(
     if (on && node && node.type !== 'task' && node.type !== 'subflow')
       throw new CommandError('no-verify', 'Only a task or a subflow verifies a recovery');
     setField(tx, path, 'verifies_recovery', on ? true : null, NODE_ORDER);
+  }
+  if (patch.verifies_change !== undefined) {
+    const node = state(tx).model.nodes.get(cmd.id)?.node;
+    const on = patch.verifies_change === true;
+    if (on && node && node.type !== 'task' && node.type !== 'subflow')
+      throw new CommandError('no-verify', 'Only a task or a subflow verifies a change');
+    setField(tx, path, 'verifies_change', on ? true : null, NODE_ORDER);
   }
   if (patch.disabled !== undefined) setDisabled(tx, [cmd.id], patch.disabled === true);
   if (patch.undo !== undefined) setUndo(tx, cmd.id, patch.undo);

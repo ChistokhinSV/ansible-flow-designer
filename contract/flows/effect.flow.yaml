@@ -1,0 +1,78 @@
+# The effect model's sample (fictional ULIDs): a change, a step that runs for real in a check, a
+# step of unknown effect, and a step that verifies the change.
+schema_version: 2
+flow:
+  id: 01M7EFFECT0000000000000000
+  key: effect
+  name: Effect sample
+  version: 1
+  inputs:
+    devices:
+      type: host_list
+      required: true
+      targets: true
+nodes:
+  - id: 01M7EFFECT0000000000000001
+    key: start
+    type: start
+    title: Start
+  - id: 01M7EFFECT0000000000000002
+    key: set-ntp
+    type: task
+    title: Set the NTP servers
+    status: implemented
+    impl:
+      kind: module
+      ref: cisco.ios.ios_ntp_global
+  - id: 01M7EFFECT0000000000000003
+    key: save
+    type: task
+    title: Save the running config
+    status: implemented
+    impl:
+      kind: module
+      ref: cisco.ios.ios_command
+      keywords:
+        check_mode: false
+  - id: 01M7EFFECT0000000000000004
+    key: tidy
+    type: task
+    title: Tidy the temp files
+    status: implemented
+    impl:
+      kind: module
+      ref: ansible.builtin.shell
+      params:
+        cmd: rm -f /tmp/afd-*
+  - id: 01M7EFFECT0000000000000005
+    key: show-ntp
+    type: task
+    title: Show the NTP servers
+    status: implemented
+    verifies_change: true
+    impl:
+      kind: module
+      ref: cisco.ios.ios_command
+      keywords:
+        check_mode: true
+  - id: 01M7EFFECT0000000000000006
+    key: done
+    type: end
+    title: Done
+    outcome: success
+edges:
+  - id: 01M7EFFECT00000000000000E1
+    from: { node: 01M7EFFECT0000000000000001, port: ok_hosts }
+    to: { node: 01M7EFFECT0000000000000002, port: in }
+  - id: 01M7EFFECT00000000000000E2
+    from: { node: 01M7EFFECT0000000000000002, port: ok_hosts }
+    to: { node: 01M7EFFECT0000000000000003, port: in }
+  - id: 01M7EFFECT00000000000000E3
+    from: { node: 01M7EFFECT0000000000000003, port: ok_hosts }
+    to: { node: 01M7EFFECT0000000000000004, port: in }
+  - id: 01M7EFFECT00000000000000E4
+    from: { node: 01M7EFFECT0000000000000004, port: ok_hosts }
+    to: { node: 01M7EFFECT0000000000000005, port: in }
+  - id: 01M7EFFECT00000000000000E5
+    from: { node: 01M7EFFECT0000000000000005, port: ok_hosts }
+    to: { node: 01M7EFFECT0000000000000006, port: in }

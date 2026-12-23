@@ -115,6 +115,21 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   when nothing can be checked.
 - The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.
 
+#### Verify a change
+
+Mark a step that checks a device after a change, such as reading back the NTP servers just set,
+with **Verifies the change** in its Details (`verifies_change` in the file). After a run, Ansible
+Flow Server says what is known of each device's effect, apart from the changes Ansible reported:
+
+| The run shows          | When                                                                                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| effect **verified**    | it passed a step marked Verifies the change after every step that may have changed it, or its recovery was verified after a rollback                      |
+| **no effect expected** | no step that ran for it could change it: in a check, a module or role step only reports what it would change; in a real run, it reported no change        |
+| effect **unknown**     | a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one, or a rollback was not verified |
+
+A verifying step that ran before the change, failed or was skipped for the host verifies nothing.
+The AI tools set it with `verifies_change` on `add_node` and `update_node`.
+
 ### Stop the run for every host
 
 By default a failure concerns the host that failed: it goes down its fail port, and the other

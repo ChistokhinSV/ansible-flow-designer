@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "about": "The effect model: what is known of each device's effect after a run, apart from what its steps reported to Ansible (designer core, hostEffects). A case's summary names steps by key; a replay puts the flow's node ids in their place. `host` is the host's outcome (its step by key).",
+  "codes": [
+    { "code": "verified", "says": "effect verified" },
+    { "code": "none expected", "says": "no effect expected" },
+    { "code": "unknown", "says": "effect unknown" }
+  ],
+  "flow": "flows/effect.flow.yaml",
+  "cases": [
+    {
+      "name": "a check whose module step reported a change",
+      "mode": "check",
+      "summary": {
+        "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] } },
+        "changed": { "set-ntp": ["fw-01"] }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "none expected"
+    },
+    {
+      "name": "a real change, then a passed step that verifies it",
+      "mode": "real",
+      "summary": {
+        "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] }, "show-ntp": { "ok_hosts": ["fw-01"] } },
+        "changed": { "set-ntp": ["fw-01"] },
+        "timings": { "set-ntp": { "start": 10, "end": 20 }, "show-ntp": { "start": 30, "end": 40 } }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "verified"
+    },
+    {
+      "name": "a real change nothing verified",
+      "mode": "real",
+      "summary": {
+        "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] } },
+        "changed": { "set-ntp": ["fw-01"] }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "unknown"
+    },
+    {
+      "name": "a verifying step that ran before the change says nothing of it",
+      "mode": "real",
+      "summary": {
+        "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] }, "show-ntp": { "ok_hosts": ["fw-01"] } },
+        "changed": { "set-ntp": ["fw-01"] },
+        "timings": { "show-ntp": { "start": 10, "end": 20 }, "set-ntp": { "start": 30, "end": 40 } }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "unknown"
+    },
+    {
+      "name": "a verifying step that failed",
+      "mode": "real",
+      "summary": {
+        "nodes": {
+          "set-ntp": { "ok_hosts": ["fw-01"] },
+          "show-ntp": { "failed_hosts": ["fw-01"] }
+        },
+        "changed": { "set-ntp": ["fw-01"] }
+      },
+      "host": { "outcome": "failed", "step": "show-ntp" },
+      "effect": "unknown"
+    },
+    {
+      "name": "a real run where no step reported a change",
+      "mode": "real",
+      "summary": { "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] } }, "changed": {} },
+      "host": { "outcome": "not changed" },
+      "effect": "none expected"
+    },
+    {
+      "name": "a step of unknown effect that reported no change",
+      "mode": "check",
+      "summary": { "nodes": { "tidy": { "ok_hosts": ["fw-01"] } }, "changed": {} },
+      "host": { "outcome": "not changed" },
+      "effect": "unknown"
+    },
+    {
+      "name": "a step of unknown effect, then a passed step that verifies the change",
+      "mode": "real",
+      "summary": {
+        "nodes": { "tidy": { "ok_hosts": ["fw-01"] }, "show-ntp": { "ok_hosts": ["fw-01"] } },
+        "changed": { "tidy": ["fw-01"] },
+        "timings": { "tidy": { "start": 10, "end": 20 }, "show-ntp": { "start": 30, "end": 40 } }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "verified"
+    },
+    {
+      "name": "a step of unknown effect skipped for the host",
+      "mode": "real",
+      "summary": {
+        "nodes": { "tidy": { "ok_hosts": ["fw-01"] } },
+        "changed": {},
+        "skipped": { "tidy": ["fw-01"] }
+      },
+      "host": { "outcome": "not changed" },
+      "effect": "none expected"
+    },
+    {
+      "name": "a step that runs for real in a check reported a change",
+      "mode": "check",
+      "summary": {
+        "nodes": { "save": { "ok_hosts": ["fw-01"] } },
+        "changed": { "save": ["fw-01"] }
+      },
+      "host": { "outcome": "changed" },
+      "effect": "unknown"
+    },
+    {
+      "name": "a run that does not say what changed",
+      "mode": "real",
+      "summary": { "nodes": { "set-ntp": { "ok_hosts": ["fw-01"] } } },
+      "host": { "outcome": "went well" },
+      "effect": "unknown"
+    },
+    {
+      "name": "stopped inside a real step",
+      "mode": "real",
+      "summary": { "nodes": {}, "changed": {} },
+      "host": { "outcome": "stopped", "step": "set-ntp", "stoppedWhere": "before" },
+      "effect": "unknown"
+    },
+    {
+      "name": "unreachable at its first step",
+      "mode": "real",
+      "summary": { "nodes": {}, "changed": {} },
+      "host": { "outcome": "unreachable", "step": "set-ntp" },
+      "effect": "none expected"
+    },
+    {
+      "name": "a rollback with its recovery verified",
+      "mode": "real",
+      "summary": { "nodes": {}, "changed": {} },
+      "host": { "outcome": "failed", "rolledBack": true, "recovery": "verified" },
+      "effect": "verified"
+    },
+    {
+      "name": "a rollback with its recovery not verified",
+      "mode": "real",
+      "summary": { "nodes": {}, "changed": {} },
+      "host": { "outcome": "failed", "rolledBack": true, "recovery": "not verified" },
+      "effect": "unknown"
+    }
+  ]
+}

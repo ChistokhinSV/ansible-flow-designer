@@ -64,3 +64,14 @@ same words.
 
 `flows/impact.flow.yaml` has one step of each kind. It is outside `repo/`, so the exchanges never
 see it.
+
+## `effect.json`
+
+The effect model: what is known of each device's effect after a run, apart from what its steps
+reported to Ansible (`hostEffects` in `@ansible-flow/core/run/effect`). `codes` lists its codes
+in order with the words a person reads: `verified`, `none expected` and `unknown`. Every case
+runs `flow` (`flows/effect.flow.yaml`) in a `mode` (`check` or `real`). Its `summary` is the
+run's summary with steps named by key (`nodes`, `changed`, `skipped`, `timings`): a replay puts
+the flow's node ids in their place. `host` is the host's outcome, its `step` by key, and
+`effect` is what the host reads. The designer's tests hold the cases against `hostEffects`; the
+server replays them.

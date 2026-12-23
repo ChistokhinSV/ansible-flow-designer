@@ -938,6 +938,14 @@ function checkConditions(
       path: [...path, 'verifies_recovery'],
       node: node.id,
     });
+  if (node.verifies_change === true && node.type !== 'task' && node.type !== 'subflow')
+    add({
+      code: 'verifies-not-step',
+      severity: 'warning',
+      message: `${label(node)}: only a task or a subflow verifies a change`,
+      path: [...path, 'verifies_change'],
+      node: node.id,
+    });
   if (node.type === 'decision' && typeof node.condition === 'string') {
     check(node.condition, [...path, 'condition'], 'condition');
     // AFD-146: the generator puts the condition inside a Jinja expression of its own.

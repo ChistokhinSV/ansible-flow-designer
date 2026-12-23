@@ -26,6 +26,7 @@ Add a node. after continues from an output port: a free port is wired to the new
 - `result` (string): Ends of the flow: a few words for what a host that ends here came to (upgraded, skipped). A run counts hosts by the end they reached and shows this word, else the end's title.
 - `stops_run` (boolean): End nodes with outcome failed: true when a host reaching this end stops the run for every host. Steps that have not started are not started; a task already running finishes. Hosts still going read stopped before their next step.
 - `verifies_recovery` (boolean): Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified.
+- `verifies_change` (boolean): Task and subflow nodes: true when the step checks that a host is as the flow meant it to be after a change. A host whose real changes all came before such a step that it passed reads effect verified after a run.
 - `branches` (integer): Parallel nodes: number of branch ports branch_1..branch_n (default 2)
 - `join_mode` (all | any): Join nodes: per host, all = every branch delivered the host (default), any = at least one
 - `inputs` (map of object): Values the node needs, usually from: an earlier node or a flow input.
@@ -53,6 +54,7 @@ Change fields of a node; null removes a field. A new key renames the node: from:
 - `result` (string | null): Ends of the flow: a few words for what a host that ends here came to (upgraded, skipped). A run counts hosts by the end they reached and shows this word, else the end's title.
 - `stops_run` (boolean | null): End nodes with outcome failed: true when a host reaching this end stops the run for every host. Steps that have not started are not started; a task already running finishes. Hosts still going read stopped before their next step.
 - `verifies_recovery` (boolean | null): Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified.
+- `verifies_change` (boolean | null): Task and subflow nodes: true when the step checks that a host is as the flow meant it to be after a change. A host whose real changes all came before such a step that it passed reads effect verified after a run.
 - `outcome` (success | failed | null): End nodes
 - `purpose` (rollback | notify | retry | exclude | null): Format 2: what the node is for in failure handling (rollback, notify, retry, exclude); the patterns set it, and a Rollback is found by it.
 - `join_mode` (all | any | null): Join nodes: per host, all = every branch delivered the host (default), any = at least one
@@ -507,7 +509,7 @@ Lay out a level again with the auto-layout and store every position (positions o
 | summary-not-shown | A step has a summary, and it is not an approval or an end of the flow (an end inside a subflow is an exit): nothing renders it or shows it. | Move the summary to the approval or the top-level end the person sees (update_node summary), or remove it (summary: null). |
 | result-not-shown | A result label on a node that is not an end of the flow (an end inside a subflow is an exit): no count shows it. | Move it to the top-level end (update_node result), or remove it (result: null). |
 | stops-not-failed-end | A node marked as stopping the run is not an end with outcome failed: nothing stops there. | Set the end to failed (update_node outcome: failed), or take the mark off (stops_run: null). |
-| verifies-not-step | A node marked as verifying a recovery is not a task or a subflow: it checks nothing. | Take the mark off (update_node verifies_recovery: null). |
+| verifies-not-step | A node marked as verifying a recovery or a change is not a task or a subflow: it checks nothing. | Take the mark off (update_node verifies_recovery: null, or verifies_change: null). |
 | rollback-not-verified | The flow rolls back, and no step verifies the recovery: a run says the rollback ran, not that the host is sound again ("recovery not verified"). | Add a step that checks the host after the rollback and mark it (update_node verifies_recovery: true), or accept the note. |
 | condition-braces | A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error. | Write the expression without the braces: x == 1, not {{ x }} == 1. |
 | condition-unknown-var | A decision condition or until uses a variable that is not an input (or, for until, the result). | Add the input the message names (set_io) or fix the name. |
