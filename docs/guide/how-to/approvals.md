@@ -88,6 +88,12 @@ from `@ansible-flow/node`) runs the same segments as AWX, with one difference: i
 In Run mode the approval shows **waiting for approval**, then who decided, when and their comment.
 Where the runner lets you decide, its Run tab has **Approve** and **Reject** with a comment.
 
+On Ansible Flow Server the Run tab also says how the run compares with the earlier check of the same
+operation: "Compared with check 12: inputs and devices differ; inventory not verified", or that
+there was no check to compare with. It names what differs, not the values; the server's run page
+shows the whole comparison. Your decision is of that comparison: if it changed since it was shown,
+the server refuses the decision and asks you to look again.
+
 ## In AWX: real approval nodes
 
 A flow whose approvals are on the **top level**, with **one waiting at a time**, runs in AWX as a

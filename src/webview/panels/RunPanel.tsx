@@ -7,6 +7,7 @@ import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
+import { evidenceText } from '../../core/run/evidence';
 import {
   hostOutcomes,
   outcomeCounts,
@@ -994,8 +995,11 @@ function ApprovalDecision({
       node: id,
       decision,
       ...(comment.trim() ? { comment: comment.trim() } : {}),
+      // AFD-473: the decision is of the evidence this card showed.
+      ...(approval.evidence?.version ? { evidenceVersion: approval.evidence.version } : {}),
     });
   };
+  const evidence = approval.status === 'waiting' ? evidenceText(approval.evidence) : undefined;
   const next = approval.next;
   const deciders = approval.deciders?.length
     ? approval.deciders.length === 1
@@ -1023,6 +1027,11 @@ function ApprovalDecision({
         {when ? `, ${when}` : ''}
       </p>
       {approval.comment ? <blockquote>{approval.comment}</blockquote> : null}
+      {evidence ? (
+        <p className="muted" data-approval-evidence>
+          {evidence}
+        </p>
+      ) : null}
       {/* AFD-466: Markdown and HTML, as summaries are. */}
       {message && approval.status === 'waiting' ? (
         <div className="afd-approval-message" data-approval-message>

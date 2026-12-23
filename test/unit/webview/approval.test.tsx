@@ -153,6 +153,46 @@ describe('approvals a host decides', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Sent: approved/);
   });
 
+  it('AFD-473: says how the run compares with the earlier check, and decides on that evidence', () => {
+    act(() =>
+      useUi.getState().setRun(
+        served({
+          [id('gate')]: {
+            status: 'waiting',
+            mayDecide: true,
+            evidence: {
+              state: 'recorded',
+              version: 'ev-7',
+              checkRun: {
+                number: 12,
+                sameCommit: true,
+                compared: {
+                  commit: { is: 'same' },
+                  inputs: { is: 'differs', how: 'a protected input differs' },
+                  devices: { is: 'differs', how: 'fw-01 added' },
+                  inventory: { is: 'not verified' },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    );
+    render(<NodeRunPanel id={id('gate')} />);
+    const line = document.querySelector('[data-approval-evidence]')?.textContent;
+    expect(line).toBe('Compared with check 12: inputs and devices differ; inventory not verified.');
+    // Only the names of the facts: never a value, a secret one least of all.
+    expect(line).not.toMatch(/fw-01|protected/);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(posted).toContainEqual({
+      type: 'approve',
+      node: id('gate'),
+      decision: 'approved',
+      evidenceVersion: 'ev-7',
+    });
+  });
+
   it('Reject needs a comment and asks once more, naming where the hosts go (AFD-329)', () => {
     act(() =>
       useUi.getState().setRun(

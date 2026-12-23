@@ -8,6 +8,7 @@ import * as http from 'node:http';
 import * as https from 'node:https';
 import type { LibrarySubflow } from '../../core/flow/library';
 import type { FlowNode } from '../../core/flow/types';
+import type { ApprovalEvidence } from '../../core/protocol';
 import type {
   FailureFilters,
   InspectAnswer,
@@ -137,6 +138,8 @@ export interface RunnerGate {
   status: string;
   mayDecide: boolean;
   why?: string;
+  /** AFD-473: what its deciders weigh (servers with approval evidence). */
+  evidence?: ApprovalEvidence;
 }
 
 export interface LaunchRequest {
@@ -688,10 +691,21 @@ export class RunnerClient {
     this.request<InspectAnswer>('POST', `${API}/runs/${enc(id)}/inspect`, { ...args, op });
   gates = (id: string) => this.request<RunnerGate[]>('GET', `${API}/runs/${enc(id)}/approvals`);
   cancel = (id: string) => this.request<RunnerRun>('POST', `${API}/runs/${enc(id)}/cancel`);
-  decide = (id: string, node: string, decision: 'approved' | 'rejected', comment?: string) =>
+  /**
+   * Decides an approval. AFD-473: with the version of the evidence the person was shown; the
+   * server refuses (409 `evidence_changed`) a decision made on evidence that moved since.
+   */
+  decide = (
+    id: string,
+    node: string,
+    decision: 'approved' | 'rejected',
+    comment?: string,
+    evidenceVersion?: string,
+  ) =>
     this.request<unknown>('POST', `${API}/runs/${enc(id)}/approvals/${enc(node)}`, {
       decision,
       ...(comment?.trim() ? { comment: comment.trim() } : {}),
+      ...(evidenceVersion ? { evidenceVersion } : {}),
     });
   /** AFD-282: unpushed work for a dev run; resolves with the bundle's id and commit. */
   devBundle = (project: string, bytes: Buffer) =>

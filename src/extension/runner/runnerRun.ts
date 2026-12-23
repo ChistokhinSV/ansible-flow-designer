@@ -18,6 +18,7 @@ import {
   RunnerClient,
   type RunnerConfig,
   RunnerError,
+  type RunnerGate,
   type RunnerRun,
 } from '../../node/runner/client';
 import { configChoices, freeConfigName, inventoryQuestion } from '../../node/runner/configChoice';
@@ -310,10 +311,10 @@ async function followDebug(f: {
   const { document, deps, client, debug } = f;
   let run = f.run;
   let served: Record<string, unknown> | undefined;
-  let mayDecide = new Set<string>();
+  let gates: RunnerGate[] = [];
   const stepOf = () => served?.step as RunStep | undefined;
   const compose = (): RunView => {
-    const view = viewOf(f.base, run, f.info, served, mayDecide);
+    const view = viewOf(f.base, run, f.info, served, gates);
     const step = stepOf();
     return step ? { ...view, step } : view;
   };
@@ -358,9 +359,9 @@ async function followDebug(f: {
         if (run.state === 'waiting' && !asking) {
           asking = true;
           client.gates(run.id).then(
-            (gates) => {
+            (got) => {
               asking = false;
-              mayDecide = new Set(gates.filter((g) => g.mayDecide).map((g) => g.node.id));
+              gates = got;
               tell();
             },
             () => {
@@ -515,8 +516,9 @@ function viewOf(
   run: RunnerRun,
   info: { url: string; config: string; drift?: string; dev?: boolean },
   served: Record<string, unknown> | undefined,
-  mayDecide: Set<string>,
+  gates: RunnerGate[],
 ): RunView {
+  const gateOf = (node: string) => gates.find((g) => g.node.id === node);
   const approvals = served?.approvals as Record<string, RunApproval> | undefined;
   const ended = ENDED.has(run.state);
   // A run whose hosts failed shows as a local one does (done, rc 2); one that did not run is an error.
@@ -542,7 +544,13 @@ function viewOf(
           approvals: Object.fromEntries(
             Object.entries(approvals).map(([node, a]) => [
               node,
-              { ...a, url: info.url, ...(mayDecide.has(node) ? { mayDecide: true } : {}) },
+              {
+                ...a,
+                url: info.url,
+                ...(gateOf(node)?.mayDecide ? { mayDecide: true } : {}),
+                // AFD-473: what its deciders weigh, and the version a decision sends back.
+                ...(gateOf(node)?.evidence ? { evidence: gateOf(node)?.evidence } : {}),
+              },
             ]),
           ),
         }
@@ -846,13 +854,13 @@ export async function launchOnServer(
   const info = { url, config: config.name, ...(dev ? { dev: true } : drift ? { drift } : {}) };
   if (options.debug)
     return followDebug({ document, deps, client, run, base, info, debug: options.debug });
-  deps.report(viewOf(base, run, info, undefined, new Set()));
+  deps.report(viewOf(base, run, info, undefined, []));
   // Stop Run (AFD-39) stops it on the server; following then ends with it.
   const stopping = runStarted(document.uri, async () => {
     await client.cancel(run.id);
   });
 
-  let last = viewOf(base, run, info, undefined, new Set());
+  let last = viewOf(base, run, info, undefined, []);
   const outcome = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -868,8 +876,7 @@ export async function launchOnServer(
           run = await client.run(run.id);
           const served = await client.view(run.id);
           const gates = run.state === 'waiting' ? await client.gates(run.id) : [];
-          const mayDecide = new Set(gates.filter((g) => g.mayDecide).map((g) => g.node.id));
-          last = viewOf(base, run, info, served, mayDecide);
+          last = viewOf(base, run, info, served, gates);
           deps.report(last);
           if (ENDED.has(run.state)) return 'ended';
         } catch (e) {
@@ -913,11 +920,12 @@ export async function decideOnServer(
   node: string,
   decision: 'approved' | 'rejected',
   comment?: string,
+  evidenceVersion?: string,
 ): Promise<string | undefined> {
   const client = await runnerClient(scope, secrets);
   if ('error' in client) return client.error;
   try {
-    await client.decide(runId, node, decision, comment);
+    await client.decide(runId, node, decision, comment, evidenceVersion);
     return undefined;
   } catch (e) {
     return (e as Error).message;
