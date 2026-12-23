@@ -17,7 +17,7 @@ import type { Contract, Edge, FlowDocument, FlowNode, Ulid } from './types';
 import type { Finding } from './validate';
 import { descendantIds } from './walk';
 
-/** A subflow the server's library offers (GET /api/v1/library/subflows). */
+/** A subflow the server's library offers (GET /api/v2/library/subflows). */
 export interface LibrarySubflow {
   /** `afs://<workspace>/<project>/<file>#<key path>`. */
   from: string;

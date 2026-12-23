@@ -81,7 +81,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath as string;
     const ws = workspace;
     key = `vscode-${Date.now()}`;
-    const made = await api('POST', `/api/v1/workspaces/${ws}/projects`, { key, name: key });
+    const made = await api('POST', `/api/v2/workspaces/${ws}/projects`, { key, name: key });
     assert.equal(made.status, 201, JSON.stringify(made.json));
     const id = (made.json as { id: string }).id;
     const git = (...args: string[]) =>
@@ -103,7 +103,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
       'HEAD:main',
     );
     head = git('rev-parse', 'HEAD');
-    const config = await api('POST', `/api/v1/projects/${id}/operations`, {
+    const config = await api('POST', `/api/v2/projects/${id}/operations`, {
       name: 'Hello from VS Code',
       flowFile: FILE,
       mode: 'check',
@@ -214,7 +214,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
     const settings = vscode.workspace.getConfiguration('afd', FLOW);
     try {
       const otherKey = `other-${Date.now()}`;
-      const made = await api('POST', `/api/v1/workspaces/${workspace}/projects`, {
+      const made = await api('POST', `/api/v2/workspaces/${workspace}/projects`, {
         key: otherKey,
         name: 'other',
       });
@@ -267,7 +267,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
     const one = mkdtempSync(join(tmpdir(), 'afd-304-one-'));
     const two = mkdtempSync(join(tmpdir(), 'afd-304-two-'));
     try {
-      const made = await api('POST', `/api/v1/workspaces/${workspace}/projects`, {
+      const made = await api('POST', `/api/v2/workspaces/${workspace}/projects`, {
         key: `sync-${Date.now()}`,
         name: 'sync',
       });
@@ -332,7 +332,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
       mkdirSync(join(own, 'flows'), { recursive: true });
       writeFileSync(join(own, 'flows', 'mine.flow.yaml'), flow);
       const sentKey = `sent-${Date.now()}`;
-      const made = await api('POST', `/api/v1/workspaces/${workspace}/projects`, {
+      const made = await api('POST', `/api/v2/workspaces/${workspace}/projects`, {
         key: sentKey,
         name: sentKey,
       });
@@ -343,7 +343,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
       await assert.rejects(sendFolder(own, remote, project.gitRef, auth, false), /not a git/);
       const sent = await sendFolder(own, remote, project.gitRef, auth, true);
       assert.deepEqual(sent, { remoteName: 'origin', committed: true });
-      const there = (await api('GET', `/api/v1/projects/${project.id}`)).json as {
+      const there = (await api('GET', `/api/v2/projects/${project.id}`)).json as {
         commit?: string;
       };
       assert.match(there.commit ?? '', /^[0-9a-f]{40}$/);
@@ -500,7 +500,7 @@ describe('AFD-276: Run on Server (Ansible Flow Server)', function () {
       assert.equal(run.mode, 'check');
       assert.equal(run.runner?.dev, true);
       assert.notEqual(run.runner?.commit, head);
-      const output = (await api('GET', `/api/v1/runs/${run.runner?.runId}/output`)).text;
+      const output = (await api('GET', `/api/v2/runs/${run.runner?.runId}/output`)).text;
       assert.match(output, /Say hello, from my work/);
     } finally {
       await vscode.workspace.fs.writeFile(file, new TextEncoder().encode(before));

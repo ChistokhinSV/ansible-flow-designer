@@ -22,6 +22,18 @@ beforeEach(async () => {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
+      // AFD-473: the client reads what the server speaks first; not part of what is asked here.
+      if (req.url === '/api/meta') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: 'Ansible Flow Server',
+            version: '2.0.0',
+            apis: { v2: { features: ['operations'] } },
+          }),
+        );
+        return;
+      }
       asked.push({
         method: req.method ?? '',
         url: req.url ?? '',
@@ -76,7 +88,7 @@ describe('AFD-446: a run on the server as it happens', () => {
     expect(got.map((e) => e.type)).toEqual(['run', 'view', 'view', 'end']);
     expect(got[1]).toEqual({ type: 'view', view: { step: { paused } } });
     expect(got.at(-1)).toEqual({ type: 'end', state: 'succeeded' });
-    expect(asked[0]).toMatchObject({ method: 'GET', url: '/api/v1/runs/r1/events' });
+    expect(asked[0]).toMatchObject({ method: 'GET', url: '/api/v2/runs/r1/events' });
   });
 
   it('a run that is not there, or a token refused, ends the stream and says so', async () => {
@@ -109,9 +121,9 @@ describe('AFD-446: the driver of a debug run on the server', () => {
     expect(await d.setPoints(['N1', { node: 'N2', condition: 'x > 1' }])).toBeUndefined();
     expect(await d.setFailures({ failed: false, unreachable: true })).toBeUndefined();
     expect(asked.map((a) => [a.method, a.url, a.body])).toEqual([
-      ['POST', '/api/v1/runs/r1/step', { command: 'step' }],
-      ['POST', '/api/v1/runs/r1/step', { points: ['N1', { node: 'N2', condition: 'x > 1' }] }],
-      ['POST', '/api/v1/runs/r1/step', { failures: { failed: false, unreachable: true } }],
+      ['POST', '/api/v2/runs/r1/step', { command: 'step' }],
+      ['POST', '/api/v2/runs/r1/step', { points: ['N1', { node: 'N2', condition: 'x > 1' }] }],
+      ['POST', '/api/v2/runs/r1/step', { failures: { failed: false, unreachable: true } }],
     ]);
   });
 
@@ -140,7 +152,7 @@ describe('AFD-446: the driver of a debug run on the server', () => {
       scopes: [{ id: 'host', name: 'Host variables' }],
     });
     expect(asked.at(-1)).toMatchObject({
-      url: '/api/v1/runs/r1/inspect',
+      url: '/api/v2/runs/r1/inspect',
       body: { op: 'scopes', host: 'fw-01' },
     });
     answer = () => ({ status: 410, body: { message: 'That pause has ended' } });

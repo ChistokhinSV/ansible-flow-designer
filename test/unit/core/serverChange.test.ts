@@ -39,6 +39,12 @@ describe('RunnerClient.follow (AFD-284)', () => {
   const auth: string[] = [];
   beforeAll(async () => {
     server = createServer((req, res) => {
+      // AFD-473: the client asks what the server speaks before it follows anything.
+      if (req.url === '/api/meta') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ name: 'Ansible Flow Server', apis: { v2: { features: [] } } }));
+        return;
+      }
       auth.push(String(req.headers.authorization));
       connections++;
       res.writeHead(200, { 'content-type': 'text/event-stream' });

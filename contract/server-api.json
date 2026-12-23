@@ -1,6 +1,6 @@
 {
   "about": "The exchanges with Ansible Flow Server that a client (the VS Code extension's runner target) relies on. The server replays them against its routes; a client replays them against a mock. See contract/README.md.",
-  "version": 2,
+  "version": 3,
   "world": {
     "users": [
       {
@@ -55,17 +55,16 @@
   },
   "exchanges": [
     {
-      "name": "what the server is: a client checks it first",
+      "name": "what the server is and which APIs it speaks: a client reads it before anything else",
       "request": {
         "method": "GET",
-        "path": "/api/v1/meta"
+        "path": "/api/meta"
       },
       "response": {
         "status": 200,
         "body": {
           "name": "Ansible Flow Server",
           "version": "$string",
-          "api": "v1",
           "instance": "$uuid",
           "designer": {
             "version": "$string",
@@ -74,8 +73,12 @@
               "$items": "$number"
             }
           },
-          "features": {
-            "$includes": "operations"
+          "apis": {
+            "v2": {
+              "features": {
+                "$includes": "operations"
+              }
+            }
           }
         }
       }
@@ -84,7 +87,7 @@
       "name": "no token: sign in first",
       "request": {
         "method": "GET",
-        "path": "/api/v1/workspaces"
+        "path": "/api/v2/workspaces"
       },
       "response": {
         "status": 401,
@@ -98,7 +101,7 @@
       "name": "the workspaces the token's owner may see",
       "request": {
         "method": "GET",
-        "path": "/api/v1/workspaces",
+        "path": "/api/v2/workspaces",
         "token": "omar"
       },
       "response": {
@@ -116,7 +119,7 @@
       "name": "a workspace's projects: where git reaches each, and the commit a run takes",
       "request": {
         "method": "GET",
-        "path": "/api/v1/workspaces/net/projects",
+        "path": "/api/v2/workspaces/net/projects",
         "token": "omar"
       },
       "response": {
@@ -141,7 +144,7 @@
       "name": "a project's flows; one in a newer format than the server reads cannot run",
       "request": {
         "method": "GET",
-        "path": "/api/v1/projects/${project}/flows",
+        "path": "/api/v2/projects/${project}/flows",
         "token": "omar"
       },
       "response": {
@@ -176,7 +179,7 @@
       "name": "the library's subflows (AFD-295): those of library projects the token may read",
       "request": {
         "method": "GET",
-        "path": "/api/v1/library/subflows",
+        "path": "/api/v2/library/subflows",
         "token": "omar"
       },
       "response": {
@@ -205,7 +208,7 @@
       "name": "one library subflow as it is now, to copy",
       "request": {
         "method": "GET",
-        "path": "/api/v1/library/subflow?from=afs%3A%2F%2Fnet%2Fedge%2Fflows%2Fshared.flow.yaml%23backup",
+        "path": "/api/v2/library/subflow?from=afs%3A%2F%2Fnet%2Fedge%2Fflows%2Fshared.flow.yaml%23backup",
         "token": "omar"
       },
       "response": {
@@ -231,7 +234,7 @@
       "name": "a library subflow that is not there",
       "request": {
         "method": "GET",
-        "path": "/api/v1/library/subflow?from=afs%3A%2F%2Fnet%2Fedge%2Fflows%2Fshared.flow.yaml%23gone",
+        "path": "/api/v2/library/subflow?from=afs%3A%2F%2Fnet%2Fedge%2Fflows%2Fshared.flow.yaml%23gone",
         "token": "omar"
       },
       "response": {
@@ -246,7 +249,7 @@
       "name": "the flows changed since a commit (AFD-284): none since the one the project is at",
       "request": {
         "method": "GET",
-        "path": "/api/v1/projects/${project}/changes?from=${commit}",
+        "path": "/api/v2/projects/${project}/changes?from=${commit}",
         "token": "omar"
       },
       "response": {
@@ -262,7 +265,7 @@
       "name": "the flows changed since a commit the server does not have (one not pushed yet)",
       "request": {
         "method": "GET",
-        "path": "/api/v1/projects/${project}/changes?from=0000000000000000000000000000000000000000",
+        "path": "/api/v2/projects/${project}/changes?from=0000000000000000000000000000000000000000",
         "token": "omar"
       },
       "response": {
@@ -277,7 +280,7 @@
       "name": "a project's operations",
       "request": {
         "method": "GET",
-        "path": "/api/v1/projects/${project}/operations",
+        "path": "/api/v2/projects/${project}/operations",
         "token": "omar"
       },
       "response": {
@@ -300,7 +303,7 @@
       "name": "what a launch would run",
       "request": {
         "method": "POST",
-        "path": "/api/v1/operations/${config}/check",
+        "path": "/api/v2/operations/${config}/check",
         "token": "omar",
         "body": {
           "mode": "check"
@@ -325,6 +328,9 @@
                 "name": "$string"
               }
             }
+          },
+          "expect": {
+            "$contains": "sha256:"
           }
         }
       }
@@ -333,7 +339,7 @@
       "name": "what stands in the way, by field",
       "request": {
         "method": "POST",
-        "path": "/api/v1/operations/${config}/check",
+        "path": "/api/v2/operations/${config}/check",
         "token": "omar",
         "body": {
           "inputs": {
@@ -359,9 +365,12 @@
       "name": "a read-only token launches nothing",
       "request": {
         "method": "POST",
-        "path": "/api/v1/operations/${config}/launch",
+        "path": "/api/v2/operations/${config}/launch",
         "token": "omar-read",
-        "body": {}
+        "body": {},
+        "headers": {
+          "Idempotency-Key": "contract-read-only"
+        }
       },
       "response": {
         "status": 403,
@@ -375,10 +384,13 @@
       "name": "launch: the run is queued",
       "request": {
         "method": "POST",
-        "path": "/api/v1/operations/${config}/launch",
+        "path": "/api/v2/operations/${config}/launch",
         "token": "omar",
         "body": {
           "mode": "check"
+        },
+        "headers": {
+          "Idempotency-Key": "contract-launch-1"
         }
       },
       "response": {
@@ -408,7 +420,7 @@
       "name": "a run, as it stands",
       "request": {
         "method": "GET",
-        "path": "/api/v1/runs/${run}",
+        "path": "/api/v2/runs/${run}",
         "token": "omar"
       },
       "response": {
@@ -425,7 +437,7 @@
       "name": "a run's approvals (none reached yet)",
       "request": {
         "method": "GET",
-        "path": "/api/v1/runs/${run}/approvals",
+        "path": "/api/v2/runs/${run}/approvals",
         "token": "omar"
       },
       "response": {
@@ -437,7 +449,7 @@
       "name": "stop a run that has not started: it is cancelled at once",
       "request": {
         "method": "POST",
-        "path": "/api/v1/runs/${run}/cancel",
+        "path": "/api/v2/runs/${run}/cancel",
         "token": "omar"
       },
       "response": {
@@ -454,7 +466,7 @@
       "name": "a run that is not there",
       "request": {
         "method": "GET",
-        "path": "/api/v1/runs/00000000-0000-4000-8000-000000000000",
+        "path": "/api/v2/runs/00000000-0000-4000-8000-000000000000",
         "token": "omar"
       },
       "response": {
@@ -469,7 +481,7 @@
       "name": "an operation of a flow in a newer format is refused, at its field",
       "request": {
         "method": "POST",
-        "path": "/api/v1/projects/${project}/operations",
+        "path": "/api/v2/projects/${project}/operations",
         "token": "dana",
         "body": {
           "name": "Next",

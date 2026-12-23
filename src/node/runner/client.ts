@@ -3,6 +3,7 @@
 // node:http(s) rather than fetch so TLS verification can be turned off for a lab server, as the
 // AWX client does; the token travels only in the Authorization header, to the configured server.
 
+import { randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { LibrarySubflow } from '../../core/flow/library';
@@ -91,6 +92,13 @@ export interface RunnerLaunch {
   targets: string[];
 }
 
+/** AFD-473: a check's answer: what a launch would run, and the fingerprint of its plan. */
+export interface RunnerCheck {
+  launch: RunnerLaunch;
+  /** Sent back with a real launch of the same body: it runs only this plan (409 when it moved). */
+  expect?: string;
+}
+
 export interface RunnerRun {
   id: string;
   number: number;
@@ -143,6 +151,8 @@ export interface LaunchRequest {
   inventory?: string;
   /** AFD-446: run it step by step (a debug run with `debug`). */
   step?: StepAsk;
+  /** AFD-473: the `expect` of a check of the same body: the launch runs only that plan. */
+  expect?: string;
 }
 
 /** AFD-438: an execution environment of a workspace, as much as the designer uses of it. */
@@ -223,8 +233,18 @@ export interface LibrarySaved {
 /** AFD-461: the feature a server names in its `meta` when its routes speak of operations. */
 export const OPERATIONS = 'operations';
 
-/** The REST API this client speaks. */
-export const RUNNER_API = 'v1';
+/**
+ * AFD-473 (the server's ADR-0044): the REST API this client speaks. It reads `GET /api/meta`
+ * before anything else and talks to a server only when that names v2; it never falls back to v1.
+ */
+export const RUNNER_API = 'v2';
+/** Where the routes of that API are. */
+const API = `/api/${RUNNER_API}`;
+/** How long what `/api/meta` said is trusted before it is read again. */
+const META_TTL_MS = 60_000;
+
+/** The error code of a server that does not speak this client's API. */
+export const OLD_SERVER = 'server_too_old';
 
 /** Why this client and the server do not fit for a flow in `format`, or undefined. */
 export function incompatible(meta: RunnerMeta, format: number): string | undefined {
@@ -272,6 +292,8 @@ const enc = encodeURIComponent;
 export class RunnerClient {
   readonly base: string;
   private readonly origin: string;
+  /** What `/api/meta` said, and when it was asked: every call waits on it. */
+  private known?: { at: number; meta: Promise<RunnerMeta> };
 
   constructor(
     url: string,
@@ -305,7 +327,7 @@ export class RunnerClient {
    */
   follow(project: string, onEvent: (e: ProjectEvent) => void): () => void {
     return this.stream(
-      () => `/api/v1/projects/${enc(project)}/events`,
+      () => `${API}/projects/${enc(project)}/events`,
       (type, data) => {
         if (type !== 'commit' && type !== 'moved') return;
         onEvent({ type, ...(data as object) } as ProjectEvent);
@@ -321,7 +343,7 @@ export class RunnerClient {
   watch(run: string, onEvent: (e: RunEvent) => void): () => void {
     let next: number | undefined;
     const stop = this.stream(
-      () => `/api/v1/runs/${enc(run)}/events${next === undefined ? '' : `?from=${next}`}`,
+      () => `${API}/runs/${enc(run)}/events${next === undefined ? '' : `?from=${next}`}`,
       (type, data) => {
         if (type === 'output') next = (data as { next?: number }).next ?? next;
         else if (type === 'run') onEvent({ type, run: data as RunnerRun });
@@ -357,6 +379,19 @@ export class RunnerClient {
       wait = Math.min(wait * 2, 60_000);
     };
     const connect = () => {
+      if (stopped) return;
+      // AFD-473: no stream from a server that does not speak v2; asked again on a reconnect.
+      this.meta().then(open, (e: unknown) => {
+        if (stopped) return;
+        if (e instanceof RunnerError && e.code === OLD_SERVER) {
+          stopped = true;
+          gone?.(e.status);
+          return;
+        }
+        again();
+      });
+    };
+    const open = () => {
       if (stopped) return;
       const url = new URL(`${this.base}${path()}`);
       if (this.guard(url)) return;
@@ -424,6 +459,7 @@ export class RunnerClient {
     body?: unknown,
     /** A body sent as it is, with its content type (a git bundle). */
     raw?: { bytes: Buffer; type: string },
+    extra: Record<string, string> = {},
   ): Promise<{ status: number; text: string }> {
     const url = new URL(`${this.base}${path}`);
     const refused = this.guard(url);
@@ -439,6 +475,7 @@ export class RunnerClient {
           headers: {
             Authorization: `Bearer ${this.token}`,
             Accept: 'application/json',
+            ...extra,
             ...(data ? { 'Content-Type': type, 'Content-Length': Buffer.byteLength(data) } : {}),
           },
           timeout: this.options.timeoutMs ?? TIMEOUTS.runnerRequest,
@@ -476,8 +513,10 @@ export class RunnerClient {
     path: string,
     body?: unknown,
     raw?: { bytes: Buffer; type: string },
+    headers?: Record<string, string>,
   ): Promise<T> {
-    const { status, text } = await this.send(method, path, body, raw);
+    if (path.startsWith(`${API}/`)) await this.meta();
+    const { status, text } = await this.send(method, path, body, raw, headers);
     let json: unknown;
     try {
       json = text ? JSON.parse(text) : undefined;
@@ -501,86 +540,139 @@ export class RunnerClient {
 
   /** The output of a request whose answer is plain text. */
   async text(path: string): Promise<string> {
+    if (path.startsWith(`${API}/`)) await this.meta();
     const { status, text } = await this.send('GET', path);
     if (status >= 200 && status < 300) return text;
     throw new RunnerError(`The server answered ${status}`, status);
   }
 
-  meta = () => this.request<RunnerMeta>('GET', '/api/v1/meta');
+  /**
+   * AFD-473: what the server is and what its v2 API offers, from `GET /api/meta` (read at most
+   * once a minute; a failed read is not kept). A server that does not name v2 (one before 2.0,
+   * or not this server at all) is refused here, before any other call reaches it.
+   */
+  meta = (): Promise<RunnerMeta> => {
+    const now = Date.now();
+    if (this.known && now - this.known.at < META_TTL_MS) return this.known.meta;
+    const meta = this.readMeta();
+    const known = { at: now, meta };
+    this.known = known;
+    meta.catch(() => {
+      if (this.known === known) this.known = undefined;
+    });
+    return meta;
+  };
+
+  private async readMeta(): Promise<RunnerMeta> {
+    const { status, text } = await this.send('GET', '/api/meta');
+    let json: Record<string, unknown> | undefined;
+    try {
+      json = text ? (JSON.parse(text) as Record<string, unknown>) : undefined;
+    } catch {
+      json = undefined;
+    }
+    if (status === 401)
+      throw new RunnerError(
+        'The server does not take the token: set it again (it may have expired or been revoked)',
+        status,
+      );
+    const v2 = (json?.apis as Record<string, { features?: unknown }> | undefined)?.[RUNNER_API];
+    if (status === 200 && json && Array.isArray(v2?.features)) {
+      const { apis: _apis, ...server } = json;
+      return {
+        ...(server as Omit<RunnerMeta, 'api'>),
+        api: RUNNER_API,
+        features: v2.features as string[],
+      };
+    }
+    // Not v2: say which server it is when it says so (a 1.x answers at /api/v1/meta).
+    const old = await this.send('GET', '/api/v1/meta')
+      .then((r) => (r.status === 200 ? (JSON.parse(r.text) as Partial<RunnerMeta>) : undefined))
+      .catch(() => undefined);
+    if (old?.name && old.name !== 'Ansible Flow Server')
+      throw new RunnerError('The address is not an Ansible Flow Server', status, OLD_SERVER);
+    throw new RunnerError(
+      old?.version
+        ? `Ansible Flow Server ${old.version} is older than this extension: it needs a server that speaks API ${RUNNER_API} (2.0 or newer). Update the server, or install the extension version that goes with it`
+        : `The server at ${this.base} does not say it speaks API ${RUNNER_API} (no /api/meta): it needs Ansible Flow Server 2.0 or newer`,
+      status,
+      OLD_SERVER,
+    );
+  }
+
   /** AFD-295: the subflows of the server's library this token may read. */
   library = () =>
     this.request<{ subflows: LibrarySubflow[]; projects?: RunnerLibraryProject[] }>(
       'GET',
-      '/api/v1/library/subflows',
+      `${API}/library/subflows`,
     );
   /** AFD-446: what saving a subflow to a library would do (servers with `library-save`). */
   libraryPlan = (req: LibrarySaveRequest) =>
-    this.request<LibraryPlan>('POST', '/api/v1/library/save', { ...req, preview: true });
+    this.request<LibraryPlan>('POST', `${API}/library/save`, { ...req, preview: true });
   /** AFD-446: saves it: one commit in the library project. */
   librarySave = (req: LibrarySaveRequest) =>
-    this.request<LibrarySaved>('POST', '/api/v1/library/save', req);
+    this.request<LibrarySaved>('POST', `${API}/library/save`, req);
   /** AFD-295: one library subflow as it is now, to copy. */
   librarySubflow = (from: string) =>
     this.request<LibrarySubflow & { node: FlowNode }>(
       'GET',
-      `/api/v1/library/subflow?from=${encodeURIComponent(from)}`,
+      `${API}/library/subflow?from=${encodeURIComponent(from)}`,
     );
-  me = () => this.request<{ login: string; name: string }>('GET', '/api/v1/session');
+  me = () => this.request<{ login: string; name: string }>('GET', `${API}/session`);
   /** AFD-301: the workspaces this token reaches, to pick the folder's project when connecting. */
   workspaces = () =>
-    this.request<{ id: string; key: string; name: string }[]>('GET', '/api/v1/workspaces');
+    this.request<{ id: string; key: string; name: string }[]>('GET', `${API}/workspaces`);
   /** AFD-302: a hosted project (no source of its own: its history is pushed to the server). */
   createProject = (workspace: string, key: string, name: string) =>
-    this.request<RunnerProject>('POST', `/api/v1/workspaces/${enc(workspace)}/projects`, {
+    this.request<RunnerProject>('POST', `${API}/workspaces/${enc(workspace)}/projects`, {
       key,
       name,
     });
   projects = (workspace: string) =>
-    this.request<RunnerProject[]>('GET', `/api/v1/workspaces/${enc(workspace)}/projects`);
-  project = (id: string) => this.request<RunnerProject>('GET', `/api/v1/projects/${enc(id)}`);
+    this.request<RunnerProject[]>('GET', `${API}/workspaces/${enc(workspace)}/projects`);
+  project = (id: string) => this.request<RunnerProject>('GET', `${API}/projects/${enc(id)}`);
   configs = (project: string) =>
-    this.request<RunnerConfig[]>('GET', `/api/v1/projects/${enc(project)}/operations`);
+    this.request<RunnerConfig[]>('GET', `${API}/projects/${enc(project)}/operations`);
   /** AFD-441: an operation made from here (edit access on the flow). */
   createConfig = (project: string, config: NewRunnerConfig) =>
-    this.request<RunnerConfig>('POST', `/api/v1/projects/${enc(project)}/operations`, config);
+    this.request<RunnerConfig>('POST', `${API}/projects/${enc(project)}/operations`, config);
   /**
    * AFD-441: the repository's inventories and the workspace's machine credentials, to make a
    * first configuration; undefined when the server does not say (no edit access on the
    * workspace, an older server): the configuration is then made with the server's defaults.
    */
   configOffer = (project: string) =>
-    this.request<RunnerConfigOffer>('GET', `/api/v1/projects/${enc(project)}/first-check`).catch(
+    this.request<RunnerConfigOffer>('GET', `${API}/projects/${enc(project)}/first-check`).catch(
       (e: unknown) => {
         if ((e as RunnerError).status && ((e as RunnerError).status as number) < 500)
           return undefined;
         throw e;
       },
     );
-  check = async (config: string, req: LaunchRequest) =>
-    (
-      await this.request<{ launch: RunnerLaunch }>(
-        'POST',
-        `/api/v1/operations/${enc(config)}/check`,
-        req,
-      )
-    ).launch;
-  launch = (config: string, req: LaunchRequest) =>
-    this.request<RunnerRun>('POST', `/api/v1/operations/${enc(config)}/launch`, req);
+  /** What a launch with this body would run, and its plan's fingerprint (`expect`). */
+  checkPlan = (config: string, req: LaunchRequest) =>
+    this.request<RunnerCheck>('POST', `${API}/operations/${enc(config)}/check`, req);
+  check = async (config: string, req: LaunchRequest) => (await this.checkPlan(config, req)).launch;
+  /**
+   * Starts a run. AFD-473: with an `Idempotency-Key` (new for each launch, the same `key` when the
+   * caller sends it again), so a resend after a lost answer never starts a second run.
+   */
+  launch = (config: string, req: LaunchRequest, key: string = randomUUID()) =>
+    this.request<RunnerRun>('POST', `${API}/operations/${enc(config)}/launch`, req, undefined, {
+      'Idempotency-Key': key,
+    });
   /** AFD-438: the workspace's environments (servers with the `environments` feature say `pull`). */
   environments = (workspace: string) =>
-    this.request<RunnerEnvironment[]>('GET', `/api/v1/workspaces/${enc(workspace)}/environments`);
+    this.request<RunnerEnvironment[]>('GET', `${API}/workspaces/${enc(workspace)}/environments`);
   environmentCatalog = (id: string) =>
-    this.request<RunnerEnvCatalog>('GET', `/api/v1/environments/${enc(id)}/catalog`);
+    this.request<RunnerEnvCatalog>('GET', `${API}/environments/${enc(id)}/catalog`);
   collectionDocs = (id: string, name: string) =>
-    this.request<unknown>(
-      'GET',
-      `/api/v1/environments/${enc(id)}/catalog/collections/${enc(name)}`,
-    );
-  run = (id: string) => this.request<RunnerRun>('GET', `/api/v1/runs/${enc(id)}`);
+    this.request<unknown>('GET', `${API}/environments/${enc(id)}/catalog/collections/${enc(name)}`);
+  run = (id: string) => this.request<RunnerRun>('GET', `${API}/runs/${enc(id)}`);
   /** How the run went, as the designer shows it (the server's RunView); 404 until it has one. */
   view = async (id: string) => {
     try {
-      return await this.request<Record<string, unknown>>('GET', `/api/v1/runs/${enc(id)}/view`);
+      return await this.request<Record<string, unknown>>('GET', `${API}/runs/${enc(id)}/view`);
     } catch (e) {
       if (e instanceof RunnerError && e.status === 404) return undefined;
       throw e;
@@ -590,14 +682,14 @@ export class RunnerClient {
   step = (
     id: string,
     body: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
-  ) => this.request<RunnerRun>('POST', `/api/v1/runs/${enc(id)}/step`, body);
+  ) => this.request<RunnerRun>('POST', `${API}/runs/${enc(id)}/step`, body);
   /** AFD-446: a question about the pause a debug run waits at (variables, evaluate, watch). */
   inspect = (id: string, op: InspectOp, args: InspectArgs = {}) =>
-    this.request<InspectAnswer>('POST', `/api/v1/runs/${enc(id)}/inspect`, { ...args, op });
-  gates = (id: string) => this.request<RunnerGate[]>('GET', `/api/v1/runs/${enc(id)}/approvals`);
-  cancel = (id: string) => this.request<RunnerRun>('POST', `/api/v1/runs/${enc(id)}/cancel`);
+    this.request<InspectAnswer>('POST', `${API}/runs/${enc(id)}/inspect`, { ...args, op });
+  gates = (id: string) => this.request<RunnerGate[]>('GET', `${API}/runs/${enc(id)}/approvals`);
+  cancel = (id: string) => this.request<RunnerRun>('POST', `${API}/runs/${enc(id)}/cancel`);
   decide = (id: string, node: string, decision: 'approved' | 'rejected', comment?: string) =>
-    this.request<unknown>('POST', `/api/v1/runs/${enc(id)}/approvals/${enc(node)}`, {
+    this.request<unknown>('POST', `${API}/runs/${enc(id)}/approvals/${enc(node)}`, {
       decision,
       ...(comment?.trim() ? { comment: comment.trim() } : {}),
     });
@@ -605,7 +697,7 @@ export class RunnerClient {
   devBundle = (project: string, bytes: Buffer) =>
     this.request<{ id: string; commit: string; expiresAt: string }>(
       'POST',
-      `/api/v1/projects/${enc(project)}/dev-bundles`,
+      `${API}/projects/${enc(project)}/dev-bundles`,
       undefined,
       { bytes, type: 'application/x-git-bundle' },
     );
@@ -613,29 +705,29 @@ export class RunnerClient {
   changes = (project: string, from: string, to?: string) =>
     this.request<RunnerChanges>(
       'GET',
-      `/api/v1/projects/${enc(project)}/changes?from=${enc(from)}${to ? `&to=${enc(to)}` : ''}`,
+      `${API}/projects/${enc(project)}/changes?from=${enc(from)}${to ? `&to=${enc(to)}` : ''}`,
     );
   /** AFD-303: the project's flows at its commit (those this token may see). */
   flows = (project: string) =>
     this.request<{ commit?: string; flows: { file: string }[] }>(
       'GET',
-      `/api/v1/projects/${enc(project)}/flows`,
+      `${API}/projects/${enc(project)}/flows`,
     );
   /** AFD-303: a file of the project as it is at a commit, as text. */
   fileText = (project: string, path: string, commit: string) =>
     this.text(
-      `/api/v1/projects/${enc(project)}/files/content?path=${enc(path)}&commit=${enc(commit)}`,
+      `${API}/projects/${enc(project)}/files/content?path=${enc(path)}&commit=${enc(commit)}`,
     );
   /** AFD-284: one flow as the server reads it at a commit (its document in `snapshot.doc`). */
   flowAt = (project: string, path: string, commit: string) =>
     this.request<{ commit: string; file: string; snapshot: { doc?: unknown } }>(
       'GET',
-      `/api/v1/projects/${enc(project)}/flows/view?path=${enc(path)}&commit=${enc(commit)}`,
+      `${API}/projects/${enc(project)}/flows/view?path=${enc(path)}&commit=${enc(commit)}`,
     );
   /** What one host did in one step of the run. */
   hostOutput = (id: string, node: string, host: string) =>
     this.request<{ entries?: unknown[] }>(
       'GET',
-      `/api/v1/runs/${enc(id)}/hosts/${enc(node)}/${enc(host)}`,
+      `${API}/runs/${enc(id)}/hosts/${enc(node)}/${enc(host)}`,
     );
 }

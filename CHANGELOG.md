@@ -40,6 +40,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- Running on Ansible Flow Server needs a 2.0 server: the extension speaks its 2.0 API and asks the server which APIs it speaks before it sends anything. Against an older server it says which version the server is and stops. A real run started from VS Code runs what its confirmation showed, or does not start; a launch sent again after a lost answer never starts a second run.
 - **Where a run goes is said:** with Ansible Flow Server set up, the run menu reads **Run on Server (afs.example.com)**, and **Run** and **Run for Real…** name the local environment they run in (`WSL: Debian`). **Switch Ansible Environment…** shows its two choices under **Runs here** and **Modules and checks from Ansible Flow Server (runs stay here)**.
 - **Operations, and Ansible Flow Server 1.4:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 1.4 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
   - "Launch configuration" reads "Operation" in the pick, the confirmations and the messages; **New launch configuration…** is **New operation…**.
