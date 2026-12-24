@@ -1763,6 +1763,10 @@
                         "type": "boolean",
                         "description": "Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified."
                       },
+                      "verifies_change": {
+                        "type": "boolean",
+                        "description": "Task and subflow nodes: true when the step checks that a host is as the flow meant it to be after a change. A host whose real changes all came before such a step that it passed reads effect verified after a run."
+                      },
                       "branches": {
                         "type": "integer",
                         "minimum": 2,
@@ -2425,6 +2429,13 @@
                           "null"
                         ],
                         "description": "Task and subflow nodes: true when the step checks a host after a rollback. Only a host that then passed such a step reads recovery verified."
+                      },
+                      "verifies_change": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
+                        "description": "Task and subflow nodes: true when the step checks that a host is as the flow meant it to be after a change. A host whose real changes all came before such a step that it passed reads effect verified after a run."
                       },
                       "outcome": {
                         "enum": [

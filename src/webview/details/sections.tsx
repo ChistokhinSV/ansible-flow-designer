@@ -511,6 +511,22 @@ export function HandlingFields({
               the host is sound again.
             </span>
           </div>
+          <div className="afd-field afd-check">
+            <label>
+              <input
+                type="checkbox"
+                checked={node.verifies_change === true}
+                onChange={(e) => patch({ verifies_change: e.target.checked ? true : null })}
+                data-verifies-change
+              />{' '}
+              Verifies the change
+            </label>
+            <span className="afd-help">
+              For a step that checks a device is as the flow meant it to be after a change. A host
+              whose real changes all came before a passed step like this reads “effect verified”
+              after a run; without one a real change reads “effect unknown”.
+            </span>
+          </div>
           {node.type === 'task' ? <NotifyFields node={node} patch={patch} /> : null}
         </>
       );

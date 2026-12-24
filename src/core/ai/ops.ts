@@ -87,6 +87,8 @@ export type Op =
       /** AFD-459 */
       result?: string;
       verifies_recovery?: boolean;
+      /** AFD-476 */
+      verifies_change?: boolean;
       branches?: number;
       join_mode?: JoinMode;
       inputs?: Record<string, ContractField>;
@@ -111,6 +113,8 @@ export type Op =
       /** AFD-459 */
       result?: string | null;
       verifies_recovery?: boolean | null;
+      /** AFD-476 */
+      verifies_change?: boolean | null;
       outcome?: 'success' | 'failed' | null;
       purpose?: HandlerKind | null;
       /** Format 1 name of purpose, kept for one release. */
@@ -1112,6 +1116,9 @@ export async function applyOps(
             ...(extra?.stops_run !== undefined ? { stops_run: extra.stops_run } : {}),
             ...(extra?.verifies_recovery !== undefined
               ? { verifies_recovery: extra.verifies_recovery }
+              : {}),
+            ...(extra?.verifies_change !== undefined
+              ? { verifies_change: extra.verifies_change }
               : {}),
             ...(extra?.branches !== undefined ? { branches: extra.branches } : {}),
             ...(extra?.join_mode !== undefined ? { join_mode: extra.join_mode } : {}),

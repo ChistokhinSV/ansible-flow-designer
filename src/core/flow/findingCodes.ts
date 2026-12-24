@@ -299,8 +299,9 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     fix: 'Set the end to failed (update_node outcome: failed), or take the mark off (stops_run: null).',
   },
   'verifies-not-step': {
-    meaning: 'A node marked as verifying a recovery is not a task or a subflow: it checks nothing.',
-    fix: 'Take the mark off (update_node verifies_recovery: null).',
+    meaning:
+      'A node marked as verifying a recovery or a change is not a task or a subflow: it checks nothing.',
+    fix: 'Take the mark off (update_node verifies_recovery: null, or verifies_change: null).',
   },
   'rollback-not-verified': {
     meaning:

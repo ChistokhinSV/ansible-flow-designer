@@ -79,4 +79,21 @@ describe('a step that verifies the recovery', () => {
     (all(d).find((n) => n.id === END.id) as FlowNode).verifies_recovery = true;
     expect(validateFlow(d).findings.map((f) => f.code)).toContain('verifies-not-step');
   });
+
+  it('AFD-476: a step that verifies the change is marked, said, and taken off', () => {
+    const text = update(FLOW, TASK.id, { verifies_change: true });
+    expect(node(text, TASK.id).verifies_change).toBe(true);
+    expect(subLine(node(text, TASK.id))).toContain('verifies change');
+    expect(describeFlow(buildModel(doc(text)), [], 'r1')).toContain('verifies the change');
+    const off = update(text, TASK.id, { verifies_change: null });
+    expect(node(off, TASK.id)).not.toHaveProperty('verifies_change');
+    expect(() => update(FLOW, END.id, { verifies_change: true })).toThrowError(CommandError);
+    const d = doc(FLOW);
+    (all(d).find((n) => n.id === END.id) as FlowNode).verifies_change = true;
+    expect(
+      validateFlow(d).findings.some(
+        (f) => f.code === 'verifies-not-step' && /verifies a change/.test(f.message),
+      ),
+    ).toBe(true);
+  });
 });

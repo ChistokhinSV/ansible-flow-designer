@@ -49,7 +49,9 @@ export function subLine(node: FlowNode): string {
   // AFD-460: said in words wherever the node's line is read (the canvas marks it itself).
   const stops = node.type === 'end' && node.stops_run ? 'stops all' : undefined;
   const verifies = node.verifies_recovery ? 'verifies recovery' : undefined;
-  return [what, stops, result, shared, purposeOf(node), verifies, keywordHint(node.impl)]
+  // AFD-476: a step that checks the device after a change.
+  const checks = node.verifies_change ? 'verifies change' : undefined;
+  return [what, stops, result, shared, purposeOf(node), verifies, checks, keywordHint(node.impl)]
     .filter(Boolean)
     .join(' · ');
 }
