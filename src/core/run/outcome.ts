@@ -243,9 +243,20 @@ export function hostOutcomes(
     const ran = rollbacks.filter((r) => left(r, host) || !!s.problems?.[r]?.[host]);
     if (!ran.length) return undefined;
     if (ran.some((r) => failedIn(r, host))) return 'failed';
-    const since = Math.min(...ran.map((r) => s.timings?.[r]?.start ?? 0));
+    // AFD-477: a check speaks for the device only after the LAST rollback that did its work on
+    // it: a later rollback may undo what an earlier check saw. A rollback skipped for the host
+    // changed nothing on it, so it does not reset the check.
+    const worked = ran.filter((r) => !s.skipped?.[r]?.includes(host));
+    const starts = (worked.length ? worked : ran).map((r) => s.timings?.[r]?.start);
+    const several = starts.length > 1;
+    // Without the times of several rollbacks their order is not known: nothing verifies.
+    if (several && starts.some((t) => t === undefined)) return 'not verified';
+    const since = Math.max(...starts.map((t) => t ?? 0));
     // A check that ran before the rollback says nothing about the device after it.
-    const after = verifiers.filter((v) => (s.timings?.[v]?.start ?? since) >= since);
+    const after = verifiers.filter((v) => {
+      const start = s.timings?.[v]?.start;
+      return start === undefined ? !several : start >= since;
+    });
     if (after.some((v) => failedIn(v, host))) return 'failed';
     const passed = after.some(
       (v) => left(v, host, (port) => !isFailPort(port)) && !s.skipped?.[v]?.includes(host),

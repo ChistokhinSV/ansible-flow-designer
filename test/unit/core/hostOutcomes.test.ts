@@ -404,6 +404,47 @@ describe('where hosts ended and what a rollback left known', () => {
     expect(host(run(), 'fw-03', plain).recovery).toBe('not verified');
   });
 
+  // AFD-477: Roll back → Verify → a second rollback with no check after it.
+  it('a rollback after the check: the check no longer speaks for the device', () => {
+    const again = '01JE000000000000000000000A';
+    const chained: FlowDocument = {
+      ...flow,
+      nodes: [
+        ...flow.nodes,
+        { id: again, key: 'undo_more', type: 'task', title: 'Undo more', purpose: 'rollback' },
+      ],
+    };
+    const second = (over: Partial<RunSummary> = {}, start: number | undefined = 41) =>
+      run({
+        nodes: {
+          [N.precheck]: { ok_hosts: ['fw-01', 'fw-02', 'fw-03'], unchanged: ['fw-04', 'fw-05'] },
+          [N.upgrade]: { ok_hosts: ['fw-01', 'fw-02'], failed_hosts: ['fw-03'] },
+          [N.rollback]: { ok_hosts: ['fw-03'] },
+          [N.verify]: { ok_hosts: ['fw-03'] },
+          [again]: { ok_hosts: ['fw-03'] },
+        },
+        timings: {
+          [N.upgrade]: { start: 10, end: 20 },
+          [N.rollback]: { start: 21, end: 30 },
+          [N.verify]: { start: 31, end: 40 },
+          ...(start === undefined ? {} : { [again]: { start, end: start + 5 } }),
+        },
+        ...over,
+      });
+    expect(host(second(), 'fw-03', chained)).toMatchObject({
+      rolledBack: true,
+      recovery: 'not verified',
+    });
+    // The check ran after both: verified, also when they are listed the other way round.
+    expect(host(second({}, 15), 'fw-03', chained).recovery).toBe('verified');
+    // The second rollback was skipped for the host: it changed nothing, the check stands.
+    expect(host(second({ skipped: { [again]: ['fw-03'] } }), 'fw-03', chained).recovery).toBe(
+      'verified',
+    );
+    // No time for the second rollback: their order is not known, so nothing verifies.
+    expect(host(second({}, undefined), 'fw-03', chained).recovery).toBe('not verified');
+  });
+
   it('hosts without an end are counted by a fixed word', () => {
     const s = base({
       hosts: ['fw-01', 'fw-02', 'fw-03'],

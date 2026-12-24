@@ -69,6 +69,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- A host that went through a second rollback after its recovery was checked read "recovery verified", though nothing checked it after that rollback. Now only a check after the last rollback that ran for the host verifies its recovery; without one it reads "recovery not verified".
 - A step set to **Run once** that failed sent only the first host to its fail port: the other hosts left the run without reaching an end, and were not counted as failed. Now every host goes down the fail port, with the error the one run gave.
 - Runs in a WSL distribution failed at the start with "Local RPC server did not start" with recent ansible-core in WSL 1: the run's temporary files now stay inside the distribution.
 - The launch dialog's inventory groups wrap onto more lines instead of running off to the right, and an inventory with more than a dozen groups offers the rest under **N more** (they could not be picked there).
