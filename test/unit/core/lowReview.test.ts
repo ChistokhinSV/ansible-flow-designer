@@ -329,6 +329,17 @@ describe('AFD-165: what the designer and the AI tools send is checked', () => {
     expect(messageProblem({ type: 'ready' })).toBeUndefined();
   });
 
+  it('every catalog op the canvas sends passes the check (AFD-482)', () => {
+    const ask = (request: object) => messageProblem({ type: 'catalog', reqId: 1, request });
+    expect(ask({ op: 'script', path: 'scripts/check.sh' })).toBeUndefined();
+    expect(ask({ op: 'names', type: 'filter' })).toBeUndefined();
+    expect(ask({ op: 'names', type: 'lookup' })).toBeUndefined();
+    expect(ask({ op: 'script', path: 7 })).toBeDefined();
+    expect(ask({ op: 'script', path: '' })).toBeDefined();
+    expect(ask({ op: 'names', type: 'module' })).toBeDefined();
+    expect(ask({ op: 'unknown' })).toBeDefined();
+  });
+
   it('Open Code outside the workspace only for files the scan named', () => {
     const outside = '/usr/share/ansible/r/tasks/main.yml';
     const scan = {

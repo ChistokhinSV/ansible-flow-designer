@@ -18,13 +18,18 @@ export const PLUGIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.]{0,199}$/;
 /** A git revision a designer may ask to compare with: never an option (`-…`), no spaces. */
 export const GIT_REF = /^[A-Za-z0-9_][A-Za-z0-9_./@{}^~-]{0,199}$/;
 
-const CATALOG_OPS = new Set(['search', 'doc', 'roles', 'playbooks', 'rebuild']);
+// AFD-482: every op of `CatalogRequest`; one left out here is refused before the host answers it.
+const CATALOG_OPS = new Set(['search', 'doc', 'roles', 'playbooks', 'script', 'rebuild', 'names']);
+const NAME_TYPES = new Set(['filter', 'test', 'lookup']);
 
 function catalogProblem(r: unknown): string | undefined {
   if (!isMap(r) || !CATALOG_OPS.has(String(r.op))) return 'catalog: unknown request';
   if (r.op === 'search' && (!str(r.query, 500) || !strList(r.types))) return 'catalog: bad search';
   if (r.op === 'doc' && (!str(r.fqcn) || !PLUGIN_NAME.test(r.fqcn)))
     return 'catalog: not a plugin name';
+  // Shape only: the host checks the path itself (scriptPathProblem) before it reads anything.
+  if (r.op === 'script' && (!str(r.path, 1024) || !r.path)) return 'catalog: bad script path';
+  if (r.op === 'names' && !NAME_TYPES.has(String(r.type))) return 'catalog: bad names type';
   return undefined;
 }
 
