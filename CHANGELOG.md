@@ -69,6 +69,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- In VS Code, a Script step's tab shows the script's text and the fields it reads again, and Jinja completion offers the filters, tests and lookups of the catalog's collections again. VS Code had refused both requests from the canvas, so the tab stayed empty and the list showed only Ansible's built-ins.
 - A host that went through a second rollback after its recovery was checked read "recovery verified", though nothing checked it after that rollback. Now only a check after the last rollback that ran for the host verifies its recovery; without one it reads "recovery not verified".
 - A step set to **Run once** that failed sent only the first host to its fail port: the other hosts left the run without reaching an end, and were not counted as failed. Now every host goes down the fail port, with the error the one run gave.
 - Runs in a WSL distribution failed at the start with "Local RPC server did not start" with recent ansible-core in WSL 1: the run's temporary files now stay inside the distribution.
