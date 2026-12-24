@@ -102,11 +102,13 @@ rolled back". Two settings make that count say what you mean.
 
 A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
 
-| The run shows                            | When                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------ |
-| rollback ran · recovery **verified**     | it then passed a step marked Verifies the recovery                       |
-| rollback ran · recovery **failed**       | the rollback failed for it, or it failed the step that verifies          |
-| rollback ran · recovery **not verified** | no such step, it never reached one, or the step was skipped for the host |
+| The run shows                            | When                                                                        |
+| ---------------------------------------- | --------------------------------------------------------------------------- |
+| rollback ran · recovery **verified**     | it then passed a step marked Verifies the recovery, after its last rollback |
+| rollback ran · recovery **failed**       | the rollback failed for it, or it failed the step that verifies             |
+| rollback ran · recovery **not verified** | no such step, it never reached one, or the step was skipped for the host    |
+- When several rollbacks run for a host, only a check after the last one verifies: a later
+  rollback may undo what an earlier check saw. A rollback skipped for the host does not count.
 - Such a host is counted once, as **rolled back**, also when it goes on to a failed end.
 - A step skipped for a host (a `when` that was false, a script in a check run) verifies nothing.
   This is known for a step bound to a module or a script; inside a role or a rolling subflow a
