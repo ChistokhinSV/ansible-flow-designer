@@ -28,6 +28,7 @@ import { type IdFactory, SLUG, slugify, uniqueKey } from './ids';
 import { mapStrings, renameExprRef, renameRef } from './jinja';
 import { BARE_KEYWORDS } from './keywords';
 import { existingLift, liftField, liftName } from './lift';
+import { sync } from './mergeText';
 import { CURRENT_FORMAT, FormatError, formatOf, migrate } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
@@ -1893,7 +1894,11 @@ function setBinding(
     cmd.impl && cmd.impl.keywords === undefined && kept && cmd.impl.kind !== 'playbook'
       ? { ...cmd.impl, keywords: kept }
       : cmd.impl;
-  setField(tx, path, 'impl', impl ? implValue(impl) : null, NODE_ORDER);
+  // AFD-508: with the same module or script, only what changed is written: the other parameters
+  // keep their comments and their way of writing (`mode: 0600` is not turned into 384).
+  if (impl && node.impl?.kind === impl.kind && node.impl.ref === impl.ref)
+    sync(tx, [...path, 'impl'], node.impl, implValue(impl));
+  else setField(tx, path, 'impl', impl ? implValue(impl) : null, NODE_ORDER);
   // Format 2: the status follows in planCommand, as for every writer (AFD-50). Format 1 keeps the
   // rule every writer had (AFD-31): bind → implemented, unbind → specified.
   if (formatOf(state(tx).doc) < 2) {
