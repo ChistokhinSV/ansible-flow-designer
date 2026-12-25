@@ -12,6 +12,11 @@ from collections.abc import Mapping
 
 from ansible.plugins.callback import CallbackBase
 
+try:
+    from ansible import context
+except ImportError:  # the callback's own tests run without Ansible
+    context = None
+
 try:  # ansible-core 2.19+: data tagging tells a decrypted vaulted value apart (AFD-401)
     from ansible._internal._datatag._tags import Origin, VaultedValue
     from ansible.module_utils._internal._datatag import AnsibleTagHelper
@@ -50,6 +55,16 @@ ROUTING = {
     "ansible.builtin.meta",
 }
 
+
+# AFD-487: what a task may have left on a device is not only what it reports. A task that only
+# reads by its arguments says so in its event (`reads`): a web request without a body to act on,
+# and a device command module whose commands all show something.
+READING_METHODS = {"GET", "HEAD", "OPTIONS"}
+# One command that shows something, also through a filter (`| include ntp`), and writes it nowhere.
+SHOWS = re.compile(
+    r"^\s*(show|display)\s(?!.*\|\s*(redirect|append|tee|save|file)\b)[^\n;>]*$", re.IGNORECASE
+)
+NODE_TAG = "node_"
 
 REDACTED = "********"
 
@@ -297,6 +312,24 @@ def _hidden(value: object, secrets: _Known) -> bool:
     return False
 
 
+def _reads(action: str, args: object) -> bool:
+    """AFD-487: whether a task of a module that can do anything only reads, by its arguments."""
+    if not isinstance(args, Mapping):
+        return False
+    name = str(action).rsplit(".", 1)[-1]
+    if name in ("uri", "win_uri"):
+        return str(args.get("method") or "GET").upper() in READING_METHODS
+    if not name.endswith("_command") or name == "win_command":
+        return False
+    commands = args.get("commands", args.get("command"))
+    if isinstance(commands, (str, Mapping)):
+        commands = [commands]
+    if not isinstance(commands, (list, tuple)) or not commands:
+        return False
+    texts = [c.get("command") if isinstance(c, Mapping) else c for c in commands]
+    return all(isinstance(t, str) and SHOWS.match(t) for t in texts)
+
+
 def _cut(text: str, limit: int) -> str:
     half = (limit - 1) // 2
     return text[:half] + "…" + text[len(text) - half :]
@@ -333,7 +366,10 @@ class CallbackModule(CallbackBase):
         self._learner = _Learner(self._secrets)
         self._vm = None
         self._hosts_learned: set[str] = set()
-        self._hosts_started: set[str] = set()
+        self._hosts_started: set[tuple[str, str]] = set()
+        # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
+        # step's plays carry the step's tag, and those of the subflows around it).
+        self._steps: list[str] = []
         self._guard_display()
         # AFD-341: input values, unless the run turns them off; the run's budget left for them.
         self._record = os.environ.get("AFD_RECORD_INPUTS", "") != "0"
@@ -397,6 +433,9 @@ class CallbackModule(CallbackBase):
             event="start",
             playbook=os.path.basename(playbook._file_name),
             record_inputs=self._record,
+            # AFD-483: these events say when a host starts a step, which step of a rolling subflow
+            # a task is of, and what a task's report leaves out: a reader may rely on their absence.
+            tells=1,
         )
 
     def v2_playbook_on_play_start(self, play) -> None:
@@ -408,17 +447,33 @@ class CallbackModule(CallbackBase):
         self._vm = get_vm() if callable(get_vm) else None
         if self._vm is not None:
             self._learn("play", lambda: self._vm.get_vars(play=play, include_hostvars=False))
-        self._emit(event="play", name=play.get_name(), node=self._node)
+        tags = [] if self._node else [str(t) for t in getattr(play, "tags", None) or []]
+        self._steps = sorted(t[len(NODE_TAG) :] for t in tags if t.startswith(NODE_TAG))
+        steps = {"steps": self._steps} if self._steps else {}
+        self._emit(event="play", name=play.get_name(), node=self._node, **steps)
+
+    def _step_of(self, task) -> dict[str, str]:
+        """AFD-484: the step a task is of when its play runs several (a rolling subflow's steps are
+        blocks of one play, each with its own flow_node_id)."""
+        get_vars = getattr(task, "get_vars", None)
+        try:
+            node = (get_vars() or {}).get("flow_node_id") if callable(get_vars) else None
+        except Exception:  # noqa: BLE001 - a task whose variables cannot be read names no step
+            node = None
+        return {"step": str(node)} if node and self._node and str(node) != self._node else {}
 
     def v2_runner_on_start(self, host, task) -> None:
         """AFD-401: a host's variables (inventory, group_vars, host_vars, facts), once per run,
         before its first task: the stdout callback prints a result before this callback sees it."""
         name = host.get_name()
         # AFD-418: a host a step's play started on, once per play: a run stopped in the step's
-        # first task still counts the host, which has no result there yet.
-        if self._node and name not in self._hosts_started:
-            self._hosts_started.add(name)
-            self._emit(event="host", host=name, node=self._node)
+        # first task still counts the host, which has no result there yet. AFD-484: once per step
+        # of a rolling subflow's play, and in a playbook step's plays too.
+        step = self._step_of(task)
+        at = step.get("step") or self._node or ",".join(self._steps)
+        if at and (name, at) not in self._hosts_started:
+            self._hosts_started.add((name, at))
+            self._emit(event="host", host=name, node=self._node, **step)
         if name in self._hosts_learned or self._vm is None:
             return
         self._hosts_learned.add(name)
@@ -470,6 +525,27 @@ class CallbackModule(CallbackBase):
         )
         return True
 
+    def _untold(self, result) -> dict[str, object]:
+        """AFD-487: what the task's own report leaves out: that its change was decided by
+        changed_when, that it ran for real in a check, that it only read, and the other host it
+        was delegated to."""
+        task = result._task
+        fields = getattr(result, "_task_fields", None)
+        fields = fields if isinstance(fields, Mapping) else {}
+        out: dict[str, object] = {}
+        if getattr(task, "changed_when", None):
+            out["changed_when"] = True
+        check = bool(context and (getattr(context, "CLIARGS", None) or {}).get("check"))
+        if check and fields.get("check_mode", getattr(task, "check_mode", None)) is False:
+            out["real"] = True
+        if _reads(task.action, fields.get("args", getattr(task, "args", None))):
+            out["reads"] = True
+        delegated = result._result.get("_ansible_delegated_vars")
+        on = delegated.get("ansible_delegated_host") if isinstance(delegated, Mapping) else None
+        if on and str(on) != result._host.get_name():
+            out["on"] = str(on)
+        return out
+
     def _result(self, status: str, result, **extra: object) -> None:
         if self._inputs(status, result):
             return
@@ -486,6 +562,8 @@ class CallbackModule(CallbackBase):
             "task": result._task.get_name(),
             "action": result._task.action,
             "node": self._node,
+            **self._step_of(result._task),
+            **self._untold(result),
         }
         if data.get("add_group"):
             event["group"] = data["add_group"]
@@ -494,6 +572,9 @@ class CallbackModule(CallbackBase):
             event["added"] = {"host": added.get("host_name"), "groups": added.get("groups")}
         if "censored" in data or data.get("_ansible_no_log"):
             event["censored"] = True
+            # Whether it changed the host is no secret; without it the host read "not changed".
+            if "changed" in data:
+                event["changed"] = bool(data["changed"])
             event.update(extra)
             self._emit(**event)
             return

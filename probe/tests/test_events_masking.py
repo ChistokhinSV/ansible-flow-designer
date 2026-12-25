@@ -231,3 +231,34 @@ def test_a_host_a_step_started_on_is_named_once_per_play(run):
     cb.v2_runner_on_start(_Host("sw-edge-01"), task)
     started = [(e["host"], e["node"]) for e in _lines(out) if e["event"] == "host"]
     assert started == [("fw-01", "n-login"), ("sw-edge-01", "n-login")]
+
+
+def test_what_a_report_leaves_out_is_said_with_it(run, monkeypatch):
+    # AFD-484, AFD-487: "changed: false" is no proof; the event says why.
+    cb, host, _task, out = run
+    task = _Task("[batch] change", "ansible.builtin.file")
+    task.changed_when = [False]
+    task.get_vars = lambda: {"flow_node_id": "n-inner"}
+    result = _Result(host, task, {"changed": False, "_ansible_no_log": True})
+    result._result["_ansible_delegated_vars"] = {"ansible_delegated_host": "sw-edge-01"}
+    result._task_fields = {"check_mode": False}
+    monkeypatch.setattr(events, "context", types.SimpleNamespace(CLIARGS={"check": True}))
+    cb.v2_runner_on_start(host, task)
+    cb.v2_runner_on_ok(result)
+    started, said = _lines(out)[-2:]
+    assert (started["node"], started["step"]) == ("n-login", "n-inner")
+    assert said["censored"] is True
+    keys = ("step", "changed_when", "real", "on", "changed")
+    assert [said[k] for k in keys] == ["n-inner", True, True, "sw-edge-01", False]
+
+
+def test_only_a_task_that_reads_is_said_to_read():
+    assert events._reads("ansible.builtin.uri", {"url": "https://example.com"})
+    assert not events._reads("ansible.builtin.uri", {"method": "POST"})
+    assert events._reads("cisco.ios.ios_command", {"commands": ["show version"]})
+    assert events._reads("cisco.ios.ios_command", {"commands": [{"command": "show clock"}]})
+    assert events._reads("cisco.ios.ios_command", {"commands": ["show run | include ntp"]})
+    assert not events._reads("cisco.ios.ios_command", {"commands": ["show version", "reload"]})
+    assert not events._reads("cisco.ios.ios_command", {"commands": ["show version\nreload"]})
+    assert not events._reads("cisco.ios.ios_command", {"commands": ["show run | redirect tftp:"]})
+    assert not events._reads("ansible.builtin.command", {"cmd": "show version"})
