@@ -54,9 +54,13 @@ function keywordOn(value: unknown): boolean {
  * they took no fail port and reached no end. Steps that ignore errors already go on everywhere.
  */
 export function sharesRunOnceFailure(impl: ImplBinding | null | undefined): boolean {
+  return runsOnce(impl) && !keywordOn(impl?.keywords?.ignore_errors);
+}
+
+/** A module or script step that runs for one host, whose result every host then has. */
+export function runsOnce(impl: ImplBinding | null | undefined): boolean {
   if (impl?.kind !== 'module' && impl?.kind !== 'script') return false;
-  const keywords = (impl.keywords ?? {}) as Record<string, unknown>;
-  return keywordOn(keywords.run_once) && !keywordOn(keywords.ignore_errors);
+  return keywordOn(impl.keywords?.run_once);
 }
 
 /**

@@ -110,7 +110,7 @@ describe('AFD-159: scenarios stay on this machine, and bad files do not crash', 
     expect(messages([{ ...base, groups: ['h1'] }])).toContain('groups is a map');
   });
 
-  it('the runner skips an entry that is no map and stages a numeric name', async () => {
+  it('the runner fails an entry that is no map and stages a numeric name', async () => {
     const work = mkdtempSync(join(tmpdir(), 'afd-low-'));
     try {
       const results = await runScenarios({
@@ -123,8 +123,10 @@ describe('AFD-159: scenarios stay on this machine, and bad files do not crash', 
         file: { scenarios: [null, { ...base, name: 7 }] as unknown as Scenario[] },
         workDir: work,
       });
-      expect(results).toHaveLength(1);
-      expect(results[0]).toMatchObject({ name: 7, passed: false });
+      // AFD-504: the entry fails: a host that counts failures would pass a file of it alone.
+      expect(results).toHaveLength(2);
+      expect(results[0]).toMatchObject({ name: 'Scenario 1', passed: false });
+      expect(results[1]).toMatchObject({ name: 7, passed: false });
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

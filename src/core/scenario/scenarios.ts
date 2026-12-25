@@ -277,9 +277,32 @@ function wired(doc: FlowDocument, node: Ulid, port: string): boolean {
 export const blocking = (problems: ScenarioProblem[]) =>
   problems.filter((p) => p.severity !== 'warning');
 
+/**
+ * AFD-504: why a scenario cannot be judged, or undefined: the errors of the file as a whole and of
+ * this scenario. A verdict opens real runs on a server, so each runner asks this itself: a
+ * scenario with no hosts, nothing expected or another flow's name passed, having shown nothing.
+ */
+export function scenarioError(
+  doc: FlowDocument,
+  file: ScenarioFile,
+  index: number,
+): string | undefined {
+  const found = blocking(checkScenarios(doc, file)).filter(
+    (p) => p.scenario === -1 || p.scenario === index,
+  );
+  if (!found.length) return undefined;
+  return `This scenario was not run, so it says nothing about the flow. Correct the scenarios file: ${found.map((p) => p.message).join('; ')}`;
+}
+
 /** Something in the flow or the scenario the simulator does not model: check it in Ansible. */
 export interface Unsupported {
-  code: 'serial-max-fail' | 'target-pattern' | 'jinja-text' | 'start-pattern' | 'stop-in-batches';
+  code:
+    | 'serial-max-fail'
+    | 'target-pattern'
+    | 'jinja-text'
+    | 'start-pattern'
+    | 'stop-in-batches'
+    | 'run-once-batches';
   message: string;
   node?: Ulid;
 }
@@ -414,7 +437,8 @@ export function judge(
   const forced = forcedOf(s);
   return {
     name: s.name,
-    passed: !error && !!summary && hosts.every((h) => h.expected === h.actual),
+    // AFD-504: nothing expected is nothing shown.
+    passed: !error && !!summary && hosts.length > 0 && hosts.every((h) => h.expected === h.actual),
     hosts,
     ...(forced.length ? { forced } : {}),
     ...(error ? { error } : {}),
@@ -492,8 +516,11 @@ export function scenarioDesign(doc: FlowDocument): string {
   return checksum(JSON.stringify(canonical(scenarioBuildParts(doc, source))));
 }
 
-/** AFD-413: what a scenario key is made of; a new version changes every key. */
-const KEY_VERSION = 'afd-scenario-key/1';
+/**
+ * AFD-413: what a scenario key is made of; a new version changes every key. 2 (AFD-504): verdicts
+ * given while a scenario with nothing to check still passed are not reused.
+ */
+const KEY_VERSION = 'afd-scenario-key/2';
 
 /**
  * AFD-413 (server ADR-0041 D1): a stable key of what a scenario check depends on: the flow's

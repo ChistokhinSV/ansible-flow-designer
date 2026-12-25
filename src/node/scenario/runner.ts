@@ -16,6 +16,7 @@ import {
   type ScenarioFile,
   type ScenarioResult,
   scenarioBuild,
+  scenarioError,
   scenarioInventory,
   scenarioVars,
 } from '../../core/scenario/scenarios';
@@ -221,19 +222,25 @@ export async function runScenarios(o: ScenarioRunOptions): Promise<ScenarioResul
   const results: ScenarioResult[] = [];
   if (o.commit) log(`# Scenarios at ${o.commit}`);
   for (const [i, s] of o.file.scenarios.entries()) {
-    // AFD-159: checkScenarios reports an entry that is no map; a run without the check skips it.
-    if (!s || typeof s !== 'object') continue;
-    if (o.only && !o.only.includes(s.name)) continue;
+    // AFD-159: an entry that is no map (`- ` alone) has no name and nothing to run. AFD-504: it
+    // fails, since a host that counts the failures alone would call the file passed.
+    const broken = !s || typeof s !== 'object';
+    if (o.only && (broken || !o.only.includes(s.name))) continue;
     if (o.signal?.aborted) break;
-    log(`# Scenario: ${s.name}`);
-    const raw = await runOne(o, s, i, log);
+    const name = broken ? `Scenario ${i + 1}` : s.name;
+    log(`# Scenario: ${name}`);
+    const wrong = scenarioError(o.doc, o.file, i);
+    if (wrong) log(wrong);
+    const raw = wrong
+      ? judge(o.doc, broken ? { name, expect: {} } : s, undefined, wrong)
+      : await runOne(o, s, i, log);
     const result = mask ? masked(raw, mask) : raw;
     results.push(result);
     try {
       o.onResult?.(result);
     } catch (e) {
       // A host that could not take one result still gets the others, and all of them at the end.
-      log(`# Could not report ${s.name}: ${(e as Error).message}`);
+      log(`# Could not report ${name}: ${(e as Error).message}`);
     }
   }
   return results;

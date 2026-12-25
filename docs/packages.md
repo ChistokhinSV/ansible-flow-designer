@@ -232,7 +232,11 @@ const results = await runScenarios({
   README, or a step's binding the stubs never run (a script included), reuses the verdict before. Key order and
   comments in the file do not count. `source` is the flow file's name (default
   `<key>.flow.yaml`); give the same one each time. A key of one scenario is the key of a file
-  holding it alone.
+  holding it alone. The key also changes when a release judges scenarios differently: compare a
+  kept verdict's key with the key now before you trust it, at the same commit too.
+- `runScenarios` and `simulateScenario` check the file themselves: a scenario with an error in it (no
+  hosts, nothing expected, a step that does not exist, a `flow:` of another flow) is not passed, with
+  the reason in `error`.
 - `onResult` gets each `ScenarioResult` as its scenario ends; one that throws is logged and the run
   goes on. `runScenarios` resolves with all of them, in file order.
 - `mask` passes every string of the results and every log line; object keys (host names, node
