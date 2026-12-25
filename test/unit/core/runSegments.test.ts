@@ -10,7 +10,7 @@ import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
 import type { ProcessSpec } from '../../../src/core/run/command';
 import type { Environment } from '../../../src/core/run/environment';
-import { launchVars } from '../../../src/core/run/launchVars';
+import { launchVars, launchVarsJson } from '../../../src/core/run/launchVars';
 import type { Execution } from '../../../src/node/run/exec';
 import type { RunFlowRequest } from '../../../src/node/run/runFlow';
 import {
@@ -144,6 +144,15 @@ describe('AFD-272: segments outside AWX', () => {
       approvals: { [GATE]: { status: 'timed out', by: 'dana', comment: 'Nobody on call' } },
     });
     expect(reports.every((r) => r.id === 'R1')).toBe(true);
+  });
+
+  it('the values file has .inf and .nan in the words Ansible loads (AFD-512)', () => {
+    const json = launchVarsJson(doc, {
+      a: Number.POSITIVE_INFINITY,
+      b: [-1 / 0, Number.NaN],
+      c: 'NaN',
+    });
+    expect(json).toBe('{"a":Infinity,"b":[-Infinity,NaN],"c":{"__ansible_unsafe":"NaN"}}');
   });
 
   it('with nobody at the gate, runs finish and asks for no decision', async () => {

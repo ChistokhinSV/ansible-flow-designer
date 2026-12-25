@@ -427,6 +427,9 @@ export function jinjaValue(value: unknown): string {
   if (value === null || value === undefined) return 'none';
   if (typeof value === 'string')
     return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  // `.inf` and `.nan`: Jinja has no word for them.
+  if (typeof value === 'number' && !Number.isFinite(value))
+    return `('${String(value).replace('Infinity', 'inf').toLowerCase()}' | float)`;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return `[${value.map(jinjaValue).join(', ')}]`;
   if (typeof value === 'object')

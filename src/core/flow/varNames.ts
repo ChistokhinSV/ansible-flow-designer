@@ -49,6 +49,17 @@ export const RESERVED_NAMES: readonly string[] = [
 
 const RESERVED = new Set(RESERVED_NAMES);
 
+/** Functions every Ansible template has: a text that reads the name of an unset variable gets one. */
+const FUNCTIONS = new Set(
+  'q query lookup now undef range dict lipsum cycler joiner namespace'.split(' '),
+);
+
+/** Why a name is a risky one for a variable, or undefined. */
+export const varNameWarning = (name: string): string | undefined =>
+  FUNCTIONS.has(name)
+    ? `"${name}" is also an Ansible function: where the variable is not set, a text that reads it holds the function, with no error. Use another name`
+    : undefined;
+
 /** Why a name cannot be an Ansible variable, or undefined when it can. */
 export function varNameProblem(name: string): string | undefined {
   if (!VAR_NAME.test(name))

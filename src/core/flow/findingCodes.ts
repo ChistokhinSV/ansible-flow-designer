@@ -125,7 +125,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'bad-name': {
     meaning:
-      'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class).',
+      'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class). A warning: the name of an Ansible function (q, lookup, now), which a text gets where the variable is not set.',
     fix: 'Rename it, e.g. retry_count for retry-count; the readers of an output follow a rename made in the designer.',
   },
   'keyword-is-setting': {

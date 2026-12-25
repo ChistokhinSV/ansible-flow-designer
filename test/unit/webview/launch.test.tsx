@@ -62,6 +62,27 @@ function open(p: LaunchPlan = plan) {
 }
 
 describe('launch dialog', () => {
+  it('a text of several lines has a box of several lines and runs byte for byte (AFD-512)', () => {
+    const cert = '-----BEGIN-----\nabc\n-----END-----\n';
+    const text = { type: 'string', required: false, secret: false } as const;
+    const dialog = open({
+      ...plan,
+      vault: false,
+      facts: { ...plan.facts, vault: false },
+      fields: [
+        { ...text, name: 'devices', type: 'host_list', text: 'lab', targets: true },
+        { ...text, name: 'cert', text: cert, value: cert },
+        { ...text, name: 'lead', text: '  lead', value: '  lead' },
+      ],
+    });
+    // A one-line box would lose the line ends with the first letter typed.
+    expect(within(dialog).getByLabelText(/cert/).tagName).toBe('TEXTAREA');
+    fireEvent.submit(dialog.querySelector('form') ?? dialog);
+    const run = within(dialog).getAllByRole('button', { name: /^Run/ })[0] as HTMLElement;
+    if (!sent('launchRun').length) fireEvent.click(run);
+    expect(sent('launchRun')[0]).toMatchObject({ inputs: { cert, lead: '  lead' } });
+  });
+
   it('names every input with its type, shows what a list reads as and offers the groups', async () => {
     const dialog = open();
     expect(within(dialog).getByRole('heading').textContent).toBe('Run for Real: NTP rollout');

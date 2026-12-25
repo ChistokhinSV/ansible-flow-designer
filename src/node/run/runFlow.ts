@@ -22,7 +22,7 @@ import {
 } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { createSummarizer, type RunSummary, summarizeRun } from '../../core/run/events';
-import { launchVars, launchVarsProblem } from '../../core/run/launchVars';
+import { launchVarsJson, launchVarsProblem } from '../../core/run/launchVars';
 import { redactLine, redactText, secretValues } from '../../core/run/redact';
 import {
   answer,
@@ -199,7 +199,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   // Secret inputs travel in an environment variable only; vars.json goes when the run ends.
   const { plain, secret } = splitInputs(request.inputs, (name) => flowInputSecret(doc, name));
   const secrets = Object.keys(secret).length > 0;
-  const vars = JSON.stringify(launchVars(doc, plain), null, 2);
+  const vars = launchVarsJson(doc, plain, 2);
   await writeFile(join(runDir, 'vars.json'), vars, 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(
     () => undefined,
@@ -295,7 +295,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   if (spec.env.WSLENV && process.env.WSLENV)
     env.WSLENV = `${process.env.WSLENV}:${spec.env.WSLENV}`;
   if (vaultPassword !== undefined) env.AFD_VAULT_PASSWORD = vaultPassword;
-  if (secrets) env.AFD_SECRET_VARS = JSON.stringify(launchVars(doc, secret));
+  if (secrets) env.AFD_SECRET_VARS = launchVarsJson(doc, secret);
 
   const t0 = Date.now();
   // The events as they come: a partial summary at most every LIVE_MS, secrets out.

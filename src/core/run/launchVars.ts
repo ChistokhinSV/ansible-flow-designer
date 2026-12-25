@@ -56,6 +56,25 @@ export function launchVars(
 }
 
 /**
+ * `launchVars` as the JSON Ansible loads. AFD-512: Python's JSON has words for `.inf` and `.nan`,
+ * where JavaScript's writes null for both.
+ */
+export function launchVarsJson(
+  doc: Pick<FlowDocument, 'flow'>,
+  values: Record<string, unknown>,
+  indent?: number,
+): string {
+  const mark = (word: string) => `\u0000${word}`;
+  const json = JSON.stringify(
+    launchVars(doc, values),
+    (_, v) =>
+      typeof v !== 'number' || Number.isFinite(v) ? v : mark(Number.isNaN(v) ? 'NaN' : String(v)),
+    indent,
+  );
+  return json.replace(/"\\u0000(NaN|-?Infinity)"/g, '$1');
+}
+
+/**
  * Why the values cannot be handed to Ansible, or undefined: a reserved key in a typed map would
  * be obeyed (`__ansible_vault` decrypts), and one that does not read makes Ansible load the whole
  * file another way, in which nothing is marked.

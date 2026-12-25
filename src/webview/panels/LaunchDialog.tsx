@@ -473,7 +473,8 @@ function Field({
           <option value="true">true</option>
           <option value="false">false</option>
         </select>
-      ) : field.type === 'dict' ? (
+      ) : field.type === 'dict' || (!field.secret && field.text.includes('\n')) ? (
+        // AFD-512: a one-line box drops the line ends of a text such as a key file.
         <textarea
           id={id}
           className="afd-input mono"

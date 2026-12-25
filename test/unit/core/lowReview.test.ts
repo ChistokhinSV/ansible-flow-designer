@@ -200,6 +200,12 @@ describe('AFD-160: names, upgrades and list removals', () => {
       /web-servers|"not"/.test(f.message),
     );
     expect(found.map((f) => f.code)).toEqual(['bad-name', 'bad-name']);
+    // AFD-512: the name of a function works while the variable is set, so it is a warning.
+    bad.flow.inputs.q = { type: 'string' };
+    const risk = validateFlow(bad, createSchemaValidator()(bad)).findings;
+    expect(risk.filter((f) => /^"q"/.test(f.message)).map((f) => [f.code, f.severity])).toEqual([
+      ['bad-name', 'warning'],
+    ]);
   });
 
   it('become_user without become still says whom to become; become: false turns it off', () => {

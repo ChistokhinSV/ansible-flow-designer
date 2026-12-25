@@ -9,7 +9,7 @@ import type { FlowDocument } from '../../core/flow/types';
 import { insidePaths, type ProcessSpec, runProcess } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { summarizeRun } from '../../core/run/events';
-import { launchVars, launchVarsProblem } from '../../core/run/launchVars';
+import { launchVarsJson, launchVarsProblem } from '../../core/run/launchVars';
 import {
   judge,
   type Scenario,
@@ -117,7 +117,7 @@ export function stageScenario(
   const vars = scenarioVars(s);
   const refused = launchVarsProblem(doc, vars);
   if (refused) throw new Error(refused);
-  writeFileSync(join(dir, 'vars.json'), JSON.stringify(launchVars(doc, vars), null, 2));
+  writeFileSync(join(dir, 'vars.json'), launchVarsJson(doc, vars, 2));
   writeFileSync(join(dir, 'inventory.ini'), scenarioInventory(doc, s));
   // AFD-126: ANSIBLE_CONFIG points here, so no ansible.cfg of the repository or the user applies.
   writeFileSync(join(dir, 'ansible.cfg'), '');

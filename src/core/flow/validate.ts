@@ -36,7 +36,7 @@ import { planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
 import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
 import { comparesWholeResult } from './until';
-import { varNameProblem } from './varNames';
+import { varNameProblem, varNameWarning } from './varNames';
 
 export type Severity = 'error' | 'warning' | 'info';
 
@@ -452,6 +452,9 @@ function checkVarNames(model: FlowModel, add: (f: Finding) => void): void {
   const check = (name: string, path: Path, node?: Ulid) => {
     const problem = varNameProblem(name);
     if (problem) add({ code: 'bad-name', severity: 'error', message: problem, path, node });
+    // AFD-512: a skipped step wrote `<function _query at 0x...>` to the device.
+    const risk = varNameWarning(name);
+    if (risk) add({ code: 'bad-name', severity: 'warning', message: risk, path, node });
   };
   for (const name of Object.keys(model.doc.flow?.inputs ?? {}))
     check(name, ['flow', 'inputs', name]);

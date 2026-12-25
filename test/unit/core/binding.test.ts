@@ -385,6 +385,7 @@ describe('a default that holds a template (AFD-428)', () => {
     const { defaultExpr } = await import('../../../src/core/engine/binding');
     // A whole template keeps its type (a list here): the role's default was a lazy template.
     expect(defaultExpr("{{ groups['lab'] }}")).toBe("(groups['lab'])");
+    expect(defaultExpr([-1 / 0, Number.NaN])).toBe("[('-inf' | float), ('nan' | float)]");
     // Text around templates is joined.
     expect(defaultExpr('registry.example.com/afs:{{ afs_version }}')).toBe(
       "('registry.example.com/afs:' ~ (afs_version))",
