@@ -180,7 +180,7 @@ describe('AFD-398: before a run', () => {
       checkModeInText(
         '- name: a\n  check_mode: no\n- name: b\n  check_mode: true\n- name: c\n  check_mode: "{{ x }}"\n',
       ),
-    ).toEqual(['no', '{{ x }}']);
+    ).toEqual(['false', '{{ x }}']); // `no` as Ansible reads it
   });
 
   it('refuses check_mode false, production hosts, vault without a file, missing inputs', () => {
