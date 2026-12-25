@@ -82,6 +82,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Lens findings in Details (AFD-87)', () => {
+  it('AFD-501: inspect counts the wires of a frame, not the labels that take their classes', () => {
+    const canvas = document.createElement('div');
+    canvas.innerHTML =
+      '<div data-frame></div><i class="react-flow__edge afd-edge afd-boundary-edge"></i>' +
+      '<i class="afd-wire-label afd-edge afd-boundary-edge"></i>';
+    document.body.append(canvas);
+    expect(domSummary(1).frame?.wires).toBe(1);
+    canvas.remove();
+  });
+
   it("a step's Details list its lens findings in an open fold, under their own hook", () => {
     inventory();
     render(<Details id={id('rollback')} />);

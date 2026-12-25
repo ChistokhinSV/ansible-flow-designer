@@ -72,8 +72,15 @@ describe('M8 acceptance: lenses and semantic zoom', () => {
     assert.deepEqual(data.lens?.chips[precheck as string], ['in: devices', 'out: report']);
     assert.ok(data.lens?.findings.includes(`data:unresolved:${post}.ref`));
     // AFD-449: `code` is no lens any more: an older caller that asks for it gets none.
-    const code = await showLens('code');
-    assert.equal(code.lens, undefined);
+    const api = await testApi();
+    api.setLens(LENS, 'code');
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const dom = await api.inspect(LENS);
+      if (!dom.lens) break;
+      if (Date.now() > until) throw new Error(`still a lens: ${JSON.stringify(dom.lens)}`);
+      await pause(200);
+    }
     const timing = await showLens('timing');
     assert.deepEqual(timing.lens?.chips[precheck as string], ['serial 2 · 10m']);
     const none = await showLens(null);
