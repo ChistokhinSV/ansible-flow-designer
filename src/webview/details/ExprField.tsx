@@ -3,11 +3,12 @@
 // completed as one (the node's variables, filters, tests, a result's fields), and `@` puts in a
 // bare name. They save as CommitField saves: on Enter and when the focus leaves, Escape takes the
 // typing back, and a value `validate` refuses is not saved.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef } from 'react';
 import type { RefChoice } from '../../core/catalog/draft';
 import { exprRefs } from '../../core/flow/jinja';
 import type { ContractField } from '../../core/flow/types';
 import { ChipField } from '../properties/ChipField';
+import { TypedNote, useTyped } from '../typed';
 
 /**
  * A field's typing, saved as a whole (AFD-112, AFD-227): the draft, what Enter, Escape and leaving
@@ -15,6 +16,7 @@ import { ChipField } from '../properties/ChipField';
  * it still reads them.
  */
 export function useCommitDraft(
+  field: string,
   shown: string,
   opts: {
     /** Why a text cannot be saved: it is taken back instead. */
@@ -22,40 +24,34 @@ export function useCommitDraft(
     onCommit(text: string, inputs: Record<string, ContractField>): void;
   },
 ) {
-  const [draft, setDraft] = useState(shown);
-  const latest = useRef(draft);
-  const added = useRef<Record<string, ContractField>>({});
-  // The stored value changed (a save, an undo): the field shows it.
-  useEffect(() => {
-    latest.current = shown;
-    added.current = {};
-    setDraft(shown);
-  }, [shown]);
-  const change = (v: string) => {
-    latest.current = v;
-    setDraft(v);
-  };
-  const revert = () => {
-    added.current = {};
-    change(shown);
-  };
-  const commit = () => {
-    const text = latest.current;
-    if (text === shown && Object.keys(added.current).length === 0) return;
-    if (opts.invalid?.(text)) {
-      revert();
+  // AFD-505: the typing stays the person's until it is saved, or they drop it.
+  const typed = useTyped(field, shown);
+  const latest = useRef(typed);
+  latest.current = typed;
+  const commit = (how?: { retry?: boolean; mine?: boolean }) => {
+    const { inputs: picked, overtaken, text: draft } = latest.current;
+    if (draft !== shown && opts.invalid?.(draft)) {
+      if (!overtaken) typed.revert();
       return;
     }
-    // Only the inputs the value still reads.
-    const reads = new Set(exprRefs(text));
-    const inputs = Object.fromEntries(Object.entries(added.current).filter(([n]) => reads.has(n)));
-    added.current = {};
-    opts.onCommit(text, inputs);
+    typed.save((text) => {
+      // Only the inputs the value still reads.
+      const reads = new Set(exprRefs(text));
+      opts.onCommit(text, Object.fromEntries(Object.entries(picked).filter(([n]) => reads.has(n))));
+    }, how);
   };
   const addInput = (c: RefChoice) => {
-    if (c.field) added.current = { ...added.current, [c.name]: c.field };
+    if (c.field) typed.addInput(c.name, c.field);
   };
-  return { draft, change, revert, commit, addInput };
+  return {
+    draft: typed.text,
+    change: (v: string) => typed.change(v),
+    revert: typed.revert,
+    commit: () => commit(),
+    enter: () => commit({ retry: true }),
+    addInput,
+    note: <TypedNote typed={typed} save={() => commit({ mine: true })} />,
+  };
 }
 
 export function ExprField({
@@ -78,7 +74,7 @@ export function ExprField({
   onCommit(text: string, inputs: Record<string, ContractField>): void;
 }) {
   const id = useId();
-  const d = useCommitDraft(value, { invalid: validate, onCommit });
+  const d = useCommitDraft(label, value, { invalid: validate, onCommit });
   const error = d.draft !== value ? validate?.(d.draft) : problem;
   return (
     <div className="afd-field" data-expr-field>
@@ -91,11 +87,12 @@ export function ExprField({
         onChange={d.change}
         choices={choices}
         onAddInput={d.addInput}
-        onEnter={d.commit}
+        onEnter={d.enter}
         onEscape={d.revert}
         onLeave={d.commit}
         placeholder={placeholder}
       />
+      {d.note}
       {error ? <div className="afd-field-error">{error}</div> : null}
     </div>
   );

@@ -605,6 +605,19 @@ export type HostMessage =
   /** AFD-25 PNG export: draw this SVG (light, `width` x `height` px) on a canvas and send the PNG. */
   | { type: 'renderPng'; reqId: number; svg: string; width: number; height: number };
 
+/** AFD-505: a field with text typed that the flow does not hold yet. */
+export interface UnsavedText {
+  /** The field's name as the person reads it. */
+  field: string;
+  /** The step it belongs to; none for the flow's own fields, notes and wires. */
+  node?: Ulid;
+  /**
+   * `typed`: not sent yet (also a text held back because the value changed elsewhere meanwhile);
+   * `saving`: sent, not answered; `refused`: the host refused it, or did not answer.
+   */
+  state: 'typed' | 'saving' | 'refused';
+}
+
 export type WebviewMessage =
   | { type: 'ready' }
   | { type: 'command'; reqId: number; command: FlowCommand }
@@ -642,6 +655,11 @@ export type WebviewMessage =
    * its own toolbar (config.hostToolbar).
    */
   | { type: 'nodeSelected'; node: Ulid | null }
+  /**
+   * AFD-505: the fields that hold text the flow does not (never the text itself), sent to a web host
+   * each time the list changes; an empty list: all is saved.
+   */
+  | { type: 'unsavedText'; texts: UnsavedText[] }
   /** AFD-346: a pause point on a step, set or taken away. */
   | { type: 'togglePausePoint'; node: Ulid }
   /**

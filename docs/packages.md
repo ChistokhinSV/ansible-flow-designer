@@ -275,6 +275,15 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
   a `snapshot`, and answers every message that has a `reqId` with an `ack` (or its own reply). The
   designer never computes file text: the host applies each command with `planCommand` and sends
   the next snapshot.
+- **Text not saved yet:** in a web page the designer sends `unsavedText` (`texts`: a list of
+  `{ field, node?, state }`, never the text) each time the list changes. A field in it holds text the
+  flow does not: `typed` (not sent yet, or held back because the value changed elsewhere meanwhile),
+  `saving` (sent, not answered) or `refused` (the host's `ack` was not ok, or none came). An empty
+  list: all is saved. Leaving a field (`blur()` on the frame's `document.activeElement`) sends its
+  text; a text held back or refused is never sent again by itself. A host uses the list to offer its
+  Save while someone types, and to ask before it takes the canvas away. The designer itself has the
+  browser ask before a reload or a closed tab (`beforeunload`). VS Code is sent nothing, and a host
+  that does not know the message ignores it.
 - **The designer is the whole page.** As in a VS Code webview, its stylesheet styles `<body>`, its
   keys are handled on the window and its menus open on `<body>`. Give it a page or an iframe of its
   own.

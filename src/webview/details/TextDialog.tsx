@@ -32,6 +32,8 @@ export function TextDialog({
 }: TextDialogProps) {
   const id = useId();
   const [text, setText] = useState(value);
+  // AFD-505: what the field said as it opened: a change made meanwhile does not take the typing.
+  const [opened] = useState(value);
   const picked = useRef<RefChoice[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const trap = useDialogFocus(box);
@@ -69,7 +71,7 @@ export function TextDialog({
           text
           live
           label={title}
-          value={value}
+          value={opened}
           rows={14}
           placeholder={placeholder}
           {...(choices ? { choices } : {})}

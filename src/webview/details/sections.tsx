@@ -1215,13 +1215,13 @@ function TaskKeywords({ node }: { node: FlowNode }) {
   // AFD-227: the YAML box completes with the node's variables and its own result; a variable
   // picked that is not an input yet is added with the keywords.
   const choices = useKeywordChoices(node);
-  const added = useRef<Record<string, NonNullable<RefChoice['field']>>>({});
   // AFD-452: the keywords a field shows (When and loop) are edited there; the box holds the rest.
   const others = otherKeywords(impl?.keywords, impl?.kind);
   const fielded = Object.fromEntries(
     Object.entries(impl?.keywords ?? {}).filter(([k]) => !(k in others)),
   );
   const present = Object.keys(others);
+  const [picked, setPicked] = useState<Record<string, NonNullable<RefChoice['field']>>>({});
   // AFD-44: shown, disabled, with why, rather than missing.
   const blocked = keywordsBlocked(impl);
   return (
@@ -1268,14 +1268,14 @@ function TaskKeywords({ node }: { node: FlowNode }) {
             </fieldset>
             <YamlField
               ref={box}
-              // Remount when the file changes underneath (undo, another editor).
-              key={JSON.stringify(others)}
+              typedAs="Other keywords"
               id={id}
               rows={4}
               bareKeys={BARE_KEYWORDS}
               choices={choices}
               onAddInput={(c) => {
-                if (c.field) added.current = { ...added.current, [c.name]: c.field };
+                const { name, field } = c;
+                if (field) setPicked((p) => ({ ...p, [name]: field }));
               }}
               value={present.length ? others : undefined}
               placeholder={'throttle: 1\nconnection: local'}
@@ -1292,11 +1292,8 @@ function TaskKeywords({ node }: { node: FlowNode }) {
                 // Only the picked inputs the keywords still read.
                 const text = JSON.stringify(v ?? null);
                 const inputs = Object.fromEntries(
-                  Object.entries(added.current).filter(([n]) =>
-                    new RegExp(`\\b${n}\\b`).test(text),
-                  ),
+                  Object.entries(picked).filter(([n]) => new RegExp(`\\b${n}\\b`).test(text)),
                 );
-                added.current = {};
                 // The fields' keywords stay; one typed here too is the box's (the newer).
                 const all = { ...fielded, ...((v as Record<string, unknown> | null) ?? {}) };
                 void updatePatch(node.id, {

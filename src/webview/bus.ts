@@ -125,8 +125,29 @@ export const scenarioRequest = (req: ScenarioRequest) =>
 /** AFD-116: takes back the last scenario change made from the designer. */
 export const scenarioUndo = () => request((reqId) => ({ type: 'scenarioUndo', reqId }));
 
-export const command = (cmd: FlowCommand): Promise<Ack> =>
-  request((reqId) => ({ type: 'command', reqId, command: cmd }));
+let collecting: Promise<Ack>[] | undefined;
+
+/**
+ * AFD-505: the answers of the commands `work` sends at once. A field learns so whether what it
+ * saved was taken, however many functions are between it and the command.
+ */
+export function acksOf(work: () => void): Promise<Ack>[] {
+  const before = collecting;
+  const acks: Promise<Ack>[] = [];
+  collecting = acks;
+  try {
+    work();
+  } finally {
+    collecting = before;
+  }
+  return acks;
+}
+
+export const command = (cmd: FlowCommand): Promise<Ack> => {
+  const ack = request((reqId) => ({ type: 'command', reqId, command: cmd }));
+  collecting?.push(ack);
+  return ack;
+};
 
 /** UI-only state kept by the host while the designer is hidden (viewport, panel widths). */
 export function loadState<T>(): Partial<T> {

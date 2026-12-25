@@ -38,6 +38,7 @@ import {
   yamlKeyContext,
 } from '../../core/view/yamlText';
 import { parseAnsibleValue, stringifyAnsible } from '../../core/yaml/ansible';
+import { TypedNote, useTyped } from '../typed';
 import {
   CompletionList,
   JinjaTip,
@@ -97,6 +98,15 @@ interface Assist {
   index: number;
   col: number;
 }
+
+const sameYaml = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(parseAnsibleValue(a)) === JSON.stringify(parseAnsibleValue(b));
+  } catch {
+    return false;
+  }
+};
 
 const NO_CHOICES: RefChoice[] = [];
 
@@ -160,6 +170,8 @@ export const YamlField = forwardRef<
     live?: boolean;
     /** AFD-466: the name read for the box (a field whose label is elsewhere). */
     label?: string;
+    /** AFD-505: the field's name: typing that could not be saved is kept under it. */
+    typedAs?: string;
   }
 >(function YamlField(
   {
@@ -175,6 +187,7 @@ export const YamlField = forwardRef<
     text: plain,
     live,
     label,
+    typedAs,
   },
   ref,
 ) {
@@ -184,7 +197,10 @@ export const YamlField = forwardRef<
       : plain
         ? String(value)
         : stringifyAnsible(value, { lineWidth: 80 }).trimEnd();
-  const [draft, setDraft] = useState(text);
+  // The same value written another way is no change: the box keeps the person's own writing.
+  const typed = useTyped(typedAs, text, plain ? undefined : sameYaml);
+  const draft = typed.text;
+  const setDraft = (next: string) => typed.change(next);
   const [error, setError] = useState<Problem>();
   const box = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLPreElement>(null);
@@ -219,15 +235,11 @@ export const YamlField = forwardRef<
     caret.current = null;
   });
 
-  const commit = (next: string) => {
-    if (!next.trim()) {
-      setError(undefined);
-      onChange(undefined);
-      return;
-    }
+  const commit = (next: string, opts?: { retry?: boolean; mine?: boolean }) => {
     const problem = plain ? textCheck(next, validate) : check(next, validate);
     setError(problem);
-    if (!problem) onChange(plain ? next : parseAnsibleValue(next));
+    if (problem) return;
+    typed.save((t) => onChange(!t.trim() ? undefined : plain ? t : parseAnsibleValue(t)), opts);
   };
 
   useImperativeHandle(ref, () => ({
@@ -235,7 +247,7 @@ export const YamlField = forwardRef<
       const next = draft.trimEnd() ? `${draft.trimEnd()}\n${line}` : line;
       setDraft(next);
       if (opts?.commit) {
-        commit(next);
+        commit(next, { retry: true });
         return;
       }
       box.current?.focus();
@@ -486,6 +498,7 @@ export const YamlField = forwardRef<
           />
         ) : null}
       </div>
+      {live ? null : <TypedNote typed={typed} save={() => commit(draft, { mine: true })} />}
       {hint && !assist ? <SignatureRow hint={hint} /> : null}
       {error ? (
         <div className="afd-field-error" id={errorId}>

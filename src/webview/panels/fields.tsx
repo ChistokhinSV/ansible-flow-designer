@@ -1,9 +1,10 @@
 // Inputs that commit on Enter or blur and revert on Escape, so each edit is one command (one undo
 // step) instead of one per keystroke.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { ExpandButton, TextDialog } from '../details/TextDialog';
 import { useFocusRequest } from '../focus';
 import type { FocusRequest } from '../store';
+import { TypedNote, useTyped } from '../typed';
 
 interface CommitProps {
   label: string;
@@ -46,36 +47,37 @@ export function CommitField({
   const id = useId();
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useFocusRequest(focusKey, ref);
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // AFD-505: the typing stays the person's until it is saved, or they drop it.
+  const typed = useTyped(label, value);
+  const draft = typed.text;
   // AFD-466: a multi-line field opens large; what is kept there is saved as one edit.
-  const [large, setLarge] = useState(false);
+  const [large, setLarge] = useState<{ was: string } | null>(null);
   // Escape blurs the field; the blur must not commit what Escape just reverted (AFD-30).
   const reverting = useRef(false);
   const error = draft !== value ? validate?.(draft) : problem;
-  const commit = () => {
+  const commit = (opts?: { retry?: boolean; mine?: boolean }) => {
     if (reverting.current) {
       reverting.current = false;
       return;
     }
-    if (draft === value) return;
-    if (validate?.(draft)) {
-      setDraft(value);
+    // An invalid text is taken back; not one typed over a value that is no longer there.
+    if (draft !== value && validate?.(draft)) {
+      if (!typed.overtaken) typed.revert();
       return;
     }
-    onCommit(draft);
+    typed.save(onCommit, opts);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (e.key === 'Escape') {
       // The field handles it: the page around it (Properties) stays open.
       e.preventDefault();
       reverting.current = true;
-      setDraft(value);
+      typed.revert();
       (e.target as HTMLElement).blur();
       reverting.current = false;
     } else if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      commit();
+      commit({ retry: true });
     }
   };
   const common = {
@@ -84,7 +86,7 @@ export function CommitField({
     value: draft,
     placeholder,
     className: `afd-input${mono ? ' mono' : ''}${error ? ' invalid' : ''}`,
-    onBlur: commit,
+    onBlur: () => commit(),
     onKeyDown,
     // AFD-334 (AFS-156): named by its label for every reader, also one that takes a placeholder
     // or the value before a label's for= (Key and Owner were read as their values).
@@ -98,7 +100,7 @@ export function CommitField({
       {multiline ? (
         <div className="afd-field-head">
           <label htmlFor={id}>{label}</label>
-          <ExpandButton label={label} onClick={() => setLarge(true)} />
+          <ExpandButton label={label} onClick={() => setLarge({ was: typed.was })} />
         </div>
       ) : (
         <label htmlFor={id}>{label}</label>
@@ -110,20 +112,20 @@ export function CommitField({
           {...(placeholder ? { placeholder } : {})}
           {...(help ? { help } : {})}
           keep={(text) => {
-            setDraft(text);
-            if (text !== value && !validate?.(text)) onCommit(text);
+            typed.change(text, large.was);
+            if (!validate?.(text)) typed.save(onCommit, { retry: true });
           }}
           // The dialog gives the focus back to Expand.
-          close={() => setLarge(false)}
+          close={() => setLarge(null)}
         />
       ) : null}
       {multiline ? (
-        <textarea {...common} rows={3} onChange={(e) => setDraft(e.target.value)} />
+        <textarea {...common} rows={3} onChange={(e) => typed.change(e.target.value)} />
       ) : (
         <input
           {...common}
           list={suggestions?.length ? `${id}-list` : undefined}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => typed.change(e.target.value)}
         />
       )}
       {suggestions?.length ? (
@@ -133,6 +135,7 @@ export function CommitField({
           ))}
         </datalist>
       ) : null}
+      <TypedNote typed={typed} save={() => commit({ mine: true })} />
       {error ? (
         <div className="afd-field-error" id={`${id}-error`}>
           {error}
