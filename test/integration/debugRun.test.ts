@@ -129,7 +129,10 @@ type Stopped = { reason: string; threadId: number; description?: string; text?: 
           description: string;
           details: { message: string };
         };
-        assert.equal(info.description, 'Paused after Check marker: 1 of 3 hosts failed (attempt 1)');
+        assert.equal(
+          info.description,
+          'Paused after Check marker: 1 of 3 hosts failed (attempt 1)',
+        );
         assert.match(info.details.message, /Changes on hosts are not undone/);
 
         // Retry (the designer's button and this command): the step runs again and fails again.
@@ -140,7 +143,10 @@ type Stopped = { reason: string; threadId: number; description?: string; text?: 
         const again = (await s.customRequest('exceptionInfo', { threadId: second.threadId })) as {
           description: string;
         };
-        assert.equal(again.description, 'Paused after Check marker: 1 of 3 hosts failed (attempt 2)');
+        assert.equal(
+          again.description,
+          'Paused after Check marker: 1 of 3 hosts failed (attempt 2)',
+        );
 
         // Continue: h02 goes to its failed end, the others on; the session ends.
         await s.customRequest('continue', { threadId: second.threadId });
