@@ -122,6 +122,8 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   - When the network to the device breaks, the script goes on until the device's SSH server notices,
     as with a terminal. Give a long script a time limit of its own.
   - A step with neither outputs nor a timeout keeps the terminal. Its script ends when you stop the run.
+  - A script that leaves a program running in the background must take its output away
+    (`nohup ./agent >/dev/null 2>&1 &`): otherwise the step waits for that program, until its timeout or Stop.
   - A script that ignores `SIGHUP` goes on. After a timeout the run says "effect unknown" of the device,
     also when a later step checks it.
   - A device whose `sudo` needs a terminal (`requiretty`) refuses a step with outputs or a timeout. Set the task

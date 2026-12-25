@@ -288,6 +288,16 @@ const EXPONENT: ScalarTag = {
   stringify: ({ value }) => numberText(value as number),
 };
 
+/** PyYAML gives a lone `=` or `<<` a type of its own and then refuses the file: they are quoted. */
+const REFUSED: ScalarTag = {
+  tag: 'tag:yaml.org,2002:str',
+  identify: (v) => v === '=' || v === '<<',
+  default: true,
+  test: /(?!)/,
+  resolve: (s) => s,
+  stringify: ({ value }) => JSON.stringify(value),
+};
+
 /** `stringify` of the YAML library, quoting what Ansible would not read as the same text. */
 export function stringifyAnsible(
   value: unknown,
@@ -295,7 +305,7 @@ export function stringifyAnsible(
 ): string {
   return stringify(value, {
     compat: 'yaml-1.1',
-    customTags: (tags) => [EXPONENT, ...tags],
+    customTags: (tags) => [EXPONENT, REFUSED, ...tags],
     lineWidth: options.lineWidth ?? 0,
     ...(options.flow ? { collectionStyle: 'flow', flowCollectionPadding: false } : {}),
   });

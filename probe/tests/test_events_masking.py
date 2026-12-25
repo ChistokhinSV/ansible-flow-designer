@@ -252,6 +252,18 @@ def test_what_a_report_leaves_out_is_said_with_it(run, monkeypatch):
     assert [said[k] for k in keys] == ["n-inner", True, True, "sw-edge-01", False]
 
 
+def test_a_delegated_task_and_one_that_only_shows_are_said_to_be(run):
+    # AFD-509: core 2.19 and 2.20 name the other machine only in the task's fields.
+    cb, host, _task, out = run
+    stat = _Task("[check] look", "ansible.builtin.stat")
+    for fields in ({"delegate_to": "localhost"}, {"delegate_to": "fw-01"}, {"check_mode": True}):
+        result = _Result(host, stat, {"changed": False})
+        result._task_fields = fields
+        cb.v2_runner_on_ok(result)
+    said = [(e.get("on"), e.get("shown")) for e in _lines(out)[-3:]]
+    assert said == [("localhost", None), (None, None), (None, True)]
+
+
 def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     # AFD-483: its result is only its start, also when no_log hides which job it is.
     cb, host, _task, out = run

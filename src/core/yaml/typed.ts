@@ -18,9 +18,9 @@ function word(text: string, was?: unknown): string | number | boolean {
   if (typeof was === 'boolean' && (YES.test(text) || NO.test(text))) return YES.test(text);
   if (!DECIMAL.test(text)) return text;
   // A number that would not come back as typed stays text: the version 1.10 is not 1.1, and a long
-  // id loses its last digits. Over a number, 2.0 is the number 2.
+  // id loses its last digits. Over a number, 2.0 is the number 2; 1.10 is a version there too.
   const n = Number(text);
-  const same = String(n) === text || (typeof was === 'number' && text.includes('.'));
+  const same = String(n) === text || (typeof was === 'number' && /\.(?:0+|\d*[1-9])$/.test(text));
   return same ? n : text;
 }
 

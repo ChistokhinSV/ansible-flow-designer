@@ -106,6 +106,10 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
       ts,
     };
     if (typeof res.add_group === 'string') out.group = res.add_group;
+    // AFD-509: what a delegated task did, it did there.
+    const on = (res._ansible_delegated_vars as { ansible_delegated_host?: unknown } | undefined)
+      ?.ansible_delegated_host;
+    if (typeof on === 'string' && on && on !== out.host) out.on = on;
     const added = res.add_host as { host_name?: string; groups?: string[] | string } | undefined;
     if (added && typeof added === 'object')
       out.added = { host: added.host_name, groups: added.groups };

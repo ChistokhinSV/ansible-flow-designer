@@ -527,7 +527,8 @@ class CallbackModule(CallbackBase):
 
     def _untold(self, result) -> dict[str, object]:
         """AFD-487: what the task's own report leaves out: that its change was decided by
-        changed_when, that it ran for real in a check, that it only read, and the other host it
+        changed_when, that it ran for real in a check, that it only told what it would change in
+        a real run (AFD-509), that it only read, and the other host it
         was delegated to."""
         task = result._task
         fields = getattr(result, "_task_fields", None)
@@ -536,12 +537,17 @@ class CallbackModule(CallbackBase):
         if getattr(task, "changed_when", None):
             out["changed_when"] = True
         check = bool(context and (getattr(context, "CLIARGS", None) or {}).get("check"))
-        if check and fields.get("check_mode", getattr(task, "check_mode", None)) is False:
+        mode = fields.get("check_mode", getattr(task, "check_mode", None))
+        if check and mode is False:
             out["real"] = True
+        elif not check and mode is True:
+            out["shown"] = True
         if _reads(task.action, fields.get("args", getattr(task, "args", None))):
             out["reads"] = True
         delegated = result._result.get("_ansible_delegated_vars")
         on = delegated.get("ansible_delegated_host") if isinstance(delegated, Mapping) else None
+        # Before core 2.21 the result a callback gets has lost that name; the task's fields have it.
+        on = on or fields.get("delegate_to") or getattr(task, "delegate_to", None)
         if on and str(on) != result._host.get_name():
             out["on"] = str(on)
         out.update(self._background(fields, result))

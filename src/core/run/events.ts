@@ -9,6 +9,7 @@ import {
   isFrame,
   isGenerated,
   isHarmless,
+  isHereOnly,
   isOnDevice,
   isOpaque,
   type RunWork,
@@ -175,6 +176,8 @@ interface Event {
   reads?: boolean;
   /** AFD-487: the other host the task was delegated to. */
   on?: string;
+  /** AFD-509: `check_mode: true` on the task: in a real run it only told what it would change. */
+  shown?: boolean;
   /** AFD-483: the task was left running, in the background (its job, where the result names it) or at
    * its timeout. */
   going?: string | true;
@@ -356,10 +359,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
    * AFD-509: whether the step's last change on the host was looked at by a later task of it. Its
    * answer: the task itself leaves no change of its own.
    */
-  const sees = (w: Work, e: Event, generated: boolean, trace: boolean): boolean => {
+  const sees = (w: Work, e: Event, host: string, generated: boolean, trace: boolean): boolean => {
     const action = e.action ?? '';
     if (generated || !isOnDevice(action)) return true;
+    if (e.on && e.on !== host && isHereOnly(action)) {
+      if (trace) w.open ??= 'away';
+      return !e.going;
+    }
     w.acts = (w.acts ?? 0) + 1;
+    // Events that do not say where a task ran leave it open whose files this one looked at.
+    if (!trace && !told && isHereOnly(action)) return true;
     // A module that can do anything proves nothing by its report. changed_when is its author's
     // word on it, while on a module that can tell it only hides what the module said.
     const command = isOpaque(action);
@@ -383,6 +392,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     const hides = !e.reads && (isOpaque(action) || e.changed_when || !told);
     const trace =
       e.status !== 'skipped' &&
+      !(e.shown && e.status === 'ok') &&
       !e.group &&
       !e.added &&
       // The generator's own tasks are all harmless modules. Their names are not asked here: a
@@ -399,7 +409,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         if (!generated && !isFrame(action) && (own || !isAside(action))) w.did = true;
       } else w.bad = true;
       if (trace) w.trace = true;
-      const clean = sees(w, e, generated, trace);
+      const clean = sees(w, e, host, generated, trace);
       if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, clean));
       // Without a word on it, an inner task of a check may have run for real (check_mode: false).
       if (trace && (e.real || (!told && !own))) w.real = true;
@@ -575,7 +585,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         w.last = turn;
         // What looked at the host while the job went on did not see all it did.
         if (clean) w.looked = true;
-        else w.open ??= 'changed';
+        else if (w.open !== 'command') w.open = 'changed';
       }
     }
   };

@@ -254,7 +254,10 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
     if (section === 'vars' && !t.includes('='))
       out.push({ file, line, message: `${t}: a variable is written name=value` });
     if (section !== 'hosts') return;
-    const words = t.replace(/\s+#.*$/, '').match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+    // A comment starts at a `#` outside quotes, as Ansible reads the line.
+    const all = t.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+    const comment = all.findIndex((w) => w.startsWith('#'));
+    const words = comment < 0 ? all : all.slice(0, comment);
     const bad = words.slice(1).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
     if (bad)
       out.push({

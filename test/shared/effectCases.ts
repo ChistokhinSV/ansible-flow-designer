@@ -398,6 +398,87 @@ export const EFFECT_CASES: EffectCase[] = [
     doc: flow([change(), checks('change', { impl: sh('sleep 1', { async: 60, poll: 0 }) })]),
     hosts: all('unknown'),
   },
+  // AFD-509: what a check does on another machine is neither its look nor its change.
+  {
+    name: 'a check that changes the host, then looks at the controller',
+    file: 'check-looks-elsewhere',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_away') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then writes a report on the controller',
+    file: 'check-reports',
+    doc: flow([change(), checks('change', { impl: role('looks_reports') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check whose report on the controller comes first',
+    file: 'check-reports-first',
+    doc: flow([change(), checks('change', { impl: role('reports_looks') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that only writes a file on the controller',
+    file: 'check-only-reports',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then runs a command on the controller',
+    file: 'check-command-away',
+    doc: flow([change(), checks('change', { impl: role('looks_command_away') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that asks the device from the controller',
+    file: 'check-asks-away',
+    doc: flow([change(), checks('change', { impl: role('changes_asks_away') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that fetches a file',
+    file: 'check-fetches',
+    doc: flow([
+      change(),
+      checks('change', { impl: mod('fetch', { src: '/etc/hosts', dest: '/tmp/afd-got/' }) }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that shows what a change would do',
+    file: 'check-shows',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: mod('file', { path: '/tmp/afd-z', state: 'touch' }, { check_mode: true }),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a subflow: it looks, then writes a report on the controller',
+    file: 'subflow-reports',
+    doc: flow([
+      change(),
+      {
+        ...checks('change'),
+        impl: undefined,
+        steps: [
+          { key: 'see', impl: look() },
+          {
+            key: 'report',
+            impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+          },
+        ],
+      },
+    ]),
+    hosts: all('verified'),
+  },
   // AFD-484
   {
     name: 'the connection lost in the step that changes',

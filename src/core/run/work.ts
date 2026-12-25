@@ -14,6 +14,9 @@
 //                              command never says whether it changed anything: when it is all the
 //                              check did on the host, the author's mark says it is the check;
 //                              beside other tasks only `changed_when` or a later look can tell.
+//                              What a task delegated to another machine did to that machine (a
+//                              report written on the controller) is neither a change nor a look: a
+//                              check that did it has to have looked at the host as well.
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
 //                              change decided by changed_when); or the step was cut off. A task
@@ -52,9 +55,10 @@ export interface WorkGroup {
   going?: true;
   /**
    * AFD-509: a task that may have changed the host, and no later task of the step looked at it.
-   * `command`: it is a module that cannot say whether it changed anything.
+   * `command`: it is a module that cannot say whether it changed anything. `away`: it changed
+   * another machine, and nothing else of the step worked on the host yet.
    */
-  open?: 'changed' | 'command';
+  open?: 'changed' | 'command' | 'away';
   /** A task of the step looked at the host and changed nothing. */
   looked?: true;
   /** How many of its tasks worked on the host itself (an assert or a set_fact does not). */
@@ -79,6 +83,8 @@ const HARMLESS = new Set([
   'assert',
   'debug',
   'fail',
+  // It writes only on the controller.
+  'fetch',
   'gather_facts',
   'group_by',
   'import_role',
@@ -143,6 +149,59 @@ export const isOpaque = (action: string): boolean =>
     shortName(action),
   );
 
+/**
+ * Ansible's modules that work on the machine they run on and on nothing else: delegated, they say
+ * nothing of the device. A command, uri, wait_for and the modules of a collection may reach it from
+ * the controller, as those of most network devices do. By full name, or a short one of these.
+ */
+const HERE_ONLY = new Set([
+  'apt',
+  'apt_key',
+  'apt_repository',
+  'assemble',
+  'blockinfile',
+  'copy',
+  'cron',
+  'deb822_repository',
+  'debconf',
+  'dnf',
+  'dnf5',
+  'dpkg_selections',
+  'file',
+  'find',
+  'get_url',
+  'getent',
+  'git',
+  'group',
+  'hostname',
+  'iptables',
+  'known_hosts',
+  'lineinfile',
+  'mount_facts',
+  'package',
+  'package_facts',
+  'pip',
+  'reboot',
+  'replace',
+  'rpm_key',
+  'service',
+  'service_facts',
+  'slurp',
+  'stat',
+  'subversion',
+  'systemd',
+  'systemd_service',
+  'sysvinit',
+  'tempfile',
+  'template',
+  'unarchive',
+  'user',
+  'yum',
+  'yum_repository',
+]);
+export const isHereOnly = (action: string): boolean =>
+  builtin(action) && HERE_ONLY.has(shortName(action));
+
 /** AFD-509: a task that works on the device itself, to change it or to look at it. */
 export const isOnDevice = (action: string): boolean =>
   !(builtin(action) && (FRAME.has(shortName(action)) || NO_LOOK.has(shortName(action))));
@@ -170,7 +229,7 @@ export interface HostWork {
   real: boolean;
   done: boolean;
   cut: boolean;
-  open?: 'changed' | 'command';
+  open?: 'changed' | 'command' | 'away';
   looked: boolean;
   acts: number;
   /** Read from the ports and the flow: the run did not record this step's work. */
@@ -222,7 +281,7 @@ function leavesChange(parts: readonly HostWork[]): boolean {
     (w) =>
       !!w.open &&
       !(w.open === 'command' && acts === 1) &&
-      !parts.some((later) => later.looked && later.first > w.last),
+      !parts.some((p) => p.looked && (w.open === 'away' || p.first > w.last)),
   );
 }
 

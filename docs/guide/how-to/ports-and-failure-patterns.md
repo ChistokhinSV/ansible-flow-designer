@@ -151,6 +151,17 @@ these tasks proves nothing, also inside a role, an included task file or a rolli
 
 A verifying step proves a change by the same rules as a recovery (above). When a run did not record
 the order or the work of its steps, as an older run or one in AWX, less can be verified.
+
+A check that is a role, a playbook or a subflow may also write a report on another machine, such as
+the controller (`delegate_to: localhost`):
+
+- files copied, written or fetched there are no change of the device, and looking at a file there is
+  no look at the device. The check has to look at the device itself as well;
+- a command run there may still reach the device, so it reads unknown. Give it `changed_when: false`
+  when it changes nothing;
+- `uri`, `wait_for` and the modules of a collection count as work on the device wherever they run;
+- a task with `check_mode: true` only shows what it would change: it counts as a look.
+
 The AI tools set it with `verifies_change` on `add_node` and `update_node`.
 
 ### Stop the run for every host
