@@ -9,6 +9,7 @@ import type { FlowDocument } from '../../core/flow/types';
 import { insidePaths, type ProcessSpec, runProcess } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { summarizeRun } from '../../core/run/events';
+import { launchVars, launchVarsProblem } from '../../core/run/launchVars';
 import {
   judge,
   type Scenario,
@@ -111,7 +112,11 @@ export function stageScenario(
   const generated = scenarioBuild(doc, source);
   if (!generated.ok || generated.files.length === 0) return undefined;
   for (const f of generated.files) writeFileSync(join(dir, f.name), f.text);
-  writeFileSync(join(dir, 'vars.json'), JSON.stringify(scenarioVars(s), null, 2));
+  // AFD-502: the inputs are data here too, as in the run the scenario stands for.
+  const vars = scenarioVars(s);
+  const refused = launchVarsProblem(doc, vars);
+  if (refused) throw new Error(refused);
+  writeFileSync(join(dir, 'vars.json'), JSON.stringify(launchVars(doc, vars), null, 2));
   writeFileSync(join(dir, 'inventory.ini'), scenarioInventory(doc, s));
   // AFD-126: ANSIBLE_CONFIG points here, so no ansible.cfg of the repository or the user applies.
   writeFileSync(join(dir, 'ansible.cfg'), '');

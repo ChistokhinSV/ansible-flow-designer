@@ -1,0 +1,101 @@
+# Engine test flow (AFD-502; written by key): text typed at launch goes through every place a value
+# can reach (a module argument, a fact, a task condition, a decision, a loop, another step's input,
+# an end's summary) and stays as typed; the flow's own default is still a template.
+schema_version: 2
+flow:
+  key: typed-data
+  name: Engine test · typed data
+  version: 1
+  owner: netops
+  inputs:
+    devices: {type: host_list, required: true, targets: true}
+    text: {type: string, required: true}
+    items_in: {type: list, required: true}
+    condition: {type: string, required: true}
+    first: {type: string, default: "{{ groups['all'] | first }}"}
+nodes:
+  - key: start
+    type: start
+    title: Start
+  - key: fact
+    type: task
+    title: Keep it as a fact
+    status: implemented
+    inputs:
+      given: {type: string, from: flow.text}
+      own: {type: string, from: flow.first}
+    outputs:
+      kept: {type: string}
+      own_kept: {type: string}
+    impl:
+      kind: module
+      ref: ansible.builtin.set_fact
+      params:
+        kept: "{{ given }}"
+        own_kept: "{{ own }}"
+  - key: each
+    type: task
+    title: Say each item
+    status: implemented
+    inputs:
+      list: {type: list, from: flow.items_in}
+      kept: {type: string, from: fact.kept}
+      own_kept: {type: string, from: fact.own_kept}
+    impl:
+      kind: module
+      ref: ansible.builtin.assert
+      params:
+        that:
+          - item is search('lookup')
+          - kept is search('lookup')
+          - own_kept == groups['all'] | first
+        success_msg: "item {{ item }} kept {{ kept }}"
+      keywords:
+        loop: "{{ list }}"
+  - key: which
+    type: decision
+    title: Is it the lookup's text
+    inputs:
+      given: {type: string, from: flow.text}
+    condition: given is search('lookup')
+  - key: guarded
+    type: task
+    title: A typed condition
+    status: implemented
+    inputs:
+      cond: {type: string, from: flow.condition}
+    impl:
+      kind: module
+      ref: ansible.builtin.debug
+      params:
+        msg: the typed condition was evaluated
+      keywords:
+        when: "{{ cond }}"
+  - key: refused
+    type: end
+    title: Refused
+    outcome: success
+    summary: "Text {{ text }}"
+  - key: evaluated
+    type: end
+    title: Evaluated
+    outcome: failed
+  - key: other
+    type: end
+    title: Other
+    outcome: failed
+edges:
+  - from: {node: start, port: ok_hosts}
+    to: {node: fact, port: in}
+  - from: {node: fact, port: ok_hosts}
+    to: {node: each, port: in}
+  - from: {node: each, port: ok_hosts}
+    to: {node: which, port: in}
+  - from: {node: which, port: "true"}
+    to: {node: guarded, port: in}
+  - from: {node: which, port: "false"}
+    to: {node: other, port: in}
+  - from: {node: guarded, port: ok_hosts}
+    to: {node: evaluated, port: in}
+  - from: {node: guarded, port: failed_hosts}
+    to: {node: refused, port: in}

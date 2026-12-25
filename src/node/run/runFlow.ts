@@ -22,6 +22,7 @@ import {
 } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { createSummarizer, type RunSummary, summarizeRun } from '../../core/run/events';
+import { launchVars, launchVarsProblem } from '../../core/run/launchVars';
 import { redactLine, redactText, secretValues } from '../../core/run/redact';
 import {
   answer,
@@ -81,7 +82,10 @@ export interface RunFlowRequest {
   storage: string;
   /** How many runs of the flow to keep (default `KEEP_RUNS`). */
   keepRuns?: number;
-  /** Flow input values. Secret ones never reach a file. */
+  /**
+   * Flow input values. Secret ones never reach a file. AFD-502: Ansible gets them as data, so
+   * template text in one is passed as it is; only the flow's own default of an input is rendered.
+   */
   inputs: Record<string, unknown>;
   vaultPassword?: string;
   /** The repository's own callbacks, kept running beside the run's (`repositoryCallbacks`). */
@@ -187,12 +191,16 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     return run;
   };
 
+  // AFD-502: the values reach Ansible as data, never as templates.
+  const refused = launchVarsProblem(doc, request.inputs);
+  if (refused) return fail(refused);
   const runDir = join(runsDir(request.storage, doc.flow.id), id);
   await mkdir(runDir, { recursive: true });
   // Secret inputs travel in an environment variable only; vars.json goes when the run ends.
   const { plain, secret } = splitInputs(request.inputs, (name) => flowInputSecret(doc, name));
   const secrets = Object.keys(secret).length > 0;
-  await writeFile(join(runDir, 'vars.json'), JSON.stringify(plain, null, 2), 'utf8');
+  const vars = JSON.stringify(launchVars(doc, plain), null, 2);
+  await writeFile(join(runDir, 'vars.json'), vars, 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(
     () => undefined,
   );
@@ -206,7 +214,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
         { root: request.root, probe: request.probeDir },
         request.syncAlso ?? [],
         !!request.commit,
-      )) ?? (await putRunFile(remote, runDir, 'vars.json', JSON.stringify(plain, null, 2)));
+      )) ?? (await putRunFile(remote, runDir, 'vars.json', vars));
     if (failed) return fail(failed);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
@@ -287,7 +295,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   if (spec.env.WSLENV && process.env.WSLENV)
     env.WSLENV = `${process.env.WSLENV}:${spec.env.WSLENV}`;
   if (vaultPassword !== undefined) env.AFD_VAULT_PASSWORD = vaultPassword;
-  if (secrets) env.AFD_SECRET_VARS = JSON.stringify(secret);
+  if (secrets) env.AFD_SECRET_VARS = JSON.stringify(launchVars(doc, secret));
 
   const t0 = Date.now();
   // The events as they come: a partial summary at most every LIVE_MS, secrets out.

@@ -149,6 +149,10 @@ const run = await runFlow(
 - Secret inputs (names that look secret) and the vault password reach the process in its
   environment only. `vars.json` holds the other inputs and is removed when the run ends; the kept
   events have the secret values taken out.
+- `inputs` reach Ansible as data: a string is marked unsafe (`{"__ansible_unsafe": "..."}`), so `{{ }}`
+  in it is never rendered. Two are left as they are: a string equal to the flow input's own default,
+  which the flow's author wrote, and the words true and false. A map input with the key
+  `__ansible_unsafe` or `__ansible_vault` refuses the run. A host does not mark or escape anything.
 - The finished run is kept as `run.json` beside its events (`run/pastRuns`: `listRuns`,
   `loadRun`) and the launch and the finish go to the audit log (`run/audit`) when `audit` is given.
 - `runFlow` never rejects: a run that cannot start or is stopped resolves with `state: 'error'`.

@@ -285,6 +285,12 @@ for it. It is passed through an environment variable, never stored or logged.
 Secret inputs are typed hidden, travel the same way and are never remembered. Other input values
 are written for the run only and deleted when it ends.
 
+What you type for an input is data. `{{ }}` in it is not evaluated, so `{{ lookup('env', 'HOME') }}`
+reaches the steps as that text. Only a default written in the flow, left as it is, is still a
+template (`{{ groups['web'] }}`). The same holds for a value typed as a condition: a step with
+`when: "{{ my_input }}"` fails for a text such as `x == 1`; write the comparison in the flow
+(`when: my_input == 'prod'`).
+
 An input is a secret when its name looks like one (password, secret, token, API key, private key or
 vault), unless the flow says otherwise. In the flow panel, open the input and tick or untick
 **Secret**:

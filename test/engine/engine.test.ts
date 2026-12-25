@@ -16,6 +16,7 @@ import { createIdFactory } from '../../src/core/flow/ids';
 import { buildModel } from '../../src/core/flow/model';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
+import { launchVars } from '../../src/core/run/launchVars';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -143,6 +144,9 @@ const todoRuns = (run: Run, key: string, host: string) =>
       e.node === nodeId(SEG, key) &&
       e.task === `[${key}] TODO`,
   ).length;
+/** AFD-502: typed text through every place a value reaches. */
+const TYPED = 'test/fixtures/engine/typed-data.flow.yaml';
+const LOOKUP = "{{ lookup('ansible.builtin.env', 'HOME') }}";
 const LAB = ['h01', 'h02', 'h03', 'h04', 'h05', 'h06', 'h07'];
 /** AFD-460: an end that stops the run for every host. */
 const STOP_ALL = 'test/fixtures/engine/stop-all.flow.yaml';
@@ -1168,6 +1172,30 @@ const SCENARIOS: Scenario[] = [
       );
     },
   },
+  // AFD-502 (R1T6-16): a typed lookup was run on the controller, in every step that read it.
+  {
+    name: 'text typed at launch stays as typed in every place it reaches',
+    flow: TYPED,
+    transform: byKey,
+    vars: {
+      devices: ['h01'],
+      text: LOOKUP,
+      items_in: [LOOKUP, `a ${LOOKUP}`],
+      condition: "lookup('ansible.builtin.env', 'HOME') != ''",
+      first: "{{ groups['all'] | first }}",
+    },
+    root: '../../content',
+    rc: 0,
+    expect: {
+      h01: {
+        ports: ['fact.ok_hosts', 'each.ok_hosts', 'which.true', 'guarded.failed_hosts'],
+      },
+    },
+    also: (run) => {
+      const stats = run.events.find((e) => e.event === 'stats') as { custom?: unknown } | undefined;
+      expect(Object.values(recordedSummaries(stats?.custom))).toEqual([`Text ${LOOKUP}`]);
+    },
+  },
   // AFD-341: the values each step's inputs had, per host: recorded, redacted, cut, limited, off.
   {
     name: 'record inputs: values per host, secrets as placeholders, long values cut',
@@ -1305,12 +1333,18 @@ function generate(s: Scenario): GenerateResult {
 
 /** Merges the set_stats data of a segment's run into the next segment's extra vars (AFD-11). */
 const CARRY = `import json, sys
+def marked(v):
+    if isinstance(v, str):
+        return v if v.lower() in ("true", "false") else {"__ansible_unsafe": v}
+    if isinstance(v, list):
+        return [marked(x) for x in v]
+    return {k: marked(x) for k, x in v.items()} if isinstance(v, dict) else v
 events, given, out = sys.argv[1:4]
 data = json.load(open(given))
 for line in open(events):
     e = json.loads(line)
     if e.get("event") == "stats" and e.get("custom"):
-        data.update(e["custom"])
+        data.update(marked(e["custom"]))
 json.dump(data, open(out, "w"))
 `;
 
@@ -1323,9 +1357,11 @@ function stage(dir: string): GenerateResult[] {
     const sdir = join(dir, `s${i}`);
     mkdirSync(join(sdir, 'generated'), { recursive: true });
     for (const f of result.files) writeFileSync(join(sdir, 'generated', f.name), f.text);
-    writeFileSync(join(sdir, 'vars.json'), JSON.stringify(s.vars));
+    // AFD-502: as a run hands them over: data, not templates.
+    const vars = JSON.stringify(launchVars(scenarioDoc(s), s.vars));
+    writeFileSync(join(sdir, 'vars.json'), vars);
     if (s.chain) {
-      writeFileSync(join(sdir, 'vars-0.json'), JSON.stringify(s.vars));
+      writeFileSync(join(sdir, 'vars-0.json'), vars);
       s.chain.forEach((name, k) => {
         const file = result.segments?.find((g) => g.name === name)?.file;
         if (!file) throw new Error(`${s.name}: no segment ${name}`);
