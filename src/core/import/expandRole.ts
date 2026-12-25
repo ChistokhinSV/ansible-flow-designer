@@ -246,7 +246,7 @@ export async function expandRoleSource(
     return { notes: read.notes, error: `Role ${impl.ref} could not be read` };
   const result = importPlaybook(
     read.playbook,
-    { key: step.key, newId, generatedDir: 'flows/expand/generated' },
+    { key: step.key, newId, generatedDir: 'flows/expand/generated', allInputs: true },
     read.notes,
   );
   const body = levelOf(result.doc);

@@ -395,10 +395,14 @@ class Importer {
     book: PlaybookForm,
     at: { id: Ulid; key: string; title: string; label: string },
   ): FlowNode {
+    const given = this.clean(n.extraData);
     const sub = importPlaybook(book, {
       key: this.opts.key,
       newId: this.opts.newId,
       generatedDir: `flows/${this.opts.key}/generated`,
+      // AFD-490: one flow input would give every job the first playbook's value of a play var.
+      others: [...new Set(this.opts.playbooks?.values() ?? [])].filter((b) => b !== book),
+      ...(given ? { given: { names: Object.keys(given), by: `extra vars of ${at.label}` } } : {}),
     });
     const doc = sub.doc;
     const ends = new Map(
@@ -420,7 +424,7 @@ class Importer {
     const nodes = doc.nodes.filter((x) => !ends.has(x.id));
     const edges = doc.edges.filter((e) => !ends.has(e.from.node) && !ends.has(e.to.node));
     const jt = n.job;
-    const extra = this.clean(n.extraData);
+    const extra = given;
     for (const x of walkNodes(nodes)) {
       if (x.type !== 'task') continue;
       const s: NodeSettings = { ...x.settings };

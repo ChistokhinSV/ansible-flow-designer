@@ -222,7 +222,8 @@ describe('workflow job nodes with a playbook in the repository', () => {
     expect(sub.type).toBe('subflow');
     const step = sub.subflow?.nodes?.find((n) => n.key === 'record-the-pre-check');
     expect(step?.impl?.keywords?.vars).toEqual({ out_dir: '/srv/edge' });
-    expect(r.doc.flow.inputs).toHaveProperty('out_dir');
+    // AFD-490: as a flow input, the playbook's own value won over the node's extra vars.
+    expect(r.doc.flow.inputs).not.toHaveProperty('out_dir');
   });
 });
 

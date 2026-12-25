@@ -42,7 +42,8 @@ Decisions (product owner, 2026-10-31):
   - `action:` and `local_action:` (which becomes `delegate_to: localhost`), k=v text (unquoted and
     unescaped as Ansible's `parse_kv` does), free-form commands (`cmd`, `_raw_params`) and `args:`
     are put in one form;
-  - `with_items` and `with_list` become `loop`;
+  - `with_list` becomes `loop`, and so does a `with_items` whose list holds no list and no template
+    (it flattens one level, `loop` does not); any other `with_items` stays;
   - play and block keywords are handed down as Ansible does: `when` ANDed, tags joined, become
     and the connection keywords inherited;
   - short builtin names get `ansible.builtin.`. Other short names are resolved by the folder's
@@ -88,9 +89,10 @@ Decisions (product owner, 2026-10-31):
     input on the reader;
   - flow inputs read directly get `from: flow.<name>`;
   - inputs keep the variable's name, so the generated code passes nothing extra.
-- **Variables:** play vars and prompts become flow inputs. A name with different values in
-  different plays keeps the first as the input default; the other plays' steps get their own in
-  `keywords.vars`. Secrets are imported by name only: vault values, private prompts, secret-looking
+- **Variables:** play vars and prompts become flow inputs. Those are extra vars, which win over
+  everything, so a play var that something else sets (or may set, where the import cannot read), or
+  that is not the same in every play, is an input with a default on the steps that read it
+  instead: the generator writes it as a var of the step's own play (AFD-490). Secrets are imported by name only: vault values, private prompts, secret-looking
   names, and vault values inside params.
 - **Paths:** local files become `{{ playbook_dir }}/<path from flows/<key>/generated>`.
 - **No one-to-one form:**

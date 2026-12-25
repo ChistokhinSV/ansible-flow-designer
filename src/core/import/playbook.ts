@@ -44,6 +44,7 @@ import type {
   PlaybookForm,
   PlayForm,
   RoleForm,
+  SetVar,
   TaskForm,
 } from './source';
 
@@ -54,6 +55,14 @@ export interface PlaybookImportOptions {
   generatedDir: string;
   /** The flow name; default: the first play's name, else the file name. */
   name?: string;
+  /**
+   * AFD-490: every play var becomes an input, whatever else sets it. For Expand into Subflow,
+   * whose inputs are not extra vars: what a step sets wins over them as it is.
+   */
+  allInputs?: boolean;
+  /** The other playbooks that become part of the same flow, and what this one is given in vars. */
+  others?: readonly PlaybookForm[];
+  given?: { names: readonly string[]; by: string };
 }
 
 /** A level being built: nodes, wires, and the ports the next step hangs off. */
@@ -78,6 +87,8 @@ interface StepInfo {
   level: Level;
   node: FlowNode;
   produces: Map<string, 'register' | 'fact'>;
+  /** AFD-490: the play vars its play gives it (not flow inputs), with their values there. */
+  vars: Record<string, unknown>;
 }
 
 /** Handlers of the play being built, and the steps that notified them since the last flush. */
@@ -137,6 +148,9 @@ class PlaybookImporter {
   private readonly hidden = new Set<string>();
   private readonly inputs: Contract = {};
   private readonly varValues = new Map<string, unknown[]>();
+  /** AFD-490: play vars that stay with the steps of their play instead of becoming flow inputs. */
+  private readonly scoped = new Set<string>();
+  private playVars: Record<string, unknown> = {};
   private readonly steps = new Map<Ulid, StepInfo>();
   private seq = 0;
   private targets = 'devices';
@@ -226,8 +240,32 @@ class PlaybookImporter {
 
   // ---- variables ---------------------------------------------------------------------------------
 
-  /** Play vars and prompts become flow inputs; a name with different values stays per play. */
+  /**
+   * Play vars and prompts become flow inputs. A flow input is an extra var, which wins over
+   * everything, while anything a play sets wins over its vars (AFD-490): a play var that something
+   * may replace, or that has another value (or none) in another play, stays a var of its play's
+   * steps, as an input with that default.
+   */
   private collectVars(plays: PlayForm[]): void {
+    const { others = [], given: passed } = this.opts;
+    const all = [...plays, ...others.flatMap(flatPlays)];
+    const sets = [
+      ...all.flatMap((p) => p.sets),
+      ...(passed?.names ?? []).map(
+        (name): SetVar => ({ name, kind: 'vars', by: passed?.by ?? '' }),
+      ),
+    ];
+    const unread = [...new Set(all.flatMap((p) => p.unread))];
+    const setBy = (name: string) => [
+      ...new Set(sets.filter((s) => s.name === name).map((s) => s.by)),
+    ];
+    const few = (list: string[]) =>
+      `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`;
+    // Host patterns are read before a play starts: only an extra var reaches them.
+    const inHosts = new Set(plays.flatMap((p) => refsIn(p.hosts)));
+    const replaced: string[] = [];
+    const unsure: string[] = [];
+    const given: string[] = [];
     for (const p of plays)
       for (const [k, v] of Object.entries(p.vars)) {
         const list = this.varValues.get(k) ?? [];
@@ -236,18 +274,44 @@ class PlaybookImporter {
       }
     for (const [name, values] of this.varValues) {
       const value = values[0];
-      if (isSecret(name, value)) {
+      const by = setBy(name);
+      if (values.some((v) => isSecret(name, v))) {
         this.inputs[name] = { type: 'string', required: true };
         this.hidden.add(name);
+        if (by.length) given.push(`${name} (${few(by)})`);
         continue;
       }
-      const same = values.every((v) => JSON.stringify(v) === JSON.stringify(value));
-      this.inputs[name] = { type: typeOf(value), default: value };
-      if (!same)
+      const same = all.every(
+        (p) => !(name in p.vars) || JSON.stringify(p.vars[name]) === JSON.stringify(value),
+      );
+      const elsewhere = all.some((p) => !(name in p.vars) && mentions(p, name, value));
+      if (this.opts.allInputs || !(by.length || unread.length || !same || elsewhere)) {
+        this.inputs[name] = { type: typeOf(value), default: value };
+        continue;
+      }
+      if (inHosts.has(name)) {
+        this.inputs[name] = { type: typeOf(value), default: value };
         this.notes.push(
-          `Variable ${name} has different values in different plays: the flow input defaults to the first, and the other plays' steps set their own in keywords.vars.`,
+          `Variable ${name} is in a play's hosts, so it is a flow input: it wins over every other value of ${name} in the playbook${by.length ? ` (${few(by)})` : ''}. Check the steps that read it.`,
         );
+        continue;
+      }
+      this.scoped.add(name);
+      if (by.length) replaced.push(`${name} (${few(by)})`);
+      else if (!same || elsewhere)
+        this.notes.push(
+          `Variable ${name} is not the same in every play: it is not a flow input, and the steps of each play have its value there as an input default.`,
+        );
+      else unsure.push(name);
     }
+    const why =
+      'A flow input would win over that, so the steps that read them have the value of the play vars as an input default instead, and what the playbook sets later still wins.';
+    if (replaced.length)
+      this.notes.push(`Play vars the playbook sets again: ${replaced.join(', ')}. ${why}`);
+    if (unsure.length)
+      this.notes.push(
+        `Play vars ${unsure.join(', ')} may be set again where the import could not read: ${few(unread)}. ${why}`,
+      );
     for (const p of plays)
       for (const q of p.varsPrompt) {
         if (!q.name || this.inputs[q.name]) continue;
@@ -257,7 +321,26 @@ class PlaybookImporter {
           ...(secret || q.default === undefined ? { required: true } : { default: q.default }),
         };
         if (secret) this.hidden.add(q.name);
+        const by = setBy(q.name);
+        if (by.length) given.push(`${q.name} (${few(by)})`);
       }
+    if (given.length && !this.opts.allInputs)
+      this.notes.push(
+        `Given when the flow runs, and set again in the playbook: ${given.join(', ')}. In the flow the value given wins everywhere; in the playbook the later one did. Rename one of the two if both are needed.`,
+      );
+  }
+
+  /** AFD-490: where a play's variables rank differently once its vars files are a step. */
+  private varsFileNotes(play: PlayForm): void {
+    for (const f of play.varsFiles) {
+      const over = f.keys.filter((k) =>
+        play.sets.some((s) => s.name === k && (s.kind === 'vars' || s.kind === 'role')),
+      );
+      if (over.length)
+        this.notes.push(
+          `Play "${play.name}": ${f.file} is loaded by a step, so its ${over.join(', ')} now win${over.length === 1 ? 's' : ''} over the value a role, block or task gives in vars; in the playbook that value won. Check the steps that read ${over.length === 1 ? 'it' : 'them'}.`,
+        );
+    }
   }
 
   /** A secret value inside params or keywords becomes a read of a flow input of that name. */
@@ -286,7 +369,13 @@ class PlaybookImporter {
   // ---- levels ------------------------------------------------------------------------------------
 
   private info(node: FlowNode, level: Level): StepInfo {
-    const info: StepInfo = { seq: this.seq++, level, node, produces: new Map() };
+    const info: StepInfo = {
+      seq: this.seq++,
+      level,
+      node,
+      produces: new Map(),
+      vars: this.playVars,
+    };
     this.steps.set(node.id, info);
     return info;
   }
@@ -417,10 +506,26 @@ class PlaybookImporter {
   private play(play: PlayForm, level: Level): void {
     const outer = this.playDir;
     this.playDir = dirname(play.origin.path);
+    // The vars of a static role are the play's too, and win over its own (AFD-490).
+    const values: Record<string, unknown> = {};
+    for (const name of this.scoped) {
+      if (name in play.vars) values[name] = play.vars[name];
+      if (!(name in play.roleVars)) continue;
+      if (isSecret(name, play.roleVars[name])) {
+        delete values[name];
+        this.notes.push(
+          `Play "${play.name}": ${name} is a secret in a role's vars: only the role's own step reads it.`,
+        );
+      } else values[name] = play.roleVars[name];
+    }
+    const outerVars = this.playVars;
+    this.playVars = values;
+    this.varsFileNotes(play);
     try {
       this.playSteps(play, level);
     } finally {
       this.playDir = outer;
+      this.playVars = outerVars;
     }
   }
 
@@ -488,21 +593,6 @@ class PlaybookImporter {
       this.notes.push(
         `Play "${play.name}" searches collections ${play.collections.join(', ')}: steps are bound by full name where it was known.`,
       );
-    // Variables this play sets differently from the flow input reach its steps through vars.
-    for (const [name, values] of this.varValues) {
-      if (values.length < 2 || !(name in play.vars) || isSecret(name, play.vars[name])) continue;
-      if (JSON.stringify(play.vars[name]) === JSON.stringify(values[0])) continue;
-      for (const s of own) {
-        const impl = s.node.impl;
-        if (!impl) continue;
-        if (impl.kind === 'role') impl.params = { ...impl.params, [name]: play.vars[name] };
-        else
-          impl.keywords = {
-            ...impl.keywords,
-            vars: { ...(impl.keywords?.vars as object), [name]: play.vars[name] },
-          };
-      }
-    }
   }
 
   // ---- items -------------------------------------------------------------------------------------
@@ -1037,21 +1127,64 @@ class PlaybookImporter {
     const ordered = [...this.steps.values()].sort((a, b) => a.seq - b.seq);
     const latest = new Map<string, StepInfo>();
     for (const step of ordered) {
-      for (const name of readsOf(step.node)) {
+      const given = this.playVarsOf(step, latest);
+      for (const name of new Set([...readsOf(step.node), ...given])) {
         if (MAGIC_VARS.test(name) || step.node.inputs?.[name]) continue;
         const producer = latest.get(name);
         if (producer && producer !== step) this.connect(producer, step, name);
+        else if (given.has(name)) this.addInput(step.node, name, undefined, 'any');
         else if (name in this.inputs)
           this.addInput(step.node, name, `flow.${name}`, this.inputs[name]?.type ?? 'any');
         else this.unknownReads.add(name);
+      }
+      // The play's own value, for a host nothing gave another one.
+      for (const name of given) {
+        const field = step.node.inputs?.[name];
+        if (!field) continue;
+        field.default = step.vars[name];
+        if (!field.from) field.type = typeOf(step.vars[name]);
       }
       for (const [name] of step.produces) latest.set(name, step);
     }
     void top;
   }
 
-  private addInput(node: FlowNode, name: string, from: string, type: ContractType): void {
-    node.inputs = { ...node.inputs, [name]: { type, from } };
+  /**
+   * AFD-490: the play vars that are not flow inputs a step needs: those it reads, those the values
+   * of these read in turn, and all of them for a step that reads what the import cannot see (a role,
+   * a template, a task file, a variable from the inventory or a vars file that may read them).
+   */
+  private playVarsOf(step: StepInfo, latest: ReadonlyMap<string, StepInfo>): Set<string> {
+    const all = Object.keys(step.vars);
+    const { type, impl, condition } = step.node;
+    if (!all.length || type === 'subflow' || !(impl || condition)) return new Set();
+    const reads = allReads(step.node);
+    const seen = new Set<string>();
+    let hidden = OPAQUE.test(impl?.ref ?? '') || impl?.kind === 'role';
+    for (const stack = [...reads]; stack.length; ) {
+      const name = stack.pop() as string;
+      if (seen.has(name) || MAGIC_VARS.test(name)) continue;
+      seen.add(name);
+      if (name in step.vars) stack.push(...refsIn(step.vars[name]));
+      else if (this.inputs[name]) stack.push(...refsIn(this.inputs[name]?.default));
+      else {
+        const producer = latest.get(name);
+        const plain =
+          producer?.produces.get(name) === 'register' ||
+          (producer && shortName(producer.node.impl?.ref ?? '') === 'set_fact');
+        if (!plain) hidden = true;
+      }
+    }
+    return new Set(hidden ? all : all.filter((n) => seen.has(n)));
+  }
+
+  private addInput(
+    node: FlowNode,
+    name: string,
+    from: string | undefined,
+    type: ContractType,
+  ): void {
+    node.inputs = { ...node.inputs, [name]: { type, ...(from ? { from } : {}) } };
   }
 
   private connect(producer: StepInfo, consumer: StepInfo, name: string): void {
@@ -1108,6 +1241,51 @@ class PlaybookImporter {
     }
     return counts;
   }
+}
+
+/** Steps that run a file the import does not look into. */
+const OPAQUE = /(^|\.)(win_)?(template|include_tasks|import_tasks|include_role|import_role)$/;
+
+/** Whether a play may read a variable: its name is somewhere in it, or it runs files not seen here. */
+function mentions(play: PlayForm, name: string, value: unknown): boolean {
+  const hidden = (items: readonly Item[]): boolean =>
+    items.some((i) =>
+      i.kind === 'block'
+        ? [i.items, i.rescue, i.always].some(hidden)
+        : i.kind === 'include'
+          ? !i.items || hidden(i.items)
+          : i.kind === 'role' || (i.kind === 'task' && OPAQUE.test(i.module)),
+    );
+  const { sets: _sets, roleVars: _roleVars, unread: _unread, ...own } = play;
+  // `name | default('x')` where the other plays set x: the same value without the variable.
+  const text = JSON.stringify(own).replaceAll(
+    /\b(\w+)\s*\|\s*(?:default|d)\('([^'"\\]*)'\)/g,
+    (all, read, given) => (read === name && given === value ? '' : all),
+  );
+  return (
+    new RegExp(`\\b${name.replaceAll(/[^A-Za-z0-9_]/g, '.')}\\b`).test(text) ||
+    [play.preTasks, play.roles, play.tasks, play.postTasks, play.handlers].some(hidden)
+  );
+}
+
+/**
+ * Every name a step's own text reads, its condition and the settings its play is given with, but
+ * the names its keywords define (loop variables, task vars). A set_fact's own names are there: the
+ * first pass of `x: "{{ x + [item] }}"` reads the play's `x`.
+ */
+function allReads(node: FlowNode): string[] {
+  const impl = node.impl;
+  const s = node.settings ?? {};
+  const kw = keywordReads(impl);
+  const own = new Set(kw.own);
+  return [
+    ...(impl ? [...refsIn(impl.params ?? {}), ...exprRefs(bareParams(impl))] : []),
+    ...kw.templated,
+    ...kw.bare,
+    ...refsIn([s.serial, s.retries, s.delay, s.timeout, s.tags]),
+    ...(s.until ? exprRefs(s.until) : []),
+    ...(node.condition ? exprRefs(node.condition) : []),
+  ].filter((n) => !own.has(n));
 }
 
 /**
