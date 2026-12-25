@@ -43,6 +43,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- Importing a playbook makes a play variable a flow input only when nothing else in the playbook sets it. Otherwise the steps that read it have its value as a default, and the import notes say which and why.
 - Running on Ansible Flow Server needs a 2.0 server: the extension speaks its 2.0 API and asks the server which APIs it speaks before it sends anything. Against an older server it says which version the server is and stops. A real run started from VS Code runs what its confirmation showed, or does not start; a launch sent again after a lost answer never starts a second run.
 - **Where a run goes is said:** with Ansible Flow Server set up, the run menu reads **Run on Server (afs.example.com)**, and **Run** and **Run for Real…** name the local environment they run in (`WSL: Debian`). **Switch Ansible Environment…** shows its two choices under **Runs here** and **Modules and checks from Ansible Flow Server (runs stay here)**.
 - **Operations, and Ansible Flow Server 1.4:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 1.4 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
@@ -69,6 +70,21 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- A start value nobody edited runs as it is written: a list of maps, an item with a comma, `null` or `1.5` no longer reaches the run as another value.
+- A device reads "effect verified" or "recovery verified" only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure, ran once for another device or ran before the change no longer counts, nor does one after a change left running in the background (`async` with `poll: 0`) that the run did not wait for.
+- "No effect expected" is no longer said of a device whose connection was lost, whose step was cut off, or that was changed inside a rolling subflow, an included task file or a role that hides its changes.
+- A rollback that was skipped for a device is no longer said to have run for it.
+- A change followed by a check inside a rolling subflow now reads as verified.
+- Values such as `0600`, `no`, `on` and `12:30:00` in flows, playbooks, roles and inventories mean what they mean to Ansible. A flow with such values written by hand without quotes generates different code: check it with Show Changes.
+- Saving a role edited as a flow keeps every task you did not touch exactly as it was written.
+- An imported playbook no longer lets its play variables win over `set_fact`, `include_vars` or role variables.
+- `with_items` with lists inside its list keeps taking them apart after an import.
+- Job templates imported from one AWX workflow keep their own values of a variable they share.
+- An "all" join lets a host through when the branches it took have arrived. Before, two wires that exclude each other stopped every host there.
+- Check Flow reports a join that no host can ever pass, and warns of a join that can hold hosts back.
+- Importing an AWX workflow with "all" convergence no longer makes joins that never pass.
+- Before a check run, steps that change hosts anyway are found inside included task files, roles used by roles and roles used by playbooks. Steps it is not known of are named with the reason.
+- Run from Here, Run This Step and the skeleton run command ask first when a step changes hosts in a check run too, or when that is not known.
 - In VS Code, a Script step's tab shows the script's text and the fields it reads again, and Jinja completion offers the filters, tests and lookups of the catalog's collections again. VS Code had refused both requests from the canvas, so the tab stayed empty and the list showed only Ansible's built-ins.
 - A host that went through a second rollback after its recovery was checked read "recovery verified", though nothing checked it after that rollback. Now only a check after the last rollback that ran for the host verifies its recovery; without one it reads "recovery not verified".
 - A step set to **Run once** that failed sent only the first host to its fail port: the other hosts left the run without reaching an end, and were not counted as failed. Now every host goes down the fail port, with the error the one run gave.

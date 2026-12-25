@@ -2,7 +2,7 @@
 // shown back so it reads the same again. Unquoted `[a, b]` is a list and `{k: v}` a map; a quoted
 // value is the text inside the quotes; `{{ ... }}` and `{% ... %}` stay templates. Anything else
 // is text, as the field always kept it (numbers too: Ansible converts where it needs).
-import { parse, stringify } from 'yaml';
+import { parseAnsibleValue, stringifyAnsible } from '../yaml/ansible';
 
 const TEMPLATE = /^\s*\{[{%]/;
 const QUOTED = /^(".*"|'.*')$/s;
@@ -11,7 +11,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 function yaml(text: string): unknown {
   try {
-    return parse(text);
+    return parseAnsibleValue(text);
   } catch {
     return undefined;
   }
@@ -55,11 +55,7 @@ export function textOfValue(value: unknown): string | undefined {
     return needsQuotes(value.trim()) ? JSON.stringify(value) : value;
   }
   if (Array.isArray(value) || isRecord(value)) {
-    const line = stringify(value, {
-      collectionStyle: 'flow',
-      flowCollectionPadding: false,
-      lineWidth: 0,
-    }).trim();
+    const line = stringifyAnsible(value, { flow: true }).trim();
     return line.includes('\n') ? undefined : line;
   }
   return String(value);

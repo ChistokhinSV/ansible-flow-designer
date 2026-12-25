@@ -449,7 +449,8 @@ async function editVar(ctx: EditContext, item?: EditTarget) {
     showValue(v),
     () => undefined,
   );
-  if (typed === undefined) return false;
+  // Left as it was shown: the text "no" stays text, and is not read as the word no.
+  if (typed === undefined || typed === showValue(v)) return false;
   const file = files.varFiles.find((f) => f.path === v.file);
   return setVar(
     ctx,

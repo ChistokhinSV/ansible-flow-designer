@@ -159,6 +159,18 @@ export interface VarPrompt {
   prompt?: string;
 }
 
+/**
+ * A variable something in a play sets besides the play's own vars (AFD-490): play vars give way to
+ * all of these in Ansible, while a flow input, an extra var, wins over them.
+ */
+export interface SetVar {
+  name: string;
+  /** `vars` of a task, block, include or loop; a role's own vars; or a value kept for the host. */
+  kind: 'vars' | 'role' | 'host';
+  /** In words, for the notes: `set_fact in site.yml:12`. */
+  by: string;
+}
+
 export interface PlayForm {
   kind: 'play';
   name: string;
@@ -179,6 +191,12 @@ export interface PlayForm {
   postTasks: Item[];
   handlers: Item[];
   dropped: string[];
+  /** AFD-490: variables set besides `vars`. */
+  sets: SetVar[];
+  /** What may set more of them and could not be read, in words. */
+  unread: string[];
+  /** Variables of the vars/ of roles under `roles:` and import_role: every task of the play sees them. */
+  roleVars: Record<string, unknown>;
   origin: Origin;
 }
 
@@ -351,6 +369,14 @@ function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
   };
 }
 
+/**
+ * AFD-490: a list `loop` runs through as `with_items` does: no list in it and no template that may
+ * give one. with_items flattens one level, so anything else keeps the keyword as it is written.
+ */
+const flatItems = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.every((x) => !Array.isArray(x) && x !== null && !(typeof x === 'string' && isTemplated(x)));
+
 /** A task's keywords over what it inherits; `when` lists are ANDed in order. */
 function taskKeywords(
   scope: Scope,
@@ -383,7 +409,7 @@ function taskKeywords(
       ].includes(k)
     )
       continue;
-    if (k === 'with_items' || k === 'with_list') keywords.loop = toValue(v);
+    if (k === 'with_list' || (k === 'with_items' && flatItems(v))) keywords.loop = toValue(v);
     else if (k === 'vars' && isMapping(keywords.vars) && isMapping(v))
       keywords.vars = { ...keywords.vars, ...(toValue(v) as Record<string, unknown>) };
     else if (isAllowedKeyword(k)) keywords[k] = toValue(v);
@@ -455,6 +481,9 @@ const FREE_FORM: Record<string, string> = {
 };
 const FREE_OPTIONS = new Set(['chdir', 'creates', 'removes', 'executable', 'stdin', 'warn']);
 
+const FILE_MODES =
+  /^(ansible\.(builtin|legacy)\.)?(assemble|blockinfile|copy|file|get_url|lineinfile|replace|template|unarchive)$/;
+
 /** Module arguments from the task value: a map, k=v text, or a free-form command line. */
 export function moduleArgs(
   module: string,
@@ -480,6 +509,12 @@ export function moduleArgs(
     }
   }
   if (isMapping(extra)) params = { ...params, ...(toValue(extra) as Record<string, unknown>) };
+  // AFD-496: `mode: 0600` is the number 384 to Ansible. These modules take the text '0600' for the
+  // same, and that is what a reader knows.
+  if (FILE_MODES.test(module))
+    for (const k of ['mode', 'directory_mode'])
+      if (Number.isInteger(params[k]) && (params[k] as number) >= 0)
+        params[k] = (params[k] as number).toString(8).padStart(4, '0');
   return params;
 }
 
@@ -505,6 +540,8 @@ function moduleOf(raw: PlainMap): { module: string; value: unknown; local: boole
 const INCLUDES = new Set(['include_tasks', 'import_tasks', 'include']);
 
 const ROLE_INCLUDES = new Set(['include_role', 'import_role']);
+const place = (o: Origin) => (o.line ? `${o.path}:${o.line}` : o.path);
+
 // ---- the reader ----------------------------------------------------------------------------------
 
 interface RoleInfo {
@@ -512,6 +549,10 @@ interface RoleInfo {
   onRolesPath: boolean;
   split?: RoleStep[];
   outputs: string[];
+  /** AFD-490: vars/main of the role, what its tasks set, and what could not be read of either. */
+  vars: Record<string, unknown>;
+  sets: SetVar[];
+  unread: string[];
 }
 
 class Reader {
@@ -524,6 +565,10 @@ class Reader {
   private readonly cyclic = new Set<string>();
   private config?: AnsibleConfig;
   private collections: string[] = [];
+  /** What the play being read sets besides its vars (AFD-490). */
+  private sets: SetVar[] = [];
+  private unread: string[] = [];
+  private roleVars: Record<string, unknown> = {};
 
   constructor(
     private readonly io: SourceIO,
@@ -537,24 +582,30 @@ class Reader {
     return this.config;
   }
 
-  private async readYaml(path: string): Promise<Plain | undefined> {
+  /** `held`: what is in the file goes into the flow, so what the flow cannot hold is noted. */
+  private async readYaml(path: string, held = false): Promise<Plain | undefined> {
     const text = await this.io.read(path);
     if (text === undefined) return undefined;
+    const first = !this.files.has(path);
     this.files.add(path);
     if (isVaultFile(text)) {
       this.notes.push(`${path} is encrypted with Ansible Vault as a whole: not read.`);
       return undefined;
     }
-    const { value, error } = parseAnsible(text);
+    const { value, error, inexact } = parseAnsible(text);
     if (error) {
       this.notes.push(`${path} is not valid YAML (${error}): not read.`);
       return undefined;
     }
+    if (held && first && inexact)
+      this.notes.push(
+        `${path}: ${inexact.slice(0, 5).join('; ')}${inexact.length > 5 ? `; and ${inexact.length - 5} more` : ''}. A flow has no such numbers or keys: where the exact form matters (a version such as 1.0), write it in quotes.`,
+      );
     return value;
   }
 
   async playbook(path: string, stack: string[] = []): Promise<PlaybookForm | undefined> {
-    const data = await this.readYaml(path);
+    const data = await this.readYaml(path, true);
     if (data === undefined) return undefined;
     if (!Array.isArray(data)) {
       this.notes.push(`${path} is not a playbook (no list of plays).`);
@@ -611,6 +662,9 @@ class Reader {
 
   private async play(raw: PlainMap, path: string, origin: Origin): Promise<PlayForm> {
     this.collections = asList(raw.collections);
+    this.sets = [];
+    this.unread = [];
+    this.roleVars = {};
     const scope = narrow(EMPTY_SCOPE, raw, 'play');
     const dropped = ['strategy', 'order', 'force_handlers'].filter((k) => raw[k] !== undefined);
     const gather = asBool(raw.gather_facts);
@@ -621,7 +675,7 @@ class Reader {
     const section = async (key: string) =>
       this.items(Array.isArray(raw[key]) ? (raw[key] as Plain[]) : [], scope, dir, dir, path);
     const prompts = Array.isArray(raw.vars_prompt) ? raw.vars_prompt : [];
-    return {
+    const form: PlayForm = {
       kind: 'play',
       name: typeof raw.name === 'string' ? raw.name : '',
       hosts: Array.isArray(raw.hosts)
@@ -649,8 +703,73 @@ class Reader {
       postTasks: await section('post_tasks'),
       handlers: await section('handlers'),
       dropped: [...new Set([...dropped, ...scope.dropped])],
+      sets: [],
+      unread: [],
+      roleVars: {},
       origin,
     };
+    form.sets = this.sets;
+    form.unread = [...new Set(this.unread)];
+    form.roleVars = this.roleVars;
+    return form;
+  }
+
+  /** Notes the `vars` and loop names of a task, block or include. */
+  private varsOf(raw: PlainMap, origin: Origin): void {
+    const by = `vars in ${place(origin)}`;
+    if (isMapping(raw.vars))
+      for (const name of Object.keys(raw.vars)) this.sets.push({ name, kind: 'vars', by });
+    if (isMapping(raw.loop_control))
+      for (const k of ['loop_var', 'index_var'])
+        if (typeof raw.loop_control[k] === 'string')
+          this.sets.push({ name: raw.loop_control[k], kind: 'vars', by });
+  }
+
+  /** What one task sets for its host: register, set_fact, include_vars. */
+  private async setsOf(
+    raw: PlainMap,
+    module: string,
+    value: unknown,
+    dir: string,
+    origin: Origin,
+  ): Promise<{ sets: SetVar[]; unread: string[] }> {
+    const sets: SetVar[] = [];
+    const unread: string[] = [];
+    const add = (name: string, what: string) =>
+      sets.push({ name, kind: 'host', by: `${what} in ${place(origin)}` });
+    const short = shortName(module);
+    if (typeof raw.register === 'string' && raw.register) add(raw.register, 'register');
+    if (short === 'set_fact')
+      for (const k of Object.keys(moduleArgs(module, value, raw.args)))
+        if (isTemplated(k)) unread.push(`set_fact with a templated name in ${place(origin)}`);
+        else if (k !== 'cacheable') add(k, 'set_fact');
+    if (short === 'include_vars') {
+      const args = moduleArgs(module, value, raw.args);
+      const file = args.file ?? args._raw_params;
+      if (typeof args.name === 'string') add(args.name, 'include_vars');
+      else {
+        const data =
+          typeof file === 'string' && !isTemplated(file) && !args.dir
+            ? await this.varsFileFor(file, dir)
+            : undefined;
+        if (data) for (const k of Object.keys(data)) add(k, 'include_vars');
+        else unread.push(`include_vars in ${place(origin)}`);
+      }
+    }
+    return { sets, unread };
+  }
+
+  /** The file an include_vars names, where Ansible looks: vars/ first, a role's folder too. */
+  private async varsFileFor(file: string, dir: string): Promise<PlainMap | undefined> {
+    const inRole = /(^|\/)(tasks|handlers)$/.test(dir) ? [dirname(dir)] : [];
+    for (const base of [...inRole, dir])
+      for (const path of [join(base, 'vars', file), join(base, file)]) {
+        const text = await this.io.read(path);
+        if (text === undefined || isVaultFile(text)) continue;
+        const { value } = parseAnsible(text);
+        return isMapping(value) ? value : undefined;
+      }
+    return undefined;
   }
 
   /** The `roles:` section: strings or maps with role/name, vars, keywords and old-style vars. */
@@ -701,6 +820,7 @@ class Reader {
   ): Promise<Item | undefined> {
     const origin = { path: file, line: lineOf(raw) };
     const name = typeof raw.name === 'string' ? raw.name : '';
+    this.varsOf(raw, origin);
     if (Array.isArray(raw.block)) {
       const inner = narrow(scope, raw, 'block');
       const list = async (key: string) =>
@@ -758,7 +878,10 @@ class Reader {
         scope,
         file,
         origin,
+        short === 'import_role' && asBool(args.public) !== false,
       );
+      if (short === 'include_role' && asBool(args.public))
+        this.unread.push(`include_role with public in ${place(origin)}`);
       role.name = name || role.name;
       return role;
     }
@@ -766,6 +889,9 @@ class Reader {
       return { kind: 'meta', name, action: String(found.value ?? '').trim(), keywords, origin };
     }
     const params = moduleArgs(found.module, found.value, raw.args);
+    const own = await this.setsOf(raw, found.module, found.value, dir, origin);
+    this.sets.push(...own.sets);
+    this.unread.push(...own.unread);
     const fqcn =
       builtinFqcn(found.module) ?? this.opts.resolveModule?.(found.module, this.collections);
     const become = asBool(raw.become) ?? scope.become;
@@ -832,11 +958,16 @@ class Reader {
       const file = Array.isArray(entry) ? entry[0] : entry;
       if (typeof file !== 'string') continue;
       if (isTemplated(file) || file.startsWith('/')) {
+        this.unread.push(`vars file ${file}`);
         out.push({ file, keys: [] });
         continue;
       }
       const path = join(dir, file);
       const data = (await exists(this.io, path)) ? await this.readYaml(path) : undefined;
+      if (isMapping(data))
+        for (const name of Object.keys(data))
+          this.sets.push({ name, kind: 'host', by: `vars file ${path}` });
+      else this.unread.push(`vars file ${file}`);
       out.push({
         file,
         ...(data !== undefined ? { path } : {}),
@@ -867,6 +998,7 @@ class Reader {
     if (isMapping(raw.vars)) form.vars = toValue(raw.vars) as Record<string, unknown>;
     if (!target || isTemplated(target)) {
       form.dynamic = 'its file name is templated';
+      this.unread.push(`${target || 'an include'} in ${place(origin)}`);
       return form;
     }
     // AFD-179: the file is found first, so an include that cannot be read in can still run it.
@@ -879,6 +1011,7 @@ class Reader {
       }
     const runAsIs = async (why: string) => {
       form.dynamic = why;
+      this.unread.push(`${target} in ${place(origin)}`);
       if (path) {
         form.path = path;
         form.portability = await this.portability(path, playDir);
@@ -893,7 +1026,7 @@ class Reader {
       return runAsIs(`${path} includes itself`);
     }
     for (const p of path ? [path] : []) {
-      const data = await this.readYaml(p);
+      const data = await this.readYaml(p, true);
       if (data === undefined) break;
       form.path = p;
       // import_tasks: its keywords reach every task in the file. include_tasks (AFD-149): its own
@@ -931,6 +1064,7 @@ class Reader {
       return form;
     }
     form.dynamic = `${candidates[0]} was not found`;
+    this.unread.push(`${target} in ${place(origin)}`);
     return form;
   }
 
@@ -972,11 +1106,19 @@ class Reader {
     scope: Scope,
     file: string,
     origin: Origin,
+    /** Under `roles:` or import_role: the play's other tasks see the role's vars. */
+    exported = true,
   ): Promise<RoleForm> {
     // Role variables are params; every other keyword applies to the role's tasks.
     const { keywords, dropped } = taskKeywords(scope, raw);
     delete keywords.vars;
     const info = await this.roleInfo(name, dirname(file));
+    // AFD-490: the role's vars, what it was passed and what its tasks set, against the play's vars.
+    const from = { by: `role ${name}`, kind: 'role' } as const;
+    for (const k of Object.keys({ ...info.vars, ...params })) this.sets.push({ name: k, ...from });
+    this.sets.push(...info.sets);
+    this.unread.push(...info.unread);
+    if (exported) Object.assign(this.roleVars, info.vars);
     const tags = [...scope.tags, ...asList(raw.tags)];
     const become = asBool(raw.become) ?? scope.become;
     return {
@@ -1035,33 +1177,87 @@ class Reader {
       for (const main of ['tasks/main.yml', 'tasks/main.yaml', 'meta/main.yml'])
         if (await exists(this.io, join(c.dir, main))) {
           const onRolesPath = c.onRolesPath || cfgRoles.includes(dirname(c.dir));
-          return { dir: c.dir, onRolesPath, ...(await this.roleTasks(c.dir)) };
+          return { dir: c.dir, onRolesPath, ...(await this.roleTasks(c.dir, name)) };
         }
     }
     // A collection role not in the repository is still bound by name: the EE may have it.
-    return { onRolesPath: parts.length === 3, outputs: [] };
+    return {
+      onRolesPath: parts.length === 3,
+      outputs: [],
+      vars: {},
+      sets: [],
+      unread: [`role ${name}`],
+    };
   }
 
-  /** A split role (main only includes literal files) and the variables its tasks set. */
-  private async roleTasks(dir: string): Promise<{ split?: RoleStep[]; outputs: string[] }> {
+  /** AFD-490: vars/main of a role (a file or a folder); undefined when a part cannot be read. */
+  private async roleMainVars(dir: string): Promise<Record<string, unknown> | undefined> {
+    const base = join(dir, 'vars', 'main');
+    const files = [`${base}.yml`, `${base}.yaml`];
+    const found: string[] = [];
+    for (const f of files) if (!found.length && (await exists(this.io, f))) found.push(f);
+    if (!found.length)
+      for (const e of await this.io.list(base))
+        if (e.dir) return undefined;
+        else if (/\.ya?ml$/.test(e.name)) found.push(join(base, e.name));
+    const out: Record<string, unknown> = {};
+    for (const f of found.sort()) {
+      const text = await this.io.read(f);
+      if (text === undefined || isVaultFile(text)) return undefined;
+      const { value } = parseAnsible(text);
+      if (isMapping(value)) Object.assign(out, toValue(value));
+      else if (value !== null) return undefined;
+    }
+    return out;
+  }
+
+  /**
+   * A split role (main only includes literal files), the variables its tasks set, and (AFD-490)
+   * the variables of its own and what could not be read.
+   */
+  private async roleTasks(
+    dir: string,
+    role: string,
+  ): Promise<Omit<RoleInfo, 'dir' | 'onRolesPath'>> {
     const tasksDir = join(dir, 'tasks');
+    const vars = await this.roleMainVars(dir);
+    const sets: SetVar[] = [];
+    const unread: string[] = vars ? [] : [`the vars of role ${role}`];
+    for (const meta of ['meta/main.yml', 'meta/main.yaml']) {
+      const text = await this.io.read(join(dir, meta));
+      const value = text === undefined ? undefined : parseAnsible(text).value;
+      if (isMapping(value) && Array.isArray(value.dependencies) && value.dependencies.length)
+        unread.push(`the roles ${role} depends on`);
+    }
     const outputs = new Set<string>();
     const seen = new Set<string>();
     const walk = async (path: string, depth: number): Promise<Plain[] | undefined> => {
       if (seen.has(path) || depth > 4) return undefined;
       seen.add(path);
       const text = await this.io.read(path);
-      if (text === undefined || isVaultFile(text)) return undefined;
-      const { value } = parseAnsible(text);
-      if (!Array.isArray(value)) return undefined;
+      const { value } =
+        text === undefined || isVaultFile(text) ? { value: undefined } : parseAnsible(text);
+      if (!Array.isArray(value)) {
+        if (value !== null) unread.push(`${path}`);
+        return undefined;
+      }
       const visit = async (list: Plain[]) => {
         for (const t of list) {
           if (!isMapping(t)) continue;
           if (typeof t.register === 'string') outputs.add(t.register);
+          if (isMapping(t.vars))
+            for (const name of Object.keys(t.vars))
+              sets.push({ name, kind: 'vars', by: `role ${role}` });
           for (const b of ['block', 'rescue', 'always'])
             if (Array.isArray(t[b])) await visit(t[b] as Plain[]);
           const m = moduleOf(t);
           const short = m ? shortName(m.module) : '';
+          if (m) {
+            const own = await this.setsOf(t, m.module, m.value, dirname(path), { path });
+            sets.push(...own.sets);
+            unread.push(...own.unread);
+          }
+          if (ROLE_INCLUDES.has(short)) unread.push(`the roles ${role} runs`);
           if (short === 'set_fact' && isMapping(m?.value))
             for (const k of Object.keys(m.value)) if (k !== 'cacheable') outputs.add(k);
           const target = INCLUDES.has(short)
@@ -1071,6 +1267,7 @@ class Reader {
             : undefined;
           if (typeof target === 'string' && !isTemplated(target))
             await walk(join(dirname(path), target), depth + 1);
+          else if (INCLUDES.has(short)) unread.push(`task files role ${role} includes`);
         }
       };
       await visit(value);
@@ -1079,6 +1276,10 @@ class Reader {
     let mainPath = join(tasksDir, 'main.yml');
     if (!(await exists(this.io, mainPath))) mainPath = join(tasksDir, 'main.yaml');
     const main = await walk(mainPath, 0);
+    // What the handlers set stays inside the role's step: not an output of it.
+    const given = [...outputs].sort();
+    for (const h of ['handlers/main.yml', 'handlers/main.yaml'])
+      if (await exists(this.io, join(dir, h))) await walk(join(dir, h), 0);
     let split: RoleStep[] | undefined;
     if (main && main.length >= 2) {
       split = [];
@@ -1115,7 +1316,13 @@ class Reader {
         });
       }
     }
-    return { ...(split ? { split } : {}), outputs: [...outputs].sort() };
+    return {
+      ...(split ? { split } : {}),
+      outputs: given,
+      vars: vars ?? {},
+      sets,
+      unread,
+    };
   }
 }
 

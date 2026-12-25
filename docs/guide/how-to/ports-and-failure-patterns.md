@@ -102,17 +102,21 @@ rolled back". Two settings make that count say what you mean.
 
 A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
 
-| The run shows                            | When                                                                        |
-| ---------------------------------------- | --------------------------------------------------------------------------- |
-| rollback ran · recovery **verified**     | it then passed a step marked Verifies the recovery, after its last rollback |
-| rollback ran · recovery **failed**       | the rollback failed for it, or it failed the step that verifies             |
-| rollback ran · recovery **not verified** | no such step, it never reached one, or the step was skipped for the host    |
+| The run shows                            | When                                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| rollback ran · recovery **verified**     | a step marked Verifies the recovery ran on it after its last rollback had ended, and passed |
+| rollback ran · recovery **failed**       | the rollback failed for it, or it failed the step that verifies                             |
+| rollback ran · recovery **not verified** | anything else: no such step, or one that did not run on this host or proves nothing         |
+- A rollback that was skipped for a host did not run for it, and no rollback is said. One that was
+  cut off (the run was stopped or lost inside it) did run, and nothing has verified it.
 - When several rollbacks run for a host, only a check after the last one verifies: a later
   rollback may undo what an earlier check saw. A rollback skipped for the host does not count.
 - Such a host is counted once, as **rolled back**, also when it goes on to a failed end.
-- A step skipped for a host (a `when` that was false, a script in a check run) verifies nothing.
-  This is known for a step bound to a module or a script; inside a role or a rolling subflow a
-  skipped task is not seen.
+- A verifying step proves something only for a host one of its own tasks ran on. It verifies nothing
+  when it was skipped there (also when every task of a role was), is bound to nothing, ran once for
+  another host (`run_once`) or ran on its own target, or when its playbook has no play for the host.
+- A task of it that failed verifies nothing either, also when the failure was ignored
+  (`ignore_errors`) or rescued inside a role or a subflow.
 - A flow with a rollback and no verifying step gets the note `rollback-not-verified`. Accept it
   when nothing can be checked.
 - The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.
@@ -123,13 +127,24 @@ Mark a step that checks a device after a change, such as reading back the NTP se
 with **Verifies the change** in its Details (`verifies_change` in the file). After a run, Ansible
 Flow Server says what is known of each device's effect, apart from the changes Ansible reported:
 
-| The run shows          | When                                                                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| effect **verified**    | it passed a step marked Verifies the change after every step that may have changed it, or its recovery was verified after a rollback                      |
-| **no effect expected** | no step that ran for it could change it: in a check, a module or role step only reports what it would change; in a real run, it reported no change        |
-| effect **unknown**     | a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one, or a rollback was not verified |
+| The run shows          | When                                                                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| effect **verified**    | a step marked Verifies the change ran on it and passed after the last step that may have changed it (or its recovery was verified, and nothing changed it after that) |
+| **no effect expected** | nothing that may change it ran or started: in a check, a module or role step only reports what it would change; in a real run, every task reported no change          |
+| effect **unknown**     | anything else                                                                                                                                                         |
 
-A verifying step that ran before the change, failed or was skipped for the host verifies nothing.
+The effect is unknown when a step reported a change, failed, was cut off or lost its connection to
+the device (the change may have come first), and nothing verified it afterwards. "No change" from
+these tasks proves nothing, also inside a role, an included task file or a rolling subflow:
+
+- shell, command, raw and script tasks, playbook steps, and web requests that send something. A
+  device command task (such as `ios_command`) counts as reading when all its commands start with
+  `show` or `display`;
+- a task with `changed_when`;
+- in a check, a task inside a role that has `check_mode: false`.
+
+A verifying step proves a change by the same rules as a recovery (above). When a run did not record
+the order or the work of its steps, as an older run or one in AWX, less can be verified.
 The AI tools set it with `verifies_change` on `add_node` and `update_node`.
 
 ### Stop the run for every host

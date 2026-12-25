@@ -1,0 +1,36 @@
+{"event":"start","playbook":"effects.yml","record_inputs":true,"tells":1,"ts":0}
+{"event":"play","name":"[break] break","node":"01JW0000000000000000000001","ts":0.047}
+{"event":"host","host":"fw-01","node":"01JW0000000000000000000001","ts":0.198}
+{"event":"host","host":"fw-02","node":"01JW0000000000000000000001","ts":0.258}
+{"event":"host","host":"fw-03","node":"01JW0000000000000000000001","ts":0.312}
+{"event":"result","status":"failed","host":"fw-03","task":"[break] break","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","msg":"The command exited with a non-zero return code.","changed":true,"rc":1,"ignored":false,"ts":1.569}
+{"event":"result","status":"failed","host":"fw-02","task":"[break] break","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","msg":"The command exited with a non-zero return code.","changed":true,"rc":1,"ignored":false,"ts":1.795}
+{"event":"result","status":"failed","host":"fw-01","task":"[break] break","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","msg":"The command exited with a non-zero return code.","changed":true,"rc":1,"ignored":false,"ts":2.056}
+{"event":"result","status":"ok","host":"fw-01","task":"[break] route failed_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_break_failed_hosts","ts":2.271}
+{"event":"result","status":"ok","host":"fw-02","task":"[break] route failed_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_break_failed_hosts","ts":2.281}
+{"event":"result","status":"ok","host":"fw-03","task":"[break] route failed_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_break_failed_hosts","ts":2.328}
+{"event":"result","status":"ok","host":"fw-01","task":"[break] keep the failure","action":"ansible.builtin.set_fact","node":"01JW0000000000000000000001","changed":false,"ts":2.467}
+{"event":"result","status":"ok","host":"fw-02","task":"[break] keep the failure","action":"ansible.builtin.set_fact","node":"01JW0000000000000000000001","changed":false,"ts":2.477}
+{"event":"result","status":"ok","host":"fw-03","task":"[break] keep the failure","action":"ansible.builtin.set_fact","node":"01JW0000000000000000000001","changed":false,"ts":2.509}
+{"event":"play","name":"[undo] undo","node":"01JW0000000000000000000002","ts":2.537}
+{"event":"host","host":"fw-01","node":"01JW0000000000000000000002","ts":2.583}
+{"event":"host","host":"fw-02","node":"01JW0000000000000000000002","ts":2.624}
+{"event":"result","status":"skipped","host":"fw-01","task":"[undo] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":2.644}
+{"event":"host","host":"fw-03","node":"01JW0000000000000000000002","ts":2.668}
+{"event":"result","status":"skipped","host":"fw-02","task":"[undo] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":2.688}
+{"event":"result","status":"skipped","host":"fw-03","task":"[undo] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":2.732}
+{"event":"result","status":"ok","host":"fw-01","task":"[undo] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_undo_ok_hosts","ts":2.844}
+{"event":"result","status":"ok","host":"fw-02","task":"[undo] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_undo_ok_hosts","ts":2.87}
+{"event":"result","status":"ok","host":"fw-03","task":"[undo] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_undo_ok_hosts","ts":2.905}
+{"event":"play","name":"[check] check","node":"01JW0000000000000000000003","ts":2.918}
+{"event":"host","host":"fw-01","node":"01JW0000000000000000000003","ts":3.012}
+{"event":"host","host":"fw-02","node":"01JW0000000000000000000003","ts":3.073}
+{"event":"host","host":"fw-03","node":"01JW0000000000000000000003","ts":3.108}
+{"event":"result","status":"ok","host":"fw-01","task":"[check] check","action":"ansible.builtin.shell","node":"01JW0000000000000000000003","changed":true,"rc":0,"ts":3.954}
+{"event":"result","status":"ok","host":"fw-03","task":"[check] check","action":"ansible.builtin.shell","node":"01JW0000000000000000000003","changed":true,"rc":0,"ts":3.977}
+{"event":"result","status":"ok","host":"fw-02","task":"[check] check","action":"ansible.builtin.shell","node":"01JW0000000000000000000003","changed":true,"rc":0,"ts":4.298}
+{"event":"result","status":"ok","host":"fw-02","task":"[check] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000003","group":"flow_check_ok_hosts","ts":4.415}
+{"event":"result","status":"ok","host":"fw-03","task":"[check] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000003","group":"flow_check_ok_hosts","ts":4.447}
+{"event":"result","status":"ok","host":"fw-01","task":"[check] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000003","group":"flow_check_ok_hosts","ts":4.482}
+{"event":"play","name":"[effects] Outcome","node":null,"ts":4.502}
+{"event":"stats","ts":4.503}

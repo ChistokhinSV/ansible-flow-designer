@@ -4,6 +4,15 @@
 import type { Route } from '../engine/types';
 import type { Ulid } from '../flow/types';
 import { SECRET } from '../import/secrets';
+import {
+  isAside,
+  isFrame,
+  isGenerated,
+  isHarmless,
+  isOpaque,
+  type RunWork,
+  type WorkGroup,
+} from './work';
 
 export interface RunFailure {
   host: string;
@@ -76,6 +85,11 @@ export interface RunSummary {
    * went no further: they stopped before their next step.
    */
   stoppedAll?: { node: Ulid };
+  /**
+   * AFD-483: what each step did on each host, in the run's order: what the words about a host's
+   * effect and recovery rest on (`readWork`). Absent from older runs.
+   */
+  work?: RunWork;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -147,6 +161,28 @@ interface Event {
   record_inputs?: boolean;
   /** A task's result changed the host (routing tasks never say). */
   changed?: boolean;
+  action?: string;
+  /** AFD-484: the step inside a rolling subflow's play the event is of. */
+  step?: string;
+  /** AFD-484: the steps a play that names none belongs to (a playbook step's own plays). */
+  steps?: string[];
+  /** AFD-483: on the start event: the events below are said whenever they hold. */
+  tells?: number;
+  /** AFD-487: changed_when decided `changed`; the task ran for real in a check; it only read. */
+  changed_when?: boolean;
+  real?: boolean;
+  reads?: boolean;
+  /** AFD-487: the other host the task was delegated to. */
+  on?: string;
+  /** AFD-483: the task was left running in the background: its job, where the result names it. */
+  going?: string | true;
+  /** AFD-483: the background job an async_status saw end. */
+  ended?: string;
+}
+
+/** AFD-483: one step on one host, as it is put together. */
+interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
+  entered?: true;
 }
 
 /** AFD-341: an input as the run view keeps it; a name that looks secret never keeps a value. */
@@ -194,14 +230,15 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** AFS-208: hosts in a group the outcome play fails, by group. */
   const failing = new Map<string, Set<string>>();
   /** ADR-0040 §7: where each step's play routed each host, so a Retry can take it back. */
-  const placed: { at: string; host: string; group: string }[] = [];
-  const add = (group: string, host: string, at: string | null | undefined) => {
+  const placed: { at: string; step?: string; host: string; group: string }[] = [];
+  /** `step`: the step of a rolling subflow's play that routed it (its play is the subflow's). */
+  const add = (group: string, host: string, at: string | null | undefined, step?: string) => {
     const route = routes[group];
     if (!route) return;
     put(nodes, route, host);
     if (route.fails !== undefined) failing.set(group, (failing.get(group) ?? new Set()).add(host));
-    for (const r of (at && route.via?.[at]) || []) put(exits, r, host);
-    if (at) placed.push({ at, host, group });
+    for (const r of (at && route.via?.[step ?? at]) || []) put(exits, r, host);
+    if (at) placed.push({ at, ...(step ? { step } : {}), host, group });
   };
   const take = (into: RunSummary['nodes'], route: Route, host: string) => {
     const list = into[route.node]?.[route.port];
@@ -222,10 +259,20 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[node] ?? []) take(exits, r, p.host);
+      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
+    turn++;
     for (const h of again) {
+      // What the attempt left on the host stays; whether the step passed, the next one says.
+      const w = work.get(node)?.get(h);
+      if (w) {
+        w.first = turn;
+        w.last = turn;
+        delete w.did;
+        delete w.bad;
+        delete w.done;
+      }
       delete problems[node]?.[h];
       lost.delete(h);
     }
@@ -245,7 +292,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[node] ?? []) take(exits, r, p.host);
+      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
     for (const h of held) {
@@ -277,6 +324,68 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let inputsOff = false;
   /** AFD-397: undefined until a result says whether it changed its host. */
   let changed: Record<Ulid, Set<string>> | undefined;
+  /** AFD-483: per step, per host. `turn` counts the plays, and the steps inside a rolling one. */
+  const work = new Map<string, Map<string, Work>>();
+  let turn = 0;
+  let turnOf = '';
+  let playSteps: string[] = [];
+  /** Every segment so far said it tells all (one start event each). */
+  let told: boolean | undefined;
+  const worked = (step: string, host: string): Work => {
+    const byHost = work.get(step) ?? new Map<string, Work>();
+    work.set(step, byHost);
+    const w = byHost.get(host) ?? { first: turn, last: turn };
+    w.last = turn;
+    byHost.set(host, w);
+    return w;
+  };
+  /** The step an event is of; the steps, when only the play's tags say (a playbook's plays). */
+  const stepsOf = (e: Event): string[] => {
+    const one = e.step ?? e.node ?? playNode;
+    const steps = one ? [one] : playSteps.length ? playSteps : [''];
+    if (steps[0] !== turnOf) turn++;
+    turnOf = steps[0] as string;
+    return steps;
+  };
+  /** AFD-483: what a task's result says the step did on the host. */
+  const note = (e: Event, host: string) => {
+    const action = e.action ?? '';
+    const task = e.task ?? '';
+    const generated = isGenerated(task);
+    // Its own report leaves out a change: it did something else than it can tell, or the events
+    // do not say what was left out.
+    const hides = !e.reads && (isOpaque(action) || e.changed_when || !told);
+    const trace =
+      e.status !== 'skipped' &&
+      !e.group &&
+      !e.added &&
+      // The generator's own tasks are all harmless modules. Their names are not asked here: a
+      // step a person titled "keep the old config" reads like one of them.
+      !isHarmless(action) &&
+      (e.status !== 'ok' || e.changed !== false || !!hides);
+    for (const step of stepsOf(e)) {
+      const w = worked(step, host);
+      // Routed on, or passed by (a rolling subflow's step the host never arrived at).
+      if (e.group || (e.status === 'skipped' && /(^|\.)group_by$/.test(action))) w.done = true;
+      if (e.status === 'skipped' || e.group || e.added) continue;
+      const own = task === playName || task.startsWith('[');
+      if (e.status === 'ok') {
+        if (!generated && !isFrame(action) && (own || !isAside(action))) w.did = true;
+      } else w.bad = true;
+      if (trace) w.trace = true;
+      if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
+      // Without a word on it, an inner task of a check may have run for real (check_mode: false).
+      if (trace && (e.real || (!told && !own))) w.real = true;
+    }
+    // AFD-487: a task delegated to another host of the run leaves its mark there.
+    if (trace && e.on && e.on !== host && e.on !== 'localhost') {
+      const w = worked('', e.on);
+      w.trace = true;
+      if (e.real) w.real = true;
+      if (e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
+    }
+    if (e.ended) for (const h of new Set([host, e.on ?? host])) jobEnded(h, e.ended);
+  };
   const clock = (ts: number | undefined) => {
     if (!playNode || typeof ts !== 'number') return;
     const t = timings[playNode];
@@ -305,8 +414,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       return;
     }
     if (e.event === 'start' && e.record_inputs === false) inputsOff = true;
+    if (e.event === 'start') told = told !== false && !!e.tells;
     // AFD-418: a host a step's play started on is a host of the run, also with no result yet.
-    if (e.event === 'host' && e.host) hosts.add(e.host);
+    if (e.event === 'host' && e.host) {
+      if (e.node || e.host !== 'localhost') hosts.add(e.host);
+      for (const step of stepsOf(e)) {
+        const w = worked(step, e.host);
+        w.entered = true;
+        delete w.done;
+      }
+    }
     if (e.event === 'retry') {
       const again = (e as { hosts?: unknown }).hosts;
       if (typeof e.node === 'string' && Array.isArray(again)) forget(e.node, again.map(String));
@@ -358,6 +475,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       settle();
       playNode = e.node ?? null;
       playName = e.name ?? '';
+      playSteps = Array.isArray(e.steps) ? e.steps.map(String) : [];
+      turn++;
+      turnOf = playNode ?? playSteps[0] ?? '';
       clock(e.ts);
       outcomePlay = (e.name ?? '').endsWith('] Outcome');
       sawOutcome ||= outcomePlay;
@@ -365,6 +485,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event !== 'result' || !e.host) return;
     clock(e.ts);
+    if (!outcomePlay) note(e, e.host);
     // AFD-460: the mark an end that stops the run leaves on the hosts that reached it (skipped
     // when the run was stopped already). The group names the end: in a rolling play the event's
     // node is the subflow.
@@ -382,14 +503,14 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // (Ansible's implicit localhost as the target, AFD-281) is a host of the run.
     if (e.host !== 'localhost' || (e.node ?? playNode)) hosts.add(e.host);
     if (e.status === 'ok' && e.group) {
-      add(e.group, e.host, e.node ?? playNode);
+      add(e.group, e.host, e.node ?? playNode, e.step);
       pending = pending.filter((f) => f.host !== e.host);
       lost.delete(e.host);
     }
     if (e.status === 'ok' && e.added?.host) {
       const groups = Array.isArray(e.added.groups) ? e.added.groups : [e.added.groups ?? ''];
 
-      for (const g of groups) add(g, e.added.host, e.node ?? playNode);
+      for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step);
     }
     if (e.status === 'unreachable') lost.add(e.host);
     const at = e.node ?? playNode;
@@ -414,6 +535,39 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       else
         pending.push({ host: e.host, node: e.node ?? undefined, task: e.task ?? '', msg: e.msg });
     }
+  };
+  /** AFD-483: the background jobs nothing saw end yet, per step and host. */
+  const jobs = new Map<Work, Set<string | true>>();
+  const jobEnded = (host: string, job: string) => {
+    for (const byHost of work.values()) {
+      const w = byHost.get(host);
+      const left = w && jobs.get(w);
+      // It ended some time before this: what starts later starts after it.
+      if (w && left?.delete(job)) w.last = turn;
+    }
+  };
+  /** The work with the hosts that fared alike together: a run has many hosts and few ways. */
+  const grouped = (): RunWork => {
+    const steps: RunWork['steps'] = {};
+    for (const [step, byHost] of work) {
+      const groups = new Map<string, WorkGroup>();
+      for (const [host, { entered, ...w }] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const cut = entered && !w.done;
+        const going = !!jobs.get(byHost.get(host) as Work)?.size;
+        const key = [w.first, w.last, w.did, w.bad, w.trace, w.real, w.done, cut, going].join();
+        const group = groups.get(key);
+        if (group) group.hosts.push(host);
+        else
+          groups.set(key, {
+            hosts: [host],
+            ...w,
+            ...(cut ? { cut: true as const } : {}),
+            ...(going ? { going: true as const } : {}),
+          });
+      }
+      steps[step] = [...groups.values()];
+    }
+    return { ...(told ? { told: true as const } : {}), steps };
   };
   const summary = ({ partial = false }: { partial?: boolean } = {}): RunSummary => {
     // Copies: the summarizer goes on taking lines after a partial summary.
@@ -463,6 +617,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         : {}),
       ...(inputsOff ? { inputsOff: true } : {}),
       ...(stoppedAll ? { stoppedAll } : {}),
+      ...(work.size ? { work: grouped() } : {}),
       ...(Object.values(skipped).some((h) => h.size)
         ? {
             skipped: Object.fromEntries(

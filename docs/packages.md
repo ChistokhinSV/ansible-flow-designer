@@ -87,20 +87,21 @@ import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
 For Node 22.13 or later. It depends on `@ansible-flow/core` at exactly its own version and imports
 it by name, so a host that uses both has one copy of the core.
 
-| Module                                | Main exports                                                                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- |
-| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                      |
-| `env/probeClient`                     | `ProbeClient`                                                                      |
-| `scenario/runner`                     | `runScenarios`                                                                     |
-| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                 |
-| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary` |
-| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                            |
-| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                       |
-| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                 |
-| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                 |
-| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                           |
-| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                          |
-| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state         |
+| Module                                | Main exports                                                                                       |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                                      |
+| `env/probeClient`                     | `ProbeClient`                                                                                      |
+| `scenario/runner`                     | `runScenarios`                                                                                     |
+| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                                 |
+| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary`                 |
+| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                                            |
+| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                                       |
+| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                                 |
+| `ai/checkModeScan`                    | `realInCheckRun`: the steps that act in a check run, and those not known, read from the repository |
+| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                                 |
+| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                                           |
+| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                                          |
+| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state                         |
 
 Two modules are programs, not libraries: they do their work when loaded. `catalog/catalogWorker`
 is started as a worker thread and `ssh/sshRun` as a process; find their files with
@@ -715,6 +716,10 @@ const lines = hostOutcomes(doc, view.summary, {
   a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
   (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
   `handled` marks every host whose failure a wired fail port took on.
+- `RunSummary.work` holds what each step did on each host, in the run's order (`run/work`): what
+  `hostOutcomes` and `hostEffects` say of a rollback, a recovery and an effect rests on it. Keep it
+  with the summary. A host that joins summaries itself must not put one run's `work` beside
+  another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

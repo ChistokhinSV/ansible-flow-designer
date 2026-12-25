@@ -285,9 +285,10 @@ describe('mappings', () => {
       'p.yml',
     );
     const { doc } = check(r);
-    expect(doc.flow.inputs?.mode).toEqual({ type: 'string', default: 'fast' });
-    expect(node(doc, 'a').impl?.keywords).toBeUndefined();
-    expect(node(doc, 'b').impl?.keywords).toEqual({ vars: { mode: 'slow' } });
+    // AFD-490: not a flow input. That one is an extra var, so B read `fast` whatever its vars said.
+    expect(doc.flow.inputs?.mode).toBeUndefined();
+    expect(node(doc, 'a').inputs).toEqual({ mode: { type: 'string', default: 'fast' } });
+    expect(node(doc, 'b').inputs).toEqual({ mode: { type: 'string', default: 'slow' } });
   });
 
   it('notes roles generated plays cannot find', async () => {

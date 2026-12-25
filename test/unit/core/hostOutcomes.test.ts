@@ -277,8 +277,23 @@ describe('where hosts ended and what a rollback left known', () => {
       { id: N.start, key: 'start', type: 'start', title: 'Start' },
       { id: N.precheck, key: 'precheck', type: 'task', title: 'Pre-check' },
       { id: N.upgrade, key: 'upgrade', type: 'task', title: 'Upgrade' },
-      { id: N.rollback, key: 'roll_back', type: 'task', title: 'Roll back', purpose: 'rollback' },
-      { id: N.verify, key: 'verify', type: 'task', title: 'Verify', verifies_recovery: true },
+      {
+        id: N.rollback,
+        key: 'roll_back',
+        type: 'task',
+        title: 'Roll back',
+        purpose: 'rollback',
+        impl: { kind: 'module', ref: 'cisco.ios.ios_config' },
+      },
+      {
+        id: N.verify,
+        key: 'verify',
+        type: 'task',
+        title: 'Verify',
+        verifies_recovery: true,
+        // A step bound to nothing checks nothing (AFD-488).
+        impl: { kind: 'module', ref: 'cisco.ios.ios_command' },
+      },
       {
         id: N.upgraded,
         key: 'upgraded',

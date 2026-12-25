@@ -5,6 +5,8 @@
 //   own always port would leave failed_hosts open and raise the banner for a handled failure);
 // - several children on one edge → a parallel node; several root nodes → start → parallel;
 // - convergence "all" → a join (all) in front of the node; "any" → several wires into `in`;
+// - AWX runs a convergence "all" node only when every parent ran: an edge that can never do that
+//   (its other parent cannot have run) is left out, so the flow never runs a step AWX would not;
 // - a failure no edge handles stays open: AWX fails the workflow there too.
 // Values that are encrypted or look secret are imported by name only.
 import { duration } from '../engine/util';
@@ -24,6 +26,7 @@ import { flatPlays, importPlaybook } from '../import/playbook';
 import type { ImportResult } from '../import/result';
 import { cleanVars, isSecret } from '../import/secrets';
 import type { PlaybookForm } from '../import/source';
+import { edgeKey, idleEdges, type Result, runsMore } from './convergence';
 import type { SurveyQuestion, WorkflowNodeSource, WorkflowSource } from './workflow';
 
 export interface ImportOptions {
@@ -235,16 +238,36 @@ class Importer {
       for (const [i, r] of roots.entries()) arrive(r, p, `branch_${i + 1}`);
     }
 
+    const idle = idleEdges(src.nodes);
+    const titleOf = (id: string) => mapped.get(id)?.title ?? id;
+    const dropped = new Map<string, string[]>();
+    for (const at of idle.edges) {
+      const [from, result, child] = JSON.parse(at) as [string, Result, string];
+      if (idle.never.has(child)) continue;
+      const when = `"${titleOf(from)}" ${result === 'ok' ? 'went well' : 'failed'}`;
+      dropped.set(child, [...(dropped.get(child) ?? []), when]);
+    }
+    for (const [child, when] of dropped)
+      this.notes.push(
+        `"${titleOf(child)}" waits for all its parents in AWX, and never runs when ${when.join(' or ')}, because another parent does not run then: no wire leads there. A failure with no other path stays open here, so its hosts fail, where AWX counts it as handled.`,
+      );
+    for (const id of idle.never)
+      this.notes.push(
+        `AWX never runs "${titleOf(id)}": it waits for all its parents, and they never all run. Nothing leads to it here. If it should run, wire it by hand.`,
+      );
+    const leads = (from: WorkflowNodeSource, result: Result, targets: string[]) =>
+      targets.filter((t) => !idle.edges.has(edgeKey(from.identifier, result, t)));
+
     for (const n of src.nodes) {
       const f = mapped.get(n.identifier) as FlowNode;
       const approval = f.type === 'approval';
       const okPort = approval ? 'approved' : 'ok_hosts';
-      if (!fanOut(f, [okPort], uniq([...n.success, ...n.always])))
+      if (!fanOut(f, [okPort], leads(n, 'ok', uniq([...n.success, ...n.always]))))
         openOk.push({ node: f, port: okPort });
       const failPorts = approval
         ? ['rejected', ...(f.ports?.includes('timeout') ? ['timeout'] : [])]
         : ['failed_hosts'];
-      if (!fanOut(f, failPorts, uniq([...n.failure, ...n.always])))
+      if (!fanOut(f, failPorts, leads(n, 'fail', uniq([...n.failure, ...n.always]))))
         openFail.push(...failPorts.map((port) => ({ node: f, port })));
     }
 
@@ -264,6 +287,23 @@ class Importer {
         for (const i of from) edge(i.node, i.port, j);
         edge(j, 'ok_hosts', f);
       } else for (const i of from) edge(i.node, i.port, f);
+    }
+    for (let tries = src.nodes.length; tries > 0; tries--) {
+      const more = runsMore(src.nodes, mapped, level, top ? undefined : entry);
+      if (!more) break;
+      if (more === 'unknown') {
+        this.notes.push(
+          'Whether every node with convergence "all" runs only where AWX runs it could not be told: check the joins before a real run.',
+        );
+        break;
+      }
+      // What a join asks (every branch the host took) is less than AWX asks here (every parent).
+      const f = mapped.get(more) as FlowNode;
+      for (let i = level.edges.length - 1; i >= 0; i--)
+        if (level.edges[i]?.to.node === f.id) level.edges.splice(i, 1);
+      this.notes.push(
+        `"${f.title}" runs in AWX only when all its parents ran, and some paths here reach it without one of them: nothing leads to it. Check when it should run, and wire it by hand.`,
+      );
     }
 
     if (top) {
@@ -395,10 +435,14 @@ class Importer {
     book: PlaybookForm,
     at: { id: Ulid; key: string; title: string; label: string },
   ): FlowNode {
+    const given = this.clean(n.extraData);
     const sub = importPlaybook(book, {
       key: this.opts.key,
       newId: this.opts.newId,
       generatedDir: `flows/${this.opts.key}/generated`,
+      // AFD-490: one flow input would give every job the first playbook's value of a play var.
+      others: [...new Set(this.opts.playbooks?.values() ?? [])].filter((b) => b !== book),
+      ...(given ? { given: { names: Object.keys(given), by: `extra vars of ${at.label}` } } : {}),
     });
     const doc = sub.doc;
     const ends = new Map(
@@ -420,7 +464,7 @@ class Importer {
     const nodes = doc.nodes.filter((x) => !ends.has(x.id));
     const edges = doc.edges.filter((e) => !ends.has(e.from.node) && !ends.has(e.to.node));
     const jt = n.job;
-    const extra = this.clean(n.extraData);
+    const extra = given;
     for (const x of walkNodes(nodes)) {
       if (x.type !== 'task') continue;
       const s: NodeSettings = { ...x.settings };

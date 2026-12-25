@@ -14,6 +14,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
+import { readAsAnsible, readFlowValues } from './ansible';
 import type { Style } from './render';
 
 export type Path = readonly (string | number)[];
@@ -28,12 +29,26 @@ export interface YamlFile {
   doc: Document.Parsed;
   style: Style;
   errors: YamlError[];
+  reads: Reads;
 }
 
-export function parseYaml(text: string): YamlFile {
-  const doc = parseDocument(text, { keepSourceTokens: true, prettyErrors: false });
+/**
+ * How values are read (AFD-496): `flow` reads what a flow file holds for Ansible as Ansible does
+ * and the rest as YAML 1.2; `ansible` is a file of Ansible's own (an inventory, a role), read as Ansible
+ * does throughout; `tasks` too, and a task may repeat a key there (Ansible warns, takes the last).
+ */
+export type Reads = 'flow' | 'ansible' | 'tasks';
+
+export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
+  const doc = parseDocument(text, {
+    keepSourceTokens: true,
+    prettyErrors: false,
+    ...(reads === 'tasks' ? { uniqueKeys: false } : {}),
+  });
+  if (reads === 'flow') readFlowValues(doc);
+  else readAsAnsible(doc.contents, doc);
   const errors = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));
-  return { text, doc, style: detectStyle(text, doc), errors };
+  return { text, doc, style: detectStyle(text, doc), errors, reads };
 }
 
 export function lineStart(text: string, offset: number): number {

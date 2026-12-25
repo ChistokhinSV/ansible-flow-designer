@@ -13,6 +13,7 @@ import { factSetter, factSource, setFactNames } from './facts';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
+import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads } from './keywords';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
@@ -156,6 +157,7 @@ export function validateFlow(
   checkUnreachableRollback(model, add);
   checkRecoveryVerified(model, add);
   checkUndoMissing(model, add);
+  checkJoins(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -228,6 +230,26 @@ export function validateFlow(
       )
     : findings;
   return { model, findings: kept };
+}
+
+/**
+ * AFD-489: an "all" join no host can pass (the steps behind it never run, and the run would still
+ * read as a success), and one where hosts can wait for good though nothing failed.
+ */
+function checkJoins(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { join, kind, wires } of joinProblems(model)) {
+    const from = wires.map((e) => `${label(model.nodes.get(e.from.node)?.node)} · ${e.from.port}`);
+    add({
+      code: kind === 'never' ? 'join-never-passes' : 'join-holds-hosts',
+      severity: kind === 'never' ? 'error' : 'warning',
+      message:
+        kind === 'never'
+          ? `No host ever passes ${label(join)}: it waits for every branch, and none can come by ${from.join(' or ')}, so the steps behind it never run`
+          : `${label(join)} waits for every branch a host took, and a branch can end elsewhere without a failure: those hosts stop at the join, and the steps behind it do not run for them. Turn on its failed_hosts port and wire it, or set the join to any`,
+      path: model.nodes.get(join.id)?.path ?? [],
+      node: join.id,
+    });
+  }
 }
 
 /**

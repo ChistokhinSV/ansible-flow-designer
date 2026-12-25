@@ -229,7 +229,12 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         break;
       case 'join':
         for (const h of hosts) {
-          const all = step.mode === 'any' || step.members.every((g) => of(g).has(h));
+          const all =
+            step.mode === 'any' ||
+            step.needs.every(
+              ({ took, any }) =>
+                (took && !took.some((g) => of(g).has(h))) || any.some((g) => of(g).has(h)),
+            );
           if (all) add(p.ok_hosts, h);
           else if (p.failed_hosts) add(p.failed_hosts, h);
         }

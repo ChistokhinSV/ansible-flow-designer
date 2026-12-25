@@ -44,13 +44,38 @@ side by side.
 | a role                                                                           | a step bound to the role                                                                                                                                                                                      |
 | a role whose `main.yml` only includes task files                                 | a subflow bound to the role, one step per file (`tasks_from`)                                                                                                                                                 |
 | handlers                                                                         | handler steps after the play's tasks, named in Notifies by the steps that notified them (a `when` on their changes when those are in a block); see [Handlers](handlers.md)                                    |
-| play `vars`, `vars_prompt`                                                       | flow inputs; vault values and prompted secrets by name only                                                                                                                                                   |
+| play `vars`, `vars_prompt`                                                       | flow inputs; vault values and prompted secrets by name only. Play vars that something else sets too stay with their steps: see [Play vars](#play-vars)                                                        |
 | `template` / `copy` sources, vars files, `{{ playbook_dir }}/…` in any parameter | paths from the repository root: `{{ afd_repo_root }}/…`, which the generated plays set                                                                                                                        |
 | a rescue task reading `ansible_failed_result`                                    | reads `afd_failed_result` (and `afd_failed_task`), which the failed step keeps                                                                                                                                |
 
 A failure the playbook does not handle stops that host, as Ansible does. The imported flow says so
 itself (**Flow › Unwired fail ports: Stop the failed host**), so such ports are not reported. Set it
 to **Must be wired or accepted** when you want the banner to ask about each one.
+
+### Play vars
+
+A flow input is given to Ansible as an extra var, and an extra var wins over everything. Play `vars`
+are among the weakest: a `set_fact`, `register`, `include_vars`, a vars file, a role's own vars and
+the vars of a task or block all win over them. So a play var becomes a flow input only when nothing
+else sets it and every play that reads it has the same value. Otherwise the steps that read it get
+it as an input with a default, which gives way as in the playbook. The import notes name these
+variables and what sets them.
+
+Where the flow cannot rank two values as the playbook does, the notes say so:
+
+- a prompted or secret variable is given when the flow runs, and wins over a `set_fact` of the same
+  name;
+- `vars_files` are loaded by a step, and their values win over a role's or a task's `vars` of the
+  same name.
+
+`with_items` stays as it is unless its items are a plain list without lists or templates in it,
+which becomes a `loop`: `with_items` takes a list inside the list apart, `loop` does not.
+
+Values are read as Ansible reads them: `0600`, `no` and `12:30:00` are a number, false and a number
+([more](hand-written-yaml.md#values-as-ansible-reads-them)).
+
+A flow imported with an earlier version keeps its flow inputs and values. Re-import updates the
+bindings but no inputs, so import the playbook again if it relies on any of this.
 
 These have no one-to-one form and are noted; the import counts them "to check" next to the steps
 ready to run:
@@ -154,6 +179,14 @@ top-down at every level; its description shows where it came from.
 | `success` / `failure` edge                                            | `ok_hosts` / `failed_hosts`                                                                                 |
 | `always` edge                                                         | both `ok_hosts` and `failed_hosts` (AWX counts it as a failure handler)                                     |
 | several children                                                      | a parallel node; several roots start in parallel                                                            |
-| convergence "all"                                                     | a join                                                                                                      |
+| convergence "all"                                                     | a join; AWX runs the node only when all its parents ran, see below                                          |
 | a failure with no AWX path                                            | an open fail port: the banner shows what AWX would fail on                                                  |
 | survey questions, extra vars                                          | flow inputs; passwords, `$encrypted$` values and secret-looking names by name only                          |
+
+**Convergence "all"** in AWX means every parent ran and took an edge to the node; a parent that did
+not run keeps the node from running. A join here asks for the branches a host took. Where the two
+differ, the import never lets a step run that AWX would not, and the notes say what it did:
+- an edge that can never run the node, because another parent does not run then, gets no wire;
+- a node AWX never runs (its parents exclude each other) has nothing leading to it;
+- a node some path would reach without one of its parents has nothing leading to it either: check
+  when it should run, and wire it by hand.

@@ -200,7 +200,7 @@ describe('a role flow saved back (AFD-447)', () => {
   cisco.ios.ios_ntp_global:
     config:
       servers: "{{ ntp_servers }}"
-  tags: [ntp, baseline] # kept as written
+  tags: [ntp, baseline]  # kept as written
   notify: Save config
 
 - name: Interfaces

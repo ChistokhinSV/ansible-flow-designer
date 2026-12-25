@@ -26,6 +26,7 @@ import {
   readStep,
   runConfirmation,
   statusText,
+  UNCHECKED_TEXT,
 } from '../../core/ai/runTools';
 import { unknownField } from '../../core/ai/specs';
 import type { FlowModel } from '../../core/flow/model';
@@ -186,6 +187,7 @@ export class AgentRuns implements RunTools {
       ...(p.environment ? { environment: p.environment } : {}),
       ...(p.facts ? { hosts: p.facts.count } : {}),
       blocked: blockers(p, settings, vault !== undefined).length > 0,
+      ...(p.unchecked.length ? { unchecked: p.unchecked } : {}),
     };
   }
 
@@ -368,7 +370,7 @@ export class AgentRuns implements RunTools {
       });
     await this.wait(entry, args.waitS);
     return {
-      text: `Started run ${id} in check mode${args.debug ? ' as a debug run' : ''}.\n${this.statusOf(entry)}`,
+      text: `Started run ${id} in check mode${args.debug ? ' as a debug run' : ''}.\n${preflight.unchecked.length ? `${UNCHECKED_TEXT}: ${preflight.unchecked.join(', ')}\n` : ''}${this.statusOf(entry)}`,
     };
   }
 

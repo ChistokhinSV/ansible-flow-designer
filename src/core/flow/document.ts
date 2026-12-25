@@ -10,6 +10,13 @@ export interface ParsedFlow {
   errors: YamlError[];
 }
 
+/** The plain data of a flow's text (or of nodes copied from one); throws on bad YAML. */
+export function flowData(text: string): unknown {
+  const { doc, errors } = parseYaml(text);
+  if (errors[0]) throw new Error(errors[0].message);
+  return doc.toJS();
+}
+
 export function parseFlow(text: string): ParsedFlow {
   return flowFromFile(parseYaml(text));
 }

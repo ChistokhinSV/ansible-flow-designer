@@ -23,6 +23,7 @@ import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { RunProblem, RunSummary } from './events';
 import { REDACTED } from './redact';
+import { lastOf, readWork } from './work';
 
 export type HostOutcomeKind =
   /** It went well and a task changed it (in a check run: would change it). */
@@ -81,8 +82,9 @@ export interface HostOutcome {
    */
   end?: { id: Ulid; key: string; title: string; label: string; failed: boolean };
   /**
-   * AFD-459: a rollback step ran for it (it left one by any port, or failed in one). Wider than
-   * `putBack`, which a failed rollback does not set.
+   * AFD-459: a rollback step ran for it: a task of one ran there, failed or was cut off (AFD-488:
+   * not one that was skipped for the host). Wider than `putBack`, which a failed rollback does not
+   * set.
    */
   rolledBack?: true;
   /** AFD-459: set when `rolledBack`: what is known of the device afterwards. */
@@ -92,9 +94,10 @@ export interface HostOutcome {
 }
 
 /**
- * AFD-459: after a rollback. `verified`: the host then passed a step that verifies the recovery.
- * `failed`: it failed one, or the rollback itself failed. `not verified`: the flow has no such
- * step, the host did not reach one, or the step was skipped for it.
+ * AFD-459: after a rollback. `verified`: a step that verifies the recovery started after the last
+ * rollback had ended, ran on the host and passed (`readWork`). `failed`: it failed one, or the
+ * rollback itself failed. `not verified`: anything else, such as a check that was skipped, ran on
+ * another host or ignored its failure, or a rollback that was cut off.
  */
 export type Recovery = 'verified' | 'failed' | 'not verified';
 
@@ -229,9 +232,10 @@ export function hostOutcomes(
   const rollbacks = [...steps.values()]
     .filter((i) => purposeOf(i.node) === 'rollback')
     .map((i) => i.node.id);
-  /** A rollback step let it go by a port that is not a failure. */
+  const work = readWork(doc, s);
+  /** A rollback step that did something for it let it go by a port that is not a failure. */
   const rolledBack = (host: string) =>
-    rollbacks.some((r) => left(r, host, (port) => !isFailPort(port)));
+    rollbacks.some((r) => left(r, host, (port) => !isFailPort(port)) && work.of(r, host)?.ran);
 
   const verifiers = [...steps.values()]
     .filter((i) => i.node.verifies_recovery === true)
@@ -240,28 +244,22 @@ export function hostOutcomes(
     left(node, host, isFailPort) || (!!s.problems?.[node]?.[host] && !left(node, host));
   /** AFD-459: what a rollback left known of the host; undefined when none ran for it. */
   const recoveryOf = (host: string): Recovery | undefined => {
-    const ran = rollbacks.filter((r) => left(r, host) || !!s.problems?.[r]?.[host]);
-    if (!ran.length) return undefined;
-    if (ran.some((r) => failedIn(r, host))) return 'failed';
-    // AFD-477: a check speaks for the device only after the LAST rollback that did its work on
-    // it: a later rollback may undo what an earlier check saw. A rollback skipped for the host
-    // changed nothing on it, so it does not reset the check.
-    const worked = ran.filter((r) => !s.skipped?.[r]?.includes(host));
-    const starts = (worked.length ? worked : ran).map((r) => s.timings?.[r]?.start);
-    const several = starts.length > 1;
-    // Without the times of several rollbacks their order is not known: nothing verifies.
-    if (several && starts.some((t) => t === undefined)) return 'not verified';
-    const since = Math.max(...starts.map((t) => t ?? 0));
-    // A check that ran before the rollback says nothing about the device after it.
-    const after = verifiers.filter((v) => {
-      const start = s.timings?.[v]?.start;
-      return start === undefined ? !several : start >= since;
+    // AFD-488: a rollback skipped for the host did not run for it. AFD-483: one that was cut off
+    // did, and nothing after it can have checked the host.
+    const ran = rollbacks.flatMap((r) => {
+      const w = work.of(r, host);
+      return w?.ran ? [w] : [];
     });
+    if (!ran.length) return undefined;
+    if (ran.some((w) => failedIn(w.id, host))) return 'failed';
+    // AFD-477: a check speaks for the device only after the LAST rollback that did its work on
+    // it: a later rollback may undo what an earlier check saw.
+    const since = lastOf(ran);
+    const after = verifiers.filter((v) => (work.of(v, host)?.first ?? Number.NaN) > since);
     if (after.some((v) => failedIn(v, host))) return 'failed';
-    const passed = after.some(
-      (v) => left(v, host, (port) => !isFailPort(port)) && !s.skipped?.[v]?.includes(host),
-    );
-    return passed ? 'verified' : 'not verified';
+    // An older run whose rollback was a role does not say whether anything in it ran.
+    const proven = ran.some((w) => !w.guessed || w.did);
+    return proven && after.some((v) => work.verifies(v, host, since)) ? 'verified' : 'not verified';
   };
   const endOf = endsReached(doc, s);
 
@@ -366,7 +364,11 @@ export function hostOutcomes(
     const recovery = h.outcome === 'unreachable' ? undefined : recoveryOf(h.name);
     if (recovery) {
       h.rolledBack = true;
-      h.recovery = recovery;
+      // A run that did not record its hosts' work names the step it was stopped in: a rollback
+      // under way there is after any check.
+      const cut =
+        !work.told && h.outcome === 'stopped' && !!h.step && rollbacks.includes(h.step.id);
+      h.recovery = cut && recovery === 'verified' ? 'not verified' : recovery;
     }
   }
   const list = s.hosts.map((h) => out.get(h)).filter((h): h is HostOutcome => !!h);
