@@ -72,8 +72,8 @@ describe('what a run proves of each host', () => {
     const change = JSON.parse(lines[at] as string);
     const key = /^\[[^\]]+\]/.exec(change.task)?.[0];
     lines[at] = JSON.stringify({ ...change, task: `${key} keep the old config` });
-    const groups = Object.values(summaryOf(c, lines.join('\n')).work?.steps ?? {}).flat();
-    expect(groups.some((g) => g.trace)).toBe(true);
+    const groups = summaryOf(c, lines.join('\n')).work?.steps[change.node] ?? [];
+    expect(groups.some((g) => g.trace && g.hosts.includes(change.host))).toBe(true);
   });
 
   it('the work of one segment beside the ports of another verifies nothing', () => {
