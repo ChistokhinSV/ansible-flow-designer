@@ -105,6 +105,8 @@ const tries = (run: Run, host: string) =>
     // The step's own task; its routing tasks print nothing.
     .filter((e) => e.event === 'result' && e.host === host && e.task === '[count] Count the tries')
     .map((e) => Number(String((e.out as { stdout?: string } | undefined)?.stdout).split(' ')[0]));
+/** The tasks the run says may still be going on a host. */
+const left = (run: Run) => run.events.filter((e) => e.going).map((e) => e.task);
 /** AFD-66: notes on nodes become comments in the code. */
 /** AFD-281: the Hello sample. */
 const HELLO = 'samples/hello.flow.yaml';
@@ -1028,7 +1030,10 @@ const SCENARIOS: Scenario[] = [
       poll_case: 'tries',
     },
     expect: { h01: { ports: ['poll.failed_hosts', 'count.ok_hosts'] } },
-    also: (run) => expect(tries(run, 'h01')).toEqual([4]),
+    also: (run) => {
+      expect(tries(run, 'h01')).toEqual([4]);
+      expect(left(run)).toEqual([]);
+    },
   },
   // A try that runs over the timeout given at run time ends the step: no more tries.
   {
@@ -1044,7 +1049,11 @@ const SCENARIOS: Scenario[] = [
       poll_case: 'timeout',
     },
     expect: { h01: { ports: ['poll.timeout', 'count.ok_hosts'] } },
-    also: (run) => expect(tries(run, 'h01')).toEqual([1]),
+    also: (run) => {
+      expect(tries(run, 'h01')).toEqual([1]);
+      // AFD-513: the shell it started is still going on the host.
+      expect(left(run)).toEqual(['[poll] Poll until it works']);
+    },
   },
   // AFD-53: two steps set the same fact; each reader gets the step's own value (the assert fails
   // when it reads whichever ran last).

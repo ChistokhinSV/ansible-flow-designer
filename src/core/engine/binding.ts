@@ -201,6 +201,10 @@ export function scriptOutputCheck(key: string, reg: string, controller: boolean)
  * terminal would have sent. Only where that is known to hold, plain SSH with no become or sudo;
  * elsewhere (`su` may need the terminal, `local` closes the input at once) nothing changes.
  * `ansible_connection` is always set for the task, and never while the ssh plugin reads its options.
+ *
+ * AFD-513: a step with a timeout runs its script so too, with or without outputs. At the timeout
+ * Ansible lets go of its ssh client and a script on a terminal goes on beside whatever comes next:
+ * a rollback, the next item of a loop.
  */
 const OVER_SSH =
   "{{ ansible_connection | default('ssh') in ['ssh', 'smart', 'ansible.builtin.ssh'] and ansible_shell_type | default('sh') not in ['powershell', 'cmd'] and ansible_become_method | default(lookup('ansible.builtin.config', 'DEFAULT_BECOME_METHOD')) in ['sudo', 'ansible.builtin.sudo'] }}";
@@ -208,8 +212,8 @@ const HANG_UP =
   'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
 
 /** Whether a step on the targets runs its script beside the watcher, where the host allows it. */
-const watched = (node: FlowNode, keywords: OutMap): boolean =>
-  Object.keys(node.outputs ?? {}).length > 0 &&
+const watched = (node: FlowNode, keywords: OutMap, timeout?: number | string): boolean =>
+  (Object.keys(node.outputs ?? {}).length > 0 || !!timeout) &&
   keywords.delegate_to === undefined &&
   (keywords.become_method === undefined ||
     ['sudo', 'ansible.builtin.sudo'].includes(String(keywords.become_method)));
@@ -247,7 +251,7 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
     };
   } else {
     const interpreter = p.interpreter ?? targetInterpreter(impl.ref);
-    const watch = watched(node, keywords);
+    const watch = watched(node, keywords, timeout);
     action = {
       'ansible.builtin.script': {
         cmd: [file, p.args].filter(Boolean).join(' '),

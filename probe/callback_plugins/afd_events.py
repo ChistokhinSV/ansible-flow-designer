@@ -550,11 +550,16 @@ class CallbackModule(CallbackBase):
     @staticmethod
     def _background(fields: Mapping, result) -> dict[str, object]:
         """AFD-483: a task left running (`async` with `poll: 0`) goes on after its result: `going`,
-        by its job where the result names it. `ended`: the job an async_status saw end."""
+        by its job where the result names it. `ended`: the job an async_status saw end.
+        AFD-513: so may one that ran over its timeout; no_log hides that it did."""
         data = result._result
         job = str(data.get("ansible_job_id") or "")
         if str(result._task.action).rsplit(".", 1)[-1] == "async_status":
             return {"ended": job} if job and data.get("finished") else {}
+        if data.get("timedout") or (
+            fields.get("timeout") and data.get("censored") and data.get("failed")
+        ):
+            return {"going": True}
         length = fields.get("async_val", fields.get("async"))
         try:
             left = int(length or 0) > 0 and int(fields.get("poll", 1)) == 0

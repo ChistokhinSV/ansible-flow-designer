@@ -114,6 +114,8 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
     if (job && /(^|\.)async_status$/.test(String(data.task_action ?? ''))) {
       if (res.finished) out.ended = job;
     } else if (job && res.started && !res.finished) out.going = job;
+    // AFD-513: Ansible gave up on it at its timeout, and the device may go on with it.
+    if (res.timedout) out.going = true;
     const msg = res.msg ?? res.reason;
     if ((status === 'failed' || status === 'unreachable') && msg)
       out.msg = String(msg).slice(0, 500);

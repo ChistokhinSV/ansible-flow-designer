@@ -17,7 +17,8 @@
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
 //                              change decided by changed_when); or the step was cut off. A task
-//                              left running in the background has no end until async_status sees it.
+//                              left running in the background has no end until async_status sees it,
+//                              and one that ran over its timeout has none: it may still be going.
 //
 // The summarizer (events.ts) records this per host as the run goes (`RunSummary.work`). A summary
 // without it (an older run, or one put together by hand) is read from the ports the hosts left by
@@ -47,7 +48,7 @@ export interface WorkGroup {
   done?: true;
   /** The host started the step and did not get to its end. */
   cut?: true;
-  /** A task of it was left running in the background, and nothing saw it end. */
+  /** A task of it was left running (in the background, or at its timeout), and nothing saw it end. */
   going?: true;
   /**
    * AFD-509: a task that may have changed the host, and no later task of the step looked at it.
@@ -416,7 +417,10 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
   const leaf = (id: Ulid, host: string): HostWork | undefined => {
     const node = nodeOf(id);
     if (!node || node.disabled || node.type !== 'task') return undefined;
-    return recordedAt(id, host) ?? guess(id, node, host);
+    const w = recordedAt(id, host) ?? guess(id, node, host);
+    // AFD-513: Ansible gives up on a task at its timeout, and the device may go on with it.
+    if (w && left(id, host, (p) => p === 'timeout')) w.last = Number.POSITIVE_INFINITY;
+    return w;
   };
 
   const of = (id: Ulid, host: string): HostWork | undefined => {

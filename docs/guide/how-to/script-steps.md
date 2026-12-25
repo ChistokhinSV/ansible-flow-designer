@@ -114,18 +114,23 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   it printed.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
 - **Print only the JSON** on standard output; write messages to standard error. Over SSH, a step with
-  outputs that runs on the targets asks for no terminal, because a terminal mixes the two. The script
+  outputs or a timeout that runs on the targets asks for no terminal: a terminal mixes the two, and a
+  script on one goes on after the timeout. The script
   still ends with its connection: when you stop the run, or the step's timeout passes, the script and
   what it started get the hang-up signal (`SIGHUP`), as they would from a terminal. What it changed
   until then stays changed.
   - When the network to the device breaks, the script goes on until the device's SSH server notices,
     as with a terminal. Give a long script a time limit of its own.
-  - A step without outputs keeps the terminal. Its script ends when you stop the run, but goes on after
-    the step's timeout.
-  - A device whose `sudo` needs a terminal (`requiretty`) refuses a step with outputs. Set the task
+  - A step with neither outputs nor a timeout keeps the terminal. Its script ends when you stop the run.
+  - A script that ignores `SIGHUP` goes on. After a timeout the run says "effect unknown" of the device,
+    also when a later step checks it.
+  - A device whose `sudo` needs a terminal (`requiretty`) refuses a step with outputs or a timeout. Set the task
     keyword `vars: {ansible_ssh_use_tty: true}` and write nothing to standard error.
   - With another become method than `sudo` (`su`), and on a step delegated to another host, the
-    terminal stays: write nothing to standard error there.
+    terminal stays: write nothing to standard error there. The script goes on after the step's timeout
+    there, and in any other connection than SSH, beside the steps that follow. The flow's checks warn
+    when the step itself says so (`timeout-goes-on`); they do not see a connection or become method set
+    in the inventory.
 
   The `paramiko` connection has only a setting for the whole run: `ANSIBLE_PARAMIKO_PTY=False`.
 

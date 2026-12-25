@@ -689,6 +689,7 @@ function checkEnginePorts(
       node: node.id,
     });
   }
+  if (!hasInner) checkTimeLimit(node, path, add);
   if (enabled.has('timeout') && !hasInner && !node.settings?.timeout) {
     add({
       code: 'timeout-without-setting',
@@ -699,6 +700,70 @@ function checkEnginePorts(
       port: 'timeout',
     });
   }
+}
+
+/** Ansible's modules that run what they are given, for as long as it takes. */
+const RUNS_COMMAND =
+  /^((ansible\.(builtin|legacy)\.)?(command|shell|raw|script|expect)|ansible\.windows\.win_(command|shell)|win_(command|shell))$/;
+
+/**
+ * AFD-513: at a timeout Ansible stops waiting, not the command (measured over SSH, su and local on
+ * 2.19 to 2.21). It tries no more, but a rollback or the next item of a loop starts beside it. A
+ * script step over plain SSH is stopped (engine/binding.ts), and `async` ends its own job.
+ */
+function checkTimeLimit(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+  const { impl, settings } = node;
+  if (node.type !== 'task' || !impl) return;
+  const timed = templated(settings?.timeout) || !!durationSeconds(settings?.timeout);
+  if (impl.kind === 'playbook' || impl.kind === 'role') {
+    const lost = [
+      ...(timed && impl.kind === 'playbook' ? ['timeout'] : []),
+      ...(settings?.retries ? ['retries'] : []),
+    ];
+    for (const key of lost)
+      add({
+        code: 'timing-not-applied',
+        severity: 'warning',
+        message: `${label(node)} runs a ${impl.kind}: Ansible has no ${key} for a whole ${impl.kind}, so this setting does nothing`,
+        path: [...path, 'settings', key],
+        node: node.id,
+        subject: key,
+      });
+    return;
+  }
+  if (!timed) return;
+  const keywords = (impl.keywords ?? {}) as Record<string, unknown>;
+  const params: Record<string, unknown> =
+    impl.params && typeof impl.params === 'object' ? { ...impl.params } : { cmd: impl.params };
+  let why: string | undefined;
+  if (impl.kind === 'script') {
+    const vars = (keywords.vars ?? {}) as Record<string, unknown>;
+    if (params.run_on === 'controller') why = 'on the controller';
+    else if (keywords.delegate_to !== undefined) why = 'on a delegated host';
+    else if (
+      keywords.become_method !== undefined &&
+      !/^(ansible\.builtin\.)?sudo$/.test(String(keywords.become_method))
+    )
+      why = `with become method ${keywords.become_method}`;
+    else if (
+      keywords.connection !== undefined &&
+      !/^((ansible\.builtin\.)?ssh|smart)$/.test(String(keywords.connection))
+    )
+      why = `over connection ${keywords.connection}`;
+    else if (vars.ansible_ssh_use_tty !== undefined) why = 'with ansible_ssh_use_tty set';
+  } else if (RUNS_COMMAND.test(impl.ref.trim())) {
+    const text = [params._raw_params, params.cmd, params.argv, params.command].flat().join(' ');
+    // One with a limit of its own ends: coreutils' timeout, or an async job.
+    if (!keywords.async && !/(^|[\s;&|])timeout\s/.test(text)) why = 'on the device';
+  }
+  if (why)
+    add({
+      code: 'timeout-goes-on',
+      severity: 'warning',
+      message: `${label(node)}: at its timeout Ansible stops waiting, but what it started goes on ${why}, beside the steps that follow and the next item of a loop. Give it a time limit of its own`,
+      path: [...path, 'settings', 'timeout'],
+      node: node.id,
+    });
 }
 
 function checkTargets(model: FlowModel, add: (f: Finding) => void): void {

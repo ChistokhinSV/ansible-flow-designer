@@ -175,7 +175,8 @@ interface Event {
   reads?: boolean;
   /** AFD-487: the other host the task was delegated to. */
   on?: string;
-  /** AFD-483: the task was left running in the background: its job, where the result names it. */
+  /** AFD-483: the task was left running, in the background (its job, where the result names it) or at
+   * its timeout. */
   going?: string | true;
   /** AFD-483: the background job an async_status saw end. */
   ended?: string;
