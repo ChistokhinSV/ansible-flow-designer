@@ -4,7 +4,6 @@
 // Ansible's magic vars. Only what the flow file says: the repository's variables are phase 2
 // (AFD-340), run-time values phase 3. Pure: the tooltips, Details, the Data lens and flow_describe
 // all render the same answer.
-import { stringify } from 'yaml';
 import type { ResultField } from '../catalog/draft';
 import { holdsSecret } from '../import/secrets';
 import {
@@ -20,6 +19,7 @@ import {
   type VarIndex,
 } from '../inventory/varIndex';
 import { MAGIC } from '../view/jinjaVocabulary';
+import { stringifyAnsible } from '../yaml/ansible';
 import { outputVar, registerName, registersResult } from './dataNames';
 import { liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { factSource, setFactNames } from './facts';
@@ -145,11 +145,7 @@ export function originValue(value: unknown, max = MAX_VALUE): string {
         ? '""'
         : value
       : // AFS-188: `[edge]`, not YAML's padded `[ edge ]`.
-        stringify(value, {
-          collectionStyle: 'flow',
-          lineWidth: 0,
-          flowCollectionPadding: false,
-        }).trim();
+        stringifyAnsible(value, { flow: true }).trim();
   s = s.replaceAll(/\s*\n\s*/g, ' ');
   if (s.length <= max) return s;
   const half = Math.floor((max - 1) / 2);

@@ -1,7 +1,7 @@
 // AWX workflow job templates as import sources (M9, ADR-0015). The AWX API (v2) and an
 // `awx export` file both become one normalized shape, so a single mapper builds the flow. Pure: the
 // API is read through a two-method reader that AwxClient satisfies.
-import { parse } from 'yaml';
+import { parseAnsibleValue } from '../yaml/ansible';
 
 export type WorkflowNodeKind =
   | 'job'
@@ -82,7 +82,7 @@ export function varsOf(value: unknown): Record<string, unknown> | undefined {
   let v = value;
   if (typeof v === 'string') {
     try {
-      v = parse(v);
+      v = parseAnsibleValue(v);
     } catch {
       return undefined;
     }

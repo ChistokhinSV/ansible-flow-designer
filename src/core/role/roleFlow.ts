@@ -11,21 +11,10 @@
 // - the role's defaults (defaults/main.yml) are the flow's inputs.
 // What a role cannot hold (decisions, approvals, new subflows, wires that branch, a step bound to
 // something else than a module) is refused at Save, saying why, and nothing is written.
-import {
-  Document,
-  isMap,
-  isScalar,
-  isSeq,
-  type Node,
-  parseDocument,
-  Scalar,
-  type YAMLMap,
-  YAMLSeq,
-} from 'yaml';
+import { type Document, isMap, isScalar, isSeq, type Node, type YAMLMap } from 'yaml';
 import type { IdFactory } from '../flow/ids';
 import { slugify, uniqueKey } from '../flow/ids';
 import { RESERVED_KEYWORDS } from '../flow/keywords';
-import { canonical } from '../flow/semantic';
 import type {
   Contract,
   ContractType,
@@ -36,6 +25,21 @@ import type {
   SubflowBody,
 } from '../flow/types';
 import { isTaskKey, moduleArgs } from '../import/source';
+import { applyEdits, parseYaml, YamlEditError, type YamlFile } from '../yaml';
+import {
+  Composer,
+  type Lists,
+  newTask,
+  Patch,
+  patchDefaults,
+  patchTask,
+  RoleWriteError,
+  SETTING_KEYS,
+  type SettingKey,
+  same,
+  taskData,
+  toSetting,
+} from './roleWrite';
 
 /** A file of the role: its path inside the role folder (`tasks/main.yml`) and its text. */
 export interface RoleFile {
@@ -97,37 +101,17 @@ const DEFAULT_FILES = ['defaults/main.yml', 'defaults/main.yaml'];
 const INCLUDES = new Set(['include_tasks', 'import_tasks', 'include']);
 /** Keys of a task map that are fields of the step, not keywords. */
 const OWN_KEYS = new Set(['name', 'register', 'notify', 'listen', 'block', 'rescue', 'always']);
-/** Task keys the flow keeps in a step's settings. */
-const SETTING_KEYS = ['tags', 'become', 'timeout', 'retries', 'delay', 'until'] as const;
-type SettingKey = (typeof SETTING_KEYS)[number];
-
-/** A task key's value as the step's setting (Ansible's whole seconds as a duration). */
-function toSetting(key: SettingKey, value: unknown): unknown {
-  if (key === 'tags') return Array.isArray(value) ? value.map(String) : [String(value)];
-  if (key === 'timeout' && typeof value === 'number') return `${value}s`;
-  return value;
-}
-
-/** A setting as the task key is written. */
-function fromSetting(key: SettingKey, value: unknown): unknown {
-  if (key === 'timeout' && typeof value === 'string') {
-    const s = /^(\d+)s$/.exec(value.trim());
-    if (s) return Number(s[1]);
-  }
-  return value;
-}
 const TOP = '';
 const START = 'start';
 const DONE = 'done';
 const FAILED = 'failed';
 
-const parse = (text: string) => parseDocument(text, { uniqueKeys: false, keepSourceTokens: true });
+// Values as Ansible holds them (AFD-495): `mode: 0644` is the number 420.
+const parse = (text: string) => parseYaml(text, 'tasks');
 const plainKey = (k: unknown) => (isScalar(k) ? String(k.value) : String(k));
 const shortModule = (m: string) => m.replace(/^ansible\.(builtin|legacy)\./, '');
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(canonical(a ?? null)) === JSON.stringify(canonical(b ?? null));
 
 /** A value as JSON for the flow: `!vault` text (a secret) reads as undefined. */
 function yamlValue(node: unknown): unknown {
@@ -406,9 +390,9 @@ export function roleAsFlow(
   const docs = new Map<string, Document>();
   for (const f of files) {
     if (!/\.ya?ml$/.test(f.path)) continue;
-    const doc = parse(f.text);
-    if (doc.errors.length)
-      return { error: `${f.path} is not valid YAML: ${doc.errors[0]?.message.split('\n')[0]}` };
+    const { doc, errors } = parse(f.text);
+    if (errors.length)
+      return { error: `${f.path} is not valid YAML: ${errors[0]?.message.split('\n')[0]}` };
     docs.set(f.path, doc);
   }
   const tasks = pick(files, TASK_FILES);
@@ -624,262 +608,135 @@ export function flowToRole(
   map: RoleMap,
   files: readonly RoleFile[],
 ): RoleSave {
-  const docs = new Map<string, Document>();
-  for (const f of files) if (/\.ya?ml$/.test(f.path)) docs.set(f.path, parse(f.text));
   const refused = refusals(edited, map);
   if (refused.length) return { files: [], refused };
+  const original = new Map(files.map((f) => [f.path, f.text]));
+  /** Runs a part of the save; what the YAML does not let it do is said with where it was. */
+  const attempt = <T>(where: string, run: () => T): T | undefined => {
+    try {
+      return run();
+    } catch (e) {
+      if (!(e instanceof RoleWriteError || e instanceof YamlEditError)) throw e;
+      refused.push(`${where} cannot be written: ${e.message}. Change it in the YAML`);
+      return undefined;
+    }
+  };
 
-  const lists = map.lists;
   const base = new Map<string, FlowNode>();
   for (const l of levelsOf(map.base)) for (const n of l.nodes) base.set(n.id, n);
-  const editedNodes = new Map<string, FlowNode>();
-  for (const l of levelsOf(edited)) for (const n of l.nodes) editedNodes.set(n.id, n);
-  const touched = new Set<string>();
+  const levels = levelsOf(edited);
+  const nodes = new Map(levels.flatMap((l) => l.nodes.map((n) => [n.id, n] as const)));
+  // Names the steps notify: a handler's key is written as the handler's name (its title).
+  const namesOf = (steps: Iterable<FlowNode>) =>
+    new Map([...steps].filter((n) => n.notified).map((n) => [n.key, n.title]));
+  const handlers = { was: namesOf(base.values()), now: namesOf(nodes.values()) };
 
-  // Every task map as it is now, taken before any list changes (a step may move to another list).
-  const maps = new Map<string, YAMLMap>();
+  // What changed inside the tasks, where they are now.
+  const patches = new Map<string, Patch>();
   for (const [id, spot] of Object.entries(map.steps)) {
-    const node = docs.get(spot.file)?.getIn(spot.at, true);
-    if (isMap(node)) maps.set(id, node);
+    const was = base.get(id);
+    const now = nodes.get(id);
+    const text = original.get(spot.file);
+    if (!was || !now || text === undefined) continue;
+    attempt(`"${now.title}" (${spot.file})`, () => {
+      const patch = patches.get(spot.file) ?? new Patch(text);
+      patches.set(spot.file, patch);
+      patchTask(patch, spot.at, was, now, handlers);
+    });
   }
-  // Each level's list as it is now, by the level it is (blocks, rescues, always, files).
-  const seqOf = new Map<string, { file: string; seq: YAMLSeq | undefined; at: At }>();
-  const listAt = (id: string): ListSpot | undefined => {
-    if (id === TOP) return lists[TOP];
-    if (id === 'handlers') return lists.handlers;
+  if (refused.length) return { files: [], refused };
+
+  // The lists of tasks: which steps they held, and hold now.
+  const patched = new Map<string, YamlFile>();
+  for (const [path, text] of original)
+    if (/\.ya?ml$/.test(path)) patched.set(path, patches.get(path)?.file ?? parse(text));
+  const before = new Map<string, string[]>();
+  const listSpot = (id: string): ListSpot | undefined => {
+    if (map.lists[id]) return map.lists[id];
     const part = map.parts[id];
     if (!part) return undefined;
     if (part.kind === 'include') return { file: part.file, at: [] };
-    const owner = part.kind === 'block' ? id : part.of;
-    const spot = map.steps[owner];
-    return spot ? { file: spot.file, at: [...spot.at, part.kind] } : undefined;
+    const spot = map.steps[part.kind === 'block' ? id : part.of];
+    return spot && { file: spot.file, at: [...spot.at, part.kind] };
   };
-  for (const id of [TOP, 'handlers', ...Object.keys(map.parts)]) {
-    const spot = listAt(id);
-    if (!spot) continue;
-    const node = docs.get(spot.file)?.getIn(spot.at, true);
-    seqOf.set(id, { file: spot.file, seq: isSeq(node) ? node : undefined, at: spot.at });
+  const placeOf = (s: ListSpot) => JSON.stringify([s.file, s.at]);
+  const byPlace = new Map<string, string[]>();
+  for (const [id, spot] of Object.entries(map.steps)) {
+    const place = placeOf({ file: spot.file, at: spot.at.slice(0, -1) });
+    const list = byPlace.get(place) ?? [];
+    list[Number(spot.at.at(-1))] = id;
+    byPlace.set(place, list);
   }
-
-  // Names the steps notify: a handler's key is written as the handler's name (its title).
-  const handlerNames = new Map<string, string>();
-  for (const n of editedNodes.values()) if (n.notified) handlerNames.set(n.key, n.title);
-  const baseHandlerNames = new Map<string, string>();
-  for (const n of base.values()) if (n.notified) baseHandlerNames.set(n.key, n.title);
-
-  const newLists = new Map<string, YAMLMap[]>();
-  for (const level of levelsOf(edited)) {
+  const listIds = [TOP, 'handlers', ...Object.keys(map.parts)];
+  for (const id of listIds) {
+    const spot = listSpot(id);
+    before.set(id, [...((spot && byPlace.get(placeOf(spot))) ?? [])]);
+  }
+  const after = new Map<string, string[]>();
+  for (const level of levels) {
     const order = orderOf(level, map.parts) as FlowNode[];
-    const ids =
-      level.id === TOP
-        ? [
-            [TOP, order.filter((n) => !n.notified)],
-            ['handlers', order.filter((n) => n.notified)],
-          ]
-        : [[level.id, order]];
-    for (const [listId, steps] of ids as [string, FlowNode[]][]) {
-      const target = seqOf.get(listId);
-      const file = target?.file ?? listAt(listId)?.file;
-      if (!file) continue;
-      const doc = docs.get(file) ?? new Document(new YAMLSeq());
-      docs.set(file, doc);
-      const items: YAMLMap[] = [];
-      for (const step of steps) {
-        let task = maps.get(step.id);
-        if (!task) {
-          task = doc.createNode({}) as YAMLMap;
-          touched.add(file);
-        }
-        if (patchTask(doc, task, base.get(step.id), step, handlerNames, baseHandlerNames))
-          touched.add(file);
-        items.push(task);
-      }
-      const before = target?.seq?.items ?? [];
-      if (before.length !== items.length || before.some((item, i) => item !== items[i]))
-        touched.add(file);
-      newLists.set(listId, items);
-    }
+    const ids = (steps: FlowNode[]) => steps.map((n) => n.id);
+    if (level.id === TOP) {
+      after.set(TOP, ids(order.filter((n) => !n.notified)));
+      after.set('handlers', ids(order.filter((n) => n.notified)));
+    } else after.set(level.id, ids(order));
   }
-  // Lists change last: the task maps above were found by where they were.
-  for (const [listId, items] of newLists) {
-    const target = seqOf.get(listId);
-    if (target?.seq) {
-      // A blank line before a task belongs to its place in the list, not to the task: a moved task
-      // takes the spacing of where it lands, and the file keeps its rhythm.
-      const spaced = target.seq.items.map((item) => !!(item as Node).spaceBefore);
-      const last = spaced.length > 1 ? (spaced[spaced.length - 1] ?? false) : false;
-      items.forEach((item, i) => {
-        item.spaceBefore = i < spaced.length ? spaced[i] : i > 0 && last;
-      });
-      target.seq.items = items;
-    } else if (items.length) {
-      const spot = listAt(listId);
-      const doc = spot ? docs.get(spot.file) : undefined;
-      if (!spot || !doc) continue;
-      const seq = new YAMLSeq();
-      seq.items = items;
-      if (spot.at.length) doc.setIn(spot.at, seq);
-      else doc.contents = seq;
-      touched.add(spot.file);
-    }
+  const lists: Lists = {
+    files: patched,
+    spotOf: (id) => map.steps[id],
+    before: (id) => before.get(id) ?? [],
+    after: (id) => after.get(id),
+    inside: (id) =>
+      Object.entries(map.parts).flatMap(([part, p]) => {
+        if (p.kind === 'include') return [];
+        return (p.kind === 'block' ? part : p.of) === id ? [{ list: part, key: p.kind }] : [];
+      }),
+    fresh: (id) => newTask(nodes.get(id) as FlowNode, handlers.now),
+  };
+  const composer = new Composer(lists);
+  const texts = new Map<string, string>();
+  for (const id of listIds) {
+    const spot = listSpot(id);
+    // The lists of a block are written with the list the block is in.
+    if (!spot || spot.at.length) continue;
+    const file = patched.get(spot.file) ?? parse('');
+    attempt(spot.file, () => {
+      const held = isSeq(file.doc.contents) && file.doc.contents.items.length > 0;
+      const text = held
+        ? applyEdits(file.text, composer.edits(id, spot))
+        : composer.whole(file, id);
+      if (text !== (original.get(spot.file) ?? '')) texts.set(spot.file, text);
+    });
   }
 
   // Defaults: the flow's inputs.
   const defaults = pick(files, DEFAULT_FILES)?.path ?? 'defaults/main.yml';
-  const before = map.base.flow.inputs ?? {};
-  const after = edited.flow.inputs ?? {};
-  if (!same(before, after)) {
-    const doc = docs.get(defaults) ?? new Document({});
-    docs.set(defaults, doc);
-    if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as YAMLMap;
-    const vars = doc.contents as YAMLMap;
-    for (const name of Object.keys(before))
-      if (!(name in after)) {
-        vars.delete(name);
-        touched.add(defaults);
-      }
-    for (const [name, field] of Object.entries(after)) {
-      const was = before[name];
-      if (was && same(was.default, field?.default)) continue;
-      if (field?.default === undefined && was) continue;
-      vars.set(name, doc.createNode(field?.default ?? null));
-      touched.add(defaults);
-    }
-  }
+  const inputs = { was: map.base.flow.inputs ?? {}, now: edited.flow.inputs ?? {} };
+  if (!same(inputs.was, inputs.now))
+    attempt(defaults, () => {
+      const text = patchDefaults(original.get(defaults), inputs.was, inputs.now);
+      if (text !== (original.get(defaults) ?? '')) texts.set(defaults, text);
+    });
+  if (refused.length) return { files: [], refused };
 
-  const out: RoleFile[] = [];
-  for (const file of touched) {
-    const doc = docs.get(file);
-    if (!doc) continue;
-    const original = files.find((f) => f.path === file)?.text;
-    const text = doc.toString(formatOf(original));
-    if (text !== original) out.push({ path: file, text });
+  // Every task that was there must read as it did (an anchor or a kept line break may have moved
+  // away from what needs it): else nothing is written.
+  const next = mapAfter(edited, map);
+  const written = new Map([...texts].map(([path, text]) => [path, parse(text)]));
+  for (const [path, file] of written)
+    if (file.errors.length) return { files: [], refused: [broken(path)] };
+  for (const [id, spot] of Object.entries(next.steps)) {
+    const was = map.steps[id];
+    const file = written.get(spot.file) ?? patched.get(spot.file);
+    const now = taskData(file, spot.at);
+    if (now === undefined || (was && now !== taskData(patched.get(was.file), was.at)))
+      return { files: [], refused: [broken(spot.file, nodes.get(id)?.title)] };
   }
-  return { files: out, refused: [], map: mapAfter(edited, map) };
+  return { files: [...texts].map(([path, text]) => ({ path, text })), refused: [], map: next };
 }
 
-/** Writes what changed in a step into its task map; true when anything did. */
-function patchTask(
-  doc: Document,
-  task: YAMLMap,
-  was: FlowNode | undefined,
-  now: FlowNode,
-  handlerNames: Map<string, string>,
-  baseHandlerNames: Map<string, string>,
-): boolean {
-  let changed = false;
-  const set = (key: string, value: unknown) => {
-    task.set(key, styled(doc, task.get(key, true), value));
-    changed = true;
-  };
-  const drop = (key: string) => {
-    if (task.has(key)) {
-      task.delete(key);
-      changed = true;
-    }
-  };
-  const fresh = !was;
-  if (fresh || was.title !== now.title) {
-    const module = now.impl?.ref ?? '';
-    // A new task gets its name first, as tasks are written.
-    if (fresh) task.items.unshift(doc.createPair('name', now.title));
-    else if (task.has('name') || now.title !== shortModule(module)) set('name', now.title);
-    changed = true;
-  }
-  const impl = now.impl;
-  const old = was?.impl;
-  if (impl?.kind === 'module' && !task.has('action') && !task.has('local_action')) {
-    const oldKey = old?.ref && task.has(old.ref) ? old.ref : undefined;
-    if (fresh || !oldKey || old?.ref !== impl.ref || !same(old?.params, impl.params)) {
-      const params = impl.params ?? {};
-      const value = Object.keys(params).length ? params : null;
-      if (oldKey && oldKey !== impl.ref) {
-        const pair = task.items.find((p) => plainKey(p.key) === oldKey);
-        if (pair) {
-          pair.key = new Scalar(impl.ref);
-          pair.value = doc.createNode(value) as Node;
-        }
-        changed = true;
-      } else if (oldKey) {
-        set(oldKey, value);
-      } else {
-        task.set(impl.ref, doc.createNode(value));
-        changed = true;
-      }
-      // Parameters under args: are now under the module.
-      drop('args');
-    }
-    if (old?.register !== impl.register) {
-      if (impl.register) set('register', impl.register);
-      else drop('register');
-    }
-    const before = old?.keywords ?? {};
-    const after = impl.keywords ?? {};
-    for (const k of Object.keys(before)) if (!(k in after)) drop(k);
-    for (const [k, v] of Object.entries(after)) if (!same(before[k], v)) set(k, v);
-  }
-  const was0 = (was?.settings ?? {}) as Record<string, unknown>;
-  const now0 = (now.settings ?? {}) as Record<string, unknown>;
-  for (const k of SETTING_KEYS) {
-    if (same(was0[k], now0[k])) continue;
-    const v = now0[k];
-    if (v === undefined || (Array.isArray(v) && !v.length)) drop(k);
-    else set(k, fromSetting(k, v));
-  }
-  // notify: keys of handlers are written as their names.
-  const names = (node: FlowNode | undefined, by: Map<string, string>) =>
-    (node?.notify ?? []).map((n) => by.get(n) ?? n);
-  const nowNames = names(now, handlerNames);
-  if (!same(names(was, baseHandlerNames), nowNames) || (fresh && nowNames.length)) {
-    if (!nowNames.length) drop('notify');
-    else
-      set(
-        'notify',
-        nowNames.length === 1 && !isSeq(task.get('notify', true)) ? nowNames[0] : nowNames,
-      );
-  }
-  const listen = (node: FlowNode | undefined) => node?.notified?.listen ?? [];
-  if (!same(listen(was), listen(now))) {
-    const topics = listen(now);
-    if (topics.length) set('listen', topics.length === 1 ? topics[0] : topics);
-    else drop('listen');
-  }
-  return changed;
-}
-
-/**
- * A new value written as the old one was: a flow list stays a flow list, a quoted string stays
- * quoted, and the comment on its line stays.
- */
-function styled(doc: Document, old: unknown, value: unknown): Node {
-  const node = doc.createNode(value) as Node;
-  if ((isSeq(old) || isMap(old)) && (isSeq(node) || isMap(node)) && old.flow) node.flow = true;
-  if (
-    isScalar(old) &&
-    isScalar(node) &&
-    typeof node.value === 'string' &&
-    typeof old.value === 'string'
-  )
-    node.type = old.type;
-  if (old && typeof old === 'object' && 'comment' in old && (old as Node).comment)
-    node.comment = (old as Node).comment;
-  return node;
-}
-
-/** How the file was written, so what is written again looks the same. */
-function formatOf(text: string | undefined) {
-  const indent = /\n( +)\S/.exec(text ?? '')?.[1]?.length ?? 2;
-  // `key:\n- item` (sequences not indented under their key) or `key:\n  - item`.
-  const flat = /:\s*\n(-\s)/.test(text ?? '');
-  return {
-    indent: Math.min(Math.max(indent, 2), 8),
-    indentSeq: !flat,
-    lineWidth: 0,
-    minContentWidth: 0,
-    // `key: [ a ]`, not a template's `{{ x }}`.
-    flowCollectionPadding: /:[ \t]+[[{] [^{\s]/.test(text ?? ''),
-  };
-}
+const broken = (path: string, title?: string) =>
+  `${path} cannot be written with this change: ${title ? `"${title}"` : 'a task'} would read differently afterwards (an anchor, or lines that only work where they are). Change it in the YAML`;
 
 /** Where each step is after the save (indexes moved), and the saved flow as the next base. */
 function mapAfter(edited: FlowDocument, map: RoleMap): RoleMap {

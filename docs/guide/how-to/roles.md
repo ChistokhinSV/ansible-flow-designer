@@ -63,8 +63,9 @@ designer shows the role's tasks in order, one step per task, and its handlers af
   value.
 - `tags`, `become`, `timeout`, `retries`, `delay` and `until` are the step's settings.
 
-Save writes the change into the role's own files, and only what changed: comments, key order,
-blank lines and keys the designer does not show stay as written. You can rename a task, change its
+Save writes the change into the role's own files, and only what changed: a task you did not touch
+stays as it is written, to the letter, also when it moves. Comments, quotes, values such as
+`mode: 0644`, key order, blank lines and keys the designer does not show stay. You can rename a task, change its
 module, parameters and keywords, add, delete and reorder tasks and handlers, and change, add or
 remove defaults. Blocks and includes keep their shape, but their tasks can be edited.
 
@@ -72,6 +73,10 @@ A role holds tasks that run one after another, so Save refuses what it cannot ho
 and the files stay as they were: a decision, an approval or a new subflow, a step off the path from
 the start, or a failure wire to anything but the end (or a block's rescue). If the role's files were
 changed elsewhere since you opened it, close it and open it again.
+
+Save also refuses a change it cannot write without touching something else, and names the task: a
+value marked `!vault` or `!unsafe` inside what you changed, a task that shares its YAML with another
+one (an anchor), tasks written in one `[ ]` list. Make that change in the role's YAML.
 
 A role opened as a flow is not run or turned into code: run the flows and playbooks that use it.
 A role of a collection is not in the repository and cannot be opened.

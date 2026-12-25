@@ -1,6 +1,7 @@
 // Writes generated playbooks in the hand-written Ansible style of the handoff skeleton: sequences
 // indented under their key, flow-style tag lists, double quotes only where a plain scalar would not
 // read back as the same string, and comments between sequence items.
+import { numberText } from '../yaml/ansible';
 import { isPlainSafe } from '../yaml/render';
 
 export type Out = string | number | boolean | null | Out[] | OutMap | FlowList | Comment;
@@ -77,6 +78,7 @@ function quoted(v: string): string {
 
 export function scalar(v: string | number | boolean | null): string {
   if (v === null) return 'null';
+  if (typeof v === 'number') return numberText(v);
   if (typeof v !== 'string') return String(v);
   return !HAS_BREAK_OR_CONTROL.test(v) && plain(v) ? v : quoted(v);
 }

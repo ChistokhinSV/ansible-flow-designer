@@ -4,11 +4,12 @@
 // entry and exits are handed on, and a field that read its outputs loses its `from`. The generator
 // and the scenario simulator (which runs the generator's plan) then see a flow without it, so its
 // tasks are simply not there. The flow file is never changed: this is a view for generation.
-import { parse, stringify } from 'yaml';
 import { planCommand } from '../flow/commands';
 import { disabledIds } from '../flow/disabled';
+import { flowData } from '../flow/document';
 import { buildModel } from '../flow/model';
 import type { FlowDocument } from '../flow/types';
+import { stringifyAnsible } from '../yaml/ansible';
 
 const seen = new WeakMap<FlowDocument, FlowDocument>();
 
@@ -20,7 +21,7 @@ export function withoutDisabled(doc: FlowDocument): FlowDocument {
     const ids = disabledIds(buildModel(doc));
     if (ids.length > 0) {
       const made = planCommand(
-        stringify(doc),
+        stringifyAnsible(doc),
         { kind: 'deleteNodes', ids, heal: true },
         {
           // Taking nodes out makes none.
@@ -29,7 +30,7 @@ export function withoutDisabled(doc: FlowDocument): FlowDocument {
           },
         },
       );
-      out = parse(made.text) as FlowDocument;
+      out = flowData(made.text) as FlowDocument;
     }
   } catch {
     // A flow that cannot be edited (no IDs yet, a broken level) generates as it is; its problems

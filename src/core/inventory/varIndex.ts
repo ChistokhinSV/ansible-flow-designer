@@ -3,9 +3,9 @@
 // inventory (`InventoryFs`), so the VS Code extension, the MCP tools and later the server build the
 // same index. The index is plain JSON: the host builds it and sends it to the designer. Pure apart
 // from that interface; no Jinja is rendered and nothing secret is kept, not even in part.
-import { parse } from 'yaml';
 import type { FlowNode } from '../flow/types';
 import { holdsSecret, SECRET } from '../import/secrets';
+import { parseAnsibleValue } from '../yaml/ansible';
 import { fileVars, groupTree, inlineVars, type VarEntry } from './edit';
 import { type InventoryFs, readInventory } from './files';
 import { isStatic } from './origins';
@@ -313,7 +313,7 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     if (text === undefined) continue;
     let data: unknown;
     try {
-      data = parse(text, { logLevel: 'error' });
+      data = parseAnsibleValue(text);
     } catch {
       continue;
     }
@@ -407,7 +407,7 @@ async function mainFiles(fs: InventoryFs, dir: string): Promise<string[]> {
 function specDefs(file: string, text: string, role: string): VarDef[] {
   let data: unknown;
   try {
-    data = parse(text, { logLevel: 'error' });
+    data = parseAnsibleValue(text);
   } catch {
     return [];
   }

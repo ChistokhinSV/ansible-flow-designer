@@ -1,7 +1,6 @@
 // What an exported node tells about itself (AFD-25): the draw.io shape data (Edit Data, Ctrl+M) and
 // the hover tooltip. Groups chosen by the product owner: identity and intent, binding, data and
 // settings, problems and ports. Values are plain text; several entries go on separate lines.
-import { stringify } from 'yaml';
 import { keyPath } from '../ai/refs';
 import { acceptedAll } from '../flow/decisions';
 import { purposeOf } from '../flow/format';
@@ -11,6 +10,7 @@ import type { OpenPort } from '../flow/openPorts';
 import { runtimeKind } from '../flow/status';
 import type { Contract, FlowDocument, FlowNode, NodeType } from '../flow/types';
 import type { Finding } from '../flow/validate';
+import { stringifyAnsible } from '../yaml/ansible';
 
 /** Attribute name and value, in the order draw.io lists them. */
 export type Detail = [name: string, value: string];
@@ -69,9 +69,9 @@ export function nodeDetails(node: FlowNode, ctx: NodeContext): Detail[] {
     add('collection_version', node.impl.collection_version);
     add('register', node.impl.register);
     if (node.impl.params && Object.keys(node.impl.params).length > 0)
-      add('params', stringify(node.impl.params, { lineWidth: 0 }).trimEnd());
+      add('params', stringifyAnsible(node.impl.params).trimEnd());
     if (node.impl.keywords && Object.keys(node.impl.keywords).length > 0)
-      add('keywords', stringify(node.impl.keywords, { lineWidth: 0 }).trimEnd());
+      add('keywords', stringifyAnsible(node.impl.keywords).trimEnd());
   }
   if (node.undo?.ref) add('undo', `${node.undo.kind}: ${node.undo.ref}`);
   // Data and settings.
