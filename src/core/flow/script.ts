@@ -154,7 +154,7 @@ export function controllerInterpreter(ref: string): string | undefined {
 export function targetInterpreter(ref: string): string | undefined {
   if (!/\.py$/i.test(ref)) return undefined;
   const text = `lookup('ansible.builtin.file', afd_repo_root ~ '/${scriptPath(ref)}', errors='ignore')`;
-  return `{{ omit if (${text} or '#!').startswith('#!') else 'python3' }}`;
+  return `{{ '' if (${text} or '#!').startswith('#!') else 'python3' }}`;
 }
 
 /** A short description for the canvas: the path, and where it runs when not on the targets. */

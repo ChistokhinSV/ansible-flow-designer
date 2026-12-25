@@ -163,7 +163,7 @@ describe('script step code', () => {
     const run = tasks.find((t) => t.name === '[collect] Collect facts');
     expect(run?.['ansible.builtin.script']).toEqual({
       cmd: "'{{ afd_repo_root }}/scripts/collect.sh'",
-      executable: 'bash',
+      executable: "{{ afd_over_ssh | ternary(afd_hang_up, '') }}bash",
       creates: '/tmp/done',
     });
     expect(run?.changed_when).toBe('true');
@@ -180,24 +180,31 @@ describe('script step code', () => {
     const task = (impl: string) =>
       stepTasks(flowWith(impl)).find((t) => t.name === '[collect] Collect facts');
     const run = task('{kind: script, ref: scripts/collect.py}');
-    // Over SSH a terminal mixes standard error into the output the JSON is read from.
-    expect(run?.vars).toEqual({
-      ansible_ssh_use_tty: "{{ ansible_become_method | default('') == 'su' }}",
-    });
-    const executable = (run?.['ansible.builtin.script'] as Record<string, string> | undefined)
-      ?.executable;
-    expect(executable).toContain("startswith('#!') else 'python3'");
+    // Over SSH a terminal mixes standard error into the output the JSON is read from. Without one
+    // the script needs the watcher, or it goes on after the run was stopped (measured with sshd).
+    const names = ['afd_over_ssh', 'afd_hang_up', 'ansible_ssh_use_tty'];
+    expect(Object.keys((run?.vars ?? {}) as object)).toEqual(names);
+    expect(run?.vars).toMatchObject({ ansible_ssh_use_tty: '{{ not afd_over_ssh }}' });
+    const executable = (t: typeof run) =>
+      (t?.['ansible.builtin.script'] as Record<string, string> | undefined)?.executable;
+    const watcher = "{{ afd_over_ssh | ternary(afd_hang_up, '') }}";
+    expect(executable(run)).toMatch(/^\{\{ afd_over_ssh .*startswith\('#!'\) else 'python3' \}\}$/);
     const own = task(
       '{kind: script, ref: scripts/collect.sh, keywords: {vars: {ansible_ssh_use_tty: true, x: 1}}}',
     );
-    expect(own?.vars).toEqual({ ansible_ssh_use_tty: true, x: 1 });
-    expect(own?.['ansible.builtin.script']).not.toHaveProperty('executable');
-    expect(
-      task('{kind: script, ref: scripts/collect.sh, keywords: {become_method: su}}')?.vars,
-    ).toBeUndefined();
-    expect(
-      task('{kind: script, ref: scripts/collect.py, params: {run_on: controller}}')?.vars,
-    ).toBeUndefined();
+    expect(own?.vars).toMatchObject({ ansible_ssh_use_tty: true, x: 1 });
+    expect(executable(own)).toBe(watcher);
+    // Where it is not known to work, the terminal stays: another become method, another host's
+    // connection. A script on the controller has none.
+    for (const more of [
+      'keywords: {become_method: su}',
+      'keywords: {delegate_to: jump-01}',
+      'params: {run_on: controller}',
+    ]) {
+      const other = task(`{kind: script, ref: scripts/collect.sh, ${more}}`);
+      expect(other?.vars, more).toBeUndefined();
+      expect(executable(other), more).toBeUndefined();
+    }
   });
 
   it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {

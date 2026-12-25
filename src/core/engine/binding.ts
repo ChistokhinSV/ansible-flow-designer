@@ -193,6 +193,28 @@ export function scriptOutputCheck(key: string, reg: string, controller: boolean)
 }
 
 /**
+ * AFD-492: over SSH Ansible asks for a terminal, which puts what the script writes to standard
+ * error among its output; the outputs are then no JSON. Without a terminal the device does not
+ * notice that the run was stopped or its connection ended, and the script goes on changing it. So
+ * the script then runs beside a watcher of its standard input, which Ansible holds open for as long
+ * as the connection lives: when it ends, the script and what it started get the hang-up signal a
+ * terminal would have sent. Only where that is known to hold, plain SSH with no become or sudo;
+ * elsewhere (`su` may need the terminal, `local` closes the input at once) nothing changes.
+ * `ansible_connection` is always set for the task, and never while the ssh plugin reads its options.
+ */
+const OVER_SSH =
+  "{{ ansible_connection | default('ssh') in ['ssh', 'smart', 'ansible.builtin.ssh'] and ansible_shell_type | default('sh') not in ['powershell', 'cmd'] and ansible_become_method | default(lookup('ansible.builtin.config', 'DEFAULT_BECOME_METHOD')) in ['sudo', 'ansible.builtin.sudo'] }}";
+const HANG_UP =
+  'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
+
+/** Whether a step on the targets runs its script beside the watcher, where the host allows it. */
+const watched = (node: FlowNode, keywords: OutMap): boolean =>
+  Object.keys(node.outputs ?? {}).length > 0 &&
+  keywords.delegate_to === undefined &&
+  (keywords.become_method === undefined ||
+    ['sudo', 'ansible.builtin.sudo'].includes(String(keywords.become_method)));
+
+/**
  * A script step (AFD-275, ADR-0042): on the targets `script` copies it to each host and runs it
  * there; on the controller `command` runs it, delegated to localhost, once per host. Both read
  * the file from the repository root, report no change unless changed_when says otherwise, and
@@ -223,26 +245,27 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
       },
       delegate_to: 'localhost',
     };
-  } else
+  } else {
+    const interpreter = p.interpreter ?? targetInterpreter(impl.ref);
+    const watch = watched(node, keywords);
     action = {
       'ansible.builtin.script': {
         cmd: [file, p.args].filter(Boolean).join(' '),
-        executable: p.interpreter ?? targetInterpreter(impl.ref),
+        executable: watch
+          ? `{{ afd_over_ssh | ternary(afd_hang_up, '') }}${interpreter ?? ''}`
+          : interpreter,
         creates: p.creates,
       },
     };
-  // AFD-492: over SSH Ansible asks for a terminal, which puts what the script writes to standard
-  // error among its output; the outputs are then no JSON. `su` may take its password from a
-  // terminal only, so it keeps one. The step's own vars win.
-  if (
-    p.run_on !== 'controller' &&
-    keywords.become_method !== 'su' &&
-    Object.keys(node.outputs ?? {}).length
-  )
-    keywords.vars = {
-      ansible_ssh_use_tty: "{{ ansible_become_method | default('') == 'su' }}",
-      ...((keywords.vars ?? {}) as OutMap),
-    };
+    // The step's own vars win.
+    if (watch)
+      keywords.vars = {
+        afd_over_ssh: OVER_SSH,
+        afd_hang_up: `sh -c '${HANG_UP}' sh `,
+        ansible_ssh_use_tty: '{{ not afd_over_ssh }}',
+        ...((keywords.vars ?? {}) as OutMap),
+      };
+  }
   const reg = registerName(node, impl);
   const { retries, delay, until } = node.settings ?? {};
   const condition = until?.trim() || (retries ? `${reg} is succeeded` : undefined);

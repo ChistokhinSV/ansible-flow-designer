@@ -113,14 +113,19 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   `failed_hosts` with the message "The script must print one JSON object" and the start of what
   it printed.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
-- **Print only the JSON** on standard output; write messages to standard error. A step with outputs
-  that runs on the targets asks SSH for no terminal, because a terminal mixes the two. This has two
-  effects on such a step:
-  - A script stopped by the step's timeout, or by stopping the run, may go on running on the device.
-    Give a long script a time limit of its own.
-  - A device whose `sudo` needs a terminal (`requiretty`) refuses it. Set the task keyword
-    `vars: {ansible_ssh_use_tty: true}` and write nothing to standard error. With the become method
-    `su` the terminal is kept without asking.
+- **Print only the JSON** on standard output; write messages to standard error. Over SSH, a step with
+  outputs that runs on the targets asks for no terminal, because a terminal mixes the two. The script
+  still ends with its connection: when you stop the run, or the step's timeout passes, the script and
+  what it started get the hang-up signal (`SIGHUP`), as they would from a terminal. What it changed
+  until then stays changed.
+  - When the network to the device breaks, the script goes on until the device's SSH server notices,
+    as with a terminal. Give a long script a time limit of its own.
+  - A step without outputs keeps the terminal. Its script ends when you stop the run, but goes on after
+    the step's timeout.
+  - A device whose `sudo` needs a terminal (`requiretty`) refuses a step with outputs. Set the task
+    keyword `vars: {ansible_ssh_use_tty: true}` and write nothing to standard error.
+  - With another become method than `sudo` (`su`), and on a step delegated to another host, the
+    terminal stays: write nothing to standard error there.
 
   The `paramiko` connection has only a setting for the whole run: `ANSIBLE_PARAMIKO_PTY=False`.
 
