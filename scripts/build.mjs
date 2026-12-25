@@ -16,8 +16,9 @@ const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 // AFD-197 crossed it at 1,100 KB (import fixes, checker scopes, paging, dissolve and replace ops):
 // raised to 1,152 KB. AFD-261 (the inventory tool and its edit engine) crossed it at 1,161 KB: the
 // product owner raised it to 1,216 KB. AFD-340 (the repository's variables for where a value comes
-// from) crossed it at 1,249 KB: the product owner raised it to 1,280 KB.
-const MCP_BUDGET = 1280 * 1024;
+// from) crossed it at 1,249 KB: the product owner raised it to 1,280 KB. The fixes of
+// 2.0's first test round (AFD-500) crossed it at 1,303 KB: the product owner raised it to 1,344 KB.
+const MCP_BUDGET = 1344 * 1024;
 // AFD-37: the extension host bundle (activation loads it in every window) and the webview, which
 // loads with each designer. Measured at 0.24.x: 697 KB and 963 KB; the budgets leave room for a wave.
 // At 765 KB after wave 5, the product owner raised the host's to 832 KB (AFD-63). Wave 8's plan
@@ -38,8 +39,9 @@ const MCP_BUDGET = 1280 * 1024;
 // round-3 fixes (AFD-406) had 10 bytes left: the product owner raised it to 1,360 KB. Collection
 // roles and the Expand Role variables (AFD-427, AFD-436) had 83 bytes left: raised to 1,400 KB.
 // End result labels and recovery (AFD-459) had 32 bytes left: the product owner raised it to
-// 1,440 KB for the End that stops a run (AFD-460).
-const EXTENSION_BUDGET = 1440 * 1024;
+// 1,440 KB for the End that stops a run (AFD-460). The fixes of 2.0's first test round (AFD-500)
+// crossed it at 1,477 KB: the product owner raised it to 1,536 KB.
+const EXTENSION_BUDGET = 1536 * 1024;
 // AFD-464: summaries rendered as the server's pages do (marked and DOMPurify, about 62 KB) took
 // the webview to 1,262 KB: the product owner raised its budget to 1,280 KB.
 const WEBVIEW_BUDGET = 1280 * 1024;

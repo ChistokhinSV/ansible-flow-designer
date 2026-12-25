@@ -149,3 +149,9 @@ The Run panel renders a run's summaries as Markdown and HTML through an allowlis
 two libraries as Ansible Flow Server's pages (marked and DOMPurify, about 62 KB), so a summary
 reads the same in both. The webview's `index.js` reached 1,262 KB of 1,216 KB. The product owner
 raised its budget to 1,280 KB rather than keep a renderer of the designer's own.
+
+## Amendment: extension 1,536 KB, MCP 1,344 KB (AFD-500, 2026-12-25)
+
+The fixes of 2.0's first test round (what a run may say of a device, values read as Ansible reads
+them, role saves that patch the text in place) took `extension.js` to 1,477 KB of 1,440 KB and
+`mcp.js` to 1,303 KB of 1,280 KB. The product owner raised them to 1,536 KB and 1,344 KB.
