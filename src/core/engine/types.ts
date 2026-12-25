@@ -131,8 +131,13 @@ export type PlanStep =
   | (StepBase & {
       kind: 'join';
       mode: 'all' | 'any';
-      /** The groups a host must be in for `all` (sources other than start). */
+      /** The groups the join's wires fill (sources other than start). */
       members: string[];
+      /**
+       * AFD-489: what `all` asks of a host: one of the groups in `any`, for each entry. An entry
+       * with `took` asks only the hosts in one of those groups (they went through that fork).
+       */
+      needs: { took?: string[]; any: string[] }[];
     })
   | (StepBase & {
       kind: 'target';

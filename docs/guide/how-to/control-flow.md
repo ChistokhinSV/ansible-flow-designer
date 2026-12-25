@@ -29,6 +29,19 @@ branches in its Details). A **join** waits for the branches:
   `failed_hosts` port, hosts that missed a branch go there;
 - **any**: hosts continue as they arrive.
 
+A branch is a way a host is sent beside another one: a branch of a parallel, or a step's `always`
+port beside its result. Wires a host takes only one of are one branch: `true` and `false` of a
+decision, or `ok_hosts`, `unchanged` and `failed_hosts` of a step. So a decision whose `false` goes
+straight to the join, and whose `true` goes through one more step, passes both.
+
+Two problems are said before a run:
+- `join-never-passes` (an error): the join waits for a branch no host can come by, for example the
+  `failed_hosts` of a playbook step, whose failed hosts stop inside the playbook. The steps behind
+  the join would never run.
+- `join-holds-hosts` (a warning): a branch can end elsewhere without a failure, so its hosts stop at
+  the join while the run reads as a success. Turn on the join's `failed_hosts` and wire it, or set
+  the join to **any**.
+
 Use parallel branches for independent work, such as draining traffic on two load balancers. For
 one host list processed in batches, use **serial** in the step's Execution settings instead.
 
