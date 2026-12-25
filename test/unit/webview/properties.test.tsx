@@ -411,7 +411,7 @@ describe('Details: Binding (AFD-43)', () => {
       .at(-1);
     expect(sent).toMatchObject({
       kind: 'setBinding',
-      impl: { kind: 'script', params: { args: '--site {{ site | string | quote }}' } },
+      impl: { kind: 'script', params: { args: '--site={{ site | string | quote }}' } },
       inputs: {
         site: { type: 'string', required: true, description: 'Site the report is for' },
       },
