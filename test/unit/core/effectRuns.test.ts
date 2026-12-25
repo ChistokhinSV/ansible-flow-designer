@@ -162,6 +162,9 @@ describe('the same runs in AWX', () => {
         const res = {
           ...(e.group ? { add_group: e.group } : {}),
           ...(e.changed === undefined ? {} : { changed: e.changed }),
+          // What Ansible's own results say of a background job.
+          ...(e.going ? { ansible_job_id: e.going, started: 1, finished: 0 } : {}),
+          ...(e.ended ? { ansible_job_id: e.ended, started: 1, finished: 1 } : {}),
         };
         return [
           {
@@ -190,7 +193,13 @@ describe('the same runs in AWX', () => {
       }
     });
   it('a change that was checked is verified there too, also by a playbook or in batches', () => {
-    for (const file of ['change-checked', 'subflow-checked', 'playbook-checked', 'rolling-checked'])
+    for (const file of [
+      'change-checked',
+      'subflow-checked',
+      'playbook-checked',
+      'rolling-checked',
+      'background-awaited',
+    ])
       expect(wordsOf(named(file), awx(named(file)))).toEqual(named(file).hosts);
   });
 });

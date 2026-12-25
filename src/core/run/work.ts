@@ -11,7 +11,8 @@
 //                              rollback) ended there. When the order is not known, it verifies nothing.
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
-//                              change decided by changed_when); or the step was cut off.
+//                              change decided by changed_when); or the step was cut off. A task
+//                              left running in the background has no end until async_status sees it.
 //
 // The summarizer (events.ts) records this per host as the run goes (`RunSummary.work`). A summary
 // without it (an older run, or one put together by hand) is read from the ports the hosts left by
@@ -41,6 +42,8 @@ export interface WorkGroup {
   done?: true;
   /** The host started the step and did not get to its end. */
   cut?: true;
+  /** A task of it was left running in the background, and nothing saw it end. */
+  going?: true;
 }
 
 export interface RunWork {
@@ -240,10 +243,11 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     const trace = !!impl && !skipped && !onlyReads(impl) && (failed || changed || !says);
     // Times and the recorded order do not compare: beside recorded steps, its place is not known.
     const start = summary.work ? undefined : summary.timings?.[id]?.start;
+    const going = Number(keywords.async ?? 0) !== 0 && Number(keywords.poll) === 0;
     return {
       id,
       first: start ?? Number.NaN,
-      last: start ?? Number.NaN,
+      last: going ? Number.POSITIVE_INFINITY : (start ?? Number.NaN),
       ran: !skipped,
       did: !skipped && !failed && plain,
       bad: failed,
@@ -261,7 +265,8 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     return {
       id,
       first: g.first,
-      last: g.last,
+      // Nothing starts after a change that may still be going.
+      last: g.going ? Number.POSITIVE_INFINITY : g.last,
       ran: !!(g.did || g.bad || g.cut),
       did: !!g.did,
       bad: !!g.bad,

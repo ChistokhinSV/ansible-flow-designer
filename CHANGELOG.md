@@ -70,7 +70,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
-- A device reads "effect verified" or "recovery verified" only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure, ran once for another device or ran before the change no longer counts.
+- A device reads "effect verified" or "recovery verified" only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure, ran once for another device or ran before the change no longer counts, nor does one after a change left running in the background (`async` with `poll: 0`) that the run did not wait for.
 - "No effect expected" is no longer said of a device whose connection was lost, whose step was cut off, or that was changed inside a rolling subflow, an included task file or a role that hides its changes.
 - A rollback that was skipped for a device is no longer said to have run for it.
 - A change followed by a check inside a rolling subflow now reads as verified.

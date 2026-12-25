@@ -170,6 +170,18 @@ export const EFFECT_CASES: EffectCase[] = [
     hosts: all('verified'),
   },
   {
+    name: 'a change left running in the background, then a check that passed',
+    file: 'change-background',
+    doc: flow([{ key: 'change', impl: sh('sleep 1', { async: 60, poll: 0 }) }, checks('change')]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change in the background that the run waited for, then a check that passed',
+    file: 'background-awaited',
+    doc: flow([{ key: 'change', impl: role('awaited') }, checks('change')]),
+    hosts: all('verified'),
+  },
+  {
     name: 'a rollback, then a check that passed',
     file: 'rollback-checked',
     doc: recovery({}),

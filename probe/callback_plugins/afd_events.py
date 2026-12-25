@@ -544,7 +544,27 @@ class CallbackModule(CallbackBase):
         on = delegated.get("ansible_delegated_host") if isinstance(delegated, Mapping) else None
         if on and str(on) != result._host.get_name():
             out["on"] = str(on)
+        out.update(self._background(fields, result))
         return out
+
+    @staticmethod
+    def _background(fields: Mapping, result) -> dict[str, object]:
+        """AFD-483: a task left running (`async` with `poll: 0`) goes on after its result: `going`,
+        by its job where the result names it. `ended`: the job an async_status saw end."""
+        data = result._result
+        job = str(data.get("ansible_job_id") or "")
+        if str(result._task.action).rsplit(".", 1)[-1] == "async_status":
+            return {"ended": job} if job and data.get("finished") else {}
+        length = fields.get("async_val", fields.get("async"))
+        try:
+            left = int(length or 0) > 0 and int(fields.get("poll", 1)) == 0
+        except (TypeError, ValueError):
+            left = False
+        # A loop reports each job by its item, then all of them once more without a job.
+        if isinstance(data.get("results"), list):
+            return {}
+        left = left or bool(job and data.get("started") and not data.get("finished"))
+        return {"going": job or True} if left else {}
 
     def _result(self, status: str, result, **extra: object) -> None:
         if self._inputs(status, result):

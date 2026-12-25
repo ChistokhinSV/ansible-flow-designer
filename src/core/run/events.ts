@@ -174,6 +174,10 @@ interface Event {
   reads?: boolean;
   /** AFD-487: the other host the task was delegated to. */
   on?: string;
+  /** AFD-483: the task was left running in the background: its job, where the result names it. */
+  going?: string | true;
+  /** AFD-483: the background job an async_status saw end. */
+  ended?: string;
 }
 
 /** AFD-483: one step on one host, as it is put together. */
@@ -369,6 +373,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         if (!generated && !isFrame(action) && (own || !isAside(action))) w.did = true;
       } else w.bad = true;
       if (trace) w.trace = true;
+      if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
       // Without a word on it, an inner task of a check may have run for real (check_mode: false).
       if (trace && (e.real || (!told && !own))) w.real = true;
     }
@@ -377,7 +382,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const w = worked('', e.on);
       w.trace = true;
       if (e.real) w.real = true;
+      if (e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
     }
+    if (e.ended) for (const h of new Set([host, e.on ?? host])) jobEnded(h, e.ended);
   };
   const clock = (ts: number | undefined) => {
     if (!playNode || typeof ts !== 'number') return;
@@ -529,6 +536,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         pending.push({ host: e.host, node: e.node ?? undefined, task: e.task ?? '', msg: e.msg });
     }
   };
+  /** AFD-483: the background jobs nothing saw end yet, per step and host. */
+  const jobs = new Map<Work, Set<string | true>>();
+  const jobEnded = (host: string, job: string) => {
+    for (const byHost of work.values()) {
+      const w = byHost.get(host);
+      const left = w && jobs.get(w);
+      // It ended some time before this: what starts later starts after it.
+      if (w && left?.delete(job)) w.last = turn;
+    }
+  };
   /** The work with the hosts that fared alike together: a run has many hosts and few ways. */
   const grouped = (): RunWork => {
     const steps: RunWork['steps'] = {};
@@ -536,10 +553,17 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const groups = new Map<string, WorkGroup>();
       for (const [host, { entered, ...w }] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
         const cut = entered && !w.done;
-        const key = [w.first, w.last, w.did, w.bad, w.trace, w.real, w.done, cut].join();
+        const going = !!jobs.get(byHost.get(host) as Work)?.size;
+        const key = [w.first, w.last, w.did, w.bad, w.trace, w.real, w.done, cut, going].join();
         const group = groups.get(key);
         if (group) group.hosts.push(host);
-        else groups.set(key, { hosts: [host], ...w, ...(cut ? { cut: true as const } : {}) });
+        else
+          groups.set(key, {
+            hosts: [host],
+            ...w,
+            ...(cut ? { cut: true as const } : {}),
+            ...(going ? { going: true as const } : {}),
+          });
       }
       steps[step] = [...groups.values()];
     }

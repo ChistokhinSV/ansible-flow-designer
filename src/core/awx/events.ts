@@ -109,6 +109,11 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
     const added = res.add_host as { host_name?: string; groups?: string[] | string } | undefined;
     if (added && typeof added === 'object')
       out.added = { host: added.host_name, groups: added.groups };
+    // AFD-483: a task left running in the background, and the job an async_status saw end.
+    const job = typeof res.ansible_job_id === 'string' ? res.ansible_job_id : '';
+    if (job && /(^|\.)async_status$/.test(String(data.task_action ?? ''))) {
+      if (res.finished) out.ended = job;
+    } else if (job && res.started && !res.finished) out.going = job;
     const msg = res.msg ?? res.reason;
     if ((status === 'failed' || status === 'unreachable') && msg)
       out.msg = String(msg).slice(0, 500);

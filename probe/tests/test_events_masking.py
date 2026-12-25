@@ -252,6 +252,21 @@ def test_what_a_report_leaves_out_is_said_with_it(run, monkeypatch):
     assert [said[k] for k in keys] == ["n-inner", True, True, "sw-edge-01", False]
 
 
+def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
+    # AFD-483: its result is only its start, also when no_log hides which job it is.
+    cb, host, _task, out = run
+    shell = _Task("[batch] change", "ansible.builtin.shell")
+    started = {"changed": True, "started": 1, "finished": 0, "ansible_job_id": "j1.2"}
+    waited = {"changed": True, "started": 1, "finished": 1, "ansible_job_id": "j1.2"}
+    for data in (started, {"changed": True, "censored": "hidden"}, waited):
+        result = _Result(host, shell, data)
+        result._task_fields = {"async_val": 60, "poll": 0 if data is not waited else 5}
+        cb.v2_runner_on_ok(result)
+    cb.v2_runner_on_ok(_Result(host, _Task("wait", "ansible.builtin.async_status"), waited))
+    said = [(e.get("going"), e.get("ended")) for e in _lines(out)[-4:]]
+    assert said == [("j1.2", None), (True, None), (None, None), (None, "j1.2")]
+
+
 def test_only_a_task_that_reads_is_said_to_read():
     assert events._reads("ansible.builtin.uri", {"url": "https://example.com"})
     assert not events._reads("ansible.builtin.uri", {"method": "POST"})
