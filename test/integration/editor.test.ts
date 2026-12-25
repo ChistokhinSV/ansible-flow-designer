@@ -52,7 +52,12 @@ describe('M1 acceptance: examples', () => {
       const before = sha(uri);
       const doc = await openDesigner(uri);
       assert.equal(doc.isDirty, false, 'opening must not dirty the document');
-      const dom = await api.inspect(uri);
+      let dom = await api.inspect(uri);
+      // The wires are drawn once the nodes are measured, on a busy machine after the first render.
+      for (let i = 0; i < 50 && dom.edges !== edges; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        dom = await api.inspect(uri);
+      }
       assert.equal(dom.nodes.length, nodes);
       assert.equal(dom.edges, edges);
       assert.deepEqual(api.cspViolations(uri), []);
