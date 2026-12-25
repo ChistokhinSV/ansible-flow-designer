@@ -46,6 +46,10 @@ function scrub(value: unknown, secrets: readonly string[]): unknown {
   return value;
 }
 
+/** A plain text (a line of the run's output) without the secret values. */
+export const redactPlain = <T extends string | undefined>(text: T, secrets: readonly string[]): T =>
+  scrub(text, secrets) as T;
+
 /** One events.jsonl line without the secret values; a line that is not JSON is dropped. */
 export function redactLine(line: string, secrets: readonly string[]): string {
   if (secrets.length === 0 || !line.trim()) return line;

@@ -22,7 +22,8 @@ import {
 } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { createSummarizer, type RunSummary, summarizeRun } from '../../core/run/events';
-import { redactLine, redactText, secretValues } from '../../core/run/redact';
+import { reasonOf } from '../../core/run/reason';
+import { redactLine, redactPlain, redactText, secretValues } from '../../core/run/redact';
 import {
   answer,
   type FailureFilters,
@@ -409,7 +410,14 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
 
   // Stopping ends the process; the run then ends as stopped, not as an error.
   let stopped = false;
-  const execute = hooks.execute ?? ((s, e) => startProcess(s, e, hooks.log ?? (() => {})));
+  const why = reasonOf();
+  const execute =
+    hooks.execute ??
+    ((s, e) =>
+      startProcess(s, e, (line) => {
+        why.take(line);
+        hooks.log?.(line);
+      }));
   let execution: Execution;
   try {
     execution = await execute(spec, env, () => stopped);
@@ -469,6 +477,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   const title = stoppedAt ? (modelOf(doc).nodes.get(stoppedAt)?.node.title ?? stoppedAt) : '';
   if (step) delete step.paused;
   hooks.finished?.({ stopped: stopped || !!stepStopped, rc, events: !!text.trim(), summary });
+  const reason = redactPlain(why.reason(), hidden);
   const done: RunView = {
     ...running,
     state: rc === undefined || stopped || stepStopped ? 'error' : 'done',
@@ -483,7 +492,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
           ? 'The run could not be started'
           : text
             ? undefined
-            : 'The run produced no events',
+            : `The run produced no events${reason ? `: ${reason}` : ''}`,
     ...(stopped || stepStopped ? { errorCode: 'cancelled' as const } : {}),
     ...(stoppedAt ? { stoppedAt } : {}),
     ...(step ? { step } : {}),

@@ -107,6 +107,18 @@ const tempIn = (env: Environment, runDir: string): string =>
     : join(runDir, 'tmp');
 
 /**
+ * AFD-511: ansible-core 2.21 binds Unix sockets in TMPDIR at start, whose whole path has room for
+ * about 100 characters: with a longer folder it ends with "Local RPC server did not start" (76 to
+ * 79 characters on Linux with a new Python, any longer one with an older, fewer on macOS). So a long
+ * TMPDIR is reached through a link with a short name. The files stay in the run's own folder, which
+ * is removed whatever ends the run. `afd_link` is the link's folder (owner-only), emptied first so a
+ * variable of that name in the user's environment is never what the trap removes.
+ */
+const SHORT_TMPDIR =
+  `if [ \${#TMPDIR} -ge 60 ]; then afd_link=$(mktemp -d /tmp/afd-XXXXXX) && ` +
+  `ln -s "$TMPDIR" "$afd_link/t" && export TMPDIR="$afd_link/t"; true; fi`;
+
+/**
  * A Windows path as WSL sees it (AFD-75): `C:\x` is `/mnt/c/x`, and a path inside a distribution
  * (`\\wsl$\Ubuntu\home`, `\\wsl.localhost\Ubuntu\home`) is `/home`. Anything else stays as it is.
  */
@@ -463,8 +475,8 @@ export function runProcess(
   // of its own, removed on every exit, so a stopped run leaves none of them behind.
   const own = !inContainer && !(env.kind === 'ssh' && env.container);
   if (own) {
-    setup.push('mkdir -p "$TMPDIR"');
-    temps.push('"$TMPDIR"');
+    setup.push('afd_link=', 'mkdir -p "$TMPDIR"', SHORT_TMPDIR);
+    temps.push('"$ANSIBLE_LOCAL_TEMP"', '"$afd_link"');
   }
   if (request.vault) {
     setup.push(

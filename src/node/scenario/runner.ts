@@ -2,13 +2,24 @@
 // SCENARIO build of the flow (every step as its stub), a local-connection inventory and the extra
 // vars go into a folder of their own; ansible-playbook runs in the environment as any run does
 // (runProcess), and its routing events say where each host ended.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import type { GenerateResult } from '../../core/engine/types';
 import type { FlowDocument } from '../../core/flow/types';
 import { insidePaths, type ProcessSpec, runProcess } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { summarizeRun } from '../../core/run/events';
+import { reasonOf } from '../../core/run/reason';
 import {
   judge,
   type Scenario,
@@ -67,13 +78,23 @@ export interface ScenarioRunOptions {
 /** The folder an EE image writes the events into, inside a scenario's folder (AFD-159). */
 const EVENTS = 'events';
 
-/** AFD-159: a name that is not text (a number, nothing) still names a folder. */
-const slug = (name: unknown) =>
-  String(name ?? '')
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-|-$/g, '')
-    .slice(0, 40) || 'scenario';
+/** A scenario's folder: its place in the file and six characters of `mkdtemp`. */
+const FOLDER = /^\d+-[A-Za-z0-9]{6}$/;
+const DAY_MS = 86_400_000;
+
+/** The folders of runs that were killed before they could remove them. */
+function dropOld(workDir: string): void {
+  if (!existsSync(workDir)) return;
+  for (const name of readdirSync(workDir)) {
+    const dir = join(workDir, name);
+    try {
+      if (FOLDER.test(name) && Date.now() - statSync(dir).mtimeMs > DAY_MS)
+        rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another run removed it, or it is not ours to remove.
+    }
+  }
+}
 
 /** Runs one process to its end, feeding its output to `log`; resolves with the exit code. */
 async function exec(
@@ -124,9 +145,10 @@ async function runOne(
   index: number,
   log: (line: string) => void,
 ): Promise<ScenarioResult> {
-  const dir = join(o.workDir, `${index + 1}-${slug(s.name)}`);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
+  // AFD-511: short, whatever the scenario is called: the engine's sockets have room for about 100
+  // characters. Its own for each run: WSL and an SSH host name their folders after it.
+  mkdirSync(o.workDir, { recursive: true });
+  const dir = mkdtempSync(join(o.workDir, `${index + 1}-`));
   // AFD-159: Ansible loads plugins, group_vars and host_vars from beside the playbook and the
   // inventory, so no other user may write here (0777 let one swap them in on a shared CI host).
   // An EE image runs as a user of its own, which only reads here and writes the events into
@@ -172,7 +194,12 @@ async function runOne(
       },
       `afd-scenario-${Date.now().toString(36)}-${index}`,
     );
-    const rc = await exec(spec, log, o.timeoutMs ?? 300_000, o.signal, o.execute);
+    const why = reasonOf();
+    const heard = (line: string) => {
+      why.take(line);
+      log(line);
+    };
+    const rc = await exec(spec, heard, o.timeoutMs ?? 300_000, o.signal, o.execute);
     const events = join(dir, eventsDir ?? '', 'events.jsonl');
     if (ssh) {
       await fetchRunFile(ssh, dir, `${eventsDir ? `${eventsDir}/` : ''}events.jsonl`, events);
@@ -181,16 +208,18 @@ async function runOne(
     const text = existsSync(events) ? readFileSync(events, 'utf8') : '';
     if (o.signal?.aborted) return judge(o.doc, s, undefined, 'Cancelled');
     // 2: hosts failed in the outcome play, as a scenario with failures expects.
-    if (!text.trim() || rc === null || ![0, 2, 4].includes(rc))
+    if (!text.trim() || rc === null || ![0, 2, 4].includes(rc)) {
+      const reason = why.reason();
       return {
         ...judge(
           o.doc,
           s,
           text.trim() ? summarizeRun(text, generated.routes) : undefined,
-          `ansible-playbook ended with ${rc ?? 'an error'}${text.trim() ? '' : ' before any routing event'}`,
+          `ansible-playbook ended with ${rc ?? 'an error'}${text.trim() ? '' : ' before any step ran'}${reason ? `: ${reason}` : ''}`,
         ),
         engine: 'ansible',
       };
+    }
     return { ...judge(o.doc, s, summarizeRun(text, generated.routes)), engine: 'ansible' };
   } catch (e) {
     // AFD-159: a scenario that cannot be staged fails alone; the others still run.
@@ -214,6 +243,7 @@ export async function runScenarios(o: ScenarioRunOptions): Promise<ScenarioResul
   const out = o.log ?? (() => undefined);
   const log = mask ? (line: string) => out(mask(line)) : out;
   const results: ScenarioResult[] = [];
+  dropOld(o.workDir);
   if (o.commit) log(`# Scenarios at ${o.commit}`);
   for (const [i, s] of o.file.scenarios.entries()) {
     // AFD-159: checkScenarios reports an entry that is no map; a run without the check skips it.

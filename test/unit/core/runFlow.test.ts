@@ -20,6 +20,8 @@ import type { RunView } from '../../../src/core/protocol';
 import type { ProcessSpec } from '../../../src/core/run/command';
 import type { Environment } from '../../../src/core/run/environment';
 import { summarizeRun } from '../../../src/core/run/events';
+import { reasonOf } from '../../../src/core/run/reason';
+import { redactPlain } from '../../../src/core/run/redact';
 import { auditFile } from '../../../src/node/run/audit';
 import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
@@ -231,6 +233,22 @@ describe('AFD-271: runFlow without VS Code', () => {
       }),
     });
     await expect(pending).resolves.toMatchObject({ state: 'error', errorCode: 'cancelled' });
+  });
+
+  // AFD-511: Ansible's own reason, without what the run hides.
+  it('says why Ansible ended before its first event', () => {
+    const of = (...lines: string[]) => {
+      const r = reasonOf();
+      for (const l of lines) r.take(l);
+      return r.reason();
+    };
+    expect(
+      of("[ERROR]: the role 'nope' was not found in /repo/roles", 'Origin: /repo/a.yml:2:11'),
+    ).toBe("the role 'nope' was not found in /repo/roles");
+    expect(of('ERROR! Unexpected Exception', '[WARNING]: later')).toBe('Unexpected Exception');
+    expect(of('sh: 1: ansible-playbook: not found')).toBe('sh: 1: ansible-playbook: not found');
+    expect(of('[WARNING]: no inventory', 'PLAY [all] *****')).toBeUndefined();
+    expect(redactPlain('bad key s3cret', ['s3cret'])).toBe('bad key ********');
   });
 
   it('a process that cannot start, or says nothing, is an error with its reason', async () => {

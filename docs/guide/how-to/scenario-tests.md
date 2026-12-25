@@ -53,7 +53,8 @@ now ends at Validate's open failed_hosts; expected Done").
   ("Ansible: passed 5 min ago"), marked _out of date_ once the flow's routing or the scenario
   changes. A status, a position, a note or a step's binding (its module, script or arguments,
   which the stubs never run) is no routing change, nor is the flow's version that saving or the
-  AI tools move.
+  AI tools move. When Ansible ends before any step runs, the scenario is not judged: the row says so
+  with Ansible's own reason.
 - **In Problems:** the file is checked as you type, open or not. Steps, ports, hosts and ends that do
   not exist are errors. A host that runs but has no expectation is a warning: nothing checks where it
   ends. A host the simulation sends elsewhere gets a warning on its `expect` line, and the flow gets
