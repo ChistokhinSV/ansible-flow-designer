@@ -18,6 +18,11 @@ export interface LaunchField {
   secret: boolean;
   /** The text the field starts with: remembered, else the default, else a suggestion. */
   text: string;
+  /**
+   * AFD-498: the value the text was made of, where reading the text again may give another (a list
+   * of maps, null, 1.5): a field left as it was runs with it. Never set on a secret.
+   */
+  value?: unknown;
   /** The host list the start node runs on (`targets`). */
   targets?: boolean;
   /** AFD-95: what the input is for (the flow's words). */
@@ -26,8 +31,15 @@ export interface LaunchField {
 
 /** An input's value as text in a field (the reverse of `parseInput`). */
 export function inputText(value: unknown): string {
-  if (Array.isArray(value))
-    return value.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(', ');
+  if (Array.isArray(value)) {
+    // Items that commas would cut or change are shown as the JSON list they are.
+    const plain = value.every(
+      (v) => typeof v === 'string' && v !== '' && v === v.trim() && !v.includes(','),
+    );
+    return !value.length || (plain && !value[0].startsWith('['))
+      ? value.join(', ')
+      : JSON.stringify(value);
+  }
   if (value !== null && typeof value === 'object') return JSON.stringify(value);
   return value === undefined ? '' : String(value);
 }
@@ -46,14 +58,18 @@ export function launchFields(
   const out: LaunchField[] = [];
   for (const [name, field] of Object.entries(doc.flow.inputs ?? {})) {
     const secret = fieldSecret(name, field);
+    const value = secret
+      ? undefined
+      : inputSuggestion(field, remembered[name], check && suggestLocalhost);
     out.push({
       name,
       type: field?.type,
       required: !!field?.required || field?.type === 'host_list',
       secret,
-      text: secret
-        ? ''
-        : inputText(inputSuggestion(field, remembered[name], check && suggestLocalhost)),
+      text: inputText(value),
+      ...(value === undefined || typeof value === 'string' || field?.type === 'host_list'
+        ? {}
+        : { value }),
       ...(field?.targets ? { targets: true } : {}),
       ...(field?.description ? { description: field.description } : {}),
     });
@@ -146,6 +162,24 @@ export function parsedPreview(type: string | undefined, text: string): string {
   return JSON.stringify(r.value);
 }
 
+/** What a field's text stands for: its own value while it is as it was, else as its type reads. */
+function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput> {
+  const { value } = f;
+  if (value === undefined) return parseInput(f.type, text);
+  if (inputText(value).trim() === text.trim()) return { value };
+  // An input of any kind: a number typed over a number is one, as is a list or a map.
+  if (f.type === undefined || f.type === 'any') {
+    try {
+      const v: unknown = JSON.parse(text);
+      if (v && value && typeof v === typeof value && Array.isArray(v) === Array.isArray(value))
+        return { value: v };
+    } catch {
+      // Text, then.
+    }
+  }
+  return parseInput(f.type, text);
+}
+
 /** Inputs from the dialog's texts; the first field that does not read, by name. */
 export function readFields(
   fields: readonly LaunchField[],
@@ -158,7 +192,7 @@ export function readFields(
       if (f.required) return { error: `${f.name} is required`, field: f.name };
       continue;
     }
-    const r = parseInput(f.type, text);
+    const r = fieldValue(f, text);
     if ('error' in r) return { error: `${f.name}: expected ${r.error}`, field: f.name };
     inputs[f.name] = r.value;
   }

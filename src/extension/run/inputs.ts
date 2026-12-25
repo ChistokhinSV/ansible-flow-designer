@@ -4,6 +4,7 @@
 import * as vscode from 'vscode';
 import { flowInputSecret } from '../../core/flow/secretInput';
 import type { FlowDocument } from '../../core/flow/types';
+import { inputText, parseInput as readInput } from '../../core/run/launch';
 import { inputPrompt, inputSuggestion } from '../../core/run/prompt';
 
 export const inputsKey = (flowId: string) => `afd.inputs.${flowId}`;
@@ -21,21 +22,13 @@ export function parseInput(type: string | undefined, text: string): unknown {
     case 'boolean':
       return /^(true|yes|1)$/i.test(t);
     case 'list':
-    case 'dict':
-      try {
-        return JSON.parse(t);
-      } catch {
-        return t;
-      }
+    case 'dict': {
+      const read = readInput(type, t);
+      return 'error' in read ? t : read.value;
+    }
     default:
       return t;
   }
-}
-
-function showInput(value: unknown): string {
-  if (Array.isArray(value)) return value.join(', ');
-  if (value !== null && typeof value === 'object') return JSON.stringify(value);
-  return value === undefined ? '' : String(value);
 }
 
 /**
@@ -67,16 +60,21 @@ export async function collectInputs(
     // Secret inputs (an imported vault value or prompt, AFD-28; the input's flag, AFD-442) are
     // typed hidden.
     const secret = flowInputSecret(doc, name);
+    const start = secret ? undefined : inputSuggestion(field, remembered[name], check);
     const text = await vscode.window.showInputBox({
       title: `Run ${doc.flow.name}: input "${name}"`,
       prompt: inputPrompt(field?.type, secret, check, field?.description),
-      value: secret ? '' : showInput(inputSuggestion(field, remembered[name], check)),
+      value: inputText(start),
       password: secret,
       ignoreFocusOut: true,
       validateInput: (v) => (v.trim() ? undefined : 'Required'),
     });
     if (text === undefined) return undefined;
-    values[name] = parseInput(field?.type, text);
+    // AFD-498: left as it was, it is the value it was, not what its text reads as.
+    values[name] =
+      start !== undefined && field?.type !== 'host_list' && text === inputText(start)
+        ? start
+        : parseInput(field?.type, text);
   }
   // Remembered for the next run, except secrets: they are asked each time and never stored.
   const plain = ([k]: [string, unknown]) => !flowInputSecret(doc, k);

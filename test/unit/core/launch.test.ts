@@ -149,6 +149,45 @@ describe('readFields', () => {
     ).toEqual({ error: 'retries: expected a whole number', field: 'retries' });
   });
 
+  it('a value nobody edited runs as it is (AFD-498)', () => {
+    const inputs = {
+      vlans: {
+        type: 'list',
+        default: [
+          { id: 10, name: 'users' },
+          { id: 20, name: 'voice' },
+        ],
+      },
+      words: { type: 'list', default: ['a, b', 'c'] },
+      flags: { type: 'list', default: [false] },
+      names: { type: 'list', default: ['a', 'b'] },
+      nothing: { type: 'any', default: null },
+      ratio: { type: 'any', default: 1.5 },
+    };
+    const odd = launchFields({ flow: { inputs } } as unknown as FlowDocument, {}, false);
+    const values = Object.fromEntries(Object.entries(inputs).map(([n, f]) => [n, f.default]));
+    expect(readFields(odd, {})).toEqual({ inputs: values });
+    // Edited: a list is JSON where commas would cut it, a number stays one.
+    const text = Object.fromEntries(odd.map((f) => [f.name, f.text]));
+    expect(text).toMatchObject({ words: '["a, b","c"]', names: 'a, b' });
+    const edited = {
+      vlans: `${text.vlans?.replace('voice', 'phones')}`,
+      ratio: '2.5',
+      nothing: 'x',
+    };
+    expect(readFields(odd, edited)).toEqual({
+      inputs: {
+        ...values,
+        vlans: [
+          { id: 10, name: 'users' },
+          { id: 20, name: 'phones' },
+        ],
+        ratio: 2.5,
+        nothing: 'x',
+      },
+    });
+  });
+
   it('checkInputs counts the hosts while other fields are empty; only a host list holds it (AFD-91)', () => {
     // Round 2 (S5): devices set, ntp_servers still empty.
     expect(checkInputs(fields, { timezone: 'UTC', devices: 'lab' })).toEqual({
