@@ -117,6 +117,12 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   another host (`run_once`) or ran on its own target, or when its playbook has no play for the host.
 - A task of it that failed verifies nothing either, also when the failure was ignored
   (`ignore_errors`) or rescued inside a role or a subflow.
+- A verifying step that changed the device itself verifies nothing, unless a later task of the same
+  step looked at the device and changed nothing. This holds for a role, a playbook (also its
+  handlers) and a subflow too. A verifying subflow, role or playbook should end with its check.
+- A command, shell or script task cannot say whether it changed anything. When it is all the
+  verifying step did on the device, it counts as the check. Beside other tasks, end with one that only
+  reads, or give each command `changed_when: false`.
 - A flow with a rollback and no verifying step gets the note `rollback-not-verified`. Accept it
   when nothing can be checked.
 - The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.

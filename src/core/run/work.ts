@@ -9,6 +9,11 @@
 //   a check VERIFIES a host    it worked there, got to its end, no task of it failed (an ignored or
 //                              rescued failure is one), and it started after the last change (or
 //                              rollback) ended there. When the order is not known, it verifies nothing.
+//   a check's OWN CHANGE       is a change like any other (AFD-509): the check verifies the host only
+//                              when a later task of it looked at the host and changed nothing. A
+//                              command never says whether it changed anything: when it is all the
+//                              check did on the host, the author's mark says it is the check;
+//                              beside other tasks only `changed_when` or a later look can tell.
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
 //                              change decided by changed_when); or the step was cut off. A task
@@ -44,6 +49,15 @@ export interface WorkGroup {
   cut?: true;
   /** A task of it was left running in the background, and nothing saw it end. */
   going?: true;
+  /**
+   * AFD-509: a task that may have changed the host, and no later task of the step looked at it.
+   * `command`: it is a module that cannot say whether it changed anything.
+   */
+  open?: 'changed' | 'command';
+  /** A task of the step looked at the host and changed nothing. */
+  looked?: true;
+  /** How many of its tasks worked on the host itself (an assert or a set_fact does not). */
+  acts?: number;
 }
 
 export interface RunWork {
@@ -52,6 +66,8 @@ export interface RunWork {
    * run read without them (AWX, an older callback) leaves more unknown.
    */
   told?: true;
+  /** AFD-509: the groups say `open`, `looked` and `acts`; a run kept from before does not. */
+  looks?: true;
   /** Per step; `''` holds the work no step can be named for. */
   steps: Record<Ulid, WorkGroup[]>;
 }
@@ -93,6 +109,20 @@ const FRAME = new Set([
   'set_stats',
 ]);
 
+/** Those that say nothing of a device as it is now: they only wait, gather or judge what was read. */
+const NO_LOOK = new Set([
+  'assert',
+  'async_status',
+  'debug',
+  'fail',
+  'gather_facts',
+  'pause',
+  'set_fact',
+  'setup',
+  'validate_argument_spec',
+  'wait_for_connection',
+]);
+
 const shortName = (ref: string) => ref.trim().split('.').at(-1) ?? '';
 const builtin = (ref: string) => /^\s*((ansible\.(builtin|legacy)\.)?[a-z_]+)\s*$/.test(ref);
 
@@ -111,6 +141,10 @@ export const isOpaque = (action: string): boolean =>
   /^(raw|script|expect|uri|win_uri|psexec|telnet|command|shell)$|_(command|shell)$/.test(
     shortName(action),
   );
+
+/** AFD-509: a task that works on the device itself, to change it or to look at it. */
+export const isOnDevice = (action: string): boolean =>
+  !(builtin(action) && (FRAME.has(shortName(action)) || NO_LOOK.has(shortName(action))));
 
 /**
  * The tasks the generator puts around a step's own: `[key] route ok_hosts`, `[key] TODO`. The
@@ -135,6 +169,9 @@ export interface HostWork {
   real: boolean;
   done: boolean;
   cut: boolean;
+  open?: 'changed' | 'command';
+  looked: boolean;
+  acts: number;
   /** Read from the ports and the flow: the run did not record this step's work. */
   guessed: boolean;
 }
@@ -177,6 +214,17 @@ const hidesTasks = (impl: ImplBinding) =>
   impl.kind === 'playbook' ||
   (impl.kind === 'module' && /^(include|import)_(tasks|role)$/.test(shortName(impl.ref)));
 
+/** AFD-509: whether these parts of a check leave a change of its own that it did not look at. */
+function leavesChange(parts: readonly HostWork[]): boolean {
+  const acts = parts.reduce((sum, w) => sum + w.acts, 0);
+  return parts.some(
+    (w) =>
+      !!w.open &&
+      !(w.open === 'command' && acts === 1) &&
+      !parts.some((later) => later.looked && later.first > w.last),
+  );
+}
+
 export interface WorkReader {
   /** The run recorded its work in full: a step without any never started for the host. */
   told: boolean;
@@ -212,6 +260,27 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       Object.entries(byPort ?? {}).some(([p, hosts]) => port(p) && hosts.includes(host)),
     );
   const nodeOf = (id: Ulid) => model.nodes.get(id)?.node;
+
+  /**
+   * What a step's work left on the host unseen, for a run whose events do not say it: from the
+   * flow, and whether the step reported a change (AFD-509).
+   */
+  const leftBy = (
+    impl: ImplBinding | null | undefined,
+    reported: boolean,
+    trace: boolean,
+  ): Pick<HostWork, 'open' | 'looked' | 'acts'> => {
+    if (!impl) return { looked: false, acts: 0 };
+    const acts = 1;
+    const seen = { looked: impl.kind !== 'module' || isOnDevice(impl.ref), acts };
+    if (hidesTasks(impl)) return trace ? { open: 'changed', looked: false, acts } : seen;
+    if (onlyReads(impl)) return seen;
+    const decided = 'changed_when' in keywordsOf(impl);
+    const command = impl.kind === 'script' || isOpaque(impl.ref);
+    if (command && !decided) return { open: 'command', looked: false, acts };
+    // A module that can tell and was not let: what it did is not known.
+    return reported || (decided && !command) ? { open: 'changed', looked: false, acts } : seen;
+  };
 
   /** A step the run did not record the work of, from the ports and the flow. */
   const guess = (id: Ulid, node: FlowNode, host: string): HostWork | undefined => {
@@ -255,8 +324,29 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       real: trace && (forReal.has(id) || unknown.has(id) || (!!impl && hidesTasks(impl))),
       done: out,
       cut: false,
+      ...(skipped ? { looked: false, acts: 0 } : leftBy(impl, changed, trace)),
+      ...(going ? { open: 'changed' } : {}),
       guessed: true,
     };
+  };
+
+  /** Whether the step reported a change; in a rolling subflow the run says it of the subflow. */
+  const reportedAt = (id: Ulid | undefined, host: string): boolean => {
+    if (!summary.changed || !id) return !summary.changed;
+    const up = model.levels.get(model.nodes.get(id)?.level ?? '')?.parent;
+    return !!summary.changed[id]?.includes(host) || reportedAt(up, host);
+  };
+
+  /** What a recorded step left unseen: its own events say it, or the flow where they cannot. */
+  const leftAt = (id: Ulid, host: string, g: WorkGroup) => {
+    if (g.going) return { open: 'changed' as const, looked: false, acts: g.acts ?? 1 };
+    const impl = nodeOf(id)?.impl;
+    const plain = !!impl && !hidesTasks(impl);
+    // A task of a role that hides its changed_when is known only where the events say so.
+    if (summary.work?.looks && (told || !plain))
+      return { open: g.open, looked: !!g.looked, acts: g.acts ?? 0 };
+    if (!g.did && !g.bad) return { looked: false, acts: 0 };
+    return leftBy(impl, reportedAt(id, host), !!g.trace);
   };
 
   const recordedAt = (id: Ulid, host: string): HostWork | undefined => {
@@ -274,6 +364,7 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       real: !!g.real,
       done: !!g.done,
       cut: !!g.cut,
+      ...leftAt(id, host, g),
       guessed: false,
     };
   };
@@ -309,6 +400,9 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       real: mayAct(id, 'check'),
       done: out,
       cut: !out,
+      ...(mayAct(id, 'real') ? { open: 'changed' as const } : {}),
+      looked: false,
+      acts: 0,
       guessed: true,
     };
   };
@@ -348,6 +442,9 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       real: some((w) => w.real),
       done: left(id, host) && parts.every((w) => w.done),
       cut: some((w) => w.cut),
+      ...(leavesChange(parts) ? { open: 'changed' } : {}),
+      looked: some((w) => w.looked),
+      acts: parts.reduce((sum, w) => sum + w.acts, 0),
       guessed: some((w) => w.guessed),
     };
   };
@@ -380,6 +477,8 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     const node = nodeOf(id);
     const w = node && !node.disabled ? of(id, host) : undefined;
     if (!w?.did || w.bad || w.cut || !w.done) return false;
+    // AFD-509: what the check itself did last is not checked by it.
+    if (leavesChange([w])) return false;
     // It left by a port that is not a failure. A host the step only worked on (its own target)
     // leaves by none.
     if (left(id, host) && !left(id, host, (p) => !isFailPort(p))) return false;
