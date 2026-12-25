@@ -10,6 +10,7 @@ import { deleteKey, renameKey, setIn } from '../yaml/ops';
 import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
+import { typedValue } from '../yaml/typed';
 import { expandRange, isStatic, type SourceKind } from './origins';
 
 export interface InventoryFile {
@@ -97,9 +98,22 @@ function iniLines(text: string): IniLine[] {
 
 /**
  * A comment after a host and its variables. Only `#` starts one there: `;` is a comment at the
- * start of a line, and after a host Ansible reads it as a (broken) variable.
+ * start of a line, and after a host Ansible reads it as a (broken) variable. With the space before
+ * it; a `#` inside quotes is part of the value.
  */
-const HOST_COMMENT = /\s+#.*$/;
+function hostComment(raw: string): string {
+  let quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i] as string;
+    if (quote) {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === quote) quote = '';
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '#' && /\s/.test(raw[i - 1] ?? ''))
+      return raw.slice(raw.slice(0, i).trimEnd().length);
+  }
+  return '';
+}
 
 const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
@@ -146,14 +160,57 @@ function iniAdd(
   return out;
 }
 
-/** A value on an INI line: plain when it can be, quoted when it has spaces or a comment sign. */
-function iniValue(value: unknown): string | undefined {
+// AFD-507: Ansible reads an INI value as a Python literal when it is one: 0x1F is 31, `1,2` a list
+// and True a yes, while true, no, 0644 and 23:00 are text. On a host's line it takes the quotes off
+// first, so text that looks like a literal needs quotes inside the quotes there.
+const PY_ATOM = String.raw`(?:[-+]*(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][-+]?\d+)?[jJ]?)|None|True|False|[bBrRuU]{0,2}(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"))`;
+const PY_WORD = new RegExp(`^${PY_ATOM}(?:\\s*,\\s*${PY_ATOM})*\\s*,?$`);
+const PY_COLLECTION = new RegExp(`^[[{(](?:${PY_ATOM}|[\\s,:[\\]{}()])*[\\]})]$`);
+const PY_COMPLEX = /^[-+.\d_eE\s]+[jJ]$/;
+const pyLiteral = (text: string): boolean => {
+  // Python's own comment too: `5 # five` is 5.
+  const s = text.replace(/\s*#.*$/, '').trim();
+  return (
+    (PY_WORD.test(s) || PY_COLLECTION.test(s) || PY_COMPLEX.test(s)) && !/^0\d*[1-9]\d*$/.test(s)
+  );
+};
+
+/**
+ * A value on an INI line, for a host's line or a `:vars` section: plain when it can be, quoted when
+ * it has spaces or a comment sign, or would be read as something else than the text it is.
+ */
+function iniValue(value: unknown, onHost: boolean): string | undefined {
+  if (value instanceof IniWord) return value.word;
   if (value === null || value === undefined) return '';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
   if (typeof value === 'number') return String(value);
   if (typeof value !== 'string') return undefined;
   if (/[\r\n]/.test(value)) return undefined;
-  return /[\s#;"'=]/.test(value) || value === '' ? JSON.stringify(value) : value;
+  const literal = pyLiteral(value);
+  if (onHost && literal) {
+    const python = `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+    return `"${python.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  }
+  // Unquoted on a host's line, a backslash is dropped.
+  const quote = literal || value === '' || /[\s#;"'=]/.test(value);
+  return quote || (onHost && value.includes('\\')) ? JSON.stringify(value) : value;
+}
+
+/** The text inside the quotes, or undefined when `s` is not one quoted text. */
+function unquoted(s: string): string | undefined {
+  if (/^"(?:\\.|[^"\\])*"$/.test(s)) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return /^'(?:\\.|[^'\\])*'$/.test(s) ? s.slice(1, -1).replace(/\\(['\\])/g, '$1') : undefined;
+}
+
+/** An INI word carried as it is written, for a value this file does not read as Ansible does. */
+class IniWord {
+  constructor(readonly word: string) {}
 }
 
 /** `key=value` words of a host line, quotes kept together. */
@@ -292,15 +349,28 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
     }
     case 'set_var':
     case 'remove_var': {
-      const value = op.op === 'set_var' ? iniValue(op.value) : '';
+      const value = op.op === 'set_var' ? iniValue(op.value, !op.group) : '';
       if (value === undefined)
         return {
           error: `An INI inventory holds simple values on a line: put ${op.key} in host_vars/ or group_vars/, or use a YAML inventory`,
         };
+      /** The text of a list typed over the list: written, it would be a text and not the list. */
+      const overList = (old: string) =>
+        op.op === 'set_var' &&
+        typeof op.value === 'string' &&
+        pyLiteral(op.value) &&
+        iniRead(old, !op.group).raw !== undefined
+          ? {
+              error: `${op.key} is a list or a map written on an INI line: change it in the file, or put it in host_vars/ or group_vars/`,
+            }
+          : undefined;
       if (op.group) {
         const at = lines.findIndex(
           (l) => l.group === op.group && l.section === 'vars' && l.name === op.key,
         );
+        const old = lines[at]?.raw;
+        const refused = old && overList(old.slice(old.indexOf('=') + 1).trim());
+        if (refused) return refused;
         if (op.op === 'remove_var') {
           if (at < 0) return { error: `${op.key} is not written for ${op.group} in ${file.path}` };
           lines = lines.filter((_, i) => i !== at);
@@ -321,12 +391,14 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
       let done = false;
       for (const i of at) {
         const l = lines[i] as IniLine;
-        const comment = HOST_COMMENT.exec(l.raw)?.[0] ?? '';
+        const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         const indent = /^\s*/.exec(body)?.[0] ?? '';
         const words = iniWords(body.trim().slice(host.length));
         const found = words.findIndex((w) => w.startsWith(`${op.key}=`));
         if (found < 0) continue;
+        const refused = overList((words[found] as string).slice(op.key.length + 1));
+        if (refused) return refused;
         if (op.op === 'remove_var') words.splice(found, 1);
         else words[found] = `${op.key}=${value}`;
         lines[i] = { ...l, raw: `${indent}${[host, ...words].join(' ')}${comment}` };
@@ -338,7 +410,7 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
           return { error: `${op.key} is not written for ${host} in ${file.path}` };
         const i = at[0] as number;
         const l = lines[i] as IniLine;
-        const comment = HOST_COMMENT.exec(l.raw)?.[0] ?? '';
+        const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         lines[i] = { ...l, raw: `${body.trimEnd()} ${op.key}=${value}${comment}` };
       }
@@ -566,6 +638,10 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
     }
     case 'set_var':
     case 'remove_var': {
+      if (op.op === 'set_var' && op.value instanceof IniWord)
+        return {
+          error: `${op.key} is written the INI way (${op.value.word}): move it to ${file.path} in the files`,
+        };
       let mapPath: Path;
       let now: unknown;
       let who: string;
@@ -767,7 +843,12 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
         { op: 'remove_host', host: op.host, group: op.from },
         { op: 'add_host', host: op.host, group: op.to },
         ...carried.map(
-          (v): InventoryOp => ({ op: 'set_var', host: op.host, key: v.key, value: v.value }),
+          (v): InventoryOp => ({
+            op: 'set_var',
+            host: op.host,
+            key: v.key,
+            value: v.raw === undefined ? v.value : new IniWord(v.raw),
+          }),
         ),
       ];
       for (const step of steps) {
@@ -850,6 +931,8 @@ export interface VarEntry {
   value?: unknown;
   /** The value is vault-encrypted: never shown, never edited here. */
   vaulted?: true;
+  /** In an INI file: the word as written, when `value` is only its text (a list, a map). */
+  raw?: string;
   file: string;
   /** Zero-based line. */
   line: number;
@@ -881,19 +964,21 @@ function yamlMapVars(file: string, text: string, path: Path): VarEntry[] {
   return out;
 }
 
-/** A word of an INI line as data, the way the INI inventory plugin reads simple values. */
-function iniRead(word: string): unknown {
-  if (/^".*"$/.test(word)) {
-    try {
-      return JSON.parse(word);
-    } catch {
-      return word.slice(1, -1);
-    }
-  }
-  if (/^'.*'$/.test(word)) return word.slice(1, -1);
-  if (/^-?\d+$/.test(word)) return Number(word);
-  if (/^(true|false)$/i.test(word)) return word.toLowerCase() === 'true';
-  return word;
+/**
+ * A word of an INI line as data, the way the INI inventory plugin reads it. A list, a map or another
+ * literal this does not read is its text, with `raw`: the word as written, to carry it unchanged.
+ */
+function iniRead(word: string, onHost: boolean): Pick<VarEntry, 'value' | 'raw'> {
+  const s = (onHost ? unquoted(word) : undefined) ?? word;
+  const text = unquoted(s);
+  if (text !== undefined) return { value: text };
+  if (s === 'True' || s === 'False') return { value: s === 'True' };
+  if (s === 'None') return { value: null };
+  if (!pyLiteral(s)) return { value: s };
+  const digits = s.replaceAll('_', '').replace(/^[-+]/, '');
+  const n = /^[-+]{2}/.test(s) ? Number.NaN : Number(digits) * (s.startsWith('-') ? -1 : 1);
+  if (Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n))) return { value: n };
+  return { value: s, raw: word };
 }
 
 /** The variables written in the inventory files themselves for a host or a group. */
@@ -942,7 +1027,7 @@ export function inlineVars(
           const at = l.raw.indexOf('=');
           push({
             key: l.name,
-            value: iniRead(l.raw.slice(at + 1).trim()),
+            ...iniRead(l.raw.slice(at + 1).trim(), false),
             file: file.path,
             line: i,
           });
@@ -955,7 +1040,7 @@ export function inlineVars(
           names(l.name)
         ) {
           const body = l.raw
-            .replace(HOST_COMMENT, '')
+            .slice(0, l.raw.length - hostComment(l.raw).length)
             .trim()
             .slice((l.name ?? '').length);
           for (const word of iniWords(body)) {
@@ -963,7 +1048,7 @@ export function inlineVars(
             if (at > 0)
               push({
                 key: word.slice(0, at),
-                value: iniRead(word.slice(at + 1)),
+                ...iniRead(word.slice(at + 1), true),
                 file: file.path,
                 line: i,
               });
@@ -1025,18 +1110,11 @@ export function removeVarInFile(text: string, key: string): string | { error: st
 }
 
 /**
- * What the user typed for a value, as data: YAML as it would be in a variables file (`10`, `true`,
- * `[a, b]`, `{k: v}`), else the text itself.
+ * What the user typed for a value, as data: a number, true or false, a list `[a, b]` or a map
+ * `{k: v}`, else the text itself (AFD-507). `was`: the value it replaces, so that text stays text.
  */
-export function parseValue(text: string): unknown {
-  const t = text.trim();
-  if (t === '') return '';
-  try {
-    const v = parseAnsibleValue(t) as unknown;
-    return v === undefined ? t : v;
-  } catch {
-    return t;
-  }
+export function parseValue(text: string, was?: unknown): unknown {
+  return typedValue(text, was);
 }
 
 /** A value on one line, for the view: strings as they are, the rest as compact YAML-like JSON. */

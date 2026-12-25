@@ -14,6 +14,10 @@ describe('flow input defaults', () => {
     expect(defaultValue('list', 'trust, untrust\ndmz')).toEqual({
       value: ['trust', 'untrust', 'dmz'],
     });
+    // AFD-507: typed text, not what YAML makes of it.
+    expect(defaultValue('any', '23:00')).toEqual({ value: '23:00' });
+    expect(defaultValue('any', '15')).toEqual({ value: 15 });
+    expect(defaultValue('any', '15', '0600')).toEqual({ value: '15' });
     expect(defaultValue('dict', '{site: fra1}')).toEqual({ value: { site: 'fra1' } });
     expect(defaultValue('dict', 'fra1')).toEqual({ problem: 'A map, like {site: fra1}' });
     expect(defaultValue('any', '42')).toEqual({ value: 42 });

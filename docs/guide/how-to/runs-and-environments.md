@@ -235,8 +235,11 @@ saved, and the view reads it again.
   (`sw-01: 192.0.2.11` instead of `ansible_host: 192.0.2.11` under it): Ansible then leaves out the
   group, or the whole file, and the hosts are missing.
 - **Variables** show under their host or group, each with where it is written: the inventory file,
-  or a file in `host_vars/` or `group_vars/`. A value is typed as it would be in YAML: text, a
-  number, `true`, a list `[a, b]`, a mapping `{k: v}`. A host of a range also shows the variables
+  or a file in `host_vars/` or `group_vars/`. A plain number (`120`, `1.5`), `true` or `false`, a
+  list `[a, b]` and a mapping `{k: v}` are that; anything else you type is text and is written so
+  that Ansible reads that text (`23:00`, `0644`, `no`, `1.10`). A value that was text stays text,
+  also when you type `120` over it: to make it a number, change it in the file. Over a yes or no,
+  `no` is false. A host of a range also shows the variables
   written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
   `host_vars/` for that host.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that

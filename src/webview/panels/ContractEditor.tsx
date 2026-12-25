@@ -530,7 +530,7 @@ function DefaultField({
         validate={(t) => defaultValue(type, t).problem}
         onCommit={(t) => {
           const next = { ...field } as ContractField;
-          const read = defaultValue(type, t);
+          const read = defaultValue(type, t, field.default);
           if (read.value === undefined) delete next.default;
           else {
             next.default = read.value;
