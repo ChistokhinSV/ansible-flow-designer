@@ -43,8 +43,9 @@ const MCP_BUDGET = 1344 * 1024;
 // crossed it at 1,477 KB: the product owner raised it to 1,536 KB.
 const EXTENSION_BUDGET = 1536 * 1024;
 // AFD-464: summaries rendered as the server's pages do (marked and DOMPurify, about 62 KB) took
-// the webview to 1,262 KB: the product owner raised its budget to 1,280 KB.
-const WEBVIEW_BUDGET = 1280 * 1024;
+// the webview to 1,262 KB: the product owner raised its budget to 1,280 KB. Keeping typed text when
+// a save is refused (AFD-505) crossed it at 1,284 KB: the product owner raised it to 1,312 KB.
+const WEBVIEW_BUDGET = 1312 * 1024;
 
 /** Fails a production build when a bundle grew past its budget. */
 function checkBudget(file, budget) {
