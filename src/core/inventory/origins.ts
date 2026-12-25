@@ -89,10 +89,22 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
   return out;
 }
 
-/** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
-export function yamlEntries(file: string, text: string): OriginEntry[] {
+interface YamlSource {
+  lines: LineCounter;
+  doc: ReturnType<typeof parseDocument>;
+}
+
+function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines });
+  return { lines, doc: parseDocument(text, { lineCounter: lines }) };
+}
+
+/** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
+export function yamlEntries(
+  file: string,
+  text: string,
+  { lines, doc }: YamlSource = yamlSource(text),
+): OriginEntry[] {
   const out: OriginEntry[] = [];
   const lineOf = (node: unknown): number => {
     const at = (node as { range?: [number, number, number] } | null)?.range?.[0];
@@ -141,9 +153,11 @@ const scalarText = (node: unknown): string => {
  * only in a warning of its own. The usual one is a value where a mapping belongs (a host given
  * its address directly). Found here so the view can point at the line.
  */
-export function yamlProblems(file: string, text: string): InventoryProblem[] {
-  const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines });
+export function yamlProblems(
+  file: string,
+  text: string,
+  { lines, doc }: YamlSource = yamlSource(text),
+): InventoryProblem[] {
   const at = (node: unknown): number => {
     const start = (node as { range?: [number, number, number] } | null)?.range?.[0];
     return start === undefined ? 0 : lines.linePos(start).line - 1;
@@ -242,16 +256,35 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
   return out;
 }
 
-export function sourceProblems(file: string, text: string, kind: SourceKind): InventoryProblem[] {
+/** The entries of a source and what Ansible refuses in it, from one parse (AFD-485). */
+export function readSource(
+  file: string,
+  text: string,
+  kind: SourceKind,
+): { entries: OriginEntry[]; problems: InventoryProblem[] } {
+  const orNone = <T>(read: () => T[]): T[] => {
+    try {
+      return read();
+    } catch {
+      return [];
+    }
+  };
+  if (kind === 'ini')
+    return {
+      entries: orNone(() => iniEntries(file, text)),
+      problems: orNone(() => iniProblems(file, text)),
+    };
+  if (kind !== 'yaml') return { entries: [], problems: [] };
+  let source: YamlSource;
   try {
-    return kind === 'yaml'
-      ? yamlProblems(file, text)
-      : kind === 'ini'
-        ? iniProblems(file, text)
-        : [];
+    source = yamlSource(text);
   } catch {
-    return [];
+    return { entries: [], problems: [] };
   }
+  return {
+    entries: orNone(() => yamlEntries(file, text, source)),
+    problems: orNone(() => yamlProblems(file, text, source)),
+  };
 }
 
 export function sourceEntries(file: string, text: string, kind: SourceKind): OriginEntry[] {

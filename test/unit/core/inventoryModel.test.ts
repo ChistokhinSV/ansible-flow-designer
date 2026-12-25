@@ -6,6 +6,7 @@ import { deepMaskedValue, maskedValue, secretName } from '../../../src/core/inve
 import { type InventoryFs, readInventory } from '../../../src/core/inventory/files';
 import { inventoryModel } from '../../../src/core/inventory/model';
 import { planInventoryChanges } from '../../../src/core/inventory/plan';
+import { buildVarIndex } from '../../../src/core/inventory/varIndex';
 
 const INI = [
   '# Fictional lab: edge switches and one firewall',
@@ -304,4 +305,56 @@ describe('planInventoryChanges', () => {
     ]);
     expect('error' in r && r.error).toMatch(/vault-encrypted/);
   });
+});
+
+// AFD-485: the YAML was parsed again for each host and group: 1,000 hosts took over a minute, with
+// the process blocked. The limit is far above what it takes now (under a second) and far below that.
+describe('a YAML inventory of 1,000 hosts', () => {
+  const LIMIT_MS = 15_000;
+  const groups = 20;
+  const lines = ['all:', '  vars: &common', '    site: lab', '    mode: 0640', '  children:'];
+  for (let g = 0; g < groups; g++) {
+    lines.push(`    rack_${g}:`, `      vars: {rack: ${g}}`, '      hosts:');
+    for (let i = 0; i < 49; i++)
+      lines.push(`        sw-${g}-${i}:`, `          ansible_host: 192.0.2.${i}`);
+  }
+  lines.push('    lab:', '      vars: *common', '      hosts:', '        fw-[01:20]:');
+  lines.push('          role: &role {name: edge}', '          copy: *role');
+  const files = { 'hosts.yml': `${lines.join('\n')}\n`, 'host_vars/fw-02.yml': 'role: core\n' };
+
+  it('is read in seconds, for the model and for the variables of a flow', async () => {
+    const start = performance.now();
+    const data = await readInventory(fsOf(files), 'hosts.yml');
+    const m = inventoryModel(data);
+    const index = await buildVarIndex(fsOf(files), {
+      inventory: 'hosts.yml',
+      roles: [],
+      files: [],
+      budgetMs: LIMIT_MS,
+    });
+    expect(performance.now() - start).toBeLessThan(LIMIT_MS);
+    expect(m.hosts).toHaveLength(1000);
+    expect(index.cut).toBeUndefined();
+    expect(index.defs.ansible_host).toHaveLength(groups * 49);
+
+    const line = (text: string) => lines.indexOf(text);
+    const vars = (name: string) =>
+      m.hosts.find((h) => h.name === name)?.vars?.map((v) => [v.key, v.value, v.line, !v.readOnly]);
+    expect(vars('sw-19-48')).toEqual([
+      ['ansible_host', '192.0.2.48', line('        sw-19-48:') + 1, true],
+    ]);
+    // A range gives each of its hosts its variables; host_vars/ wins.
+    const at = line('        fw-[01:20]:');
+    expect(vars('fw-01')?.map((v) => [v[0], v[2], v[3]])).toEqual([
+      ['role', at + 1, false],
+      ['copy', at + 2, false],
+    ]);
+    expect(vars('fw-02')?.map((v) => v[0])).toEqual(['role', 'copy']);
+    expect(vars('fw-02')?.[0]).toEqual(['role', 'core', 0, true]);
+    const all = m.groups.find((g) => g.name === 'all');
+    expect(all?.vars.map((v) => [v.key, v.value])).toEqual([
+      ['site', 'lab'],
+      ['mode', 0o640],
+    ]);
+  }, 200_000);
 });

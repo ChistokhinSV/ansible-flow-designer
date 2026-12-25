@@ -104,11 +104,14 @@ export function readFlowValues(doc: Document): void {
 }
 
 /** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
-export function parseAnsibleValue(text: string): unknown {
+export const parseAnsibleValue = (text: string): unknown => parseAnsible(text).toJS();
+
+/** The same as a document, for readers that also need the places in the text. */
+export function parseAnsible(text: string): Document {
   const doc = parseDocument(text, { logLevel: 'error' });
   if (doc.errors[0]) throw doc.errors[0];
   readAsAnsible(doc.contents, doc);
-  return doc.toJS();
+  return doc;
 }
 
 /**

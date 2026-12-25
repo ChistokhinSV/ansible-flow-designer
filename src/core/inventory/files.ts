@@ -10,10 +10,9 @@ import {
   isStatic,
   type OriginEntry,
   OriginIndex,
+  readSource,
   type SourceKind,
-  sourceEntries,
   sourceKind,
-  sourceProblems,
 } from './origins';
 
 /** Files of one repository, by path from its root (`/` separated). */
@@ -126,8 +125,9 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
       const what = sourceKind(file, body ?? '');
       sources.push({ path: file, kind: what });
       if (body === undefined) continue;
-      entries.push(...sourceEntries(file, body, what));
-      problems.push(...sourceProblems(file, body, what));
+      const source = readSource(file, body, what);
+      for (const e of source.entries) entries.push(e);
+      problems.push(...source.problems);
       if (isStatic(what)) texts.push({ path: file, kind: what, text: body });
     }
   }
