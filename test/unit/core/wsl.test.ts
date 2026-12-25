@@ -125,7 +125,7 @@ describe('the WSL environment (AFD-75)', () => {
     expect(spec.args).toContain('ANSIBLE_LOCAL_TEMP=/tmp/afd-tmp-01RUN');
     expect(spec.args.join(' ')).not.toMatch(/TMPDIR=\/mnt\//);
     // The run shell makes it and its trap removes it; nothing on this machine to remove.
-    expect(spec.args.at(-2)).toContain(`trap 'rm -rf "$TMPDIR"' EXIT;`);
+    expect(spec.args.at(-2)).toContain(`trap 'rm -rf "$ANSIBLE_LOCAL_TEMP" "$afd_link"' EXIT;`);
     expect(spec.args.at(-2)).toContain('mkdir -p "$TMPDIR"');
     expect(spec.temp).toBeUndefined();
     // Not named like the run process, so the stop search never takes it for the run.

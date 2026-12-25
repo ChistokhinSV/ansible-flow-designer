@@ -1,6 +1,8 @@
 // Environment resolution, run command lines and the run-event summary (AFD-4 acceptance 5).
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { optionA } from '../../../src/core/engine/optionA';
@@ -140,6 +142,37 @@ describe('command lines', () => {
     ]);
   });
 
+  // AFD-511: Ansible's sockets have no room in a long TMPDIR. The files stay in the run's folder.
+  it.skipIf(process.platform === 'win32')('a long TMPDIR is reached through a short link', () => {
+    const base = mkdtempSync(join(tmpdir(), 'afd-long-'));
+    const local = resolveEnvironment(afd(), {}, 'linux');
+    const at = (runDir: string) => {
+      const spec = runProcess(
+        local.ok ? local.env : (undefined as never),
+        { root: base, probe: '/ext/probe' },
+        { playbook: 'x.yml', check: false, runDir, vault: false, hasConfig: false },
+        'n',
+      );
+      const script = (spec.args[1] ?? '').replace(
+        /ansible-playbook .*$/,
+        'touch "$TMPDIR/seen" && ls "$ANSIBLE_LOCAL_TEMP" && echo "$TMPDIR"',
+      );
+      const env = { ...process.env, ...spec.env, afd_link: join(base, 'mine') };
+      return execFileSync('sh', ['-c', script], { env, encoding: 'utf8' }).trim().split('\n');
+    };
+    mkdirSync(join(base, 'mine'));
+    for (const n of [0, 40, 60, 120]) {
+      const [seen, used = ''] = at(join(base, 'r'.repeat(n + 1)));
+      expect(seen).toBe('seen');
+      expect(used.length).toBeLessThan(60);
+      expect(existsSync(used)).toBe(false);
+      if (n > 40) expect(existsSync(dirname(used))).toBe(false);
+      expect(existsSync(join(base, 'r'.repeat(n + 1), 'tmp'))).toBe(false);
+    }
+    expect(existsSync(join(base, 'mine'))).toBe(true);
+    rmSync(base, { recursive: true, force: true });
+  });
+
   it('run: check mode, events callback, vault through an env var only', () => {
     const spec = runProcess(
       env,
@@ -181,7 +214,7 @@ describe('command lines', () => {
       command: 'sh',
       args: [
         '-c',
-        `trap 'rm -rf "$TMPDIR"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; mkdir -p "$TMPDIR" && ansible-playbook -e @/tmp/r/vars.json g/x.yml`,
+        `trap 'rm -rf "$ANSIBLE_LOCAL_TEMP" "$afd_link"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; afd_link= && mkdir -p "$TMPDIR" && if [ \${#TMPDIR} -ge 60 ]; then afd_link=$(mktemp -d /tmp/afd-XXXXXX) && ln -s "$TMPDIR" "$afd_link/t" && export TMPDIR="$afd_link/t"; true; fi && ansible-playbook -e @/tmp/r/vars.json g/x.yml`,
       ],
       cwd: '/repo',
       temp: '/tmp/r/tmp',
