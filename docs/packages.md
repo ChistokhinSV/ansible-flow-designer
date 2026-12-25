@@ -716,6 +716,11 @@ const lines = hostOutcomes(doc, view.summary, {
   a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
   (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
   `handled` marks every host whose failure a wired fail port took on.
+- **`end`** is the end the host is counted at. When its parallel branches reached different ends, a
+  failed end comes first; a host that failed in one branch and reached only ends that did not fail
+  in others has no `end` and is counted as failed. **`ends`** then lists every end it reached. In a
+  run that was stopped, a host with a branch still before it is `stopped`, also when another branch
+  had reached an end.
 - `RunSummary.work` holds what each step did on each host, in the run's order (`run/work`): what
   `hostOutcomes` and `hostEffects` say of a rollback, a recovery and an effect rests on it. Keep it
   with the summary. A host that joins summaries itself must not put one run's `work` beside

@@ -337,7 +337,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   rollback ran for, whether its recovery was verified. See
   [Say what the hosts came to](ports-and-failure-patterns.md#say-what-the-hosts-came-to-and-check-a-rollback).
   When [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host), it
-  names that end and says how many hosts were still going.
+  names that end and says how many hosts were still going. A host whose parallel branches reached
+  different ends counts at the failed one; one that failed in a branch is never counted at an end
+  that did not fail, and one stopped before a branch had ended counts as stopped.
 - In **Run** mode, nodes show "3 hosts · 1 failed · 2.1 s", wires show how many hosts took them.
   Select a node or a wire to list the hosts and why they failed. For a local run, **Output** on a
   host's row shows what each task of that step printed for it: `msg`, `stdout` and `stderr` (up to
