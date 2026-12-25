@@ -14,6 +14,21 @@ Back to the [guide](README.md).
 - **Edits are refused with "The document has YAML errors":** fix the YAML in the text editor
   first.
 
+## A field says my text is not saved
+
+A field keeps what you typed until the flow holds it. Two notes say when it does not:
+
+- **"Not saved: …"**: the save was refused, or the server did not answer. **Try Again** (or Enter)
+  sends it again, **Drop Mine** goes back to the stored text. It is never sent again by itself. When
+  another step is shown, a note over the canvas names the field: **Open** goes back to it, **Drop**
+  gives it up.
+- **"This field was changed elsewhere while you typed"**: another person, an agent or an undo changed
+  the same field. Neither text is written over the other until you choose: **Save Mine** or
+  **Take Theirs**.
+
+These texts live in the open designer only: closing it drops them. In a web page the browser asks
+first.
+
 ## Runs, the catalog or Code mode do not work
 
 These need an Ansible environment with ansible-core 2.19 or later
@@ -87,7 +102,13 @@ These need an Ansible environment with ansible-core 2.19 or later
 - **The agent draws PlantUML, Mermaid or draw.io instead:** say "an Ansible Flow Designer flow
   (`*.flow.yaml`)". With the skill installed, "Ansible flow" is enough.
 - **"The flow changed since revision …":** the file changed between the agent's read and its edit,
-  for example because you edited it. The agent reads it again and retries.
+  for example because you or another agent edited it. The agent reads it again and retries. Of two
+  agents that write one flow, its scenarios or the inventory at the same moment, one is refused
+  with "the file changed while the tool worked".
+- **"another program is writing … now":** another agent's server is writing that file. If none is,
+  one was stopped in the middle of a write: delete the `.<file name>.afd-lock` file (and the
+  `.afd-lock.old` one, if there is one) beside the flow or inventory file. A lock whose program has
+  ended is removed by itself.
 - **A terminal agent's edit clashes with unsaved changes** in VS Code: save first. VS Code asks
   which version to keep.
 

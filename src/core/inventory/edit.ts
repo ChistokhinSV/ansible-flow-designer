@@ -5,7 +5,15 @@
 //
 // What is not written as plain names is not edited: a host that is one of a range (`sw[01:10]`),
 // a dynamic source, an anchor or alias. The error says so, and the file opens as text instead.
-import { parseAnsibleValue, stringifyAnsible } from '../yaml/ansible';
+import { type Document, isMap } from 'yaml';
+import {
+  nodeOf,
+  pairsOf,
+  parseAnsible,
+  parseAnsibleValue,
+  plainOf,
+  stringifyAnsible,
+} from '../yaml/ansible';
 import { deleteKey, renameKey, setIn } from '../yaml/ops';
 import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
@@ -435,7 +443,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** Every place a group is written, top level first, then children in order. */
-function yamlGroups(text: string): YamlGroup[] {
+const yamlGroups = (text: string): YamlGroup[] => groupsOf(parseAnsibleValue(text));
+
+function groupsOf(data: unknown): YamlGroup[] {
   const out: YamlGroup[] = [];
   const walk = (groups: unknown, at: Path, depth: number) => {
     if (!isObject(groups) || depth > 32) return;
@@ -445,7 +455,7 @@ function yamlGroups(text: string): YamlGroup[] {
       if (isObject(value)) walk(value.children, [...path, 'children'], depth + 1);
     }
   };
-  walk(parseAnsibleValue(text), [], 0);
+  walk(data, [], 0);
   return out;
 }
 
@@ -704,13 +714,20 @@ function editFile(file: InventoryFile, op: InventoryOp): string | { error: strin
 export function written(file: InventoryFile): { groups: string[]; hosts: Map<string, string[]> } {
   const hosts = new Map<string, string[]>();
   const groups: string[] = [];
+  const known = new Set<string>();
   const add = (group: string, host?: string) => {
-    if (!groups.includes(group)) groups.push(group);
-    if (host) hosts.set(group, [...(hosts.get(group) ?? []), host]);
+    if (!known.has(group)) {
+      known.add(group);
+      groups.push(group);
+    }
+    if (!host) return;
+    const list = hosts.get(group);
+    if (list) list.push(host);
+    else hosts.set(group, [host]);
   };
   try {
     if (file.kind === 'yaml')
-      for (const g of yamlGroups(file.text)) {
+      for (const g of parsedFile(file).groups) {
         add(g.name);
         for (const h of Object.keys(hostsOf(g) ?? {})) add(g.name, h);
       }
@@ -748,7 +765,7 @@ export function groupTree(
   for (const file of files)
     try {
       if (file.kind === 'yaml')
-        for (const g of yamlGroups(file.text)) {
+        for (const g of parsedFile(file).groups) {
           const entry = group(g.name);
           const parent = g.path.length >= 3 ? String(g.path[g.path.length - 3]) : undefined;
           if (parent && parent !== g.name) entry.parents.add(parent);
@@ -938,30 +955,176 @@ export interface VarEntry {
   line: number;
 }
 
-const lineOfOffset = (text: string, offset: number) => text.slice(0, offset).split('\n').length - 1;
+/** Zero-based line of an offset. The line starts are found once: a large file has many keys. */
+function lineFinder(text: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if ((starts[mid] as number) <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low;
+  };
+}
 
-/** The keys of the YAML map at `path` of a text, with their lines; `!vault` values are not read. */
-function yamlMapVars(file: string, text: string, path: Path): VarEntry[] {
-  let tx: YamlTransaction;
-  try {
-    tx = new YamlTransaction(text, undefined, 'ansible');
-  } catch {
-    return [];
-  }
-  const node = path.length ? tx.current.doc.getIn(path, true) : tx.current.doc.contents;
-  const items = (node as { items?: { key: unknown; value: unknown }[] } | undefined)?.items;
-  if (!Array.isArray(items)) return [];
+/** A YAML text parsed for reading its variables, with the line of an offset. */
+interface VarText {
+  file: string;
+  doc: Document;
+  lineOf: (offset: number) => number;
+}
+
+/** Throws for a text that does not read. */
+function varText(file: string, text: string): VarText {
+  const doc = parseAnsible(text);
+  return { file, doc, lineOf: lineFinder(text) };
+}
+
+const itemsOf = (given: unknown): readonly { key: unknown; value: unknown }[] | undefined => {
+  const node = nodeOf(given);
+  return isMap(node) ? pairsOf(node) : undefined;
+};
+
+const nodeAt = ({ doc }: VarText, path: Path): unknown =>
+  path.reduce<unknown>(
+    (node, name) =>
+      itemsOf(node)?.find((p) => (p.key as { value?: unknown } | null)?.value === name)?.value,
+    doc.contents,
+  );
+
+/** The keys of a YAML map with their lines; `!vault` values are not read. */
+function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
   const out: VarEntry[] = [];
-  for (const pair of items) {
+  for (const pair of itemsOf(node) ?? []) {
     const key = (pair.key as { value?: unknown; range?: [number, number, number] } | null) ?? {};
     if (typeof key.value !== 'string') continue;
-    const value = pair.value as { tag?: string; toJSON?: () => unknown } | null;
-    const entry: VarEntry = { key: key.value, file, line: lineOfOffset(text, key.range?.[0] ?? 0) };
+    const value = nodeOf(pair.value) as { tag?: string } | null;
+    const entry: VarEntry = { key: key.value, file, line: lineOf(key.range?.[0] ?? 0) };
     if (value?.tag === '!vault') entry.vaulted = true;
-    else entry.value = value?.toJSON ? value.toJSON() : null;
+    else entry.value = plainOf(value);
     out.push(entry);
   }
   return out;
+}
+
+/** The host names that ranges stand for, each with the first key that names it. */
+function rangeMembers(names: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const name of names)
+    if (name.includes('['))
+      for (const one of expandRange(name) ?? []) if (!out.has(one)) out.set(one, name);
+  return out;
+}
+
+/** A group's hosts in a file, ready to be asked for by name. */
+interface GroupHosts {
+  /** Host key as written, to its variables. */
+  nodes: Map<string, unknown>;
+  members: Map<string, string>;
+}
+
+/**
+ * AFD-485: what was read of an inventory file, kept while the file's object lives. A reader asks
+ * for one host after another, and parsing the file for each took minutes at 1,000 hosts. Only
+ * readers use it: the edits parse the text they change.
+ */
+class ParsedFile {
+  constructor(readonly file: InventoryFile) {
+    this.text = file.text;
+  }
+  readonly text: string;
+  private yaml?: { groups: YamlGroup[]; vars: VarText } | { error: unknown };
+  private readonly hosts = new Map<YamlGroup, GroupHosts>();
+  private ini?: IniIndex;
+
+  /** Throws, each time, for a text that does not read. */
+  private get read(): { groups: YamlGroup[]; vars: VarText } {
+    if (!this.yaml)
+      try {
+        const vars = varText(this.file.path, this.text);
+        this.yaml = { groups: groupsOf(vars.doc.toJS()), vars };
+      } catch (error) {
+        this.yaml = { error };
+      }
+    if ('error' in this.yaml) throw this.yaml.error;
+    return this.yaml;
+  }
+
+  get groups(): YamlGroup[] {
+    return this.read.groups;
+  }
+
+  groupVars(g: YamlGroup): VarEntry[] {
+    const { vars } = this.read;
+    return mapVars(vars, nodeAt(vars, [...g.path, 'vars']));
+  }
+
+  /** What the group's `hosts` writes on a host, or on the range it is one of. */
+  hostVars(g: YamlGroup, host: string, ranges: boolean): VarEntry[] {
+    const { vars } = this.read;
+    const written = hostsOf(g);
+    if (!written) return [];
+    let hosts = this.hosts.get(g);
+    if (!hosts) {
+      const nodes = new Map<string, unknown>();
+      for (const pair of itemsOf(nodeAt(vars, [...g.path, 'hosts'])) ?? []) {
+        const key = (pair.key as { value?: unknown } | null)?.value;
+        if (typeof key === 'string' && !nodes.has(key)) nodes.set(key, pair.value);
+      }
+      hosts = { nodes, members: rangeMembers(Object.keys(written)) };
+      this.hosts.set(g, hosts);
+    }
+    const key = Object.hasOwn(written, host) ? host : ranges ? hosts.members.get(host) : undefined;
+    return key === undefined ? [] : mapVars(vars, hosts.nodes.get(key));
+  }
+
+  get iniIndex(): IniIndex {
+    this.ini ??= iniIndex(this.text);
+    return this.ini;
+  }
+}
+
+interface IniIndex {
+  lines: IniLine[];
+  /** Line numbers, in order. */
+  groupVars: Map<string, number[]>;
+  hosts: Map<string, number[]>;
+  members: Map<string, number[]>;
+}
+
+function iniIndex(text: string): IniIndex {
+  const lines = iniLines(text);
+  const groupVars = new Map<string, number[]>();
+  const hosts = new Map<string, number[]>();
+  const members = new Map<string, number[]>();
+  const add = (map: Map<string, number[]>, name: string, i: number) => {
+    const list = map.get(name);
+    if (!list) map.set(name, [i]);
+    else if (list.at(-1) !== i) list.push(i);
+  };
+  lines.forEach((l, i) => {
+    if (l.header || l.name === undefined) return;
+    if (l.section === 'vars' && l.name) add(groupVars, l.group, i);
+    if (l.section !== 'hosts') return;
+    add(hosts, l.name, i);
+    if (l.name.includes('[')) for (const one of expandRange(l.name) ?? []) add(members, one, i);
+  });
+  return { lines, groupVars, hosts, members };
+}
+
+const PARSED = new WeakMap<InventoryFile, ParsedFile>();
+
+function parsedFile(file: InventoryFile): ParsedFile {
+  let p = PARSED.get(file);
+  if (!p || p.text !== file.text || p.file.path !== file.path) {
+    p = new ParsedFile({ ...file });
+    PARSED.set(file, p);
+  }
+  return p;
 }
 
 /**
@@ -991,10 +1154,8 @@ export function inlineVars(
    */
   target: { host?: string; group?: string; under?: string; ranges?: boolean },
 ): VarEntry[] {
-  const names = (name: string | undefined): boolean =>
-    name !== undefined &&
-    (name === target.host ||
-      (!!target.ranges && name.includes('[') && !!expandRange(name)?.includes(target.host ?? '')));
+  const { host, group, under } = target;
+  const ranges = !!target.ranges;
   const out: VarEntry[] = [];
   const seen = new Set<string>();
   const push = (v: VarEntry) => {
@@ -1003,58 +1164,49 @@ export function inlineVars(
     out.push(v);
   };
   for (const file of files) {
+    const parsed = parsedFile(file);
     if (file.kind === 'yaml') {
       let groups: YamlGroup[];
       try {
-        groups = yamlGroups(file.text);
+        groups = parsed.groups;
       } catch {
         continue;
       }
       for (const g of groups) {
-        if (target.group && g.name === target.group)
-          for (const v of yamlMapVars(file.path, file.text, [...g.path, 'vars'])) push(v);
-        const listed =
-          target.host && (!target.under || g.name === target.under)
-            ? ((target.host in (hostsOf(g) ?? {}) ? target.host : undefined) ??
-              Object.keys(hostsOf(g) ?? {}).find(names))
-            : undefined;
-        if (listed)
-          for (const v of yamlMapVars(file.path, file.text, [...g.path, 'hosts', listed])) push(v);
+        if (group && g.name === group) for (const v of parsed.groupVars(g)) push(v);
+        if (host && (!under || g.name === under))
+          for (const v of parsed.hostVars(g, host, ranges)) push(v);
       }
     } else if (file.kind === 'ini') {
-      iniLines(file.text).forEach((l, i) => {
-        if (target.group && l.group === target.group && l.section === 'vars' && l.name) {
-          const at = l.raw.indexOf('=');
-          push({
-            key: l.name,
-            ...iniRead(l.raw.slice(at + 1).trim(), false),
-            file: file.path,
-            line: i,
-          });
+      const { lines, groupVars, hosts, members } = parsed.iniIndex;
+      for (const i of (group && groupVars.get(group)) || []) {
+        const { raw, name } = lines[i] as IniLine;
+        const read = iniRead(raw.slice(raw.indexOf('=') + 1).trim(), false);
+        push({ key: name as string, ...read, file: file.path, line: i });
+      }
+      if (!host) continue;
+      const own = hosts.get(host) ?? [];
+      const at = ranges
+        ? [...new Set([...own, ...(members.get(host) ?? [])])].sort((a, b) => a - b)
+        : own;
+      for (const i of at) {
+        const l = lines[i] as IniLine;
+        if (under && l.group !== under) continue;
+        const body = l.raw
+          .slice(0, l.raw.length - hostComment(l.raw).length)
+          .trim()
+          .slice((l.name ?? '').length);
+        for (const word of iniWords(body)) {
+          const eq = word.indexOf('=');
+          if (eq > 0)
+            push({
+              key: word.slice(0, eq),
+              ...iniRead(word.slice(eq + 1), true),
+              file: file.path,
+              line: i,
+            });
         }
-        if (
-          target.host &&
-          (!target.under || l.group === target.under) &&
-          l.section === 'hosts' &&
-          !l.header &&
-          names(l.name)
-        ) {
-          const body = l.raw
-            .slice(0, l.raw.length - hostComment(l.raw).length)
-            .trim()
-            .slice((l.name ?? '').length);
-          for (const word of iniWords(body)) {
-            const at = word.indexOf('=');
-            if (at > 0)
-              push({
-                key: word.slice(0, at),
-                ...iniRead(word.slice(at + 1), true),
-                file: file.path,
-                line: i,
-              });
-          }
-        }
-      });
+      }
     }
   }
   return out;
@@ -1066,7 +1218,14 @@ export const isVaultFile = (text: string): boolean =>
 
 /** The variables of a `host_vars/` or `group_vars/` file (a YAML mapping). */
 export function fileVars(path: string, text: string): VarEntry[] {
-  return isVaultFile(text) ? [] : yamlMapVars(path, text, []);
+  if (isVaultFile(text)) return [];
+  let t: VarText;
+  try {
+    t = varText(path, text);
+  } catch {
+    return [];
+  }
+  return mapVars(t, t.doc.contents);
 }
 
 /** Sets a variable in a variables file; `text` undefined makes a new file. */

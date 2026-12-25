@@ -4,7 +4,8 @@
 // the contract fixture `effect.json` holds the cases.
 //
 //   verified       it passed a step that verifies the change (`verifies_change`), or its recovery
-//                  after a rollback, that started after the last thing that may have changed it
+//                  after a rollback, that started after the last thing that may have changed it.
+//                  A check that changed the host itself counts among those things (AFD-509)
 //   none expected  nothing that may change it ran or started for it: in a check, a module or role
 //                  step only reports what it would change; in a real run, every task that ran
 //                  reported no change and belongs to a module whose report says so
@@ -63,10 +64,13 @@ export function hostEffects(
     const passed = [...change, ...(recovered ? recovery : [])].filter((v) =>
       work.verifies(v, host, Number.NEGATIVE_INFINITY),
     );
-    // A check that passed is no change of its own, though it may be a shell command.
+    // What a check that passed did is checked by it: `verifies` refuses one that changed the host
+    // and did not look at it again.
     const checks = new Set(passed.flatMap(work.within));
-    const changes = work.changes(host, mode).filter((w) => !checks.has(w.id));
-    if (!changes.length) return recovered ? 'verified' : 'none expected';
+    const all = work.changes(host, mode);
+    const changes = all.filter((w) => !checks.has(w.id));
+    // Nothing but the check may have changed it, and it looked at the host after that.
+    if (!changes.length) return recovered || all.length ? 'verified' : 'none expected';
     const since = lastOf(changes);
     return passed.some((v) => work.verifies(v, host, since)) ? 'verified' : 'unknown';
   };

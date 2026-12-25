@@ -47,9 +47,17 @@ describe('what a run proves of each host', () => {
         .join('\n');
     for (const c of EFFECT_CASES)
       it(c.name, () => {
-        const { work: _, ...kept } = summaryOf(c);
+        const { work, ...kept } = summaryOf(c);
+        // AFD-509: one kept before a check's own changes were told apart.
+        const before = Object.fromEntries(
+          Object.entries(work?.steps ?? {}).map(([id, groups]) => [
+            id,
+            groups.map(({ open, looked, acts, ...g }) => g),
+          ]),
+        );
+        const rc = { ...kept, work: { ...(work?.told ? { told: true } : {}), steps: before } };
         // The step a stopped run names is all an older one says of a step that was cut off.
-        const again = c.cutAt ? [] : [kept, summaryOf(c, older(c))];
+        const again = c.cutAt ? [rc] : [rc, kept, summaryOf(c, older(c))];
         for (const summary of again)
           for (const [host, words] of Object.entries(wordsOf(c, summary as RunSummary))) {
             const [effect, recovery] = c.hosts[host] ?? [];
@@ -58,7 +66,13 @@ describe('what a run proves of each host', () => {
           }
       });
     it('a plain change and check keep their words', () => {
-      for (const file of ['change-checked', 'rollback-checked', 'subflow-checked']) {
+      for (const file of [
+        'change-checked',
+        'rollback-checked',
+        'subflow-checked',
+        'subflow-changes-looks',
+        'check-changes-checked',
+      ]) {
         const { work: _, ...kept } = summaryOf(named(file));
         expect(wordsOf(named(file), kept as RunSummary)).toEqual(named(file).hosts);
       }
@@ -117,6 +131,23 @@ describe('what a run proves of each host', () => {
       ...lines.slice(from + 1 + attempt.length),
     ];
     expect(wordsOf(c, summaryOf(c, events.join('\n')))).toEqual(c.hosts);
+  });
+
+  it('a check of one command that may change anything keeps its word: the mark says it checks', () => {
+    const c = named('change-checked');
+    const only = { ...c, doc: { ...c.doc, nodes: [...c.doc.nodes] } };
+    const [changed] = c.doc.nodes.filter((n) => n.type === 'task').map((n) => n.id);
+    const lines = eventsOf(c)
+      .split('\n')
+      .filter((l) => l && JSON.parse(l).node !== changed);
+    // It ran a command, so "no effect expected" would be too much; it is what looked at the host.
+    expect(wordsOf(only, summaryOf(only, lines.join('\n')))).toEqual(c.hosts);
+    // Told by changed_when that it changed the host, it is a change nothing looked at.
+    const said = lines.map((l) => {
+      const e = JSON.parse(l);
+      return e.task === '[check] check' ? JSON.stringify({ ...e, changed_when: true }) : l;
+    });
+    expect(wordsOf(only, summaryOf(only, said.join('\n')))['fw-01']).toEqual(['unknown']);
   });
 
   it('a task delegated to another device leaves that one unknown', () => {

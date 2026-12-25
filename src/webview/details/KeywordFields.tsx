@@ -4,8 +4,10 @@
 // stay in impl.keywords; `inField` (WhenLoop.tsx) says which values a field holds.
 import { useId, useState } from 'react';
 import type { FlowNode } from '../../core/flow/types';
+import { acksOf } from '../bus';
 import { Fold } from '../panels/Fold';
 import { CommitField } from '../panels/fields';
+import { TypedPart } from '../typed';
 import { inField } from './WhenLoop';
 
 export type KeywordGroup = 'Targeting' | 'Privilege';
@@ -245,71 +247,79 @@ function Pairs({
   const add = () => {
     const key = newName.trim();
     if (!key || taken) return;
-    put({ ...Object.fromEntries(rows), [key]: newValue });
+    const acks = acksOf(() => put({ ...Object.fromEntries(rows), [key]: newValue }));
     setNewName('');
     setNewValue('');
+    // AFD-505: refused: what was typed comes back, to be added again.
+    void Promise.all(acks).then((all) => {
+      if (all.every((a) => a.ok)) return;
+      setNewName((now) => now || newName);
+      setNewValue((now) => now || newValue);
+    });
   };
   return (
-    <fieldset className="afd-keyword-pairs" data-keyword-field={name}>
-      <legend>
-        {title} <span className="muted">{help}</span>
-      </legend>
-      {rows.map(([key, value]) => (
-        <div className="afd-keyword-pair" key={key}>
-          <CommitField
-            label={key}
-            value={String(value)}
-            mono
-            onCommit={(v) =>
-              put(Object.fromEntries(rows.map(([k, old]) => [k, k === key ? v : old])))
-            }
-          />
+    <TypedPart name={name}>
+      <fieldset className="afd-keyword-pairs" data-keyword-field={name}>
+        <legend>
+          {title} <span className="muted">{help}</span>
+        </legend>
+        {rows.map(([key, value]) => (
+          <div className="afd-keyword-pair" key={key}>
+            <CommitField
+              label={key}
+              value={String(value)}
+              mono
+              onCommit={(v) =>
+                put(Object.fromEntries(rows.map(([k, old]) => [k, k === key ? v : old])))
+              }
+            />
+            <button
+              type="button"
+              className="icon afd-edit-only"
+              aria-label={`Remove ${key}`}
+              title={`Remove ${key}`}
+              onClick={() => put(Object.fromEntries(rows.filter(([k]) => k !== key)))}
+            >
+              <span className="codicon codicon-close" aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <div className="afd-keyword-pair afd-edit-only">
+          <div className="afd-field">
+            <label htmlFor={nameId}>Name</label>
+            <input
+              id={nameId}
+              className="afd-input mono"
+              value={newName}
+              placeholder={example[0]}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </div>
+          <div className="afd-field">
+            <label htmlFor={valueId}>Value</label>
+            <input
+              id={valueId}
+              className="afd-input mono"
+              value={newValue}
+              placeholder={example[1]}
+              onChange={(e) => setNewValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') add();
+              }}
+            />
+          </div>
           <button
             type="button"
-            className="icon afd-edit-only"
-            aria-label={`Remove ${key}`}
-            title={`Remove ${key}`}
-            onClick={() => put(Object.fromEntries(rows.filter(([k]) => k !== key)))}
+            className="button"
+            disabled={!newName.trim() || taken}
+            title={taken ? `${newName.trim()} is set already: change its value above` : undefined}
+            onClick={add}
           >
-            <span className="codicon codicon-close" aria-hidden="true" />
+            Add
           </button>
         </div>
-      ))}
-      <div className="afd-keyword-pair afd-edit-only">
-        <div className="afd-field">
-          <label htmlFor={nameId}>Name</label>
-          <input
-            id={nameId}
-            className="afd-input mono"
-            value={newName}
-            placeholder={example[0]}
-            onChange={(e) => setNewName(e.target.value)}
-          />
-        </div>
-        <div className="afd-field">
-          <label htmlFor={valueId}>Value</label>
-          <input
-            id={valueId}
-            className="afd-input mono"
-            value={newValue}
-            placeholder={example[1]}
-            onChange={(e) => setNewValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') add();
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          className="button"
-          disabled={!newName.trim() || taken}
-          title={taken ? `${newName.trim()} is set already: change its value above` : undefined}
-          onClick={add}
-        >
-          Add
-        </button>
-      </div>
-    </fieldset>
+      </fieldset>
+    </TypedPart>
   );
 }
 

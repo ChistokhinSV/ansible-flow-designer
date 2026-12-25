@@ -285,6 +285,15 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
   a `snapshot`, and answers every message that has a `reqId` with an `ack` (or its own reply). The
   designer never computes file text: the host applies each command with `planCommand` and sends
   the next snapshot.
+- **Text not saved yet:** in a web page the designer sends `unsavedText` (`texts`: a list of
+  `{ field, node?, state }`, never the text) each time the list changes. A field in it holds text the
+  flow does not: `typed` (not sent yet, or held back because the value changed elsewhere meanwhile),
+  `saving` (sent, not answered) or `refused` (the host's `ack` was not ok, or none came). An empty
+  list: all is saved. Leaving a field (`blur()` on the frame's `document.activeElement`) sends its
+  text; a text held back or refused is never sent again by itself. A host uses the list to offer its
+  Save while someone types, and to ask before it takes the canvas away. The designer itself has the
+  browser ask before a reload or a closed tab (`beforeunload`). VS Code is sent nothing, and a host
+  that does not know the message ignores it.
 - **The designer is the whole page.** As in a VS Code webview, its stylesheet styles `<body>`, its
   keys are handled on the window and its menus open on `<body>`. Give it a page or an iframe of its
   own.
@@ -730,10 +739,17 @@ const lines = hostOutcomes(doc, view.summary, {
   a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
   (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
   `handled` marks every host whose failure a wired fail port took on.
+- **`end`** is the end the host is counted at. When its parallel branches reached different ends, a
+  failed end comes first; a host that failed in one branch and reached only ends that did not fail
+  in others has no `end` and is counted as failed. **`ends`** then lists every end it reached. In a
+  run that was stopped, a host with a branch still before it is `stopped`, also when another branch
+  had reached an end.
 - `RunSummary.work` holds what each step did on each host, in the run's order (`run/work`): what
   `hostOutcomes` and `hostEffects` say of a rollback, a recovery and an effect rests on it. Keep it
   with the summary. A host that joins summaries itself must not put one run's `work` beside
   another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
+  A group's `open`, `looked` and `acts` (known when `work.looks` is true) say whether a step that
+  verifies changed the host itself and did not look at it again: such a step verifies nothing.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

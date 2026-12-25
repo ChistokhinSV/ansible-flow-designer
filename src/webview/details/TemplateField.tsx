@@ -3,13 +3,14 @@
 // is coloured, the step's variables are completed and a name shows where its value comes from;
 // Expand opens the same editor large. Saved when the focus leaves (or Keep in the dialog); a
 // variable picked that is not an input yet becomes one in the same edit, when the text reads it.
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { type RefChoice, refChoices } from '../../core/catalog/draft';
 import { parseRefs } from '../../core/flow/jinja';
 import { modelOf } from '../../core/flow/model';
 import type { ContractField, FlowNode } from '../../core/flow/types';
 import { YamlField } from '../properties/YamlField';
 import { useUi } from '../store';
+import { useTyped } from '../typed';
 import { ExpandButton, TextDialog } from './TextDialog';
 
 /** What every rendered summary and message reads besides the step's inputs. */
@@ -41,12 +42,13 @@ export function TemplateField({
     ],
     [flowDoc, node],
   );
-  const [large, setLarge] = useState(false);
-  const picked = useRef<RefChoice[]>([]);
+  const [large, setLarge] = useState<{ was: string } | null>(null);
+  const typed = useTyped(label, value);
   const save = (text: string, also: RefChoice[] = []) => {
-    const chosen = [...picked.current, ...also];
-    picked.current = [];
-    if (text === value && chosen.length === 0) return;
+    const chosen = [
+      ...Object.entries(typed.inputs).map(([name, field]) => ({ name, field })),
+      ...also,
+    ];
     // Only the inputs the text still reads.
     const reads = new Set(parseRefs(text));
     const inputs: Record<string, ContractField> = {};
@@ -59,11 +61,10 @@ export function TemplateField({
     <div className="afd-field" data-template-field={label}>
       <div className="afd-field-head">
         <label htmlFor={id}>{label}</label>
-        <ExpandButton label={label} onClick={() => setLarge(true)} />
+        <ExpandButton label={label} onClick={() => setLarge({ was: typed.was })} />
       </div>
       <YamlField
-        // A value changed outside (an undo, another step): the box shows it.
-        key={value}
+        typedAs={label}
         id={id}
         text
         label={label}
@@ -72,7 +73,7 @@ export function TemplateField({
         {...(placeholder ? { placeholder } : {})}
         choices={choices}
         onAddInput={(c) => {
-          picked.current = [...picked.current, c];
+          if (c.field) typed.addInput(c.name, c.field);
         }}
         onChange={(v) => save(typeof v === 'string' ? v : '')}
       />
@@ -80,12 +81,15 @@ export function TemplateField({
       {large ? (
         <TextDialog
           title={label}
-          value={value}
+          value={typed.text}
           choices={choices}
           help={help}
           {...(placeholder ? { placeholder } : {})}
-          keep={(text, also) => save(text, also)}
-          close={() => setLarge(false)}
+          keep={(text, also) => {
+            typed.change(text, large.was);
+            typed.save(() => save(text, also), { retry: true });
+          }}
+          close={() => setLarge(null)}
         />
       ) : null}
     </div>

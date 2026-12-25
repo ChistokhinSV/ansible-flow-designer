@@ -344,6 +344,48 @@ describe('MCP server', () => {
     expect(disk()).toBe(before);
   });
 
+  it('AFD-491: of two agents that edit one flow at the same moment, none loses an acknowledged edit', async () => {
+    const path = 'flows/two/two.flow.yaml';
+    await call('flow_new', { path, name: 'Two agents' });
+    const other = new Client({ name: 'afd-test-2', version: '0.0.0' });
+    await other.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [join(ROOT, 'dist/mcp.js')],
+        cwd: repo,
+        stderr: 'pipe',
+      }),
+    );
+    const applied: string[] = [];
+    let refused = 0;
+    try {
+      const work = async (by: Client, name: string) => {
+        for (let n = 0; n < 12; n++) {
+          const ask = async (tool: string, args: Record<string, unknown>) => {
+            const r = await by.callTool({ name: tool, arguments: { path, ...args } });
+            return { text: (r.content as { text: string }[])[0]?.text ?? '', bad: r.isError };
+          };
+          const revision = /Revision: (\w+)/.exec((await ask('flow_describe', {})).text)?.[1];
+          const key = `${name}-${n}`;
+          const r = await ask('flow_edit', {
+            revision,
+            ops: [{ op: 'add_node', type: 'task', key, title: key }],
+          });
+          if (r.bad) refused++;
+          else applied.push(key);
+        }
+      };
+      await Promise.all([work(client, 'a'), work(other, 'b')]);
+    } finally {
+      await other.close();
+    }
+    const doc = parse(readFileSync(join(repo, path), 'utf8')) as FlowDocument;
+    const keys = doc.nodes.map((n) => n.key);
+    expect(applied.filter((k) => !keys.includes(k))).toEqual([]);
+    expect(applied.length + refused).toBe(24);
+    expect(applied.length).toBeGreaterThan(0);
+  }, 60_000);
+
   it('creates a flow and completes a hand-written one', async () => {
     const n = await call('flow_new', {
       path: 'flows/vlan/vlan-audit.flow.yaml',

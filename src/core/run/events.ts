@@ -9,6 +9,7 @@ import {
   isFrame,
   isGenerated,
   isHarmless,
+  isOnDevice,
   isOpaque,
   type RunWork,
   type WorkGroup,
@@ -270,6 +271,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         w.first = turn;
         w.last = turn;
         delete w.did;
+        delete w.looked;
+        delete w.acts;
+        if (w.open === 'command') delete w.open;
         delete w.bad;
         delete w.done;
       }
@@ -347,6 +351,27 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     turnOf = steps[0] as string;
     return steps;
   };
+  /**
+   * AFD-509: whether the step's last change on the host was looked at by a later task of it. Its
+   * answer: the task itself leaves no change of its own.
+   */
+  const sees = (w: Work, e: Event, generated: boolean, trace: boolean): boolean => {
+    const action = e.action ?? '';
+    if (generated || !isOnDevice(action)) return true;
+    w.acts = (w.acts ?? 0) + 1;
+    // A module that can do anything proves nothing by its report. changed_when is its author's
+    // word on it, while on a module that can tell it only hides what the module said.
+    const command = isOpaque(action);
+    const said = command ? !!e.changed_when : !e.changed_when && !!told;
+    if (!trace || (e.status === 'ok' && e.changed === false && said)) {
+      if (e.going) return true;
+      w.looked = true;
+      delete w.open;
+      return true;
+    }
+    if (w.open !== 'changed') w.open = command && !said ? 'command' : 'changed';
+    return false;
+  };
   /** AFD-483: what a task's result says the step did on the host. */
   const note = (e: Event, host: string) => {
     const action = e.action ?? '';
@@ -373,7 +398,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         if (!generated && !isFrame(action) && (own || !isAside(action))) w.did = true;
       } else w.bad = true;
       if (trace) w.trace = true;
-      if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
+      const clean = sees(w, e, generated, trace);
+      if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, clean));
       // Without a word on it, an inner task of a check may have run for real (check_mode: false).
       if (trace && (e.real || (!told && !own))) w.real = true;
     }
@@ -382,7 +408,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const w = worked('', e.on);
       w.trace = true;
       if (e.real) w.real = true;
-      if (e.going) jobs.set(w, (jobs.get(w) ?? new Set()).add(e.going));
+      if (e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, false));
     }
     if (e.ended) for (const h of new Set([host, e.on ?? host])) jobEnded(h, e.ended);
   };
@@ -536,14 +562,20 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         pending.push({ host: e.host, node: e.node ?? undefined, task: e.task ?? '', msg: e.msg });
     }
   };
-  /** AFD-483: the background jobs nothing saw end yet, per step and host. */
-  const jobs = new Map<Work, Set<string | true>>();
+  /** AFD-483: the background jobs nothing saw end yet, per step and host, and which only looked. */
+  const jobs = new Map<Work, Map<string | true, boolean>>();
   const jobEnded = (host: string, job: string) => {
     for (const byHost of work.values()) {
       const w = byHost.get(host);
       const left = w && jobs.get(w);
       // It ended some time before this: what starts later starts after it.
-      if (w && left?.delete(job)) w.last = turn;
+      const clean = left?.get(job);
+      if (w && left?.delete(job)) {
+        w.last = turn;
+        // What looked at the host while the job went on did not see all it did.
+        if (clean) w.looked = true;
+        else w.open ??= 'changed';
+      }
     }
   };
   /** The work with the hosts that fared alike together: a run has many hosts and few ways. */
@@ -554,7 +586,20 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       for (const [host, { entered, ...w }] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
         const cut = entered && !w.done;
         const going = !!jobs.get(byHost.get(host) as Work)?.size;
-        const key = [w.first, w.last, w.did, w.bad, w.trace, w.real, w.done, cut, going].join();
+        const key = [
+          w.first,
+          w.last,
+          w.did,
+          w.bad,
+          w.trace,
+          w.real,
+          w.done,
+          cut,
+          going,
+          w.open,
+          w.looked,
+          w.acts,
+        ].join();
         const group = groups.get(key);
         if (group) group.hosts.push(host);
         else
@@ -567,7 +612,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       }
       steps[step] = [...groups.values()];
     }
-    return { ...(told ? { told: true as const } : {}), steps };
+    return { ...(told ? { told: true as const } : {}), looks: true, steps };
   };
   const summary = ({ partial = false }: { partial?: boolean } = {}): RunSummary => {
     // Copies: the summarizer goes on taking lines after a partial summary.

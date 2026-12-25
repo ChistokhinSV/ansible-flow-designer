@@ -54,6 +54,7 @@ import { hasPreview } from '../preview';
 import { togglePausePoint } from '../runActions';
 import { approvalOf } from '../runApproval';
 import { useUi } from '../store';
+import { saveTyped } from '../typed';
 import type { NodeView, PortView } from '../viewModel';
 import { StatusIcon } from './StatusIcon';
 
@@ -327,6 +328,7 @@ function Title({ node }: { node: FlowNode }) {
 /** Enter or leaving the field saves, Esc gives up; an empty or unchanged title changes nothing. */
 function TitleInput({ node }: { node: FlowNode }) {
   const [value, setValue] = useState(node.title);
+  const [was] = useState(node.title);
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   useEffect(() => {
@@ -338,8 +340,12 @@ function TitleInput({ node }: { node: FlowNode }) {
     done.current = true;
     useUi.getState().setRenaming(null);
     const title = value.trim();
-    if (save && title && title !== node.title)
-      void run({ kind: 'updateNode', id: node.id, patch: { title } });
+    if (save && title)
+      saveTyped(
+        { panel: `details:${node.id}`, owner: node.id, field: 'Title' },
+        { typed: title, was, now: node.title },
+        () => void run({ kind: 'updateNode', id: node.id, patch: { title } }),
+      );
     // Back to the node, so the keys that follow are the canvas's again.
     field.current?.closest<HTMLElement>('.react-flow__node')?.focus();
   };

@@ -14,7 +14,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
-import { readAsAnsible, readFlowValues } from './ansible';
+import { isMergeKey, pairsOf, readFile, readFlowValues, uniqueKeys } from './ansible';
 import type { Style } from './render';
 
 export type Path = readonly (string | number)[];
@@ -43,10 +43,10 @@ export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
   const doc = parseDocument(text, {
     keepSourceTokens: true,
     prettyErrors: false,
-    ...(reads === 'tasks' ? { uniqueKeys: false } : {}),
+    uniqueKeys: reads === 'tasks' ? false : uniqueKeys,
   });
-  if (reads === 'flow') readFlowValues(doc);
-  else readAsAnsible(doc.contents, doc);
+  if (reads === 'flow') readFlowValues(doc, text);
+  else readFile(doc, text);
   const errors = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));
   return { text, doc, style: detectStyle(text, doc), errors, reads };
 }
@@ -114,7 +114,27 @@ export function keyOf(pair: Pair): string | undefined {
 }
 
 export function findPair(map: YAMLMap, key: string): Pair<Node, Node | null> | undefined {
-  return map.items.find((p) => keyOf(p) === key) as Pair<Node, Node | null> | undefined;
+  return map.items.find((p) => keyOf(p) === key && !isMergeKey(p.key)) as
+    | Pair<Node, Node | null>
+    | undefined;
+}
+
+/** AFD-510: whether the map holds the key only through a merge (`<<: *anchor`). */
+export const isMergedIn = (map: YAMLMap, key: string): boolean =>
+  !findPair(map, key) && pairsOf(map).some((p) => keyOf(p) === key);
+
+/** Whether a merge key stands anywhere in the subtree. */
+export function hasMerge(node: Node | null | undefined): boolean {
+  let found = false;
+  if (node)
+    visit(node, {
+      Pair: (_, pair) => {
+        if (!isMergeKey(pair.key)) return;
+        found = true;
+        return visit.BREAK;
+      },
+    });
+  return found;
 }
 
 /** Walks a path of map keys and sequence indexes; undefined if any step is missing. */

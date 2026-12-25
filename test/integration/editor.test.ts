@@ -120,8 +120,10 @@ describe('M1 acceptance: editing', () => {
     const after = doc.getText();
     assert.deepEqual(ids(after), ids(original));
     assert.deepEqual(docOf(after).edges, docOf(original).edges);
-    for (const line of changedLines(original, after))
-      assert.match(line.trim(), /^(key|title|from): /);
+    // The edit carries the version bump (AFD-377), so one Undo takes back both.
+    const lines = changedLines(original, after).map((l) => l.trim());
+    assert.equal(lines.filter((l) => l === 'version: 4').length, 1);
+    for (const line of lines) assert.match(line, /^((key|title|from): |version: 4$)/);
     await undoUntil(doc, original);
     assert.equal(doc.getText(), original, 'one undo restores the bytes');
   });
@@ -287,13 +289,21 @@ describe('M2 acceptance: port menus, patterns, open on purpose', () => {
     assert.equal(doc.isDirty, false);
   });
 
-  it('open on purpose needs a reason and records the Git user (check 4)', async () => {
+  it('open on purpose needs a reason where the flow asks for one, and records the Git user (check 4)', async () => {
     const api = await testApi();
     const doc = await openDesigner(EDGE);
     const original = doc.getText();
     const ref = { node: nodeId(original, 'precheck'), port: 'failed_hosts' };
+    // AFD-440: only a flow whose policy requires reasons refuses a decision without one.
+    await runAndRender(EDGE, {
+      kind: 'updateFlow',
+      patch: { policy: { reasons: 'required' } },
+    });
+    const required = doc.getText();
     const refused = await api.run(EDGE, { kind: 'setDecision', ...ref, reason: ' ' });
     assert.equal(refused.ok, false);
+    assert.equal(doc.getText(), required, 'a refused decision changes nothing');
+    await undoOnce(doc, original);
     await runAndRender(EDGE, { kind: 'setDecision', ...ref, reason: 'Read-only checks' });
     const recorded = docOf(doc.getText()).decisions?.at(-1);
     assert.deepEqual(recorded, {

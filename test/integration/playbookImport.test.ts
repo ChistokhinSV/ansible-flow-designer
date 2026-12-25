@@ -64,7 +64,9 @@ describe('AFD-26: import playbooks and AWX job templates as is', function () {
       dom = await api.inspect(uri);
     }
     assert.equal(dom.nodes.length, 6, 'start, four steps, done');
-    assert.equal(dom.banner, 4, 'every step leaves its failures open, as the playbook does');
+    // AFD-440: a failed step stops its host there, as the playbook does; the flow says it means it.
+    assert.deepEqual(flow.flow.policy, { fail_ports: 'stop' });
+    assert.equal(dom.banner, 0, 'no failure asks for a decision');
     const errors = api
       .diagnostics(uri)
       .filter((d) => d.severity === vscode.DiagnosticSeverity.Error);

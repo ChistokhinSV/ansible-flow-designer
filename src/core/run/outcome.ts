@@ -78,9 +78,13 @@ export interface HostOutcome {
   handled?: true;
   /**
    * AFD-459: the end of the flow it reached (a top-level end; a subflow's end is an exit), with
-   * the word a count shows for it: the end's result label, or its title.
+   * the word a count shows for it: the end's result label, or its title. AFD-493: when its
+   * parallel branches reached different ends, a failed one counts before the others; a host that
+   * failed in one branch and reached only ends that did not fail in others has none.
    */
-  end?: { id: Ulid; key: string; title: string; label: string; failed: boolean };
+  end?: HostEnd;
+  /** AFD-493: every end it reached, in the flow's order, when `end` alone does not say it. */
+  ends?: HostEnd[];
   /**
    * AFD-459: a rollback step ran for it: a task of one ran there, failed or was cut off (AFD-488:
    * not one that was skipped for the host). Wider than `putBack`, which a failed rollback does not
@@ -117,6 +121,14 @@ export interface HostOutcomeOptions {
   secrets?: readonly string[];
   /** Longest error before it is cut. Default 300. */
   errorLength?: number;
+}
+
+export interface HostEnd {
+  id: Ulid;
+  key: string;
+  title: string;
+  label: string;
+  failed: boolean;
 }
 
 interface Indexed {
@@ -161,25 +173,32 @@ function* levels(
     if (n?.subflow?.nodes) yield* levels(n.subflow as Pick<FlowDocument, 'nodes' | 'edges'>);
 }
 
-/** AFD-459: the top-level end each host reached, by the wires into the flow's ends. */
+/** AFD-459: the top-level ends each host reached, by the wires into the flow's ends. */
 function endsReached(doc: FlowDocument, s: RunSummary) {
   const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-  const out = new Map<string, NonNullable<HostOutcome['end']>>();
+  const out = new Map<string, HostEnd[]>();
   for (const e of doc.edges) {
     const end = byId.get(e.to.node);
     if (end?.type !== 'end') continue;
     const from = byId.get(e.from.node);
     const hosts = from?.type === 'start' ? s.hosts : (s.nodes[e.from.node]?.[e.from.port] ?? []);
     const title = end.title || end.key;
-    for (const h of hosts)
-      out.set(h, {
-        id: end.id,
-        key: end.key,
-        title,
-        label: end.result?.trim() || title,
-        failed: end.outcome === 'failed',
-      });
+    for (const h of hosts) {
+      const ends = out.get(h) ?? [];
+      out.set(h, ends);
+      if (!ends.some((x) => x.id === end.id))
+        ends.push({
+          id: end.id,
+          key: end.key,
+          title,
+          label: end.result?.trim() || title,
+          failed: end.outcome === 'failed',
+        });
+    }
   }
+  const order = new Map(doc.nodes.map((n, i) => [n.id, i]));
+  for (const ends of out.values())
+    ends.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   return out;
 }
 
@@ -261,7 +280,7 @@ export function hostOutcomes(
     const proven = ran.some((w) => !w.guessed || w.did);
     return proven && after.some((v) => work.verifies(v, host, since)) ? 'verified' : 'not verified';
   };
-  const endOf = endsReached(doc, s);
+  const endsOf = endsReached(doc, s);
 
   const out = new Map<string, HostOutcome>();
   const wrong = (host: string, p: Found | undefined, fallback: { node?: Ulid; msg?: string }) => {
@@ -297,7 +316,13 @@ export function hostOutcomes(
       for (const e of level.edges ?? []) {
         if (!e?.from || !e.to || !s.nodes[e.from.node]?.[e.from.port]?.includes(host)) continue;
         const to = steps.get(e.to.node)?.node;
-        if (to && to.type !== 'end' && !left(to.id, host) && !s.problems?.[to.id]?.[host])
+        if (
+          to &&
+          to.type !== 'end' &&
+          !to.disabled &&
+          !left(to.id, host) &&
+          !s.problems?.[to.id]?.[host]
+        )
           return to.id;
       }
     return undefined;
@@ -317,8 +342,12 @@ export function hostOutcomes(
         wrong(host, undefined, { node: failedEnd });
         continue;
       }
-      if (!ends?.good.has(host)) {
-        const at = (s.stoppedAll ? boundFor(host) : undefined) ?? s.running ?? options.stoppedAt;
+      // AFD-493: at an end by one parallel branch, with steps of another still before it: it did
+      // not go well, the run ended first.
+      const atGood = ends?.good.has(host);
+      const bound = s.stoppedAll || atGood ? boundFor(host) : undefined;
+      if (!atGood || bound) {
+        const at = (s.stoppedAll ? bound : undefined) ?? s.running ?? options.stoppedAt ?? bound;
         const step = stepOf(at);
         const where = !step
           ? undefined
@@ -359,8 +388,13 @@ export function hostOutcomes(
     });
   }
   for (const h of out.values()) {
-    const end = endOf.get(h.name);
-    if (end && h.outcome !== 'stopped') h.end = end;
+    const reached = endsOf.get(h.name);
+    if (reached && h.outcome !== 'stopped') {
+      // A host that failed is never counted at an end that did not fail (AFD-493).
+      const end = reached.find((e) => e.failed) ?? (h.ok ? reached.at(-1) : undefined);
+      if (end) h.end = end;
+      if (!end || reached.length > 1) h.ends = reached;
+    }
     const recovery = h.outcome === 'unreachable' ? undefined : recoveryOf(h.name);
     if (recovery) {
       h.rolledBack = true;

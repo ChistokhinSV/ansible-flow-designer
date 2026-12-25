@@ -494,3 +494,98 @@ describe('skipped steps in the run summary', () => {
     expect(summarizeRun(play(ID.apply, name), {}).skipped).toBeUndefined();
   });
 });
+
+describe('AFD-493: parallel branches that reach different ends', () => {
+  const nodes = [
+    { id: 'start', key: 'start', type: 'start', title: 'Start' },
+    { id: 'fork', key: 'fork', type: 'parallel', title: 'Fork' },
+    { id: 'a', key: 'a', type: 'task', title: 'A' },
+    { id: 'b', key: 'b', type: 'task', title: 'B' },
+    { id: 'failed', key: 'failed', type: 'end', title: 'Failed', outcome: 'failed' },
+    { id: 'skipped', key: 'skipped', type: 'end', title: 'Skipped', outcome: 'success' },
+    { id: 'done', key: 'done', type: 'end', title: 'Done', outcome: 'success' },
+  ];
+  const wire = (from: string, port: string, to: string) => ({
+    id: `${from}.${port}`,
+    from: { node: from, port },
+    to: { node: to },
+  });
+  const edges = [
+    wire('start', 'ok_hosts', 'fork'),
+    wire('fork', 'branch_1', 'a'),
+    wire('fork', 'branch_2', 'b'),
+    wire('a', 'failed_hosts', 'failed'),
+    wire('a', 'ok_hosts', 'done'),
+    wire('b', 'ok_hosts', 'done'),
+  ];
+  const flow = (over: Partial<FlowDocument> = {}) =>
+    ({ ...doc, nodes, edges, ...over }) as unknown as FlowDocument;
+  const all = ['sw-01', 'sw-02', 'sw-03'];
+  const failedAt = {
+    failures: [],
+    problems: { a: { 'sw-02': { task: 'A', status: 'failed' as const, msg: 'No' } } },
+  };
+  const ran = base({
+    hosts: all,
+    nodes: {
+      fork: { branch_1: all, branch_2: all },
+      a: { ok_hosts: ['sw-01', 'sw-03'], failed_hosts: ['sw-02'] },
+      b: { ok_hosts: all },
+    },
+    outcome: { 'sw-02': 'Failed at A' },
+    changed: { b: all },
+    ...failedAt,
+  });
+  const read = (d: FlowDocument, s: RunSummary, o = {}) => {
+    const out = hostOutcomes(d, s, o);
+    return {
+      text: outcomeCountsText(outcomeCounts(d, out)),
+      host: out.find((h) => h.name === 'sw-02'),
+    };
+  };
+
+  it('a failed end counts before one that did not fail, whatever the order of the wires', () => {
+    for (const e of [edges, [...edges].reverse()]) {
+      const { text, host } = read(flow({ edges: e } as never), ran);
+      expect(text).toBe('3 hosts: 1 Failed · 2 Done');
+      expect(host).toMatchObject({ outcome: 'failed', ok: false, end: { key: 'failed' } });
+      expect(host?.ends?.map((x) => x.key)).toEqual(['failed', 'done']);
+    }
+  });
+
+  it('a failure that led to no end is counted as failed, not at the other branch’s end', () => {
+    const open = flow({ edges: edges.filter((e) => e.id !== 'a.failed_hosts') } as never);
+    const { text, host } = read(open, ran);
+    expect(text).toBe('3 hosts: 2 Done · 1 failed');
+    expect(host?.end).toBeUndefined();
+    expect(host?.ends?.map((x) => x.key)).toEqual(['done']);
+  });
+
+  it('a handled failure to an end that did not fail still went well; both ends are listed', () => {
+    const handled = flow({
+      edges: edges.map((e) => (e.id === 'a.failed_hosts' ? wire('a', e.from.port, 'skipped') : e)),
+    } as never);
+    const { host } = read(handled, { ...ran, outcome: {} });
+    expect(host).toMatchObject({ ok: true, handled: true });
+    expect(host?.ends?.map((x) => x.key)).toEqual(['skipped', 'done']);
+    // One end by every branch says it all.
+    expect(hostOutcomes(handled, ran)[0]).not.toHaveProperty('ends');
+  });
+
+  it('a run stopped before the second branch: its hosts stopped, though the first reached Done', () => {
+    const half = base({
+      hosts: all,
+      nodes: { fork: { branch_1: all, branch_2: all }, a: { ok_hosts: all } },
+      changed: { a: all },
+    });
+    expect(read(flow(), half, { stopped: true })).toMatchObject({
+      text: '3 hosts: 3 stopped',
+      host: { outcome: 'stopped', ok: false, step: { key: 'b' }, stoppedWhere: 'before' },
+    });
+    // The second branch is switched off: the first one's end is the host's.
+    const off = flow({
+      nodes: nodes.map((n) => (n.id === 'b' ? { ...n, disabled: true } : n)),
+    } as never);
+    expect(read(off, half, { stopped: true }).text).toBe('3 hosts: 3 Done');
+  });
+});

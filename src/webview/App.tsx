@@ -46,6 +46,7 @@ import { type RightPanel, rightPanelFor, rightPanelLabel } from './rightPanel';
 import { type Mode, PANEL_WIDTH, useUi } from './store';
 import { applyTheme, themeKindOf } from './theme/tokens';
 import { inVsCode } from './transport';
+import { installTyped, TypedPart, UnsavedNote } from './typed';
 import { enterPast, enterViewer } from './viewer';
 
 /** Theme tokens follow VS Code's theme class on <body>. */
@@ -179,6 +180,7 @@ function useHost() {
     const offKeyboard = installKeyboard();
     const offInFlight = onInFlight((n) => useUi.setState({ saving: n > 0 }));
     const offSelected = reportSelection();
+    const offTyped = installTyped();
     send({ type: 'ready' });
     return () => {
       off();
@@ -186,6 +188,7 @@ function useHost() {
       offKeyboard();
       offInFlight();
       offSelected();
+      offTyped();
       document.removeEventListener('securitypolicyviolation', onCsp);
     };
   }, []);
@@ -219,6 +222,17 @@ function useHost() {
 
 /** The right side's panel (AFD-35: chosen by `rightPanelFor`). */
 function RightPanelView({ panel }: { panel: RightPanel }) {
+  // AFD-505: what is typed in a panel belongs to its step, note or wire.
+  const owner = 'id' in panel ? panel.id : 'edge' in panel ? panel.edge : 'flow';
+  const name = `${panel.kind}:${owner}`;
+  return (
+    <TypedPart key={name} name={name} owner={owner}>
+      <RightPanelBody panel={panel} />
+    </TypedPart>
+  );
+}
+
+function RightPanelBody({ panel }: { panel: RightPanel }) {
   switch (panel.kind) {
     case 'drift':
       return <DriftPanel />;
@@ -602,6 +616,7 @@ export function App() {
           <FormatBanner />
           <PickBar />
           <CanvasCaption />
+          <UnsavedNote />
           <OutsideNote />
           <MergeNote />
           <ServerNote />

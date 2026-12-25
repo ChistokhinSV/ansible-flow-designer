@@ -10,6 +10,7 @@ import { plainText } from '../../core/view/markdown';
 import { tieLine } from '../../core/view/tie';
 import { run } from '../actions';
 import { useUi } from '../store';
+import { saveTyped } from '../typed';
 import { MarkdownView } from './MarkdownView';
 
 export type AnnotationRFNode = Node<{ view: AnnotationView; editable: boolean }, 'annotation'>;
@@ -22,25 +23,42 @@ export function annotationName(view: AnnotationView): string {
   return `${KIND_LABEL[view.kind]}: ${first.slice(0, 80) || '(empty)'}`;
 }
 
-function Editor({ id, text, done }: { id: string; text: string; done(): void }) {
+function Editor({
+  id,
+  text,
+  section,
+  done,
+}: {
+  id: string;
+  text: string;
+  section?: boolean;
+  done(): void;
+}) {
+  // The side panel's field for the same text.
+  const field = section ? 'Title (Markdown)' : 'Text (Markdown)';
   const [value, setValue] = useState(text);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const [was] = useState(text);
+  const box = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
   const opened = useRef(0);
   useEffect(() => {
     opened.current = performance.now();
-    field.current?.focus();
-    field.current?.select();
+    box.current?.focus();
+    box.current?.select();
   }, []);
   const save = () => {
     if (finished.current) return;
     finished.current = true;
-    if (value !== text) void run({ kind: 'updateAnnotation', id, patch: { text: value } });
+    saveTyped(
+      { panel: `annotation:${id}`, owner: id, field },
+      { typed: value, was, now: text },
+      () => void run({ kind: 'updateAnnotation', id, patch: { text: value } }),
+    );
     done();
   };
   return (
     <textarea
-      ref={field}
+      ref={box}
       className="afd-annotation-editor nodrag nopan nowheel"
       aria-label="Annotation text (Markdown); Ctrl+Enter saves, Escape cancels"
       value={value}
@@ -50,7 +68,7 @@ function Editor({ id, text, done }: { id: string; text: string; done(): void }) 
         // the canvas redrawing as the host answered), and typing went to the canvas. Focus going
         // nowhere right after the field opened is not leaving it: the field takes it back.
         if (!e.relatedTarget && document.hasFocus() && performance.now() - opened.current < 600) {
-          requestAnimationFrame(() => field.current?.focus());
+          requestAnimationFrame(() => box.current?.focus());
           return;
         }
         save();
@@ -169,7 +187,7 @@ export const AnnotationNodeView = memo(function AnnotationNodeView({
             <span className="afd-annotation-grip codicon codicon-gripper" aria-hidden="true" />
             <div className="afd-annotation-title-text">
               {editing ? (
-                <Editor id={id} text={a.text} done={stop} />
+                <Editor id={id} text={a.text} section done={stop} />
               ) : (
                 <MarkdownView text={a.text} />
               )}

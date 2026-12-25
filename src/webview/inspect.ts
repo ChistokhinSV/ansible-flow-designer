@@ -43,7 +43,8 @@ export function domSummary(docVersion: number): DomSummary {
           ports: [...frame.querySelectorAll<HTMLElement>('[data-frame-port]')]
             .filter((p) => p.dataset.portState !== 'available')
             .map((p) => p.dataset.framePort ?? ''),
-          wires: document.querySelectorAll('.afd-boundary-edge').length,
+          // The wires, not their labels, which take the wire's classes (AFD-378).
+          wires: document.querySelectorAll('.react-flow__edge.afd-boundary-edge').length,
         }
       : null,
     run:
@@ -92,7 +93,7 @@ function lensSummary(): DomSummary['lens'] {
     findings: [...document.querySelectorAll<HTMLElement>('[data-finding]')].map(
       (el) => `${el.dataset.finding}${el.dataset.accepted ? ' (accepted)' : ''}`,
     ),
-    dataWires: document.querySelectorAll('.afd-data-edge').length,
+    dataWires: document.querySelectorAll('.react-flow__edge.afd-data-edge').length,
     highlighted: nodes
       .filter((el) => el.classList.contains('lens-hit'))
       .map((el) => el.dataset.nodeId ?? ''),

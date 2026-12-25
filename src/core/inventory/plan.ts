@@ -190,6 +190,12 @@ function plan(
   return { writes: out, renames, lines };
 }
 
+/** The name a file had before these renames of files and folders. */
+export function pathBefore(path: string, renames: readonly [string, string][]): string {
+  const move = renames.find(([, to]) => path === to || path.startsWith(`${to}/`));
+  return move ? `${move[0]}${path.slice(move[1].length)}` : path;
+}
+
 /**
  * The files a batch of ops writes (`data` as `readInventory` reads it), or why it cannot be done.
  * Variables go where they are written, else by the product owner's rule (`varPlace`), or where

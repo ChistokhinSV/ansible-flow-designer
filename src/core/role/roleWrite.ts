@@ -22,6 +22,7 @@ import {
   YamlTransaction,
   type YamlValue,
 } from '../yaml';
+import { isMergedIn } from '../yaml/parse';
 import { FlowList, Literal, renderBlock } from '../yaml/render';
 import type { ListSpot } from './roleFlow';
 
@@ -118,7 +119,14 @@ export class Patch {
   }
 
   drop(path: Path): void {
-    if (!this.has(path)) return;
+    if (!this.has(path)) {
+      const map = this.node(path.slice(0, -1));
+      if (isMap(map) && isMergedIn(map, String(path.at(-1))))
+        throw new RoleWriteError(
+          `${path.at(-1)} comes from a YAML anchor (<<) and cannot be taken away here`,
+        );
+      return;
+    }
     this.once(path);
     this.tx.apply((f) => deleteKey(f, path.slice(0, -1), String(path.at(-1))));
   }

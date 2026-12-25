@@ -157,6 +157,10 @@ const inside = (impl: ImplBinding = sh('true')) => ({
   impl: undefined,
   steps: [{ key: 'probe', impl }],
 });
+/** A module that says whether it changed the host: here it always did. */
+const touch = (keywords?: Record<string, unknown>) =>
+  mod('file', { path: '/tmp/afd-x', state: 'touch' }, keywords);
+const look = () => mod('stat', { path: '/tmp' });
 /** A step that is only a stop on the way: `break` needs a step whose ok_hosts lead past it. */
 const recovery = (over: Partial<Step>, more: Step[] = []) =>
   flow([breaks(), undo(), checks('recovery', over), ...more]);
@@ -261,6 +265,137 @@ export const EFFECT_CASES: EffectCase[] = [
     name: 'a check inside a subflow that failed and ignored it',
     file: 'change-ignored',
     doc: flow([change(), checks('change', inside(sh('exit 3', { ignore_errors: true })))]),
+    hosts: all('unknown'),
+  },
+  // AFD-509: a check that changed the host itself.
+  {
+    name: 'a check that changes the host, and nothing else',
+    file: 'check-changes',
+    doc: flow([checks('change', { impl: touch() })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change, then a check that changes the host again',
+    file: 'change-check-changes',
+    doc: flow([change(), checks('change', { impl: touch() })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check whose module changes the host and is told to say it did not',
+    file: 'check-changes-quietly',
+    doc: flow([change(), checks('change', { impl: touch({ changed_when: false }) })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a role: it looks, then changes the host',
+    file: 'role-looks-changes',
+    doc: flow([change(), checks('change', { impl: role('looks_changes') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a role: it changes the host, then looks',
+    file: 'role-changes-looks',
+    doc: flow([change(), checks('change', { impl: role('changes_looks') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role whose handler changes the host after its last look',
+    file: 'role-handler',
+    doc: flow([change(), checks('change', { impl: role('handled') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a subflow: it looks, then runs a command',
+    file: 'subflow-looks-changes',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: undefined,
+        steps: [
+          { key: 'look', impl: look() },
+          { key: 'again', impl: sh('true') },
+        ],
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a subflow: it runs a command, then looks',
+    file: 'subflow-changes-looks',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: undefined,
+        steps: [
+          { key: 'again', impl: sh('true') },
+          { key: 'look', impl: look() },
+        ],
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a playbook whose last play changes the hosts',
+    file: 'playbook-looks-changes',
+    doc: flow([change(), checks('change', { impl: playbook('playbooks/looks_changes.yml') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a playbook whose last play looks at the hosts',
+    file: 'playbook-changes-looks',
+    doc: flow([change(), checks('change', { impl: playbook('playbooks/changes_looks.yml') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a rolling subflow whose check changes the hosts',
+    file: 'rolling-check-changes',
+    doc: flow([
+      {
+        key: 'batches',
+        settings: { rolling: 1 },
+        steps: [change(), checks('change', { impl: touch() })],
+      },
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a recovery check that changes the hosts itself',
+    file: 'recovery-changes',
+    doc: recovery({ impl: touch() }),
+    hosts: all('unknown', 'not verified'),
+  },
+  {
+    name: 'a check that changed the hosts, then another that looked',
+    file: 'check-changes-checked',
+    doc: flow([
+      change(),
+      checks('change', { impl: touch() }),
+      { ...checks('change', { impl: look() }), key: 'second' },
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role of commands said to change nothing',
+    file: 'role-commands',
+    doc: flow([change(), checks('change', { impl: role('commands') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role: facts, one command, an assert',
+    file: 'role-asserts',
+    doc: flow([change(), checks('change', { impl: role('asserts') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check left running in the background and waited for',
+    file: 'check-awaited',
+    doc: flow([change(), checks('change', { impl: role('awaited') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check left running in the background',
+    file: 'check-background',
+    doc: flow([change(), checks('change', { impl: sh('sleep 1', { async: 60, poll: 0 }) })]),
     hosts: all('unknown'),
   },
   // AFD-484
