@@ -18,24 +18,32 @@ const STATUS: Record<string, string> = {
 
 const oneLine = (s: string) => s.replaceAll(/\s+/g, ' ').trim();
 
+/** The entry of `playNodes` for a step inside a rolling subflow's play (no play has such a name). */
+const innerStep = (subflow: Ulid, key: string) => `${subflow}/[${key}]`;
+
 /** Generated play names (`[key] Title`, ADR-0009) → node, for plays whose events carry no vars. */
 export function playNodes(doc: FlowDocument): Map<string, Ulid> {
   const out = new Map<string, Ulid>();
   for (const { node } of buildModel(doc).nodes.values()) {
     const name = `[${node.key}] ${oneLine(node.title)}`;
     if (!out.has(name)) out.set(name, node.id);
+    // AFD-484: a rolling subflow is one play; its tasks name the step inside by its key.
+    if (node.settings?.rolling !== undefined)
+      for (const inner of node.subflow?.nodes ?? [])
+        if (inner) out.set(innerStep(node.id, inner.key), inner.id);
   }
   return out;
 }
 
 /**
  * The node of a play name: `[key] Title`, or one of the extra plays of a node, such as the
- * arriving-hosts and route plays of a node with an inventory_target (AFD-14).
+ * arriving-hosts and route plays of a node with an inventory_target (AFD-14), or the one play of a
+ * rolling subflow (AFD-484: its hosts were at no step).
  */
 export function playNode(plays: Map<string, Ulid>, name: string): Ulid | null {
   const exact = plays.get(name);
   if (exact) return exact;
-  const m = /^(.*): (arriving hosts|route|target done)$/.exec(name);
+  const m = /^(.*): (arriving hosts|route|target done|rolling, .* at a time)$/.exec(name);
   return (m && plays.get(m[1] as string)) || null;
 }
 
@@ -43,17 +51,42 @@ export function playNode(plays: Map<string, Ulid>, name: string): Ulid | null {
 export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>): string {
   const lines: string[] = [];
   let node: Ulid | null = null;
+  /** AFD-484: the step of a rolling subflow's play its tasks are of; they run in its order. */
+  let step: Ulid | undefined;
+  /** AFD-484: the plays since the last step's that name none: a playbook step's own. */
+  let unnamed: { at: number; name: string }[] = [];
+  let started = new Set<string>();
   for (const e of [...events].sort((a, b) => a.counter - b.counter)) {
     const ts = Math.round(Date.parse(e.created) / 10) / 100;
     const data = e.event_data ?? {};
     if (e.event === 'playbook_on_play_start') {
       const name = data.play ?? e.play ?? '';
       node = playNode(plays, name);
+      step = undefined;
+      started = new Set();
+      // A playbook step is its playbook's plays, then the play that routes its hosts on.
+      if (node && !plays.has(name) && /: (route|target done)$/.test(name))
+        for (const p of unnamed)
+          lines[p.at] = JSON.stringify({ ...JSON.parse(lines[p.at] as string), steps: [node] });
+      if (node) unnamed = [];
+      else unnamed.push({ at: lines.length, name });
       lines.push(JSON.stringify({ event: 'play', name, node, ts }));
       continue;
     }
     if (e.event === 'playbook_on_stats') {
       lines.push(JSON.stringify({ event: 'stats', ts }));
+      continue;
+    }
+    const inside = /^(\[[^\]]+\]) /.exec(String(data.task ?? e.task ?? ''))?.[1];
+    if (node && inside) step = plays.get(`${node}/${inside}`);
+    // AFD-483: a host that started a step is in it until its results say otherwise.
+    if (e.event === 'runner_on_start') {
+      const host = data.host ?? e.host_name;
+      const at = `${step ?? ''} ${host}`;
+      if (node && host && !started.has(at)) {
+        started.add(at);
+        lines.push(JSON.stringify({ event: 'host', host, node, ...(step ? { step } : {}), ts }));
+      }
       continue;
     }
     const status = STATUS[e.event];
@@ -69,6 +102,7 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
       task: data.task ?? e.task,
       action: data.task_action,
       node,
+      ...(step ? { step } : {}),
       ts,
     };
     if (typeof res.add_group === 'string') out.group = res.add_group;

@@ -715,6 +715,10 @@ const lines = hostOutcomes(doc, view.summary, {
   a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
   (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
   `handled` marks every host whose failure a wired fail port took on.
+- `RunSummary.work` holds what each step did on each host, in the run's order (`run/work`): what
+  `hostOutcomes` and `hostEffects` say of a rollback, a recovery and an effect rests on it. Keep it
+  with the summary. A host that joins summaries itself must not put one run's `work` beside
+  another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

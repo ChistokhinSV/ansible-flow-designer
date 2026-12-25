@@ -1,0 +1,176 @@
+// AFD-483, 484, 487, 488, 497: a host never reads verified, recovered or untouched when the run
+// did not prove it, and a run that did prove it still says so. Each case is a real run's events.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { awxEventsToLines, playNodes } from '../../../src/core/awx/events';
+import type { AwxJobEvent } from '../../../src/core/awx/types';
+import { optionA } from '../../../src/core/engine/optionA';
+import { hostEffects } from '../../../src/core/run/effect';
+import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
+import { hostOutcomes } from '../../../src/core/run/outcome';
+import { EFFECT_CASES, type EffectCase } from '../../shared/effectCases';
+
+const eventsOf = (c: EffectCase) =>
+  readFileSync(join(__dirname, `../../fixtures/effects/${c.file}.jsonl`), 'utf8');
+const summaryOf = (c: EffectCase, events = eventsOf(c)): RunSummary =>
+  summarizeRun(events, optionA.generate(c.doc, { source: 'effects.flow.yaml' }).routes);
+/** Each host's effect, and its recovery when a rollback ran for it. */
+function wordsOf(c: EffectCase, summary: RunSummary) {
+  const effect = hostEffects(c.doc, summary, c.mode ?? 'real');
+  return Object.fromEntries(
+    hostOutcomes(c.doc, summary, { stopped: !!c.cutAt }).map((o) => [
+      o.name,
+      [effect(o), ...(o.recovery ? [o.recovery] : [])],
+    ]),
+  );
+}
+const named = (file: string) => EFFECT_CASES.find((c) => c.file === file) as EffectCase;
+
+describe('what a run proves of each host', () => {
+  for (const c of EFFECT_CASES)
+    it(c.name, () => {
+      expect(wordsOf(c, summaryOf(c))).toEqual(c.hosts);
+    });
+
+  // Runs kept from before the summary recorded its hosts' work, and events of an older callback.
+  describe('an older run never says more than a new one', () => {
+    const strength = { unknown: 0, 'none expected': 1, verified: 1 } as Record<string, number>;
+    const older = (c: EffectCase) =>
+      eventsOf(c)
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const { tells, steps, step, changed_when, real, reads, on, ...e } = JSON.parse(line);
+          return JSON.stringify(e);
+        })
+        .join('\n');
+    for (const c of EFFECT_CASES)
+      it(c.name, () => {
+        const { work: _, ...kept } = summaryOf(c);
+        // The step a stopped run names is all an older one says of a step that was cut off.
+        const again = c.cutAt ? [] : [kept, summaryOf(c, older(c))];
+        for (const summary of again)
+          for (const [host, words] of Object.entries(wordsOf(c, summary as RunSummary))) {
+            const [effect, recovery] = c.hosts[host] ?? [];
+            if (!strength[effect ?? 'unknown']) expect([host, words[0]]).toEqual([host, 'unknown']);
+            if (recovery !== 'verified') expect([host, words[1]]).not.toEqual([host, 'verified']);
+          }
+      });
+    it('a plain change and check keep their words', () => {
+      for (const file of ['change-checked', 'rollback-checked', 'subflow-checked']) {
+        const { work: _, ...kept } = summaryOf(named(file));
+        expect(wordsOf(named(file), kept as RunSummary)).toEqual(named(file).hosts);
+      }
+    });
+  });
+
+  it('the work of one segment beside the ports of another verifies nothing', () => {
+    // A live view of a run with approvals joins summaries: the work of its last segment only.
+    const c = named('change-checked');
+    const s = summaryOf(c);
+    const [changed, checked] = c.doc.nodes.filter((n) => n.type === 'task').map((n) => n.id);
+    const steps = { ...s.work?.steps };
+    delete steps[changed as string];
+    expect(steps[checked as string]).toBeDefined();
+    expect(wordsOf(c, { ...s, work: { told: true, steps } })['fw-01']).toEqual(['unknown']);
+  });
+
+  it('a retried check counts by its last attempt', () => {
+    const c = named('change-checked');
+    const check = c.doc.nodes.find((n) => n.key === 'check')?.id;
+    const lines = eventsOf(c).split('\n').filter(Boolean);
+    const from = lines.findIndex(
+      (l) => JSON.parse(l).event === 'play' && JSON.parse(l).node === check,
+    );
+    const to = lines.findIndex((l, i) => i > from && JSON.parse(l).event === 'play');
+    const attempt = lines.slice(from + 1, to < 0 ? -1 : to);
+    const failed = attempt
+      .filter((l) => JSON.parse(l).event === 'host' || JSON.parse(l).task === '[check] check')
+      .map((l) => l.replace('"status":"ok"', '"status":"failed"'));
+    const retry = JSON.stringify({ event: 'retry', node: check, hosts: Object.keys(c.hosts) });
+    const events = [
+      ...lines.slice(0, from + 1),
+      ...failed,
+      retry,
+      ...attempt,
+      ...lines.slice(from + 1 + attempt.length),
+    ];
+    expect(wordsOf(c, summaryOf(c, events.join('\n')))).toEqual(c.hosts);
+  });
+
+  it('a task delegated to another device leaves that one unknown', () => {
+    const c = named('nothing-changed');
+    const lines = eventsOf(c)
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const e = JSON.parse(l);
+        return e.task === '[change] change' && e.host === 'fw-01'
+          ? JSON.stringify({ ...e, changed: true, on: 'fw-02' })
+          : l;
+      });
+    expect(wordsOf(c, summaryOf(c, lines.join('\n')))).toMatchObject({
+      'fw-01': ['unknown'],
+      'fw-02': ['unknown'],
+      'fw-03': ['none expected'],
+    });
+  });
+});
+
+describe('the same runs in AWX', () => {
+  /** The recorded events as AWX keeps them: no word on steps or on what a report leaves out. */
+  const awx = (c: EffectCase) => {
+    let play = '';
+    const events = eventsOf(c)
+      .split('\n')
+      .filter(Boolean)
+      .flatMap((line, i): AwxJobEvent[] => {
+        const e = JSON.parse(line);
+        if (e.event === 'play') play = e.name;
+        const kind =
+          e.event === 'play'
+            ? 'playbook_on_play_start'
+            : e.event === 'host'
+              ? 'runner_on_start'
+              : e.event === 'stats'
+                ? 'playbook_on_stats'
+                : e.event === 'result'
+                  ? `runner_on_${e.status}`
+                  : '';
+        if (!kind) return [];
+        const res = {
+          ...(e.group ? { add_group: e.group } : {}),
+          ...(e.changed === undefined ? {} : { changed: e.changed }),
+        };
+        return [
+          {
+            id: i,
+            counter: i,
+            event: kind,
+            event_data: {
+              play,
+              ...(e.host ? { host: e.host } : {}),
+              ...(e.task ? { task: e.task, task_action: e.action } : {}),
+              ...(e.ignored ? { ignore_errors: true } : {}),
+              res,
+            },
+            created: new Date(1_750_000_000_000 + e.ts * 1000).toISOString(),
+          } as unknown as AwxJobEvent,
+        ];
+      });
+    return summaryOf(c, awxEventsToLines(events, playNodes(c.doc)));
+  };
+  for (const c of EFFECT_CASES)
+    it(`${c.name}: no more than is known`, () => {
+      for (const [host, words] of Object.entries(wordsOf(c, awx(c)))) {
+        const [effect, recovery] = c.hosts[host] ?? [];
+        if (effect === 'unknown') expect([host, words[0]]).toEqual([host, 'unknown']);
+        expect([host, words[1]]).toEqual([host, recovery]);
+      }
+    });
+  it('a change that was checked is verified there too, also by a playbook or in batches', () => {
+    for (const file of ['change-checked', 'subflow-checked', 'playbook-checked', 'rolling-checked'])
+      expect(wordsOf(named(file), awx(named(file)))).toEqual(named(file).hosts);
+  });
+});

@@ -124,8 +124,15 @@
       "effect": "unknown"
     },
     {
-      "name": "unreachable at its first step",
+      "name": "unreachable at a step that changes it: the connection may have gone after the change",
       "mode": "real",
+      "summary": { "nodes": {}, "changed": {} },
+      "host": { "outcome": "unreachable", "step": "set-ntp" },
+      "effect": "unknown"
+    },
+    {
+      "name": "unreachable in a check at a step that only reports",
+      "mode": "check",
       "summary": { "nodes": {}, "changed": {} },
       "host": { "outcome": "unreachable", "step": "set-ntp" },
       "effect": "none expected"

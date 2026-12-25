@@ -1,0 +1,384 @@
+// AFD-483, 484, 487, 488, 497: what a run proves about each step on each host. One reading of the
+// run for every word said of a host afterwards (effect, recovery, rollback ran), so none of them
+// can claim more than the run showed.
+//
+// The rules:
+//   a step WORKED on a host    a task of its own ran there. Routing, a stub's TODO, a skipped task
+//                              and the result of a run_once task on another host are no work.
+//   a step was CUT OFF         the host started it, and it never got to its end there.
+//   a check VERIFIES a host    it worked there, got to its end, no task of it failed (an ignored or
+//                              rescued failure is one), and it started after the last change (or
+//                              rollback) ended there. When the order is not known, it verifies nothing.
+//   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
+//                              host, or belongs to a module whose report proves nothing (shell, a
+//                              change decided by changed_when); or the step was cut off.
+//
+// The summarizer (events.ts) records this per host as the run goes (`RunSummary.work`). A summary
+// without it (an older run, or one put together by hand) is read from the ports the hosts left by
+// and the flow, and what that cannot prove is not claimed.
+import { effectiveTargets } from '../engine/targets';
+import { type FlowModel, modelOf } from '../flow/model';
+import { isFailPort } from '../flow/ports';
+import type { FlowDocument, FlowNode, ImplBinding, Ulid } from '../flow/types';
+import type { RunSummary } from './events';
+import { impactOf } from './impact';
+
+/** What the hosts of a group have in common at one step. */
+export interface WorkGroup {
+  hosts: string[];
+  /** Where the step starts and ends for them in the run's order (a counter, not a time). */
+  first: number;
+  last: number;
+  /** A task of the step ran there and did not fail. */
+  did?: true;
+  /** A task of it failed or lost the host, also when the failure was ignored or rescued. */
+  bad?: true;
+  /** A task of it ran that may have changed the host. */
+  trace?: true;
+  /** Such a task ran for real, in a check run. */
+  real?: true;
+  /** The host got to the step's end (it was routed on, or the step passed it by). */
+  done?: true;
+  /** The host started the step and did not get to its end. */
+  cut?: true;
+}
+
+export interface RunWork {
+  /**
+   * The events say everything this reads (when a host starts a step, what a report leaves out). A
+   * run read without them (AWX, an older callback) leaves more unknown.
+   */
+  told?: true;
+  /** Per step; `''` holds the work no step can be named for. */
+  steps: Record<Ulid, WorkGroup[]>;
+}
+
+/** Ansible's own modules that change nothing on a device, by their short names. */
+const HARMLESS = new Set([
+  'add_host',
+  'assert',
+  'debug',
+  'fail',
+  'gather_facts',
+  'group_by',
+  'import_role',
+  'import_tasks',
+  'include_role',
+  'include_tasks',
+  'include_vars',
+  'meta',
+  'pause',
+  'set_fact',
+  'set_stats',
+  'setup',
+  'slurp',
+  'stat',
+  'validate_argument_spec',
+  'wait_for',
+  'wait_for_connection',
+]);
+/** Those that are the frame of other tasks: running one is no work of a step. */
+const FRAME = new Set([
+  'add_host',
+  'group_by',
+  'import_role',
+  'import_tasks',
+  'include_role',
+  'include_tasks',
+  'include_vars',
+  'meta',
+  'set_stats',
+]);
+
+const shortName = (ref: string) => ref.trim().split('.').at(-1) ?? '';
+const builtin = (ref: string) => /^\s*((ansible\.(builtin|legacy)\.)?[a-z_]+)\s*$/.test(ref);
+
+export const isFrame = (action: string): boolean => builtin(action) && FRAME.has(shortName(action));
+
+/** A task that only works for the playbook around it unless it is the step itself. */
+export const isAside = (action: string): boolean =>
+  builtin(action) && ['debug', 'set_fact'].includes(shortName(action));
+
+/** A module that changes nothing on a device: Ansible's own, and any `_facts` or `_info` module. */
+export const isHarmless = (action: string): boolean =>
+  (builtin(action) && HARMLESS.has(shortName(action))) || /_(facts|info)$/.test(shortName(action));
+
+/** A module that does what it is given: its "not changed" proves nothing. */
+export const isOpaque = (action: string): boolean =>
+  /^(raw|script|expect|uri|win_uri|psexec|telnet|command|shell)$|_(command|shell)$/.test(
+    shortName(action),
+  );
+
+/**
+ * The tasks the generator puts around a step's own: `[key] route ok_hosts`, `[key] TODO`. The
+ * step's own task is `[key] Title`.
+ */
+export const isGenerated = (task: string): boolean =>
+  /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
+    task,
+  );
+
+/** One step on one host, as the run shows it. */
+export interface HostWork {
+  id: Ulid;
+  /** NaN when the run does not say: such a step is neither before nor after another. */
+  first: number;
+  last: number;
+  /** It worked there, or was cut off there: the step ran for the host. */
+  ran: boolean;
+  did: boolean;
+  bad: boolean;
+  trace: boolean;
+  real: boolean;
+  done: boolean;
+  cut: boolean;
+  /** Read from the ports and the flow: the run did not record this step's work. */
+  guessed: boolean;
+}
+
+/** The end of the last of these steps; NaN (after everything) when one of them has no place. */
+export const lastOf = (steps: readonly HostWork[]): number =>
+  steps.length ? Math.max(...steps.map((w) => w.last)) : Number.NEGATIVE_INFINITY;
+
+const isRolling = (n: FlowNode) => !!n.subflow?.nodes?.length && n.settings?.rolling !== undefined;
+
+const keywordsOf = (impl: ImplBinding) => (impl.keywords ?? {}) as Record<string, unknown>;
+
+/** One command that shows something and writes it nowhere: the callback's SHOWS. */
+const SHOWS = /^\s*(show|display)\s(?!.*\|\s*(redirect|append|tee|save|file)\b)[^\n;>]*$/i;
+
+/** A module step that only reads, by its module or its arguments: it cannot change the device. */
+function onlyReads(impl: ImplBinding): boolean {
+  if (impl.kind !== 'module') return false;
+  const name = shortName(impl.ref);
+  if (/^(include|import)_(tasks|role)$/.test(name)) return false;
+  if (isHarmless(impl.ref)) return true;
+  const params = impl.params && typeof impl.params === 'object' ? impl.params : {};
+  if (name === 'uri' || name === 'win_uri')
+    return /^(GET|HEAD|OPTIONS)$/i.test(String(params.method ?? 'GET'));
+  if (!name.endsWith('_command') || name === 'win_command') return false;
+  const given = params.commands ?? params.command;
+  const commands = Array.isArray(given) ? given : given === undefined ? [] : [given];
+  return (
+    commands.length > 0 &&
+    commands.every((c) => {
+      const text = c && typeof c === 'object' ? (c as { command?: unknown }).command : c;
+      return typeof text === 'string' && SHOWS.test(text);
+    })
+  );
+}
+
+/** A step whose tasks the flow does not show: what they do is only in the run. */
+const hidesTasks = (impl: ImplBinding) =>
+  impl.kind === 'role' ||
+  impl.kind === 'playbook' ||
+  (impl.kind === 'module' && /^(include|import)_(tasks|role)$/.test(shortName(impl.ref)));
+
+export interface WorkReader {
+  /** The run recorded its work in full: a step without any never started for the host. */
+  told: boolean;
+  /** One step on one host; a subflow is the steps inside it together. Undefined: nothing there. */
+  of(id: Ulid, host: string): HostWork | undefined;
+  /** Everything that may have changed the host in this mode. */
+  changes(host: string, mode: 'check' | 'real'): HostWork[];
+  /** Whether a step under way there may change the host (a step a stop names). */
+  mayAct(id: Ulid, mode: 'check' | 'real'): boolean;
+  /** Whether this check verifies the host, when it has to start after `since`. */
+  verifies(id: Ulid, host: string, since: number): boolean;
+  /** The step and, for a subflow, those inside it. */
+  within(id: Ulid): Ulid[];
+}
+
+export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
+  const model: FlowModel = modelOf(doc);
+  const impact = impactOf(doc);
+  const ids = (steps: { id: Ulid }[]) => new Set(steps.map((s) => s.id));
+  const unknown = ids(impact.unknown);
+  const forReal = ids(impact.runsInCheck);
+  const targets = effectiveTargets(model);
+  const told = !!summary.work?.told;
+  const recorded = new Map<Ulid, Map<string, WorkGroup>>();
+  for (const [id, groups] of Object.entries(summary.work?.steps ?? {})) {
+    const byHost = new Map<string, WorkGroup>();
+    for (const g of groups) for (const h of g.hosts) byHost.set(h, g);
+    recorded.set(id, byHost);
+  }
+
+  const left = (id: Ulid, host: string, port: (p: string) => boolean = () => true) =>
+    [summary.nodes[id], summary.exits?.[id]].some((byPort) =>
+      Object.entries(byPort ?? {}).some(([p, hosts]) => port(p) && hosts.includes(host)),
+    );
+  const nodeOf = (id: Ulid) => model.nodes.get(id)?.node;
+
+  /** A step the run did not record the work of, from the ports and the flow. */
+  const guess = (id: Ulid, node: FlowNode, host: string): HostWork | undefined => {
+    const out = left(id, host);
+    const failed =
+      left(id, host, isFailPort) ||
+      !!summary.problems?.[id]?.[host] ||
+      (summary.failures ?? []).some((f) => f.node === id && f.host === host);
+    if (!out && !failed) return undefined;
+    const skipped = !failed && !!summary.skipped?.[id]?.includes(host);
+    const impl = node.impl;
+    const keywords = impl ? keywordsOf(impl) : {};
+    // A step known by what the flow says of it: one task, whose failure is seen, on each host.
+    const plain =
+      !!impl &&
+      !hidesTasks(impl) &&
+      !targets.has(id) &&
+      !('run_once' in keywords) &&
+      !('ignore_errors' in keywords);
+    const says =
+      !!impl &&
+      !hidesTasks(impl) &&
+      !unknown.has(id) &&
+      !('changed_when' in keywords) &&
+      !isOpaque(impl.ref);
+    const changed = !summary.changed || !!summary.changed[id]?.includes(host);
+    const trace = !!impl && !skipped && !onlyReads(impl) && (failed || changed || !says);
+    // Times and the recorded order do not compare: beside recorded steps, its place is not known.
+    const start = summary.work ? undefined : summary.timings?.[id]?.start;
+    return {
+      id,
+      first: start ?? Number.NaN,
+      last: start ?? Number.NaN,
+      ran: !skipped,
+      did: !skipped && !failed && plain,
+      bad: failed,
+      trace,
+      real: trace && (forReal.has(id) || unknown.has(id) || (!!impl && hidesTasks(impl))),
+      done: out,
+      cut: false,
+      guessed: true,
+    };
+  };
+
+  const recordedAt = (id: Ulid, host: string): HostWork | undefined => {
+    const g = recorded.get(id)?.get(host);
+    if (!g) return undefined;
+    return {
+      id,
+      first: g.first,
+      last: g.last,
+      ran: !!(g.did || g.bad || g.cut),
+      did: !!g.did,
+      bad: !!g.bad,
+      trace: !!g.trace,
+      real: !!g.real,
+      done: !!g.done,
+      cut: !!g.cut,
+      guessed: false,
+    };
+  };
+
+  const mayAct = (id: Ulid, mode: 'check' | 'real'): boolean => {
+    const node = nodeOf(id);
+    if (!node || node.disabled) return false;
+    if (node.subflow?.nodes?.length) return node.subflow.nodes.some((n) => mayAct(n.id, mode));
+    const impl = node.impl;
+    if (!impl || onlyReads(impl)) return false;
+    return mode === 'real' || forReal.has(id) || unknown.has(id) || hidesTasks(impl);
+  };
+
+  /** The play of a rolling subflow as one: work in it that no inner step can be named for. */
+  const rollingAt = (id: Ulid, host: string): HostWork | undefined => {
+    const own = recordedAt(id, host);
+    if (own) return own;
+    if (told || recorded.get(id)?.size) return undefined;
+    const timing = summary.timings?.[id];
+    const problem = !!summary.problems?.[id]?.[host];
+    const out = left(id, host);
+    // The batches a stopped run got to are not known: every host may have been in one.
+    if (!out && !problem && !timing) return undefined;
+    const start = summary.work ? undefined : timing?.start;
+    return {
+      id,
+      first: start ?? Number.NaN,
+      last: start ?? Number.NaN,
+      ran: true,
+      did: false,
+      bad: problem,
+      trace: mayAct(id, 'real'),
+      real: mayAct(id, 'check'),
+      done: out,
+      cut: !out,
+      guessed: true,
+    };
+  };
+
+  const within = (id: Ulid): Ulid[] => {
+    const inner = nodeOf(id)?.subflow?.nodes ?? [];
+    return [id, ...inner.flatMap((n) => within(n.id))];
+  };
+
+  /** A step without steps inside. */
+  const leaf = (id: Ulid, host: string): HostWork | undefined => {
+    const node = nodeOf(id);
+    if (!node || node.disabled || node.type !== 'task') return undefined;
+    return recordedAt(id, host) ?? guess(id, node, host);
+  };
+
+  const of = (id: Ulid, host: string): HostWork | undefined => {
+    const node = nodeOf(id);
+    if (!node?.subflow?.nodes?.length) return leaf(id, host);
+    const all: HostWork[] = [];
+    for (const inner of within(id)) {
+      const n = nodeOf(inner);
+      const w = n && isRolling(n) ? rollingAt(inner, host) : leaf(inner, host);
+      if (w) all.push(w);
+    }
+    const parts = all.filter((w) => w.ran);
+    if (!parts.length) return undefined;
+    const some = (is: (w: HostWork) => boolean) => parts.some(is);
+    return {
+      id,
+      first: Math.min(...parts.map((w) => w.first)),
+      last: lastOf(parts),
+      ran: true,
+      did: some((w) => w.did),
+      bad: some((w) => w.bad),
+      trace: some((w) => w.trace),
+      real: some((w) => w.real),
+      done: left(id, host) && parts.every((w) => w.done),
+      cut: some((w) => w.cut),
+      guessed: some((w) => w.guessed),
+    };
+  };
+
+  const changes = (host: string, mode: 'check' | 'real'): HostWork[] => {
+    const out: HostWork[] = [];
+    const unnamed = recordedAt('', host);
+    if (unnamed && (mode === 'real' ? unnamed.trace : unnamed.real)) out.push(unnamed);
+    for (const [id, { node }] of model.nodes) {
+      if (node.disabled) continue;
+      const w = isRolling(node)
+        ? rollingAt(id, host)
+        : node.subflow?.nodes?.length
+          ? undefined
+          : leaf(id, host);
+      if (!w?.ran) continue;
+      // In a check, a step that runs for real, or whose effect no one knows, counts as in a real run.
+      const asReal = mode === 'real' || forReal.has(id) || unknown.has(id);
+      const opaque = unknown.has(id) && !(node.impl && onlyReads(node.impl));
+      if (
+        (asReal ? w.trace || (opaque && (w.did || w.bad)) : w.real) ||
+        (w.cut && mayAct(id, mode))
+      )
+        out.push(w);
+    }
+    return out;
+  };
+
+  const verifies = (id: Ulid, host: string, since: number): boolean => {
+    const node = nodeOf(id);
+    const w = node && !node.disabled ? of(id, host) : undefined;
+    if (!w?.did || w.bad || w.cut || !w.done) return false;
+    // It left by a port that is not a failure. A host the step only worked on (its own target)
+    // leaves by none.
+    if (left(id, host) && !left(id, host, (p) => !isFailPort(p))) return false;
+    // NaN on either side is false: an order that is not known verifies nothing.
+    return w.first > since;
+  };
+
+  return { told, of, changes, mayAct, verifies, within };
+}

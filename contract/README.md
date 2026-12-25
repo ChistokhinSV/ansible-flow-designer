@@ -74,4 +74,5 @@ runs `flow` (`flows/effect.flow.yaml`) in a `mode` (`check` or `real`). Its `sum
 run's summary with steps named by key (`nodes`, `changed`, `skipped`, `timings`): a replay puts
 the flow's node ids in their place. `host` is the host's outcome, its `step` by key, and
 `effect` is what the host reads. The designer's tests hold the cases against `hostEffects`; the
-server replays them.
+server replays them. The cases are runs that did not record their hosts' work (`RunSummary.work`), as
+older runs: they are read from the ports the hosts left by.
