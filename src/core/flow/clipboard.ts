@@ -1,12 +1,11 @@
 // Nodes on the clipboard (AFD-17): copied as readable YAML in the shape of a flow document, so a
 // snippet kept in a text file stays understandable and pastes back. Paste also takes a plain list
 // of nodes or a single node written by hand.
-import { parse } from 'yaml';
 import { renderBlock, type YamlValue } from '../yaml/render';
 import { annotationValue } from './annotations';
 import { withIds } from './completeIds';
 import { acceptedOf } from './decisions';
-import { containsItself, SELF_ALIAS } from './document';
+import { containsItself, flowData, SELF_ALIAS } from './document';
 import { buildModel } from './model';
 import {
   type Annotation,
@@ -99,7 +98,7 @@ const isNode = (v: unknown): v is FlowNode =>
 export function parseClip(text: string): Clip | string {
   let data: unknown;
   try {
-    data = parse(text);
+    data = flowData(text);
   } catch {
     return 'The clipboard does not hold flow nodes (it is not YAML)';
   }

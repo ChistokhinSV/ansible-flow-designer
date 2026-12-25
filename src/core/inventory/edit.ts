@@ -5,7 +5,7 @@
 //
 // What is not written as plain names is not edited: a host that is one of a range (`sw[01:10]`),
 // a dynamic source, an anchor or alias. The error says so, and the file opens as text instead.
-import { parse, stringify } from 'yaml';
+import { parseAnsibleValue, stringifyAnsible } from '../yaml/ansible';
 import { deleteKey, renameKey, setIn } from '../yaml/ops';
 import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
@@ -43,9 +43,6 @@ export type InventoryEdit =
   | { ok: false; error: string; choose?: string[] };
 
 const fail = (error: string): InventoryEdit => ({ ok: false, error });
-
-/** A tag the parser does not know (`!vault`, `!unsafe`) is expected here, not a warning to log. */
-const QUIET = { logLevel: 'error' } as const;
 
 export function hostNameProblem(name: string): string | undefined {
   if (!name) return 'Enter a host name';
@@ -376,7 +373,7 @@ function yamlGroups(text: string): YamlGroup[] {
       if (isObject(value)) walk(value.children, [...path, 'children'], depth + 1);
     }
   };
-  walk(parse(text, QUIET), [], 0);
+  walk(parseAnsibleValue(text), [], 0);
   return out;
 }
 
@@ -385,7 +382,7 @@ const hostsOf = (g: YamlGroup): Record<string, unknown> | undefined =>
 
 function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
   const groups = yamlGroups(file.text);
-  const tx = new YamlTransaction(file.text);
+  const tx = new YamlTransaction(file.text, undefined, 'ansible');
   const named = (name: string) => groups.filter((g) => g.name === name);
   /**
    * Sets `key` in the map at `mapPath`, whose current value is `now`. An empty or missing map is
@@ -501,7 +498,7 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
       // The group's lines as they are written, comments and all: its key line and every line
       // after it that is indented deeper.
       const lineOf = (text: string, name: string, parentPath: Path) => {
-        const doc = new YamlTransaction(text).current.doc;
+        const doc = new YamlTransaction(text, undefined, 'ansible').current.doc;
         const map = (parentPath.length ? doc.getIn(parentPath, true) : doc.contents) as
           | { flow?: boolean; items?: { key: { value?: unknown; range?: number[] } | null }[] }
           | undefined;
@@ -559,8 +556,8 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
       const dig = (data: unknown, keys: string[]) =>
         keys.reduce<unknown>((v, k) => (isObject(v) ? v[k] : undefined), data);
       if (
-        new YamlTransaction(text).text !== text ||
-        JSON.stringify(dig(parse(text, QUIET), path)) !== JSON.stringify(source.value)
+        new YamlTransaction(text, undefined, 'ansible').text !== text ||
+        JSON.stringify(dig(parseAnsibleValue(text), path)) !== JSON.stringify(source.value)
       )
         return {
           error: `${op.group} could not be moved safely in ${file.path}: move it in the file`,
@@ -864,7 +861,7 @@ const lineOfOffset = (text: string, offset: number) => text.slice(0, offset).spl
 function yamlMapVars(file: string, text: string, path: Path): VarEntry[] {
   let tx: YamlTransaction;
   try {
-    tx = new YamlTransaction(text);
+    tx = new YamlTransaction(text, undefined, 'ansible');
   } catch {
     return [];
   }
@@ -1000,14 +997,14 @@ export function setVarInFile(
   const base =
     text === undefined || text.trim() === '' || text.trim() === '---' ? '---\n{}\n' : text;
   try {
-    const tx = new YamlTransaction(base);
-    const now = parse(base, QUIET) as unknown;
+    const tx = new YamlTransaction(base, undefined, 'ansible');
+    const now = parseAnsibleValue(base) as unknown;
     if (now !== null && !isObject(now)) return { error: 'The file is not a mapping of variables' };
     if (isObject(now) && Object.keys(now).length > 0)
       tx.apply((f) => setIn(f, [key], value as YamlValue));
     else {
       // The first variable of the file: written as a block, not into `{}`.
-      return `${base.startsWith('---') ? '---\n' : ''}${stringify({ [key]: value }, { lineWidth: 0 })}`;
+      return `${base.startsWith('---') ? '---\n' : ''}${stringifyAnsible({ [key]: value })}`;
     }
     return tx.text;
   } catch (e) {
@@ -1020,7 +1017,7 @@ export function removeVarInFile(text: string, key: string): string | { error: st
   if (isVaultFile(text))
     return { error: 'The file is encrypted with ansible-vault: change it with ansible-vault edit' };
   try {
-    return new YamlTransaction(text).apply((f) => deleteKey(f, [], key)).text;
+    return new YamlTransaction(text, undefined, 'ansible').apply((f) => deleteKey(f, [], key)).text;
   } catch (e) {
     if (e instanceof YamlEditError) return { error: e.message };
     throw e;
@@ -1035,7 +1032,7 @@ export function parseValue(text: string): unknown {
   const t = text.trim();
   if (t === '') return '';
   try {
-    const v = parse(t, QUIET) as unknown;
+    const v = parseAnsibleValue(t) as unknown;
     return v === undefined ? t : v;
   } catch {
     return t;

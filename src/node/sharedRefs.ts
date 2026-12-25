@@ -4,9 +4,8 @@
 // the flow file, so it may name only a .flow.yaml inside the workspace folder, by relative path.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { parse } from 'yaml';
 import { planCommand } from '../core/flow/commands';
-import { parseFlow } from '../core/flow/document';
+import { flowData, parseFlow } from '../core/flow/document';
 import { formatOf } from '../core/flow/format';
 import { createIdFactory } from '../core/flow/ids';
 import { modelOf } from '../core/flow/model';
@@ -68,7 +67,7 @@ export function sharedFile(
 function format2(text: string, doc: FlowDocument): FlowDocument {
   if (formatOf(doc) >= 2) return doc;
   const upgraded = planCommand(text, { kind: 'upgradeFormat' }, { newId: createIdFactory() });
-  return parse(upgraded.text) as FlowDocument;
+  return flowData(upgraded.text) as FlowDocument;
 }
 
 function readFlow(file: string): { doc?: FlowDocument; error?: string } {

@@ -16,7 +16,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { parse, stringify } from 'yaml';
 import type { RefChoice } from '../../core/catalog/draft';
 import {
   type Completion,
@@ -38,6 +37,7 @@ import {
   yamlJinjaAt,
   yamlKeyContext,
 } from '../../core/view/yamlText';
+import { parseAnsibleValue, stringifyAnsible } from '../../core/yaml/ansible';
 import {
   CompletionList,
   JinjaTip,
@@ -74,7 +74,7 @@ function textCheck(
 function check(text: string, validate?: (v: unknown) => string | undefined): Problem | undefined {
   if (!text.trim()) return undefined;
   try {
-    const problem = validate?.(parse(text));
+    const problem = validate?.(parseAnsibleValue(text));
     return problem ? { message: problem } : undefined;
   } catch (e) {
     const line = (e as { linePos?: { line: number }[] }).linePos?.[0]?.line;
@@ -179,7 +179,11 @@ export const YamlField = forwardRef<
   ref,
 ) {
   const text =
-    value === undefined || value === null ? '' : plain ? String(value) : stringify(value).trimEnd();
+    value === undefined || value === null
+      ? ''
+      : plain
+        ? String(value)
+        : stringifyAnsible(value, { lineWidth: 80 }).trimEnd();
   const [draft, setDraft] = useState(text);
   const [error, setError] = useState<Problem>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -223,7 +227,7 @@ export const YamlField = forwardRef<
     }
     const problem = plain ? textCheck(next, validate) : check(next, validate);
     setError(problem);
-    if (!problem) onChange(plain ? next : parse(next));
+    if (!problem) onChange(plain ? next : parseAnsibleValue(next));
   };
 
   useImperativeHandle(ref, () => ({

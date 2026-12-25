@@ -2,7 +2,7 @@
 // then the whole change is reported as minimal edits against the original text.
 import { applyEdits, diffEdits, type TextEdit } from './edits';
 import type { OpResult } from './ops';
-import { parseYaml, type YamlFile } from './parse';
+import { parseYaml, type Reads, type YamlFile } from './parse';
 
 export class YamlEditError extends Error {
   constructor(
@@ -21,8 +21,9 @@ export class YamlTransaction {
   constructor(
     readonly original: string,
     parsed?: YamlFile,
+    reads: Reads = parsed?.reads ?? 'flow',
   ) {
-    this.file = parsed?.text === original ? parsed : parseYaml(original);
+    this.file = parsed?.text === original ? parsed : parseYaml(original, reads);
     if (this.file.errors.length > 0) {
       throw new YamlEditError('parse', `document has YAML errors: ${this.file.errors[0]?.message}`);
     }
@@ -56,7 +57,7 @@ export class YamlTransaction {
       // callers turn into a message, not a plain Error.
       throw new YamlEditError('overlap', (e as Error).message);
     }
-    const next = parseYaml(text);
+    const next = parseYaml(text, this.file.reads);
     // Never hand VS Code text that no longer parses.
     if (next.errors.length > 0) {
       throw new YamlEditError('broken', `edit would break the YAML: ${next.errors[0]?.message}`);

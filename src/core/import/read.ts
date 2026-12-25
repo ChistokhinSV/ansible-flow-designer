@@ -12,6 +12,7 @@ import {
   type ScalarTag,
   visit,
 } from 'yaml';
+import { ansibleScalar, isPlainScalar, readAsAnsible } from '../yaml/ansible';
 import { VAULT } from './secrets';
 
 /** Files by repository path (forward slashes, no leading slash). */
@@ -83,12 +84,30 @@ export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIB
 
 /**
  * Parses one YAML document the way Ansible reads it: `!vault` values become VAULT (the ciphertext is
- * dropped), `!unsafe` is a plain string, merge keys apply, and every mapping remembers its line.
+ * dropped), `!unsafe` is a plain string, merge keys apply, every mapping remembers its line, and
+ * unquoted values are what YAML 1.1 makes of them (AFD-496: `0600` is 384, `no` is false).
+ * `inexact`: what plain data cannot hold as Ansible does, in words with its line.
  */
-export function parseAnsible(text: string): { value: Plain; error?: string } {
+export function parseAnsible(text: string): { value: Plain; error?: string; inexact?: string[] } {
   const lineCounter = new LineCounter();
   const doc = parseDocument(text, { lineCounter, customTags: [vault, unsafe], uniqueKeys: false });
   if (doc.errors.length) return { value: null, error: doc.errors[0]?.message.split('\n')[0] };
+  readAsAnsible(doc.contents, doc);
+  const inexact: string[] = [];
+  const at = (node: Node) => `line ${lineCounter.linePos(node.range?.[0] ?? 0).line}`;
+  visit(doc, {
+    Scalar: (key, node) => {
+      if (!isPlainScalar(node)) return;
+      const value = ansibleScalar(node.source);
+      if (key === 'key') {
+        if (value !== null && typeof value !== 'string')
+          inexact.push(
+            `${at(node)}: the key ${node.source} is text in the flow (${value} in Ansible)`,
+          );
+      } else if (typeof value === 'number' && Number.isInteger(value) && node.source.includes('.'))
+        inexact.push(`${at(node)}: ${node.source} is kept as ${value}`);
+    },
+  });
   // AFD-129: each alias's anchor, found in one pass (Alias.resolve walks the whole document per
   // call), and a budget for what aliases expand to: a billion-laughs file of under 1 KB would
   // otherwise expand to 10^9 nodes and take the extension host or the MCP server down.
@@ -111,7 +130,12 @@ export function parseAnsible(text: string): { value: Plain; error?: string } {
       if (range) out[LINE] = lineCounter.linePos(range[0]).line;
       const merged: PlainMap[] = [];
       for (const pair of node.items) {
-        const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
+        // A key as written: `0600:` is not the key "600".
+        const key = isPlainScalar(pair.key)
+          ? pair.key.source
+          : isScalar(pair.key)
+            ? String(pair.key.value)
+            : String(pair.key);
         const value = plain(pair.value, depth + 1, aliased);
         if (key === '<<') {
           for (const m of Array.isArray(value) ? value : [value])
@@ -127,7 +151,10 @@ export function parseAnsible(text: string): { value: Plain; error?: string } {
     return null;
   };
   try {
-    return { value: plain(doc.contents, 0, false) };
+    return {
+      value: plain(doc.contents, 0, false),
+      ...(inexact.length ? { inexact } : {}),
+    };
   } catch (e) {
     if (!(e instanceof AliasBudget)) throw e;
     return {

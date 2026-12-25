@@ -1,5 +1,6 @@
 // Renders new YAML text in the style of the file being edited (indent unit, sequence indentation, EOL).
 import { parse } from 'yaml';
+import { ansibleScalar, numberText } from './ansible';
 
 export interface Style {
   eol: '\n' | '\r\n';
@@ -68,7 +69,14 @@ export function isPlainSafe(s: string): boolean {
   // Single-letter y/n stay plain: PyYAML (what Ansible uses) reads them as strings, and layout
   // entries are written as `x:`/`y:`.
   try {
-    return parse(s) === s && (/^[yYnN]$/.test(s) || parse(s, { version: '1.1' }) === s);
+    return (
+      parse(s) === s &&
+      ansibleScalar(s) === s &&
+      // PyYAML refuses a file with either of these as a value.
+      s !== '=' &&
+      s !== '<<' &&
+      (/^[yYnN]$/.test(s) || parse(s, { version: '1.1' }) === s)
+    );
   } catch {
     return false;
   }
@@ -108,8 +116,7 @@ export function renderScalar(value: Plain, hint?: QuoteHint): string {
   if (value === null) return 'null';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(`cannot render ${value}`);
-    return String(value);
+    return numberText(value);
   }
   if (hasControlChars(value) || hint === 'QUOTE_DOUBLE') return double(value);
   if (hint === 'QUOTE_SINGLE') return single(value);

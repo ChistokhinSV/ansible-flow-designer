@@ -2,10 +2,10 @@
 // place in the designer, instead of an input box per input and a modal. Pure: the host gathers the
 // facts and runs, the webview shows the fields, and both use these to read and say the same thing.
 
-import { parse as parseYaml } from 'yaml';
 import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { defaultInventory } from '../inventory/origins';
+import { parseAnsibleValue } from '../yaml/ansible';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
 
@@ -122,7 +122,7 @@ export function parseInput(
     case 'dict': {
       if (!t) return { value: {} };
       try {
-        const v = t.startsWith('{') ? JSON.parse(t) : parseYaml(t);
+        const v = t.startsWith('{') ? JSON.parse(t) : parseAnsibleValue(t);
         return v && typeof v === 'object' && !Array.isArray(v)
           ? { value: v }
           : { error: 'key: value pairs, as YAML or JSON' };

@@ -455,6 +455,9 @@ const FREE_FORM: Record<string, string> = {
 };
 const FREE_OPTIONS = new Set(['chdir', 'creates', 'removes', 'executable', 'stdin', 'warn']);
 
+const FILE_MODES =
+  /^(ansible\.(builtin|legacy)\.)?(assemble|blockinfile|copy|file|get_url|lineinfile|replace|template|unarchive)$/;
+
 /** Module arguments from the task value: a map, k=v text, or a free-form command line. */
 export function moduleArgs(
   module: string,
@@ -480,6 +483,12 @@ export function moduleArgs(
     }
   }
   if (isMapping(extra)) params = { ...params, ...(toValue(extra) as Record<string, unknown>) };
+  // AFD-496: `mode: 0600` is the number 384 to Ansible. These modules take the text '0600' for the
+  // same, and that is what a reader knows.
+  if (FILE_MODES.test(module))
+    for (const k of ['mode', 'directory_mode'])
+      if (Number.isInteger(params[k]) && (params[k] as number) >= 0)
+        params[k] = (params[k] as number).toString(8).padStart(4, '0');
   return params;
 }
 
@@ -537,24 +546,30 @@ class Reader {
     return this.config;
   }
 
-  private async readYaml(path: string): Promise<Plain | undefined> {
+  /** `held`: what is in the file goes into the flow, so what the flow cannot hold is noted. */
+  private async readYaml(path: string, held = false): Promise<Plain | undefined> {
     const text = await this.io.read(path);
     if (text === undefined) return undefined;
+    const first = !this.files.has(path);
     this.files.add(path);
     if (isVaultFile(text)) {
       this.notes.push(`${path} is encrypted with Ansible Vault as a whole: not read.`);
       return undefined;
     }
-    const { value, error } = parseAnsible(text);
+    const { value, error, inexact } = parseAnsible(text);
     if (error) {
       this.notes.push(`${path} is not valid YAML (${error}): not read.`);
       return undefined;
     }
+    if (held && first && inexact)
+      this.notes.push(
+        `${path}: ${inexact.slice(0, 5).join('; ')}${inexact.length > 5 ? `; and ${inexact.length - 5} more` : ''}. A flow has no such numbers or keys: where the exact form matters (a version such as 1.0), write it in quotes.`,
+      );
     return value;
   }
 
   async playbook(path: string, stack: string[] = []): Promise<PlaybookForm | undefined> {
-    const data = await this.readYaml(path);
+    const data = await this.readYaml(path, true);
     if (data === undefined) return undefined;
     if (!Array.isArray(data)) {
       this.notes.push(`${path} is not a playbook (no list of plays).`);
@@ -893,7 +908,7 @@ class Reader {
       return runAsIs(`${path} includes itself`);
     }
     for (const p of path ? [path] : []) {
-      const data = await this.readYaml(p);
+      const data = await this.readYaml(p, true);
       if (data === undefined) break;
       form.path = p;
       // import_tasks: its keywords reach every task in the file. include_tasks (AFD-149): its own

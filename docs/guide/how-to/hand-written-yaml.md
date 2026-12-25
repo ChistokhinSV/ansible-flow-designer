@@ -35,6 +35,22 @@ edges:
 - Wires, subflow entries and exits, decisions and layout may name nodes by key.
 - The [flow file format](../reference/flow-format.md) lists every field.
 
+### Values as Ansible reads them
+
+A step's parameters and keywords, and the defaults of inputs and outputs, are for Ansible, so an
+unquoted value there means what it means in a playbook. Ansible follows YAML 1.1:
+
+| You write          | Ansible gets                             | For the text, write |
+| ------------------ | ---------------------------------------- | ------------------- |
+| `mode: 0600`       | the number 384, file mode 0600           | `mode: "0600"`      |
+| `answer: no`       | false (also `off`; `yes` and `on`: true) | `answer: "no"`      |
+| `count: 1_000`     | the number 1000                          | `count: "1_000"`    |
+| `at: 12:30:00`     | the number 45000 (seconds)               | `at: "12:30:00"`    |
+| `build: 1e3`, `08` | the texts `1e3` and `08`                 | the same            |
+
+The canvas, the diffs and the generated code show the value Ansible gets. What the designer writes
+is quoted where it needs to be. The default of a `string` input is always text.
+
 ### Notes, sections and text
 
 Format 2 flows can carry words that explain them and never run: `annotations:` next to `nodes:`

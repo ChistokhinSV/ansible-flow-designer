@@ -5,13 +5,14 @@
 // A step that read an output of a step taken out would find no value, so it runs as its TODO
 // stub, and the run says which steps those are. Skeleton runs only (product-owner decision): a
 // real run on part of a flow could act on data that was never made.
-import { parse, stringify } from 'yaml';
 import { type FlowCommand, planCommand } from '../flow/commands';
+import { flowData } from '../flow/document';
 import { CONTINUES_ON } from '../flow/heal';
 import { createIdFactory } from '../flow/ids';
 import { buildModel, ROOT } from '../flow/model';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
 import { descendantIds } from '../flow/walk';
+import { stringifyAnsible } from '../yaml/ansible';
 
 export interface PartialRun {
   /** The step the hosts start at. */
@@ -70,18 +71,18 @@ export function partialFlow(doc: FlowDocument, run: PartialRun): PartialFlow | {
   const cmds: FlowCommand[] = [];
   // The steps left out go first: the wire that is then made from Start cannot close a loop.
   if (skipped.length > 0) cmds.push({ kind: 'deleteNodes', ids: skipped.map((n) => n.id) });
-  let text = stringify(doc);
+  let text = stringifyAnsible(doc);
   try {
     for (const c of cmds) text = planCommand(text, c, noIds).text;
     // Start now leads to the chosen step, and nowhere else.
     for (;;) {
-      const now = buildModel(parse(text) as FlowDocument).levels.get(ROOT);
+      const now = buildModel(flowData(text) as FlowDocument).levels.get(ROOT);
       const out = (now?.edges ?? []).find((e) => e?.from?.node === start.id);
       if (!out) break;
       if (out.to.node === run.node && out.to.port === 'in') break;
       text = planCommand(text, { kind: 'disconnect', edge: out.id }, noIds).text;
     }
-    const wired = buildModel(parse(text) as FlowDocument).levels.get(ROOT);
+    const wired = buildModel(flowData(text) as FlowDocument).levels.get(ROOT);
     if (!(wired?.edges ?? []).some((e) => e?.from?.node === start.id)) {
       text = planCommand(
         text,
@@ -95,7 +96,7 @@ export function partialFlow(doc: FlowDocument, run: PartialRun): PartialFlow | {
     }
     // One step alone: its hosts go on to a successful end, when the flow has one.
     if (run.only) {
-      const now = buildModel(parse(text) as FlowDocument).levels.get(ROOT);
+      const now = buildModel(flowData(text) as FlowDocument).levels.get(ROOT);
       const port = CONTINUES_ON[target.type];
       const end = (now?.nodes ?? []).find((n) => n?.type === 'end' && n.outcome !== 'failed');
       const free =
@@ -113,7 +114,7 @@ export function partialFlow(doc: FlowDocument, run: PartialRun): PartialFlow | {
     };
   }
 
-  const out = parse(text) as FlowDocument;
+  const out = flowData(text) as FlowDocument;
   // A field that read a step left out has lost its `from` (deleteNodes): its step runs as a stub.
   const before = model;
   const after = buildModel(out);

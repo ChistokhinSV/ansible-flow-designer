@@ -1,8 +1,8 @@
 // A flow input's default as the inputs editor edits it (AFD-106, round 3: R6 and Y5): text in a
 // box, read by the input's type. Before, a default could only be written in YAML by hand, so a run
 // could go without a value the flow needed.
-import { parse } from 'yaml';
 import type { ContractType } from '../flow/types';
+import { parseAnsibleValue } from '../yaml/ansible';
 
 /** The default as the box shows it. */
 export function defaultText(value: unknown): string {
@@ -41,7 +41,7 @@ export function defaultValue(
       };
     case 'dict': {
       try {
-        const v = parse(t);
+        const v = parseAnsibleValue(t);
         if (v && typeof v === 'object' && !Array.isArray(v)) return { value: v };
       } catch {
         // Falls through to the problem.
@@ -50,7 +50,7 @@ export function defaultValue(
     }
     case 'any':
       try {
-        return { value: parse(t) };
+        return { value: parseAnsibleValue(t) };
       } catch {
         return { value: t };
       }
