@@ -74,6 +74,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- With `afd.problems.scope` set to `open`, the problems of a closed flow no longer stay in the Problems panel.
 - Text typed for an input at launch is never evaluated as a template: `{{ }}` and lookups reach the steps as text. A default written in the flow still is a template.
 - Script steps: values that begin with a dash, optional positional arguments, `--color/--no-color` options and Python scripts without a `#!` line work.
 - Script steps: messages a script writes to standard error no longer break its outputs over SSH, and a script with outputs or a timeout also ends on the device when its step times out.

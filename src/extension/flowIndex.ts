@@ -226,6 +226,8 @@ export class FlowIndex implements vscode.Disposable {
    * (start-up, a flow created or deleted, settings) reads them all.
    */
   private only?: Set<string>;
+  /** Every flow is asked for: a flow named before that pass starts must not narrow it (AFD-515). */
+  private full = true;
   private warming?: Promise<void>;
   private again = false;
 
@@ -238,8 +240,9 @@ export class FlowIndex implements vscode.Disposable {
     this.warming = (async () => {
       do {
         this.again = false;
-        const only = this.only;
+        const only = this.full ? undefined : this.only;
         this.only = undefined;
+        this.full = false;
         await this.pass(only);
       } while (this.again);
     })().finally(() => {
@@ -273,12 +276,9 @@ export class FlowIndex implements vscode.Disposable {
   private soon(listChanged = false, flow?: vscode.Uri): void {
     if (listChanged) this.files = undefined;
     if (flow && !listChanged) {
-      // A full pass already waiting stays full; otherwise this flow joins the next partial one.
-      if (this.only !== undefined || !this.timer) {
-        this.only ??= new Set();
-        this.only.add(flow.toString());
-      }
-    } else this.only = undefined;
+      this.only ??= new Set();
+      this.only.add(flow.toString());
+    } else this.full = true;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -314,8 +314,14 @@ export class FlowIndex implements vscode.Disposable {
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.soon(true)),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('afd.problems.scope')) {
+          // What is shown goes now, also that of a flow the list does not have (AFD-515); the pass
+          // puts back what the new scope keeps.
+          this.host.diagnostics.forEach((uri) => {
+            if (uri.path.endsWith('.flow.yaml') && !this.host.sessions.has(uri.toString()))
+              this.host.diagnostics.delete(uri);
+          });
           this.known.clear();
-          this.soon();
+          this.soon(true);
         }
       }),
       // "Open the Flow" on a generated playbook edited by hand.
@@ -370,6 +376,7 @@ export class FlowIndex implements vscode.Disposable {
   clear(): void {
     this.known.clear();
     this.files = undefined;
+    this.full = true;
   }
 
   dispose(): void {
