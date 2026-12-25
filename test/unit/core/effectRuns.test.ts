@@ -119,6 +119,46 @@ describe('what a run proves of each host', () => {
     expect(wordsOf(c, summaryOf(c, events.join('\n')))).toEqual(c.hosts);
   });
 
+  it('a change that ran over its timeout is not verified by a check after it (AFD-513)', () => {
+    const c = named('change-checked');
+    const s = summaryOf(c);
+    expect(wordsOf(c, s)['fw-01']).toEqual(['verified']);
+    const change = c.doc.nodes.find((n) => n.key === 'change')?.id as string;
+    // The host took the timeout port, and the check runs on that path.
+    const nodes = { ...s.nodes, [change]: { timeout: ['fw-01'] } };
+    expect(wordsOf(c, { ...s, nodes })['fw-01']).toEqual(['unknown']);
+    // Without the port, the run's events say it.
+    const events = eventsOf(c)
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const e = JSON.parse(l);
+        return e.task?.startsWith('[change]') && e.host === 'fw-01' && !e.group
+          ? JSON.stringify({ ...e, status: 'failed', ignored: true, going: true })
+          : l;
+      });
+    expect(wordsOf(c, summaryOf(c, events.join('\n')))['fw-01']).toEqual(['unknown']);
+  });
+
+  it('AWX says of a task that ran over its timeout that it may go on (AFD-513)', () => {
+    const line = (res: Record<string, unknown>) =>
+      JSON.parse(
+        awxEventsToLines(
+          [
+            {
+              counter: 1,
+              event: 'runner_on_failed',
+              event_data: { host: 'fw-01', task: '[change] change', res },
+              created: '2026-11-12T14:02:00.000Z',
+            } as unknown as AwxJobEvent,
+          ],
+          new Map(),
+        ),
+      );
+    expect(line({ timedout: { period: 3 } }).going).toBe(true);
+    expect(line({ rc: 1 }).going).toBeUndefined();
+  });
+
   it('a task delegated to another device leaves that one unknown', () => {
     const c = named('nothing-changed');
     const lines = eventsOf(c)

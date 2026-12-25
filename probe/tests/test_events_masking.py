@@ -267,6 +267,21 @@ def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     assert said == [("j1.2", None), (True, None), (None, None), (None, "j1.2")]
 
 
+def test_a_task_over_its_timeout_may_still_be_going(run):
+    # AFD-513: Ansible gives up on it, the device does not; no_log hides which failure it was.
+    cb, host, _task, out = run
+    shell = _Task("[batch] change", "ansible.builtin.shell")
+    for data in (
+        {"failed": True, "timedout": {"period": 3}},
+        {"failed": True, "censored": "hidden"},
+        {"failed": True, "rc": 1},
+    ):
+        result = _Result(host, shell, data)
+        result._task_fields = {"timeout": 3}
+        cb.v2_runner_on_failed(result)
+    assert [e.get("going") for e in _lines(out)[-3:]] == [True, True, None]
+
+
 def test_only_a_task_that_reads_is_said_to_read():
     assert events._reads("ansible.builtin.uri", {"url": "https://example.com"})
     assert not events._reads("ansible.builtin.uri", {"method": "POST"})

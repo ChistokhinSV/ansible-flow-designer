@@ -245,6 +245,26 @@ describe('script step code', () => {
     15_000,
   );
 
+  it('a timeout ends the script on the device too, without outputs (AFD-513)', () => {
+    const task = (settings: string, impl = '{kind: script, ref: scripts/collect.sh}') =>
+      stepTasks(
+        flowWith(impl)
+          .replace(/ {2}outputs:\n( {4}.*\n)+/, '')
+          .replace('  impl:', `  settings: ${settings}\n  impl:`),
+      ).find((t) => t.name === '[collect] Collect facts');
+    const timed = task('{timeout: 30s, retries: 2}');
+    expect(timed).toMatchObject({
+      timeout: 30,
+      retries: 2,
+      vars: { ansible_ssh_use_tty: '{{ not afd_over_ssh }}' },
+      'ansible.builtin.script': { executable: "{{ afd_over_ssh | ternary(afd_hang_up, '') }}" },
+    });
+    // Without a timeout it runs as it did, on a terminal.
+    const plain = task('{retries: 2}');
+    expect(plain?.vars).toBeUndefined();
+    expect(plain?.['ansible.builtin.script']).not.toHaveProperty('executable');
+  });
+
   it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {
     const text = flowWith('{kind: script, ref: tools/x.sh, params: {run_on: controller}}');
     const play = plays(text).find((p) => String(p.name).startsWith('[collect]'));
@@ -280,6 +300,47 @@ describe('script step checks', () => {
     expect(createSchemaValidator()(docOf(flowWith('{kind: script, ref: scripts/a.py}')))).toEqual(
       [],
     );
+  });
+
+  it('says which timeouts leave the work going, and which settings do nothing (AFD-513)', () => {
+    const found = (settings: string, impl: string) =>
+      validateFlow(docOf(flowWith(impl).replace('  impl:', `  settings: ${settings}\n  impl:`)))
+        .findings.filter((f) => ['timeout-goes-on', 'timing-not-applied'].includes(f.code))
+        .map((f) => `${f.code} ${f.path?.at(-1)}`);
+    const goesOn = ['timeout-goes-on timeout'];
+    const script = (more: string) => `{kind: script, ref: scripts/a.sh${more}}`;
+    for (const more of [
+      ', keywords: {delegate_to: jump-01}',
+      ', keywords: {become_method: su}',
+      ', keywords: {connection: local}',
+      ', params: {run_on: controller}',
+    ])
+      expect(found('{timeout: 30s, retries: 2}', script(more)), more).toEqual(goesOn);
+    for (const more of ['', ', keywords: {become_method: sudo}'])
+      expect(found('{timeout: 30s}', script(more)), more).toEqual([]);
+    expect(found('{retries: 2}', script(', keywords: {become_method: su}'))).toEqual([]);
+
+    const shell = (more: string) => `{kind: module, ref: ansible.builtin.shell, ${more}}`;
+    expect(found('{timeout: 30s}', shell('params: {cmd: /opt/backup}'))).toEqual(goesOn);
+    expect(found('{retries: 2}', shell('params: {cmd: /opt/backup}'))).toEqual([]);
+    expect(found('{timeout: 30s}', shell('params: {cmd: timeout 20 /opt/backup}'))).toEqual([]);
+    expect(
+      found('{timeout: 30s}', shell('params: {cmd: /opt/backup}, keywords: {async: 20, poll: 5}')),
+    ).toEqual([]);
+    expect(
+      found(
+        '{timeout: 30s}',
+        '{kind: module, ref: cisco.ios.ios_command, params: {commands: [x]}}',
+      ),
+    ).toEqual([]);
+
+    expect(found('{timeout: 30s, retries: 2}', '{kind: playbook, ref: playbooks/a.yml}')).toEqual([
+      'timing-not-applied timeout',
+      'timing-not-applied retries',
+    ]);
+    expect(found('{timeout: 30s, retries: 2}', '{kind: role, ref: backup}')).toEqual([
+      'timing-not-applied retries',
+    ]);
   });
 
   it('refuses a path outside the repository, unknown params and a format 1 flow', () => {
