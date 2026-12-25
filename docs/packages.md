@@ -56,7 +56,9 @@ if (parsed.doc) {
 theirs, choices)` in `@ansible-flow/core/flow/merge` gives the merged document and its conflicts
 (each with a stable `id`; `choices` maps ids to `'ours'` or `'theirs'`, ours by default), and
 `writeMergedFlow(oursText, doc)` in `@ansible-flow/core/flow/mergeText` writes it over ours's text
-keeping its comments. See [Merging flows in git](guide/how-to/merging-flows.md).
+keeping its comments. For an undo, pass the earlier texts as a third argument,
+`writeMergedFlow(currentText, doc, [beforeText])`: one that says exactly `doc` is returned as it was
+written, so an edit and its undo leave no change in the file. See [Merging flows in git](guide/how-to/merging-flows.md).
 
 **One copy of the core.** A flow's model is cached per document (`modelOf`), and objects are
 compared by identity. Install one version of `@ansible-flow/core`, and do not copy its modules
@@ -596,6 +598,10 @@ can be imported and is internal: it changes without notice.
 change an inventory as the designer's `inventory` tool does, with the same rules. Static YAML and
 INI files only: a dynamic source, a host of a range and a vaulted file are read-only, with the
 reason said.
+
+What a person types for a value goes through `parseValue(text, was)` of `inventory/edit`. `was` is the
+value it replaces: leave it out for a new variable, and pass it for a change, so that a text stays a
+text (`0600` changed to `0644` or `120`).
 
 | Module            | Main exports                                                                        |
 | ----------------- | ----------------------------------------------------------------------------------- |

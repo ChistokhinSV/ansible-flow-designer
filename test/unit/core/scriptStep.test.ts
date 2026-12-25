@@ -1,5 +1,7 @@
 // AFD-275: a script step runs a repository script through Ansible: on the targets with `script`,
 // on the controller with `command`; inputs go in as JSON, outputs come from the JSON it prints.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -206,6 +208,42 @@ describe('script step code', () => {
       expect(executable(other), more).toBeUndefined();
     }
   });
+
+  // Measured against a real sshd too: Stop, a killed ssh client and the step's timeout.
+  it.skipIf(process.platform === 'win32')(
+    'the watcher: the script ends with its input, and else keeps its output and exit code',
+    async () => {
+      const run = stepTasks(flowWith('{kind: script, ref: scripts/collect.sh}')).find(
+        (t) => t.name === '[collect] Collect facts',
+      );
+      const hangUp = (run?.vars as Record<string, string> | undefined)?.afd_hang_up;
+      const go = async (script: string, holdMs: number) => {
+        // sshd gives each command a session of its own, so the signal reaches this group alone.
+        const child = spawn('sh', ['-c', `${hangUp}sh -c '${script}'`], {
+          detached: true,
+        });
+        const out = { stdout: '', stderr: '' };
+        for (const k of ['stdout', 'stderr'] as const)
+          child[k].on('data', (d) => {
+            out[k] += String(d);
+          });
+        const end = setTimeout(() => child.stdin.end(), holdMs);
+        const [code, signal] = await once(child, 'close');
+        clearTimeout(end);
+        child.stdin.destroy();
+        return { ...out, code, signal };
+      };
+      expect(await go('echo note >&2; echo out; exit 4', 20_000)).toEqual({
+        stdout: 'out\n',
+        stderr: 'note\n',
+        code: 4,
+        signal: null,
+      });
+      const cut = await go('echo a; sleep 30; echo b', 500);
+      expect(cut).toMatchObject({ stdout: 'a\n', code: null, signal: 'SIGHUP' });
+    },
+    15_000,
+  );
 
   it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {
     const text = flowWith('{kind: script, ref: tools/x.sh, params: {run_on: controller}}');
