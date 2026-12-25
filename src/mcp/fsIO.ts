@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { findNodeAtLocation, getNodeValue, parseTree } from 'jsonc-parser';
 import type { FlowIO } from '../core/ai/handlers';
-import type { InventoryIO } from '../core/ai/inventory';
+import { changedMeanwhile, type InventoryIO } from '../core/ai/inventory';
 import type { OpsContext } from '../core/ai/ops';
 import { isSourceFile, SKIP_DIRS, SOURCE_MAX_BYTES } from '../core/ai/sourceRules';
 import { planGenerated } from '../core/engine/writePlan';
@@ -22,6 +22,7 @@ import type { FlowDocument } from '../core/flow/types';
 import type { Finding } from '../core/flow/validate';
 import type { SourceIO } from '../core/import/read';
 import { type InventoryFs, readInventory } from '../core/inventory/files';
+import { pathBefore } from '../core/inventory/plan';
 import { buildVarIndex } from '../core/inventory/varIndex';
 import { resolveEnvironment, settingsFromJson } from '../core/run/environment';
 import { followPaths, pathChanges } from '../core/scenario/follow';
@@ -30,6 +31,7 @@ import { flowFacts } from '../core/view/flowFacts';
 import { applyEdits } from '../core/yaml/edits';
 import { type LayoutDirection, layoutLevel, shownPositions } from '../node/autoLayout';
 import { canvasDirection, environmentSettings, runInventory } from '../node/env/userSettings';
+import { withFileLock } from '../node/fileLock';
 
 const MAX_BYTES = SOURCE_MAX_BYTES;
 const SKIP = new Set(SKIP_DIRS);
@@ -310,14 +312,18 @@ export class FsFlowIO implements FlowIO {
 
   async write(path: string, before: string, after: string) {
     const file = await this.locate(path);
-    if ((await fs.readFile(file, 'utf8')) !== before)
-      throw new Error('the file changed while the tool worked; describe it again');
     const head = await git(dirname(file), ['show', `HEAD:./${basename(file)}`]);
-    const plan = planSave(after, before, head ?? before);
-    const text = applyEdits(after, plan.edits);
-    await this.replace(file, text);
-    const followed = await this.followScenarios(file, before, text);
-    return { text, notes: [...followed, ...(await this.writeGenerated(file, text))] };
+    // AFD-491: from the check to the last file, another agent's server must not write. The flow's
+    // lock also guards its scenarios and generated/, which are written from its text.
+    return withFileLock(file, async () => {
+      if ((await fs.readFile(file, 'utf8')) !== before)
+        throw new Error('the file changed while the tool worked; describe it again');
+      const plan = planSave(after, before, head ?? before);
+      const text = applyEdits(after, plan.edits);
+      await this.replace(file, text);
+      const followed = await this.followScenarios(file, before, text);
+      return { text, notes: [...followed, ...(await this.writeGenerated(file, text))] };
+    });
   }
 
   /** AFD-115: steps renamed or moved are renamed in the scenarios file next to the flow too. */
@@ -353,21 +359,31 @@ export class FsFlowIO implements FlowIO {
 
   async create(path: string, text: string) {
     const file = await this.locate(path, false);
-    try {
-      await fs.stat(file);
+    const isFree = async () => {
+      try {
+        await fs.stat(file);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw e;
+      }
       throw new Error(`${path} exists; edit it with flow_edit`);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-    }
+    };
+    // Before the folder and the lock are made, and again when no other program can make the file.
+    await isFree();
     await fs.mkdir(dirname(file), { recursive: true });
-    await this.replace(file, text);
-    return { text, notes: await this.writeGenerated(file, text) };
+    return withFileLock(file, async () => {
+      await isFree();
+      await this.replace(file, text);
+      return { text, notes: await this.writeGenerated(file, text) };
+    });
   }
 
   /** AFD-191: generated/ from the flow as it is now, as a save writes it. */
   async generate(path: string): Promise<string[]> {
     const file = await this.locate(path);
-    const notes = await this.writeGenerated(file, await fs.readFile(file, 'utf8'), true);
+    const notes = await withFileLock(file, async () =>
+      this.writeGenerated(file, await fs.readFile(file, 'utf8'), true),
+    );
     return notes.length ? notes : ['generated/: already current'];
   }
 
@@ -455,11 +471,13 @@ export class FsFlowIO implements FlowIO {
   ): Promise<string[]> {
     const file = await this.locate(path);
     const target = join(dirname(file), scenariosFileName(key));
-    const now = await fs.readFile(target, 'utf8').catch(() => undefined);
-    if (now !== before)
-      throw new Error('the scenarios file changed while the tool worked; list them again');
-    await this.replace(target, after);
-    return [`Wrote ${this.show(target)}.`];
+    return withFileLock(file, async () => {
+      const now = await fs.readFile(target, 'utf8').catch(() => undefined);
+      if (now !== before)
+        throw new Error('the scenarios file changed while the tool worked; list them again');
+      await this.replace(target, after);
+      return [`Wrote ${this.show(target)}.`];
+    });
   }
 
   /**
@@ -586,7 +604,7 @@ export class FsFlowIO implements FlowIO {
           ...inputs,
         });
       },
-      write: async (writes, renames) => {
+      write: async (writes, renames, before) => {
         const root = rootOf();
         const link = async (file: string) =>
           (await fs.lstat(file).catch(() => undefined))?.isSymbolicLink();
@@ -595,15 +613,32 @@ export class FsFlowIO implements FlowIO {
         const targets = writes.map((w) => ({ file: within(root, w.path), text: w.text }));
         for (const file of [...moves.flat(), ...targets.map((t) => t.file)])
           if (await link(file)) throw new Error(`${this.show(file)} is a link; not written`);
-        for (const [, to] of moves)
-          if (await fs.stat(to).catch(() => undefined))
-            throw new Error(`${this.show(to)} is there already; nothing was renamed`);
-        for (const [from, to] of moves) await fs.rename(from, to);
-        for (const t of targets) {
-          await fs.mkdir(dirname(t.file), { recursive: true });
-          if (await fs.stat(t.file).catch(() => undefined)) await this.replace(t.file, t.text);
-          else await fs.writeFile(t.file, t.text, 'utf8');
-        }
+        const locked = [...moves.flat(), ...targets.map((t) => t.file)];
+        for (const file of locked) await fs.mkdir(dirname(file), { recursive: true });
+        await withFileLock(locked, async () => {
+          for (const [from, to] of moves) {
+            if (await fs.stat(to).catch(() => undefined))
+              throw new Error(`${this.show(to)} is there already; nothing was renamed`);
+            if (!(await fs.stat(from).catch(() => undefined)))
+              throw changedMeanwhile(this.show(from), true);
+          }
+          // AFD-491: each file still reads as the edit found it; a file it takes for new is not
+          // there. A renamed file is still under its old name here.
+          for (const w of writes) {
+            const old = pathBefore(w.path, renames);
+            const file = within(root, old);
+            const now = await fs.readFile(file, 'utf8').catch((e) => {
+              if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+              throw e;
+            });
+            if (now !== before.get(old)) throw changedMeanwhile(this.show(file), before.has(old));
+          }
+          for (const [from, to] of moves) await fs.rename(from, to);
+          for (const t of targets) {
+            await fs.mkdir(dirname(t.file), { recursive: true });
+            await this.replace(t.file, t.text);
+          }
+        });
         const wrote = targets.map((t) => this.show(t.file));
         return [
           ...(wrote.length ? [`Wrote ${wrote.join(', ')}.`] : []),

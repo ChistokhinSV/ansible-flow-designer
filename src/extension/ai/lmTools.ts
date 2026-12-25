@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import { COPILOT_PREFIX } from '../../core/ai/contributions';
 import { type FlowIO, runTool } from '../../core/ai/handlers';
-import type { InventoryIO } from '../../core/ai/inventory';
+import { changedMeanwhile, type InventoryIO } from '../../core/ai/inventory';
 import { type Op, opLabel } from '../../core/ai/ops';
 import { isRunTool, type RunToolName } from '../../core/ai/runToolNames';
 import { isSourceFile, SKIP_GLOB, SOURCE_MAX_BYTES } from '../../core/ai/sourceRules';
@@ -15,6 +15,7 @@ import type { IdFactory } from '../../core/flow/ids';
 import type { SchemaValidator } from '../../core/flow/schema';
 import { normalize, type SourceIO } from '../../core/import/read';
 import { readInventory } from '../../core/inventory/files';
+import { pathBefore } from '../../core/inventory/plan';
 import { buildVarIndex } from '../../core/inventory/varIndex';
 import { type ScenarioResult, scenariosFileName } from '../../core/scenario/scenarios';
 import { flowFacts } from '../../core/view/flowFacts';
@@ -174,9 +175,17 @@ function hostInventory(deps: HostToolDeps): InventoryIO {
       );
       return buildVarIndex(workspaceFs(at.uri), { inventory: setting, ...inputs });
     },
-    async write(writes, renames) {
+    async write(writes, renames, before) {
       const at = folder();
       if (!at) throw new Error('no folder is open');
+      // AFD-491: a file changed since the edit was made from it is not written over.
+      const now = workspaceFs(at.uri);
+      for (const w of writes) {
+        const old = pathBefore(w.path, renames);
+        const text = await now.read(old);
+        if (text !== before.get(old) || (text === undefined && (await now.kind(old))))
+          throw changedMeanwhile(old, before.has(old));
+      }
       // The view's writer: through the editor when a file is open, never over unsaved changes.
       if (!(await writeInventoryFiles(at.uri, writes, renames)))
         throw new Error(
@@ -253,6 +262,9 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
       const follow = await followScenarios(uri, parseFlow(before).doc, parseFlow(after).doc).catch(
         () => undefined,
       );
+      // AFD-491: typed or written while the scenarios were read: the places above are of the old text.
+      if (doc.getText() !== before)
+        throw new Error('the file changed while the tool worked; describe it again');
       follow?.apply(edit);
       const followed = follow ? [`Scenarios updated: ${follow.notes.join(', ')}.`] : [];
       if (!(await vscode.workspace.applyEdit(edit))) throw new Error('VS Code rejected the edit');

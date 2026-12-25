@@ -21,9 +21,15 @@ export interface InventoryIO {
   read(inventory?: string): Promise<{ data: InventoryData; label: string } | string>;
   /**
    * Renames first (variables files of a renamed host or group), then writes whole files, new ones
-   * too, under their names after the renames. Notes for the answer.
+   * too, under their names after the renames. `before`: the files the edit was made from, by
+   * their names before the renames; one that reads otherwise now, or is there and not in it, is
+   * not written over (AFD-491). Notes for the answer.
    */
-  write(writes: { path: string; text: string }[], renames: [string, string][]): Promise<string[]>;
+  write(
+    writes: { path: string; text: string }[],
+    renames: [string, string][],
+    before: ReadonlyMap<string, string>,
+  ): Promise<string[]>;
   /**
    * AFD-340: the repository's variables for a flow that runs these roles, playbooks and task
    * files, with the inventory in use (core/inventory/varIndex). Absent where the host has none.
@@ -49,6 +55,14 @@ export function shownToAgent(v: VarEntry): string {
   const text = maskedValue(v) ?? showValue(v);
   return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
+
+/** Why a file is not written over (AFD-491): `seen` is whether the edit was made from its text. */
+export const changedMeanwhile = (path: string, seen: boolean): Error =>
+  new Error(
+    seen
+      ? `${path} changed while the tool worked; list the inventory again`
+      : `${path} is there but was not read (made meanwhile, too large, or one of too many files); change it in the file`,
+  );
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const few = (names: string[], max = 40) =>
@@ -169,7 +183,7 @@ async function edit(
   const writes = plan.writes.filter((w) => before.get(w.path) !== w.text);
   if (!writes.length && !plan.renames.length)
     return { text: `${label}: no change: it already reads as asked. Nothing was written.` };
-  const notes = await io.write(writes, plan.renames);
+  const notes = await io.write(writes, plan.renames, before);
   return {
     text: [
       `${label}: ${plural(ops.length, 'change')}.`,
