@@ -5,8 +5,15 @@
 //
 // What is not written as plain names is not edited: a host that is one of a range (`sw[01:10]`),
 // a dynamic source, an anchor or alias. The error says so, and the file opens as text instead.
-import type { Document } from 'yaml';
-import { parseAnsible, parseAnsibleValue, stringifyAnsible } from '../yaml/ansible';
+import { type Document, isMap } from 'yaml';
+import {
+  nodeOf,
+  pairsOf,
+  parseAnsible,
+  parseAnsibleValue,
+  plainOf,
+  stringifyAnsible,
+} from '../yaml/ansible';
 import { deleteKey, renameKey, setIn } from '../yaml/ops';
 import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
@@ -894,13 +901,17 @@ function varText(file: string, text: string): VarText {
   return { file, doc, lineOf: lineFinder(text) };
 }
 
-const nodeAt = ({ doc }: VarText, path: Path): unknown =>
-  path.length ? doc.getIn(path, true) : doc.contents;
-
-const itemsOf = (node: unknown): { key: unknown; value: unknown }[] | undefined => {
-  const items = (node as { items?: { key: unknown; value: unknown }[] } | undefined)?.items;
-  return Array.isArray(items) ? items : undefined;
+const itemsOf = (given: unknown): readonly { key: unknown; value: unknown }[] | undefined => {
+  const node = nodeOf(given);
+  return isMap(node) ? pairsOf(node) : undefined;
 };
+
+const nodeAt = ({ doc }: VarText, path: Path): unknown =>
+  path.reduce<unknown>(
+    (node, name) =>
+      itemsOf(node)?.find((p) => (p.key as { value?: unknown } | null)?.value === name)?.value,
+    doc.contents,
+  );
 
 /** The keys of a YAML map with their lines; `!vault` values are not read. */
 function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
@@ -908,10 +919,10 @@ function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
   for (const pair of itemsOf(node) ?? []) {
     const key = (pair.key as { value?: unknown; range?: [number, number, number] } | null) ?? {};
     if (typeof key.value !== 'string') continue;
-    const value = pair.value as { tag?: string; toJSON?: () => unknown } | null;
+    const value = nodeOf(pair.value) as { tag?: string } | null;
     const entry: VarEntry = { key: key.value, file, line: lineOf(key.range?.[0] ?? 0) };
     if (value?.tag === '!vault') entry.vaulted = true;
-    else entry.value = value?.toJSON ? value.toJSON() : null;
+    else entry.value = plainOf(value);
     out.push(entry);
   }
   return out;

@@ -51,6 +51,19 @@ unquoted value there means what it means in a playbook. Ansible follows YAML 1.1
 The canvas, the diffs and the generated code show the value Ansible gets. What the designer writes
 is quoted where it needs to be. The default of a `string` input is always text.
 
+Anchors and merge keys work as in a playbook, anywhere in the file:
+
+```yaml
+keywords:
+  environment:
+    <<: *proxy # or a list, [*proxy, *common]: the first one wins
+    EXTRA: x
+```
+
+The mapping's own keys win over merged ones. The generated code holds the merged values. Edits on
+the canvas leave the anchor as it is: a merged value can be set anew for the step, and taken away
+only in the text. A `"<<"` in quotes is an ordinary key.
+
 ### Notes, sections and text
 
 Format 2 flows can carry words that explain them and never run: `annotations:` next to `nodes:`

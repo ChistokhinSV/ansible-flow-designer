@@ -11,7 +11,7 @@
 // - the role's defaults (defaults/main.yml) are the flow's inputs.
 // What a role cannot hold (decisions, approvals, new subflows, wires that branch, a step bound to
 // something else than a module) is refused at Save, saying why, and nothing is written.
-import { type Document, isMap, isScalar, isSeq, type Node, type YAMLMap } from 'yaml';
+import { type Document, isMap, isScalar, isSeq, type YAMLMap } from 'yaml';
 import type { IdFactory } from '../flow/ids';
 import { slugify, uniqueKey } from '../flow/ids';
 import { RESERVED_KEYWORDS } from '../flow/keywords';
@@ -26,6 +26,7 @@ import type {
 } from '../flow/types';
 import { isTaskKey, moduleArgs } from '../import/source';
 import { applyEdits, parseYaml, YamlEditError, type YamlFile } from '../yaml';
+import { nodeOf, pairsOf, plainOf } from '../yaml/ansible';
 import {
   Composer,
   type Lists,
@@ -114,15 +115,20 @@ const isPlain = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** A value as JSON for the flow: `!vault` text (a secret) reads as undefined. */
-function yamlValue(node: unknown): unknown {
+function yamlValue(given: unknown): unknown {
+  const node = nodeOf(given);
   if (isScalar(node)) return node.tag === '!vault' ? undefined : node.value;
-  if (isMap(node) || isSeq(node)) return (node as Node).toJSON();
-  return node;
+  return isMap(node) || isSeq(node) ? plainOf(node) : node;
 }
 
-const hasVault = (node: unknown): boolean => {
+/** AFD-510: a task's key, written in it or merged into it. */
+const keyValue = (task: YAMLMap, key: string): unknown =>
+  pairsOf(task).find((p) => plainKey(p.key) === key)?.value;
+
+const hasVault = (given: unknown): boolean => {
+  const node = nodeOf(given);
   if (isScalar(node)) return node.tag === '!vault';
-  if (isMap(node)) return node.items.some((p) => hasVault(p.value));
+  if (isMap(node)) return pairsOf(node).some((p) => hasVault(p.value));
   if (isSeq(node)) return node.items.some(hasVault);
   return false;
 };
@@ -146,8 +152,8 @@ function includedFile(
   files: readonly RoleFile[],
 ): string | undefined {
   if (!INCLUDES.has(shortModule(module))) return undefined;
-  if (task.items.some((p) => /^(loop|with_[a-z_]+)$/.test(plainKey(p.key)))) return undefined;
-  const value = yamlValue(task.get(module, true));
+  if (pairsOf(task).some((p) => /^(loop|with_[a-z_]+)$/.test(plainKey(p.key)))) return undefined;
+  const value = yamlValue(keyValue(task, module));
   const name = typeof value === 'string' ? value : isPlain(value) ? value.file : undefined;
   if (typeof name !== 'string' || /{{|{%/.test(name)) return undefined;
   const path = `tasks/${name.trim().replace(/^\.\//, '')}`;
@@ -156,7 +162,7 @@ function includedFile(
 
 /** The module of a task map: its first key that is no task keyword. */
 function moduleKey(task: YAMLMap): string | undefined {
-  for (const p of task.items) {
+  for (const p of pairsOf(task)) {
     const k = plainKey(p.key);
     if (!isTaskKey(k)) return k;
   }
@@ -202,7 +208,11 @@ class Reader {
   }
 
   private item(task: YAMLMap, file: string, at: At): FlowNode[] {
-    const name = yamlValue(task.get('name', true));
+    const name = yamlValue(keyValue(task, 'name'));
+    if (!task.has('block') && keyValue(task, 'block'))
+      this.notes.push(
+        `${file}: a block that comes from a YAML anchor (<<) is not shown here. It is kept in the YAML as it is.`,
+      );
     if (task.has('block')) {
       const title = typeof name === 'string' && name ? name : 'Block';
       const block = this.subflow(title, { kind: 'block' }, file, [...at, 'block']);
@@ -230,23 +240,24 @@ class Reader {
     }
     const step = this.task(task, module, name);
     this.map.steps[step.id] = { file, at };
-    if (task.has('action') || task.has('local_action')) this.map.actions.push(step.id);
+    if (keyValue(task, 'action') || keyValue(task, 'local_action')) this.map.actions.push(step.id);
     return [step];
   }
 
   private task(task: YAMLMap, module: string, name: unknown): FlowNode {
-    const action = task.has('action') || task.has('local_action');
+    const called = keyValue(task, 'action') ?? keyValue(task, 'local_action');
+    const action = called !== undefined;
     const ref = action
-      ? String(yamlValue(task.get(task.has('action') ? 'action' : 'local_action', true)) ?? '')
+      ? String(yamlValue(called) ?? '')
           .trim()
           .split(/\s+/)[0] || 'action'
       : module;
     const params = action
       ? {}
-      : moduleArgs(module, yamlValue(task.get(module, true)), yamlValue(task.get('args', true)));
+      : moduleArgs(module, yamlValue(keyValue(task, module)), yamlValue(keyValue(task, 'args')));
     const keywords: Record<string, unknown> = {};
     const settings: Record<string, unknown> = {};
-    for (const p of task.items) {
+    for (const p of pairsOf(task)) {
       const k = plainKey(p.key);
       if (k === module || OWN_KEYS.has(k) || (k === 'args' && !action)) continue;
       if ((SETTING_KEYS as readonly string[]).includes(k)) {
@@ -261,7 +272,7 @@ class Reader {
       }
       keywords[k] = yamlValue(p.value);
     }
-    const register = yamlValue(task.get('register', true));
+    const register = yamlValue(keyValue(task, 'register'));
     const impl: ImplBinding = {
       kind: 'module',
       ref,
@@ -279,7 +290,7 @@ class Reader {
       impl,
       ...(Object.keys(settings).length ? { settings } : {}),
     };
-    const notify = yamlValue(task.get('notify', true));
+    const notify = yamlValue(keyValue(task, 'notify'));
     const names = Array.isArray(notify) ? notify.map(String) : notify ? [String(notify)] : [];
     if (names.length) node.notify = names;
     this.nodes.set(node.id, node);
@@ -310,7 +321,7 @@ class Reader {
     steps.forEach((step) => {
       const at = this.map.steps[step.id]?.at;
       const task = at ? doc?.getIn(at, true) : undefined;
-      const listen = isMap(task) ? yamlValue(task.get('listen', true)) : undefined;
+      const listen = isMap(task) ? yamlValue(keyValue(task, 'listen')) : undefined;
       const topics = Array.isArray(listen) ? listen.map(String) : listen ? [String(listen)] : [];
       step.notified = topics.length ? { listen: topics } : {};
       this.handlerKeys.set(step.title, step.key);
@@ -436,7 +447,7 @@ export function roleAsFlow(
   const defaults = pick(files, DEFAULT_FILES);
   const vars = defaults ? docs.get(defaults.path)?.contents : undefined;
   if (isMap(vars))
-    for (const p of vars.items) {
+    for (const p of pairsOf(vars)) {
       const name = plainKey(p.key);
       if (hasVault(p.value)) inputs[name] = { type: 'string', required: true };
       else {

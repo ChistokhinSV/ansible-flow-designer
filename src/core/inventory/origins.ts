@@ -4,6 +4,7 @@
 // its line. Pure: text in, entries out. What a file means is still Ansible's to say; this only
 // finds names.
 import { isMap, isScalar, LineCounter, parseDocument, type YAMLMap } from 'yaml';
+import { nodeOf, pairsOf, readMergeKeys, uniqueKeys } from '../yaml/ansible';
 
 /** What an inventory source is, by how Ansible's inventory plugins take it. */
 export type SourceKind =
@@ -96,7 +97,9 @@ interface YamlSource {
 
 function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  return { lines, doc: parseDocument(text, { lineCounter: lines }) };
+  const doc = parseDocument(text, { lineCounter: lines, uniqueKeys });
+  if (!doc.errors.length) readMergeKeys(doc, text);
+  return { lines, doc };
 }
 
 /** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
@@ -115,19 +118,21 @@ export function yamlEntries(
   const walk = (groups: YAMLMap, depth: number) => {
     // A group inside itself, however it is written, is not followed forever.
     if (depth > 32) return;
-    for (const pair of groups.items) {
+    for (const pair of pairsOf(groups)) {
       const group = keyName(pair.key);
+      const held = nodeOf(pair.value);
       if (!group) continue;
       out.push({ type: 'group', name: group, file, line: lineOf(pair.key) });
-      if (!isMap(pair.value)) continue;
-      for (const part of pair.value.items) {
+      if (!isMap(held)) continue;
+      for (const part of pairsOf(held)) {
         const what = keyName(part.key);
-        if (what === 'hosts' && isMap(part.value))
-          for (const host of part.value.items) {
+        const names = nodeOf(part.value);
+        if (what === 'hosts' && isMap(names))
+          for (const host of pairsOf(names)) {
             const name = keyName(host.key);
             if (name) out.push({ type: 'host', name, group, file, line: lineOf(host.key) });
           }
-        else if (what === 'children' && isMap(part.value)) walk(part.value, depth + 1);
+        else if (what === 'children' && isMap(names)) walk(names, depth + 1);
       }
     }
   };
@@ -170,7 +175,8 @@ export function yamlProblems(
   if (out.length) return out;
   const name = (key: unknown) => (isScalar(key) ? String(key.value) : '?');
   const empty = (v: unknown) => v === null || v === undefined || (isScalar(v) && v.value === null);
-  const group = (key: unknown, value: unknown, depth: number) => {
+  const group = (key: unknown, given: unknown, depth: number) => {
+    const value = nodeOf(given);
     if (empty(value) || depth > 32) return;
     if (!isMap(value)) {
       out.push({
@@ -180,8 +186,9 @@ export function yamlProblems(
       });
       return;
     }
-    for (const part of value.items) {
+    for (const part of pairsOf(value)) {
       const what = name(part.key);
+      const under = nodeOf(part.value);
       if (!['hosts', 'vars', 'children'].includes(what)) {
         out.push({
           file,
@@ -190,32 +197,35 @@ export function yamlProblems(
         });
         continue;
       }
-      if (empty(part.value)) continue;
-      if (!isMap(part.value)) {
+      if (empty(under)) continue;
+      if (!isMap(under)) {
         out.push({
           file,
           line: at(part.key),
-          message: `${what} of ${name(key)} is a ${isScalar(part.value) ? 'value' : 'list'}: write ${what === 'vars' ? 'name: value' : 'each name as a key'} under it`,
+          message: `${what} of ${name(key)} is a ${isScalar(under) ? 'value' : 'list'}: write ${what === 'vars' ? 'name: value' : 'each name as a key'} under it`,
         });
         continue;
       }
       if (what === 'hosts')
-        for (const host of part.value.items)
-          if (!empty(host.value) && !isMap(host.value))
+        for (const host of pairsOf(under)) {
+          const vars = nodeOf(host.value);
+          if (!empty(vars) && !isMap(vars))
             out.push({
               file,
               line: at(host.key),
-              message: isScalar(host.value)
-                ? `${name(host.key)} has the value ${scalarText(host.value)}: a host's variables go under it, so its address is written as ansible_host: ${scalarText(host.value)} on the next line, indented`
+              message: isScalar(vars)
+                ? `${name(host.key)} has the value ${scalarText(vars)}: a host's variables go under it, so its address is written as ansible_host: ${scalarText(vars)} on the next line, indented`
                 : `${name(host.key)} has a list: a host's variables go under it as name: value`,
             });
+        }
       if (what === 'children')
-        for (const child of part.value.items) group(child.key, child.value, depth + 1);
+        for (const child of pairsOf(under)) group(child.key, child.value, depth + 1);
     }
   };
   if (doc.contents && !isMap(doc.contents))
     out.push({ file, line: 0, message: 'The inventory is not a mapping of groups (all: …)' });
-  else if (isMap(doc.contents)) for (const top of doc.contents.items) group(top.key, top.value, 0);
+  else if (isMap(doc.contents))
+    for (const top of pairsOf(doc.contents)) group(top.key, top.value, 0);
   return out;
 }
 
