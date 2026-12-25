@@ -14,6 +14,7 @@ import { planCommand } from '../../src/core/flow/commands';
 import { completeIds } from '../../src/core/flow/completeIds';
 import { createIdFactory } from '../../src/core/flow/ids';
 import { buildModel } from '../../src/core/flow/model';
+import { scriptFields, withFieldArgument } from '../../src/core/flow/scriptFields';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
 import { launchVars } from '../../src/core/run/launchVars';
@@ -147,6 +148,55 @@ const todoRuns = (run: Run, key: string, host: string) =>
 /** AFD-502: typed text through every place a value reaches. */
 const TYPED = 'test/fixtures/engine/typed-data.flow.yaml';
 const LOOKUP = "{{ lookup('ansible.builtin.env', 'HOME') }}";
+/** AFD-503, 492: a script with ordinary argparse options, called as its fields are written. */
+const OPTIONS = 'test/fixtures/engine/script-options.flow.yaml';
+const OPTIONS_ARGS = () =>
+  scriptFields(
+    readFileSync(join(CONTENT, 'scripts/options.py'), 'utf8'),
+    'scripts/options.py',
+  ).reduce<string | undefined>(withFieldArgument, undefined) as string;
+const optionsRun = (
+  name: string,
+  given: Record<string, unknown>,
+  want: Record<string, unknown>,
+  more: Partial<Scenario> = {},
+): Scenario => ({
+  name: `script options: ${name}`,
+  flow: OPTIONS,
+  transform: (text) => byKey(text.replace('args: ARGS', `args: ${JSON.stringify(OPTIONS_ARGS())}`)),
+  vars: {
+    devices: ['h01'],
+    target: 't',
+    ...given,
+    want: {
+      target: 't',
+      files: [],
+      text: 'd',
+      count: 3,
+      note: null,
+      short: null,
+      color: true,
+      fast: null,
+      strict: true,
+      tag: null,
+      ports: ['a', 'b'],
+      dry_run: false,
+      ...want,
+    },
+  },
+  root: '../../content',
+  rc: 0,
+  expect: { h01: { ports: ['run.ok_hosts', 'check.ok_hosts'] } },
+  ...more,
+});
+/** Over ssh, through a stand-in that gives a terminal when asked for one, as sshd does. */
+const OVER_SSH: Partial<Scenario> = {
+  env: {
+    ANSIBLE_SSH_EXECUTABLE: '/work/content/scripts/ssh.sh',
+    ANSIBLE_SSH_TRANSFER_METHOD: 'piped',
+  },
+  flags: '-e ansible_connection=ssh',
+};
 const LAB = ['h01', 'h02', 'h03', 'h04', 'h05', 'h06', 'h07'];
 /** AFD-460: an end that stops the run for every host. */
 const STOP_ALL = 'test/fixtures/engine/stop-all.flow.yaml';
@@ -1196,6 +1246,40 @@ const SCENARIOS: Scenario[] = [
       expect(Object.values(recordedSummaries(stats?.custom))).toEqual([`Text ${LOOKUP}`]);
     },
   },
+  optionsRun('nothing given but what is needed, no #! line', {}, {}),
+  optionsRun(
+    'values that begin with a dash, spaces, quotes, templates, several values',
+    {
+      target: '-t',
+      files: ['-x', '1 2'],
+      text: '--dry-run',
+      count: -5,
+      note: `it's "q" $HOME ${LOOKUP}`,
+      short: '-s=1',
+      color: false,
+      fast: true,
+      strict: false,
+      tag: ['--a', 'b c'],
+      ports: ['1', '2 3'],
+      dry_run: true,
+    },
+    {
+      target: '-t',
+      files: ['-x', '1 2'],
+      text: '--dry-run',
+      count: -5,
+      note: `it's "q" $HOME ${LOOKUP}`,
+      short: '-s=1',
+      color: false,
+      fast: true,
+      strict: false,
+      tag: ['--a', 'b c'],
+      ports: ['1', '2 3'],
+      dry_run: true,
+    },
+  ),
+  // AFD-492 (R1T8-10): with a terminal the message was part of the output, and no JSON was read.
+  optionsRun('a message on standard error over ssh', { fast: false }, { fast: false }, OVER_SSH),
   // AFD-341: the values each step's inputs had, per host: recorded, redacted, cut, limited, off.
   {
     name: 'record inputs: values per host, secrets as placeholders, long values cut',

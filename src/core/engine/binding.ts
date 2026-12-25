@@ -7,7 +7,7 @@ import { resolveFrom } from '../flow/dataRefs';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
-import { controllerInterpreter, scriptParams, scriptPath } from '../flow/script';
+import { controllerInterpreter, scriptParams, scriptPath, targetInterpreter } from '../flow/script';
 import type { ContractType, FlowNode, ImplBinding } from '../flow/types';
 import { jinjaLiteral } from './util';
 import { flow, type Out, type OutMap, oneLine, writeBlock } from './yamlWriter';
@@ -223,9 +223,21 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
     action = {
       'ansible.builtin.script': {
         cmd: [file, p.args].filter(Boolean).join(' '),
-        executable: p.interpreter,
+        executable: p.interpreter ?? targetInterpreter(impl.ref),
         creates: p.creates,
       },
+    };
+  // AFD-492: over SSH Ansible asks for a terminal, which puts what the script writes to standard
+  // error among its output; the outputs are then no JSON. `su` may take its password from a
+  // terminal only, so it keeps one. The step's own vars win.
+  if (
+    p.run_on !== 'controller' &&
+    keywords.become_method !== 'su' &&
+    Object.keys(node.outputs ?? {}).length
+  )
+    keywords.vars = {
+      ansible_ssh_use_tty: "{{ ansible_become_method | default('') == 'su' }}",
+      ...((keywords.vars ?? {}) as OutMap),
     };
   const reg = registerName(node, impl);
   const { retries, delay, until } = node.settings ?? {};

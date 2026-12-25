@@ -175,6 +175,31 @@ describe('script step code', () => {
     });
   });
 
+  // AFD-492 (R1T8-10), AFD-503 (R1T6-15). Both run in test/engine/engine.test.ts too.
+  it('on the targets: reads standard output alone, and runs a .py without a #! line', () => {
+    const task = (impl: string) =>
+      stepTasks(flowWith(impl)).find((t) => t.name === '[collect] Collect facts');
+    const run = task('{kind: script, ref: scripts/collect.py}');
+    // Over SSH a terminal mixes standard error into the output the JSON is read from.
+    expect(run?.vars).toEqual({
+      ansible_ssh_use_tty: "{{ ansible_become_method | default('') == 'su' }}",
+    });
+    const executable = (run?.['ansible.builtin.script'] as Record<string, string> | undefined)
+      ?.executable;
+    expect(executable).toContain("startswith('#!') else 'python3'");
+    const own = task(
+      '{kind: script, ref: scripts/collect.sh, keywords: {vars: {ansible_ssh_use_tty: true, x: 1}}}',
+    );
+    expect(own?.vars).toEqual({ ansible_ssh_use_tty: true, x: 1 });
+    expect(own?.['ansible.builtin.script']).not.toHaveProperty('executable');
+    expect(
+      task('{kind: script, ref: scripts/collect.sh, keywords: {become_method: su}}')?.vars,
+    ).toBeUndefined();
+    expect(
+      task('{kind: script, ref: scripts/collect.py, params: {run_on: controller}}')?.vars,
+    ).toBeUndefined();
+  });
+
   it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {
     const text = flowWith('{kind: script, ref: tools/x.sh, params: {run_on: controller}}');
     const play = plays(text).find((p) => String(p.name).startsWith('[collect]'));

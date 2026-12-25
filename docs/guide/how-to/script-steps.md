@@ -15,8 +15,8 @@ leaves the repository or one with Jinja is not taken: the field says why and sta
 - **run_on:** `targets` (the default) copies the script to each arriving host and runs it there;
   `controller` runs it where Ansible runs, once for each arriving host.
 - **interpreter:** the program that runs it, such as `python3` or `bash`. Left empty, the
-  script's `#!` line runs it on the hosts; on the controller Ansible's own Python runs a `.py`
-  file and `bash` a `.sh` file.
+  script's `#!` line runs it on the hosts, and `python3` runs a `.py` file that has no such line;
+  on the controller Ansible's own Python runs a `.py` file and `bash` a `.sh` file.
 - **args:** a command line, such as `--site {{ site }} --verbose`. It can read the step's inputs.
 - **creates:** a path; when it exists, the script is skipped: the host goes on as `ok_hosts` and
   the step's outputs stay unset, on the targets and on the controller alike.
@@ -37,12 +37,18 @@ read, never run.
 | `jq -r .device` on `$AFD_INPUT` in a shell script           | the input `device`                                              |
 
 **Add** makes the field an input of the step. For an `argparse` argument it also adds the
-argument to **args**, reading that input: `--site {{ site | string | quote }}`; a switch such as
-`--no-color` is passed only when its input is true, and an optional argument with no value is
-left out. **Add All** adds every field not yet an input. Then say where each value comes from in
+argument to **args**, reading that input: `--site={{ site | string | quote }}`. The `=` lets a value
+begin with a dash. A switch such as `--no-color` is passed only when its input is true, an
+`argparse.BooleanOptionalAction` option is passed as `--color` or `--no-color`, and an optional
+argument with no value is left out. Positional arguments go last, after `--`. **Add All** adds every
+field not yet an input. Then say where each value comes from in
 the **Data** tab, as for any input.
 
 - What is found is an offer: rename an input, change its type or remove it as you like.
+- An option that takes several values after one flag (`nargs="+"`) cannot take a value that begins
+  with a dash: `argparse` reads it as another option. Use `action="append"` for such values.
+- Arguments added before this version stay as they were written: remove them from **args** and add
+  the field again to get the new form.
 - When nothing is found, or the script is not in the repository, add the inputs by hand.
 - A Python function's parameters are not read: they do not say how the script is called.
 - On Ansible Flow Server the list appears once the server can read scripts; until then, add
@@ -107,7 +113,16 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   `failed_hosts` with the message "The script must print one JSON object" and the start of what
   it printed.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
-- **Print only the JSON** on standard output; write messages to standard error.
+- **Print only the JSON** on standard output; write messages to standard error. A step with outputs
+  that runs on the targets asks SSH for no terminal, because a terminal mixes the two. This has two
+  effects on such a step:
+  - A script stopped by the step's timeout, or by stopping the run, may go on running on the device.
+    Give a long script a time limit of its own.
+  - A device whose `sudo` needs a terminal (`requiretty`) refuses it. Set the task keyword
+    `vars: {ansible_ssh_use_tty: true}` and write nothing to standard error. With the become method
+    `su` the terminal is kept without asking.
+
+  The `paramiko` connection has only a setting for the whole run: `ANSIBLE_PARAMIKO_PTY=False`.
 
 ## Check mode
 
@@ -140,7 +155,7 @@ A script step needs flow format 2 (**Ansible Flow: Upgrade Flow Format**).
     ref: scripts/collect.py
     params:
       run_on: controller
-      args: "--site {{ site | string | quote }}"
+      args: "--site={{ site | string | quote }}"
 ```
 
 ## Try it on a sample

@@ -146,6 +146,17 @@ export function controllerInterpreter(ref: string): string | undefined {
   return undefined;
 }
 
+/**
+ * AFD-503: the same on the targets, where the `#!` line rules: a .py file without one was run by
+ * `sh`, a syntax error at its first import. The file is looked at as the step runs, on the
+ * controller; one that cannot be read there as text keeps running by itself.
+ */
+export function targetInterpreter(ref: string): string | undefined {
+  if (!/\.py$/i.test(ref)) return undefined;
+  const text = `lookup('ansible.builtin.file', afd_repo_root ~ '/${scriptPath(ref)}', errors='ignore')`;
+  return `{{ omit if (${text} or '#!').startswith('#!') else 'python3' }}`;
+}
+
 /** A short description for the canvas: the path, and where it runs when not on the targets. */
 export function scriptLabel(impl: Pick<ImplBinding, 'ref' | 'params'>): string {
   const where = scriptParams(impl).run_on === 'controller' ? ' · on the controller' : '';
