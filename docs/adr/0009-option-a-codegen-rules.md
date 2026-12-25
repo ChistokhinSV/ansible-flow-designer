@@ -17,6 +17,7 @@ The M3 spike (`docs/spikes/m3-option-a.md`, ansible-core 2.19/2.20/2.21) found t
 - Play name `[<key>] <title>`, tag `node_<ULID>` (plus `settings.tags`), var `flow_node_id`, `gather_facts: false`.
 - The first node's `hosts:` is the start's targets: the flow's `host_list` input marked `targets: true`, else the first `host_list` input, rendered as `"{{ <input> | join(',') }}"`. Codegen refuses a flow without one.
 - A node with several incoming edges targets the union of their groups. A join targets the union and routes hosts present in every branch group (`join_mode: all`) or in any of them (`any`).
+  - **Amended 2026-12-25 (AFD-489):** `all` asks for branches, not wires. For each fork on the way (a parallel, or a step with `always`), a host that went through it needs one of the wires each way out of it can reach the join by; wires that exclude each other are alternatives. `flow/joins.ts` holds the rule for the generator, the simulator and validation.
 
 **Routing groups.**
 - `flow_<path>_<port>`, where the path is the node key, prefixed by the enclosing subflow keys and `__` inside subflows; hyphens become underscores.

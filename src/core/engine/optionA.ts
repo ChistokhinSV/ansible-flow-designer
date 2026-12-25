@@ -20,6 +20,7 @@ import { portAccepted } from '../flow/decisions';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr } from '../flow/jinja';
+import { FlowPaths } from '../flow/joins';
 import { localFileOf } from '../flow/localFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
 import { notifiersOf, reportsChange } from '../flow/notify';
@@ -125,6 +126,7 @@ class Generator {
   private approvals: string[] = [];
   /** Work nodes that run on an inventory_target (AFD-14). */
   private readonly overrides: Map<Ulid, string>;
+  private paths?: FlowPaths;
   /** AFD-114: the plays of a scenario build, as the simulator runs them. */
   private readonly steps: PlanStep[] = [];
   private startInput?: string;
@@ -1130,6 +1132,7 @@ class Generator {
           kind: 'join',
           mode: node.join_mode === 'any' ? 'any' : 'all',
           members,
+          needs: this.joinNeeds(ctx, node),
         });
         return;
       }
@@ -1645,15 +1648,21 @@ class Generator {
   private joinTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[]): Out[] {
     const ok = this.target(ctx, node, 'ok_hosts');
     if (node.join_mode === 'any') return [route(node, 'ok_hosts', ok)];
-    const member: string[] = [];
     for (const e of edges) {
       const from = e.to.node === node.id ? this.model.nodes.get(e.from.node)?.node : undefined;
-      if (from && from.type !== 'start')
-        member.push(
-          `inventory_hostname in groups['${this.target(ctx, from, e.from.port)}'] | default([])`,
-        );
+      if (from && from.type !== 'start') this.target(ctx, from, e.from.port);
     }
-    const all = member.join(' and ') || 'true';
+    const inOne = (groups: string[]) =>
+      groups.map((g) => `inventory_hostname in groups['${g}'] | default([])`).join(' or ');
+    const needs = this.joinNeeds(ctx, node);
+    const each = needs.map(({ took, any }) =>
+      took
+        ? `(not (${inOne(took)}) or ${inOne(any)})`
+        : any.length > 1 && needs.length > 1
+          ? `(${inOne(any)})`
+          : inOne(any),
+    );
+    const all = each.join(' and ') || 'true';
     if (portsFor(node).some((p) => p.name === 'failed_hosts')) {
       const failed = this.target(ctx, node, 'failed_hosts');
       return [
@@ -1664,6 +1673,58 @@ class Generator {
       ];
     }
     return [{ ...route(node, 'ok_hosts', ok), when: all }];
+  }
+
+  /**
+   * AFD-489: what an "all" join asks of a host, as routing groups: one of `any` for each entry (the
+   * hosts of a fork only, where not every arriving host went through it). One rule for the
+   * generated code and the simulator's plan; the rule itself is flow/joins.
+   */
+  private joinNeeds(ctx: LevelCtx, node: FlowNode): { took?: string[]; any: string[] }[] {
+    this.paths ??= new FlowPaths(this.model);
+    const group = (e: Edge) =>
+      this.target(ctx, this.model.nodes.get(e.from.node)?.node as FlowNode, e.from.port);
+    const needs = this.paths.needs(node.id);
+    if (needs.length === 0) {
+      // Whoever arrives goes on: every one of them came by one of the wires. A join hosts enter
+      // without a wire of their own (from the start, or as a subflow's entry) asks nothing.
+      const into = this.paths.into(node.id);
+      const free =
+        ctx.parent?.node.subflow?.boundary?.in === node.id ||
+        into.some((e) => this.model.nodes.get(e.from.node)?.node.type === 'start');
+      return free || into.length === 0 ? [] : [{ any: [...new Set(into.map(group))] }];
+    }
+    return needs.map((n) => {
+      const any = [...new Set(n.wires.map(group))];
+      const took = n.took ? this.arrivalGroups(n.took) : undefined;
+      return took ? { took, any } : { any };
+    });
+  }
+
+  /** The groups whose hosts run on a node; undefined when it runs on every host of the flow. */
+  private arrivalGroups(id: Ulid): string[] | undefined {
+    const entry = this.model.nodes.get(id);
+    const at = entry && this.model.levels.get(entry.level);
+    if (!entry || !at) return undefined;
+    const terms = this.sources(this.ctxOf(at), entry.node, at.edges).flatMap((h) => h.split(':'));
+    return terms.some((h) => h.startsWith('{{')) ? undefined : [...new Set(terms.filter(Boolean))];
+  }
+
+  /** A level's context, from any other level: a join can wait for a fork inside a subflow. */
+  private ctxOf(level: Level): LevelCtx {
+    const root = this.files[0]?.ctx;
+    const parent = level.parent ? this.model.nodes.get(level.parent) : undefined;
+    const above = parent && this.model.levels.get(parent.level);
+    if (!parent || !above) return root as LevelCtx;
+    const ctx = this.ctxOf(above);
+    const path = [...ctx.path, parent.node.key];
+    return {
+      level,
+      path,
+      file: `${this.doc.flow.key}.${path.join('.')}.yml`,
+      entry: this.sources(ctx, parent.node, above.edges).join(':'),
+      parent: { node: parent.node, ctx },
+    };
   }
 
   // ---- outcome and files -------------------------------------------------------------------------

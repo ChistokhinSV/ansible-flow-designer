@@ -128,7 +128,8 @@ host is a setting of its own. By hand:
   environment. Escape or Cancel closes the dialog.
 
 From the Command Palette (**Ansible Flow: Run as Skeleton**), or with no designer open, the run
-asks for each input in an input box instead.
+asks for each input in an input box instead. When some step changes hosts in a check run too, or it
+is not known whether it does, a question names those steps before the run starts.
 
 ### Run part of a flow
 
@@ -140,7 +141,8 @@ Right-click a step of the top level:
 Both are skeleton runs (check mode), with the inputs remembered from the last run or asked for in
 input boxes. The steps before the one you chose do not run, so what they would have made is not
 there: a bound step that reads one of them runs as its TODO stub instead, and the Run panel says
-which steps those were. This is why a part of a flow cannot be run for real.
+which steps those were. This is why a part of a flow cannot be run for real. The same question about steps that change
+hosts in a check run comes first.
 
 The run uses a trimmed copy of the flow, generated into a folder `.afd-run` beside `generated/`
 for the time of the run and removed after it; the flow's own generated code is not touched. The

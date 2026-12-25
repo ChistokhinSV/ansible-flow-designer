@@ -589,8 +589,9 @@ function RealInCheck({ plan }: { plan: LaunchPlan }) {
       {r.unchecked.length ? (
         <>
           <span>
-            Not read (their tasks are not in this repository), so they may change hosts in a check
-            run:
+            Not known whether{' '}
+            {r.unchecked.length === 1 ? 'this step changes' : 'these steps change'} something in
+            this check run (one with no reason beside it is not in this repository):
           </span>
           <ul data-launch-unread={r.unchecked.length}>
             {r.unchecked.map((s) => (

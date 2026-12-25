@@ -389,6 +389,7 @@ describe('what a check run cannot promise (AFD-445)', () => {
     const box = dialog.querySelector('[data-launch-real="1"]');
     expect(box?.textContent).toContain('This step changes hosts in this check run too:');
     expect(box?.textContent).toContain('reload (role netops.os_upgrade: check_mode: false)');
+    expect(box?.textContent).toContain('Not known whether this step changes');
     expect(box?.querySelector('[data-launch-unread="1"]')?.textContent).toContain('acme.audit');
   });
 

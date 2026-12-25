@@ -43,7 +43,8 @@ Product-owner decisions (2026-11-07):
   - **An approval** takes the scenario's choice for the run (approved by default), or the port a
     host is forced to. A choice the approval has no port for stops the run, as the `fail` task does.
   - **A parallel** sends hosts down every branch. **A join** passes hosts with `any`, or with `all`
-    when every member group holds them.
+    when every branch they took delivered them (AFD-489; `needs` in the plan, the same rule the
+    generated code asks).
   - **inventory_target**: the pattern is matched against the scenario's inventory
     (`hostPattern.ts`), and the target's failures against the limit. The arriving hosts leave
     together.

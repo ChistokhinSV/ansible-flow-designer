@@ -179,6 +179,14 @@ top-down at every level; its description shows where it came from.
 | `success` / `failure` edge                                            | `ok_hosts` / `failed_hosts`                                                                                 |
 | `always` edge                                                         | both `ok_hosts` and `failed_hosts` (AWX counts it as a failure handler)                                     |
 | several children                                                      | a parallel node; several roots start in parallel                                                            |
-| convergence "all"                                                     | a join                                                                                                      |
+| convergence "all"                                                     | a join; AWX runs the node only when all its parents ran, see below                                          |
 | a failure with no AWX path                                            | an open fail port: the banner shows what AWX would fail on                                                  |
 | survey questions, extra vars                                          | flow inputs; passwords, `$encrypted$` values and secret-looking names by name only                          |
+
+**Convergence "all"** in AWX means every parent ran and took an edge to the node; a parent that did
+not run keeps the node from running. A join here asks for the branches a host took. Where the two
+differ, the import never lets a step run that AWX would not, and the notes say what it did:
+- an edge that can never run the node, because another parent does not run then, gets no wire;
+- a node AWX never runs (its parents exclude each other) has nothing leading to it;
+- a node some path would reach without one of its parents has nothing leading to it either: check
+  when it should run, and wire it by hand.

@@ -25,6 +25,8 @@ export interface RunPreview {
   hosts?: number;
   /** In the way: the launch will refuse (said in the confirmation too). */
   blocked?: boolean;
+  /** Steps it cannot be known of whether they change something in a check run (AFD-486). */
+  unchecked?: string[];
 }
 
 /** What a host that runs flows for agents offers the tool handlers (FlowIO.runs). */

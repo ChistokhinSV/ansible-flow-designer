@@ -198,8 +198,9 @@ half of it.
 - `src/node/ai/agentRuns.ts`: the registry (limits, waits, time limit, stop on close, audit
   fields, the vault file read). `runPrepare.ts` reads the flow, fills inputs, trims a partial run,
   generates its code and finds `check_mode` that is not true on bindings and, through
-  `checkModeScan.ts`, in the repository's roles and playbooks the steps call (a collection's role
-  is listed as not read). `src/node/run/lock.ts`: `runs/<flow id>/debug.lock`, taken by every
+  `checkModeScan.ts`, in the repository's roles, playbooks and task files the steps call, parsed as
+  YAML and followed through includes, role dependencies and imports (AFD-486). What it cannot read
+  is listed as not known, with why, and does not refuse the run. `src/node/run/lock.ts`: `runs/<flow id>/debug.lock`, taken by every
   agent run and by VS Code's step-by-step and debug runs; a lock whose process is gone is taken
   over.
 - Standalone: `src/mcp/runBackend.ts` generates into `<flow folder>/.afd-agent-<run>/` (removed at
