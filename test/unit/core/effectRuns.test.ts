@@ -65,6 +65,17 @@ describe('what a run proves of each host', () => {
     });
   });
 
+  it('a step titled like a task of the generator still counts as a change', () => {
+    const c = named('change-checked');
+    const lines = eventsOf(c).split('\n').filter(Boolean);
+    const at = lines.findIndex((l) => JSON.parse(l).changed === true);
+    const change = JSON.parse(lines[at] as string);
+    const key = /^\[[^\]]+\]/.exec(change.task)?.[0];
+    lines[at] = JSON.stringify({ ...change, task: `${key} keep the old config` });
+    const groups = Object.values(summaryOf(c, lines.join('\n')).work?.steps ?? {}).flat();
+    expect(groups.some((g) => g.trace)).toBe(true);
+  });
+
   it('the work of one segment beside the ports of another verifies nothing', () => {
     // A live view of a run with approvals joins summaries: the work of its last segment only.
     const c = named('change-checked');

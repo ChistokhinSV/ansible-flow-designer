@@ -355,7 +355,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       e.status !== 'skipped' &&
       !e.group &&
       !e.added &&
-      !generated &&
+      // The generator's own tasks are all harmless modules. Their names are not asked here: a
+      // step a person titled "keep the old config" reads like one of them.
       !isHarmless(action) &&
       (e.status !== 'ok' || e.changed !== false || !!hides);
     for (const step of stepsOf(e)) {
