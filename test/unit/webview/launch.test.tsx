@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import type { FlowDocument } from '../../../src/core/flow/types';
-import type { LaunchPlan } from '../../../src/core/run/launch';
+import type { LaunchFacts, LaunchPlan } from '../../../src/core/run/launch';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
@@ -68,7 +68,7 @@ describe('launch dialog', () => {
     const dialog = open({
       ...plan,
       vault: false,
-      facts: { ...plan.facts, vault: false },
+      facts: { ...(plan.facts as LaunchFacts), vault: false },
       fields: [
         { ...text, name: 'devices', type: 'host_list', text: 'lab', targets: true },
         { ...text, name: 'cert', text: cert, value: cert },
