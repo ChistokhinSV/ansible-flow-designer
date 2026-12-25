@@ -76,6 +76,15 @@ describe('what a run proves of each host', () => {
     expect(wordsOf(c, { ...s, work: { told: true, steps } })['fw-01']).toEqual(['unknown']);
   });
 
+  it('a step only the ports know, beside recorded work, may have changed the host', () => {
+    // The joined summary keeps the last segment's `changed` too: it does not speak for the others.
+    const c = named('nothing-changed');
+    const s = summaryOf(c);
+    const steps = { ...s.work?.steps };
+    delete steps[c.doc.nodes.find((n) => n.key === 'change')?.id as string];
+    expect(wordsOf(c, { ...s, work: { told: true, steps } })['fw-01']).toEqual(['unknown']);
+  });
+
   it('a retried check counts by its last attempt', () => {
     const c = named('change-checked');
     const check = c.doc.nodes.find((n) => n.key === 'check')?.id;

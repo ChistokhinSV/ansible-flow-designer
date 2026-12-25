@@ -234,7 +234,9 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       !unknown.has(id) &&
       !('changed_when' in keywords) &&
       !isOpaque(impl.ref);
-    const changed = !summary.changed || !!summary.changed[id]?.includes(host);
+    // Beside recorded work, a step known only by its ports ran in another segment of the run:
+    // `changed` may not speak for it.
+    const changed = !summary.changed || !!summary.work || !!summary.changed[id]?.includes(host);
     const trace = !!impl && !skipped && !onlyReads(impl) && (failed || changed || !says);
     // Times and the recorded order do not compare: beside recorded steps, its place is not known.
     const start = summary.work ? undefined : summary.timings?.[id]?.start;
