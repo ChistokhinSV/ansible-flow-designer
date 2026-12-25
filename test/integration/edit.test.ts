@@ -151,7 +151,12 @@ describe('AFD-18 acceptance: one undo step per edit', () => {
     assert.equal(doc.version, version + 1, 'one edit');
     // What the core upgrade makes of it (the statuses follow their content since AFD-50).
     const upgraded = planCommand(before, { kind: 'upgradeFormat' }, { newId: createIdFactory() });
-    assert.equal(doc.getText(), upgraded.text);
+    // The version goes up in the same edit (AFD-377), so the one undo below takes back both.
+    const was = (parse(before) as FlowDocument).flow.version;
+    assert.equal(
+      doc.getText(),
+      upgraded.text.replace(`  version: ${was}\n`, () => `  version: ${was + 1}\n`),
+    );
     assert.match(doc.getText(), /^schema_version: 2$/m);
     await vscode.commands.executeCommand('undo');
     assert.equal(doc.getText(), before);
