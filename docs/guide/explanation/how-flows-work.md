@@ -84,9 +84,11 @@ A step with no binding yet (no module, role or playbook) becomes a play that pri
 **Run as Skeleton** runs the generated playbook with `ansible-playbook --check` in your Ansible
 environment. Steps without code print their TODO, and bound modules run in check mode: they report
 what they would change, and only a task set to run even in a check (`check_mode: false`) changes the
-hosts. The launch dialog names those steps before you run: the steps set so in the flow, the role
-and playbook steps with such a task inside, and the role and playbook steps whose tasks are not in
-the repository (a collection's role), which it could not read. It also says which steps nobody can
+hosts. The launch dialog names those steps before you run: the steps set so in the flow, and
+the steps that use a role, a playbook or a task file with such a task inside, however deep (a role of
+a role, an included file). It also names the steps it cannot know this of, with the reason: a role
+that is not in the repository (a collection's), a file chosen at run time, a module of your own that
+does not know check mode, a lookup that runs a command on the controller. It also says which steps nobody can
 tell the effect of from the flow (a playbook, a script, a shell or command task), and that a check
 passes the flow's approvals by itself. Check Flow and Ansible Flow Server say the same, in the same
 words, and none of them says a run changes nothing. **Run mode** then shows how many hosts took each wire. Hello's steps are

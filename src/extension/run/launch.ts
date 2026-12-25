@@ -5,7 +5,6 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import * as vscode from 'vscode';
-import { checkModeSteps, externalSteps } from '../../core/ai/runTools';
 import { parseFlow } from '../../core/flow/document';
 import { modelOf } from '../../core/flow/model';
 import {
@@ -15,7 +14,7 @@ import {
   launchFields,
   readFields,
 } from '../../core/run/launch';
-import { scanExternal } from '../../node/ai/checkModeScan';
+import { realInCheckRun } from '../../node/ai/checkModeScan';
 import { environmentFor } from '../env/environment';
 import { runnerConfigured } from '../runner/runnerRun';
 import { serverEnvironment } from '../runner/serverEnvironments';
@@ -83,14 +82,12 @@ export async function planLaunch(
   // AFD-445: a check run changes hosts where a step, or a task of its role, says check_mode: false.
   let realInCheck: LaunchPlan['realInCheck'];
   if (mode === 'check' && document.uri.scheme === 'file') {
-    const model = modelOf(doc);
-    const ext = await scanExternal(
+    const reach = await realInCheckRun(
+      modelOf(doc),
       folder.uri.fsPath,
       dirname(document.uri.fsPath),
-      externalSteps(model),
     );
-    const steps = [...checkModeSteps(model), ...ext.found];
-    if (steps.length || ext.unchecked.length) realInCheck = { steps, unchecked: ext.unchecked };
+    if (reach.steps.length || reach.unchecked.length) realInCheck = reach;
   }
   sweep();
   const token = randomUUID();

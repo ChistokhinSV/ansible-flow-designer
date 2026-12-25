@@ -204,8 +204,12 @@ Runs from the MCP server show in **Run shown** in Run mode once they end.
 
 - **Run for real.** The tools run check mode only. Check mode still connects to the hosts with your
   credentials, and a task marked `check_mode: false` runs for real even then, so a flow with such
-  a step (in a binding, or in a role or playbook of the repository it calls) is refused; the check
-  lists them. Run it yourself from VS Code.
+  a step is refused; the check lists them. It reads the bindings, and in the repository the roles,
+  playbooks and task files the steps use, with the roles and files those use in turn. What it
+  cannot read it names as not known: a role or a file that is not in the repository, one chosen
+  at run time, an encrypted file, a module of your own that does not know check mode, a lookup
+  that runs a command (`pipe`). Such a flow is not refused, so decide before you let it run.
+  Run the refused ones yourself from VS Code.
 - **See a secret.** A secret input (marked **Secret**, or secret by its name) is never taken as an argument, and a flow that needs
   one is refused. The vault password comes from a file you name in `afd.ai.vaultPasswordFile`: the
   run reads it, the agent never sees it; without the setting, a flow that needs it is refused.

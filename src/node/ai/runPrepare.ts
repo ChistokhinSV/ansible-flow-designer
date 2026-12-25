@@ -4,8 +4,6 @@
 import { posix as posixPath, relative } from 'node:path';
 import {
   agentInputs,
-  checkModeSteps,
-  externalSteps,
   type PartialArg,
   type RunPreflight,
   scriptOutputReads,
@@ -20,7 +18,7 @@ import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import { validateFlow } from '../../core/flow/validate';
 import { impactLines, impactOf } from '../../core/run/impact';
-import { scanExternal } from './checkModeScan';
+import { realInCheckRun } from './checkModeScan';
 
 export interface ReadForRun {
   text: string;
@@ -91,7 +89,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     : (code.findings.find((f) => f.severity === 'error')?.message ?? 'see flow_validate');
   // What runs: the steps of the trimmed flow for a partial run.
   const runModel = runDoc === doc ? model : modelOf(runDoc);
-  const external = await scanExternal(o.root, o.flowDir, externalSteps(runModel));
+  const reach = await realInCheckRun(runModel, o.root, o.flowDir);
   const preflight: RunPreflight = {
     path: o.path,
     flowName: doc.flow.name ?? doc.flow.key,
@@ -99,9 +97,9 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     missing: given.missing,
     secretNeeded: given.secretNeeded,
     inputProblems: given.problems,
-    checkModeFalse: [...checkModeSteps(runModel), ...external.found],
+    checkModeFalse: reach.steps,
     impact: impactLines(impactOf(runDoc), 'check'),
-    unchecked: external.unchecked,
+    unchecked: reach.unchecked,
     scriptReads: scriptOutputReads(runModel),
     ...(generateError ? { generateError } : {}),
     ...(partialError ? { partialError } : {}),

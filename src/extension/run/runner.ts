@@ -7,11 +7,12 @@
 // AFD-271: what a run does once every question is answered (the run's folder, the process's
 // environment, following its events, redaction, keeping the result) is node/run/runFlow.ts, shared
 // with hosts that run flows without VS Code. This file asks the questions and supplies the terminal.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
+import { realInCheckLines } from '../../core/ai/runTools';
 import { engineFor } from '../../core/engine/engines';
 import { type PartialRun, partialFlow, partialLine } from '../../core/engine/partial';
-import { buildModel } from '../../core/flow/model';
+import { buildModel, modelOf } from '../../core/flow/model';
 import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RunErrorCode, RunView } from '../../core/protocol';
@@ -25,6 +26,7 @@ import {
 } from '../../core/run/launch';
 import { revealAfterRun } from '../../core/run/redact';
 import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/run/step';
+import { realInCheckRun } from '../../node/ai/checkModeScan';
 import type { DebugRunHooks } from '../../node/debug/adapter';
 import { type Execution, endTree, exitOrGone, processAlive } from '../../node/run/exec';
 import {
@@ -190,6 +192,7 @@ export async function runFlow(
   // this run only; the flow's own code is not touched.
   let code = generated.result;
   let codeDir = generated.dir;
+  let runDoc = doc;
   let partial: RunView['partial'];
   if (options.partial) {
     if (options.mode !== 'check') return fail('Only a skeleton run can run part of a flow');
@@ -204,6 +207,7 @@ export async function runFlow(
         `This part of the flow does not generate: ${built.findings.find((f) => f.severity === 'error')?.message ?? 'see the flow problems'}`,
       );
     code = built;
+    runDoc = trimmed.doc;
     codeDir = vscode.Uri.joinPath(document.uri, '..', PARTIAL_DIR);
     const title = doc.nodes && buildModel(doc).nodes.get(options.partial.node)?.node.title;
     partial = {
@@ -241,6 +245,27 @@ export async function runFlow(
       go,
     );
     if (pick !== go) return fail(CANCELLED, 'cancelled');
+  }
+
+  // AFD-486: a skeleton run started without the launch dialog (Run from Here, Run This Step, the
+  // command) says what the dialog would: which steps change hosts in it anyway.
+  if (options.mode === 'check' && !options.confirmed && !agent && !deps.testMode) {
+    const reach = await realInCheckRun(
+      modelOf(runDoc),
+      folder.uri.fsPath,
+      dirname(document.uri.fsPath),
+    );
+    if (reach.steps.length || reach.unchecked.length) {
+      const go = 'Run Anyway';
+      const pick = await vscode.window.showWarningMessage(
+        reach.steps.length
+          ? 'Some steps change hosts in this check run too.'
+          : 'It is not known whether this check run changes something.',
+        { modal: true, detail: realInCheckLines(reach).join('\n') },
+        go,
+      );
+      if (pick !== go) return fail(CANCELLED, 'cancelled');
+    }
   }
 
   const ask = config.get<'auto' | 'always' | 'never'>('run.askVaultPassword', 'auto');

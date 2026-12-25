@@ -43,7 +43,8 @@ shown.
 
 A debug run in check mode is like any check mode run: bound steps report what they would change,
 and a step set to run even in a check (`check_mode: false`) changes the hosts. The launch dialog
-lists those steps, a role's inner tasks included.
+lists those steps, the tasks of the roles, playbooks and task files they use included, and the steps
+it cannot know that of.
 
 ## On Ansible Flow Server
 

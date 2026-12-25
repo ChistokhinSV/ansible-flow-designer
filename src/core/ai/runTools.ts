@@ -10,9 +10,11 @@
 
 import { scriptOutputSource } from '../engine/binding';
 import { pausableNode } from '../flow/canvasMenu';
+import { disabledBy } from '../flow/disabled';
 import type { FlowModel } from '../flow/model';
 import { fieldSecret, flowInputSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument, Ulid } from '../flow/types';
+import { parseAnsible } from '../import/read';
 import type { RunView } from '../protocol';
 import {
   failedLines,
@@ -95,6 +97,9 @@ export function runConfirmation(
       `Environment: ${preview?.environment ?? 'from your settings'}. Hosts: ${preview?.hosts ?? 'as the targets match'}.`,
       '',
       `Check mode connects to the hosts with your credentials; bound modules only report what they would change. The run stops after ${runMinutes} minutes, and a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
+      ...(preview?.unchecked?.length
+        ? ['', `${UNCHECKED_TEXT}: ${preview.unchecked.join(', ')}.`]
+        : []),
       ...(preview?.blocked
         ? ['', 'Something is in the way: the tool will say what, and run nothing.']
         : []),
@@ -450,9 +455,23 @@ export { runsForReal };
 /** `check_mode: false` (or no, or a template) on a line of task YAML. */
 const CHECK_MODE_LINE = /^\s*-?\s*check_mode\s*:\s*(.+?)\s*(#.*)?$/gm;
 
-/** The check_mode values in task YAML that are not plainly true. */
+/** The check_mode values in task YAML that are not plainly true; flow-style tasks too (AFD-486). */
 export function checkModeInText(text: string): string[] {
   const out: string[] = [];
+  const parsed = parseAnsible(text);
+  if (!parsed.error) {
+    const walk = (v: unknown) => {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object')
+        for (const [key, value] of Object.entries(v)) {
+          if (key === 'check_mode' && runsForReal(value)) out.push(String(value));
+          walk(value);
+        }
+    };
+    walk(parsed.value);
+    return out;
+  }
+  // Not readable as YAML: the lines that say it, at least.
   for (const m of text.matchAll(CHECK_MODE_LINE)) {
     const v = (m[1] ?? '').replace(/^['"]|['"]$/g, '');
     if (runsForReal(v)) out.push(v);
@@ -464,7 +483,7 @@ export function checkModeInText(text: string): string[] {
 export function checkModeSteps(model: FlowModel): string[] {
   const out: string[] = [];
   for (const { node } of model.nodes.values()) {
-    if (node.disabled) continue;
+    if (disabledBy(model, node.id)) continue;
     const keywords = node.impl?.keywords;
     if (keywords && 'check_mode' in keywords && runsForReal(keywords.check_mode))
       out.push(`${keyPath(model, node.id)} (check_mode: ${String(keywords.check_mode)})`);
@@ -493,15 +512,119 @@ export function scriptOutputReads(model: FlowModel): string[] {
   return out;
 }
 
-/** Role and playbook steps, whose own tasks the designer reads from the repository. */
-export function externalSteps(
-  model: FlowModel,
-): { path: string; kind: 'role' | 'playbook'; ref: string }[] {
-  const out: { path: string; kind: 'role' | 'playbook'; ref: string }[] = [];
+/** Lookups that run a command or write a file on the controller, in a check run as in a real one. */
+const ACTING_LOOKUP =
+  /\b(?:lookup|query|q)\s*\(\s*['"](?:ansible\.(?:builtin|legacy)\.)?(pipe|lines|password)['"]/g;
+const ACTING_WITH = /^with_(?:ansible\.(?:builtin|legacy)\.)?(pipe|lines|password)$/;
+
+/** The acting lookups named anywhere in a value: a task, a step's bindings, variables. */
+export function actingLookups(value: unknown): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') for (const m of v.matchAll(ACTING_LOOKUP)) out.add(m[1] as string);
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object')
+      for (const [key, inner] of Object.entries(v)) {
+        const loop = ACTING_WITH.exec(key);
+        if (loop) out.add(loop[1] as string);
+        walk(inner);
+      }
+  };
+  walk(value);
+  return [...out];
+}
+
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const mapOf = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+/** `name=loud tasks_from=x` and `file.yml tags=x`: the free form of a task's arguments. */
+function freeForm(v: string): { first: string; args: Record<string, string> } {
+  const args: Record<string, string> = {};
+  const rest = v.replace(/(^|\s)([A-Za-z_]+)=("[^"]*"|'[^']*'|\S+)/g, (_all, _s, key, value) => {
+    args[key as string] = String(value).replace(/^['"]|['"]$/g, '');
+    return '';
+  });
+  return { first: rest.trim(), args };
+}
+
+/** The file an include_tasks or import_tasks names, and its `apply`. */
+export function includedFile(
+  params: unknown,
+  args: Record<string, unknown> = {},
+): { file?: string; apply?: Record<string, unknown> } {
+  const free = typeof params === 'string' ? freeForm(params) : undefined;
+  const map = { ...args, ...mapOf(params), ...free?.args };
+  return {
+    file: free?.first || text(map.file) || text(map._raw_params),
+    ...(map.apply ? { apply: mapOf(map.apply) } : {}),
+  };
+}
+
+/** The role an include_role or import_role names, the files it takes and its `apply`. */
+export function includedRole(
+  params: unknown,
+  args: Record<string, unknown> = {},
+): {
+  name?: string;
+  tasksFrom?: string;
+  handlersFrom?: string;
+  apply?: Record<string, unknown>;
+} {
+  const map = {
+    ...args,
+    ...mapOf(params),
+    ...(typeof params === 'string' ? freeForm(params).args : {}),
+  };
+  const tasksFrom = text(map.tasks_from);
+  const handlersFrom = text(map.handlers_from);
+  return {
+    name: text(map.name) ?? text(map.role),
+    ...(tasksFrom ? { tasksFrom } : {}),
+    ...(handlersFrom ? { handlersFrom } : {}),
+    ...(map.apply ? { apply: mapOf(map.apply) } : {}),
+  };
+}
+
+/** A step that runs what the flow does not show: read from the repository before a check run. */
+export interface ExternalStep {
+  path: string;
+  /** `tasks`: an included task file. `task`: a module, or a step that calls an acting lookup. */
+  kind: 'role' | 'playbook' | 'tasks' | 'task';
+  /** The role, playbook, task file or module; as written, so it may be a template. */
+  ref: string;
+  tasksFrom?: string;
+  handlersFrom?: string;
+  /** Keywords the include gives every task in it. */
+  apply?: Record<string, unknown>;
+  /** Lookups in the step itself that act on the controller, in a check run too. */
+  lookups?: string[];
+}
+
+/** Every step whose effect in a check run the repository has to tell (AFD-398, AFD-486). */
+export function externalSteps(model: FlowModel): ExternalStep[] {
+  const out: ExternalStep[] = [];
   for (const { node } of model.nodes.values()) {
+    if (disabledBy(model, node.id)) continue;
+    const path = keyPath(model, node.id);
+    const { subflow: _inner, title: _title, intent: _intent, undo: _undo, ...own } = node;
+    const found = actingLookups(own);
+    const more = found.length ? { lookups: found } : {};
     const impl = node.impl;
-    if (node.disabled || !impl || (impl.kind !== 'role' && impl.kind !== 'playbook')) continue;
-    out.push({ path: keyPath(model, node.id), kind: impl.kind, ref: impl.ref });
+    const module = /^(?:ansible\.(?:builtin|legacy)\.)?(include|import)_(tasks|role)$/.exec(
+      impl?.kind === 'module' ? impl.ref : '',
+    )?.[2];
+    if (impl?.kind === 'playbook') out.push({ path, kind: 'playbook', ref: impl.ref, ...more });
+    else if (impl?.kind === 'role') {
+      const { name: _name, ...use } = includedRole(impl.params);
+      out.push({ path, kind: 'role', ref: impl.ref, ...use, ...more });
+    } else if (module === 'role') {
+      const { name, ...use } = includedRole(impl?.params);
+      out.push({ path, kind: 'role', ref: name ?? '', ...use, ...more });
+    } else if (module === 'tasks') {
+      const { file, ...use } = includedFile(impl?.params);
+      out.push({ path, kind: 'tasks', ref: file ?? '', ...use, ...more });
+    } else if (impl?.kind === 'module' || found.length)
+      out.push({ path, kind: 'task', ref: impl?.ref ?? '', ...more });
   }
   return out;
 }
@@ -556,7 +679,7 @@ export interface RunPreflight {
   checkModeFalse: string[];
   /** AFD-474: what a check run of the flow may change, as the impact model says it. */
   impact?: string[];
-  /** Role and playbook steps whose tasks could not be read for check_mode. */
+  /** Steps it cannot be known of whether they act in a check run, with why (AFD-486). */
   unchecked: string[];
   /** AFD-416: steps that read what a script step prints, which a check run leaves unset. */
   scriptReads?: string[];
@@ -604,6 +727,18 @@ export function blockers(p: RunPreflight, s: AgentRunSettings, vaultReadable: bo
   return out;
 }
 
+/** AFD-486: what the tools say of steps no reading can vouch for; the names follow. */
+export const UNCHECKED_TEXT =
+  'Not known whether these change something in a check run (one with no reason beside it is not in the repository)';
+
+/** The same for a person's confirmation of a check run that no dialog showed, a line each. */
+export function realInCheckLines(reach: { steps: string[]; unchecked: string[] }): string[] {
+  return [
+    ...(reach.steps.length ? ['Change hosts in a check run too:', ...reach.steps] : []),
+    ...(reach.unchecked.length ? [`${UNCHECKED_TEXT}:`, ...reach.unchecked] : []),
+  ];
+}
+
 /** flow_run_check's answer. */
 export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: boolean): string {
   const f = p.facts;
@@ -636,12 +771,9 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
   }
   if (p.impact?.length) lines.push(`What it may change: ${p.impact.join('. ')}.`);
   lines.push(
-    `Steps with check_mode: false: ${p.checkModeFalse.length ? p.checkModeFalse.join(', ') : 'none'}`,
+    `Steps with check_mode: false: ${p.checkModeFalse.length ? p.checkModeFalse.join(', ') : p.unchecked.length ? 'none found in what could be read' : 'none'}`,
   );
-  if (p.unchecked.length)
-    lines.push(
-      `Not read for check_mode (their tasks are not in the repository): ${p.unchecked.join(', ')}`,
-    );
+  if (p.unchecked.length) lines.push(`${UNCHECKED_TEXT}: ${p.unchecked.join(', ')}`);
   if (p.scriptReads?.length)
     lines.push(
       `Warning: a check run skips scripts, so these steps fail reading their outputs: ${p.scriptReads.join(', ')}. Give the input a default.`,
@@ -651,7 +783,8 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
     stop.length
       ? `In the way:\n${stop.map((x) => `- ${x}`).join('\n')}`
       : // AFD-418: not "nothing" right under a warning.
-        `${p.scriptReads?.length ? 'Nothing else in the way (mind the warning above)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
+        // AFD-486: nor over steps that may change hosts in the check.
+        `${p.scriptReads?.length ? 'Nothing else in the way (mind the warning above)' : p.unchecked.length ? 'Nothing found in the way (mind what is not known above; tell the user before running)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
   );
   lines.push(
     `Limits: a run stops after ${s.runMinutes} minutes, a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
