@@ -264,6 +264,69 @@ def test_a_delegated_task_and_one_that_only_shows_are_said_to_be(run):
     assert said == [("localhost", None), (None, None), (None, True)]
 
 
+class _Inventory:
+    def __init__(self, names: list[str]) -> None:
+        self.hosts = {n: _Host(n) for n in names}
+
+    def get_host(self, name):
+        return self.hosts.get(name)
+
+    def get_hosts(self):
+        return list(self.hosts.values())
+
+
+def test_where_a_task_worked_is_said_also_for_a_local_connection_and_an_address(run):
+    # AFD-509
+    cb, host, _task, out = run
+    vm = cb._vm = _VM(
+        {
+            "fw-01": {"ansible_host": "192.0.2.11"},
+            "fw-02": {"ansible_host": "192.0.2.12"},
+            "fw-03": {"ansible_host": "192.0.2.12"},
+            "sw-edge-01": {"ansible_host": "192.0.2.13", "ansible_connection": "local"},
+            "sw-edge-02": {"ansible_connection": "ansible.netcommon.network_cli"},
+        },
+        {},
+    )
+    vm._inventory = _Inventory(list(vm.hosts))
+
+    def where(fields: dict, on: _Host = host, variables: dict | None = None):
+        task = _Task("look", "ansible.builtin.stat")
+        task.get_vars = lambda: variables or {}
+        result = _Result(on, task, {"changed": False})
+        result._task_fields = fields
+        cb.v2_runner_on_ok(result)
+        said = _lines(out)[-1]
+        return said.get("on"), said.get("unsure")
+
+    assert where({}) == (None, None)
+    assert where({"connection": "local"}) == ("localhost", None)
+    assert where({}, variables={"ansible_connection": "local"}) == ("localhost", None)
+    assert where({"connection": "local"}, on=_Host("sw-edge-01")) == (None, None)
+    assert where({}, on=_Host("sw-edge-02")) == ("localhost", None)
+    # Its own address is the host itself, another's is that host; two hosts share one here.
+    assert where({"delegate_to": "192.0.2.11"}) == (None, None)
+    assert where({"delegate_to": "192.0.2.13"}) == ("sw-edge-01", None)
+    assert where({"delegate_to": "192.0.2.12"}) == ("192.0.2.12", True)
+    assert where({"delegate_to": "fw-03"}, on=_Host("fw-02")) == ("fw-03", True)
+    assert where({"delegate_to": "{{ item }}"}) == (None, True)
+
+
+def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):
+    cb, host, _task, out = run
+    shell = _Result(host, _Task("[spread] run", "ansible.builtin.shell"), {"changed": True})
+    shell._task_fields = {"delegate_to": "fw-02"}
+    cb.v2_runner_item_on_failed(shell)
+    said = _lines(out)[-1]
+    assert (said["event"], said["status"], said["on"]) == ("item", "failed", "fw-02")
+    wait = _Task("wait", "ansible.builtin.wait_for")
+    for args in ({"timeout": 1}, {"port": 22}):
+        result = _Result(host, wait, {"changed": False})
+        result._task_fields = {"args": args}
+        cb.v2_runner_on_ok(result)
+    assert [e.get("waits") for e in _lines(out)[-2:]] == [True, None]
+
+
 def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     # AFD-483: its result is only its start, also when no_log hides which job it is.
     cb, host, _task, out = run

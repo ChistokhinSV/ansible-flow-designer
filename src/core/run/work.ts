@@ -14,9 +14,10 @@
 //                              command never says whether it changed anything: when it is all the
 //                              check did on the host, the author's mark says it is the check;
 //                              beside other tasks only `changed_when` or a later look can tell.
-//                              What a task delegated to another machine did to that machine (a
-//                              report written on the controller) is neither a change nor a look: a
-//                              check that did it has to have looked at the host as well.
+//                              What a task did or saw on another machine (a report written on the
+//                              controller) is neither a change of the host nor a look at it: a
+//                              check with such a task has to have looked at the host as well. Nor
+//                              do a ping and a plain wait look at anything.
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
 //                              change decided by changed_when); or the step was cut off. A task
@@ -55,8 +56,8 @@ export interface WorkGroup {
   going?: true;
   /**
    * AFD-509: a task that may have changed the host, and no later task of the step looked at it.
-   * `command`: it is a module that cannot say whether it changed anything. `away`: it changed
-   * another machine, and nothing else of the step worked on the host yet.
+   * `command`: it is a module that cannot say whether it changed anything. `away`: it worked on
+   * another machine, and nothing of the step looked at the host yet.
    */
   open?: 'changed' | 'command' | 'away';
   /** A task of the step looked at the host and changed nothing. */
@@ -124,6 +125,7 @@ const NO_LOOK = new Set([
   'fail',
   'gather_facts',
   'pause',
+  'ping',
   'set_fact',
   'setup',
   'validate_argument_spec',
@@ -131,7 +133,7 @@ const NO_LOOK = new Set([
 ]);
 
 const shortName = (ref: string) => ref.trim().split('.').at(-1) ?? '';
-const builtin = (ref: string) => /^\s*((ansible\.(builtin|legacy)\.)?[a-z_]+)\s*$/.test(ref);
+const builtin = (ref: string) => /^\s*((ansible\.(builtin|legacy)\.)?[a-z0-9_]+)\s*$/.test(ref);
 
 export const isFrame = (action: string): boolean => builtin(action) && FRAME.has(shortName(action));
 
@@ -167,6 +169,7 @@ const HERE_ONLY = new Set([
   'dnf',
   'dnf5',
   'dpkg_selections',
+  'fetch',
   'file',
   'find',
   'get_url',
@@ -204,7 +207,10 @@ export const isHereOnly = (action: string): boolean =>
 
 /** AFD-509: a task that works on the device itself, to change it or to look at it. */
 export const isOnDevice = (action: string): boolean =>
-  !(builtin(action) && (FRAME.has(shortName(action)) || NO_LOOK.has(shortName(action))));
+  !(
+    (builtin(action) && (FRAME.has(shortName(action)) || NO_LOOK.has(shortName(action)))) ||
+    shortName(action) === 'win_ping'
+  );
 
 /**
  * The tasks the generator puts around a step's own: `[key] route ok_hosts`, `[key] TODO`. The
@@ -266,6 +272,13 @@ function onlyReads(impl: ImplBinding): boolean {
       return typeof text === 'string' && SHOWS.test(text);
     })
   );
+}
+
+/** A wait_for with nothing to wait for: a pause. */
+function onlyWaits(impl: ImplBinding): boolean {
+  if (impl.kind !== 'module' || shortName(impl.ref) !== 'wait_for') return false;
+  const params = (impl.params ?? {}) as Record<string, unknown>;
+  return !params.port && !params.path;
 }
 
 /** A step whose tasks the flow does not show: what they do is only in the run. */
@@ -332,7 +345,19 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
   ): Pick<HostWork, 'open' | 'looked' | 'acts'> => {
     if (!impl) return { looked: false, acts: 0 };
     const acts = 1;
-    const seen = { looked: impl.kind !== 'module' || isOnDevice(impl.ref), acts };
+    // A step that works elsewhere looked at nothing here; where it changed something, it may be
+    // the device itself by another name.
+    const keywords = keywordsOf(impl);
+    if (
+      impl.kind === 'module' &&
+      isHereOnly(impl.ref) &&
+      ('delegate_to' in keywords || 'connection' in keywords)
+    )
+      return { open: trace ? 'changed' : 'away', looked: false, acts };
+    const seen = {
+      looked: impl.kind !== 'module' || (isOnDevice(impl.ref) && !onlyWaits(impl)),
+      acts,
+    };
     if (hidesTasks(impl)) return trace ? { open: 'changed', looked: false, acts } : seen;
     if (onlyReads(impl)) return seen;
     const decided = 'changed_when' in keywordsOf(impl);

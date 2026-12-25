@@ -176,6 +176,10 @@ interface Event {
   reads?: boolean;
   /** AFD-487: the other host the task was delegated to. */
   on?: string;
+  /** AFD-509: that machine may be the host itself, or the task's own is not known. */
+  unsure?: boolean;
+  /** AFD-509: a wait_for that only passes time. */
+  waits?: boolean;
   /** AFD-509: `check_mode: true` on the task: in a real run it only told what it would change. */
   shown?: boolean;
   /** AFD-483: the task was left running, in the background (its job, where the result names it) or at
@@ -339,6 +343,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let playSteps: string[] = [];
   /** Every segment so far said it tells all (one start event each). */
   let told: boolean | undefined;
+  /** AFD-509: and on which machine each task worked. */
+  let places: boolean | undefined;
   const worked = (step: string, host: string): Work => {
     const byHost = work.get(step) ?? new Map<string, Work>();
     work.set(step, byHost);
@@ -355,20 +361,23 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     turnOf = steps[0] as string;
     return steps;
   };
+  /** AFD-509: a task that worked on another machine, and can have done nothing to its host. */
+  const elsewhere = (e: Event, host: string): boolean =>
+    !!e.on && e.on !== host && !e.unsure && isHereOnly(e.action ?? '');
   /**
    * AFD-509: whether the step's last change on the host was looked at by a later task of it. Its
    * answer: the task itself leaves no change of its own.
    */
   const sees = (w: Work, e: Event, host: string, generated: boolean, trace: boolean): boolean => {
     const action = e.action ?? '';
-    if (generated || !isOnDevice(action)) return true;
-    if (e.on && e.on !== host && isHereOnly(action)) {
-      if (trace) w.open ??= 'away';
-      return !e.going;
+    if (generated || !isOnDevice(action) || e.waits) return true;
+    if (elsewhere(e, host) || (e.unsure && !trace && isHereOnly(action))) {
+      if (!w.looked) w.open ??= 'away';
+      return true;
     }
     w.acts = (w.acts ?? 0) + 1;
     // Events that do not say where a task ran leave it open whose files this one looked at.
-    if (!trace && !told && isHereOnly(action)) return true;
+    if (!trace && !places && isHereOnly(action)) return true;
     // A module that can do anything proves nothing by its report. changed_when is its author's
     // word on it, while on a module that can tell it only hides what the module said.
     const command = isOpaque(action);
@@ -399,6 +408,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       // step a person titled "keep the old config" reads like one of them.
       !isHarmless(action) &&
       (e.status !== 'ok' || e.changed !== false || !!hides);
+    const here = trace && !elsewhere(e, host);
     for (const step of stepsOf(e)) {
       const w = worked(step, host);
       // Routed on, or passed by (a rolling subflow's step the host never arrived at).
@@ -408,14 +418,15 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       if (e.status === 'ok') {
         if (!generated && !isFrame(action) && (own || !isAside(action))) w.did = true;
       } else w.bad = true;
-      if (trace) w.trace = true;
+      if (here) w.trace = true;
       const clean = sees(w, e, host, generated, trace);
-      if (trace && e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, clean));
+      if (here && e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, clean));
       // Without a word on it, an inner task of a check may have run for real (check_mode: false).
-      if (trace && (e.real || (!told && !own))) w.real = true;
+      if (here && (e.real || (!told && !own))) w.real = true;
     }
-    // AFD-487: a task delegated to another host of the run leaves its mark there.
-    if (trace && e.on && e.on !== host && e.on !== 'localhost') {
+    // AFD-487: a task delegated to another host of the run leaves its mark there, also on a
+    // managed host named localhost.
+    if (trace && e.on && e.on !== host) {
       const w = worked('', e.on);
       w.trace = true;
       if (e.real) w.real = true;
@@ -451,7 +462,12 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       return;
     }
     if (e.event === 'start' && e.record_inputs === false) inputsOff = true;
-    if (e.event === 'start') told = told !== false && !!e.tells;
+    if (e.event === 'start') {
+      told = told !== false && !!e.tells;
+      places = places !== false && (e.tells ?? 0) >= 2;
+    }
+    // AFD-509: a loop's failed item, whose machine the loop's own result does not name.
+    if (e.event === 'item' && e.host) note(e, e.host);
     // AFD-418: a host a step's play started on is a host of the run, also with no result yet.
     if (e.event === 'host' && e.host) {
       if (e.node || e.host !== 'localhost') hosts.add(e.host);

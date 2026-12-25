@@ -1247,8 +1247,15 @@ export function setVarInFile(
     if (isObject(now) && Object.keys(now).length > 0)
       tx.apply((f) => setIn(f, [key], value as YamlValue));
     else {
-      // The first variable of the file: written as a block, not into `{}`.
-      return `${base.startsWith('---') ? '---\n' : ''}${stringifyAnsible({ [key]: value })}`;
+      // The first variable of the file: written as a block, not into `{}`, under what the file
+      // says in comments.
+      const eol = base.includes('\r\n') ? '\r\n' : '\n';
+      const kept = base
+        .trimEnd()
+        .split(/\r?\n/)
+        .filter((l) => /^(\s*(#.*)?|---(\s.*)?|%.*)$/.test(l))
+        .map((l) => l.replace(/^---\s+(?!#)[^#]*/, '--- ').trimEnd());
+      return [...kept, stringifyAnsible({ [key]: value }).replaceAll('\n', eol)].join(eol);
     }
     return tx.text;
   } catch (e) {

@@ -56,6 +56,8 @@ describe('what a run proves of each host', () => {
           ]),
         );
         const rc = { ...kept, work: { ...(work?.told ? { told: true } : {}), steps: before } };
+        // Neither says that an item of a loop failed, nor on which machine.
+        if (c.file === 'loop-item-fails') return;
         // The step a stopped run names is all an older one says of a step that was cut off.
         const again = c.cutAt ? [rc] : [rc, kept, summaryOf(c, older(c))];
         for (const summary of again)
@@ -202,7 +204,8 @@ describe('what a run proves of each host', () => {
           : l;
       });
     expect(wordsOf(c, summaryOf(c, lines.join('\n')))).toMatchObject({
-      'fw-01': ['unknown'],
+      // A file is written where the task ran, and nowhere else.
+      'fw-01': ['none expected'],
       'fw-02': ['unknown'],
       'fw-03': ['none expected'],
     });
@@ -228,11 +231,14 @@ describe('the same runs in AWX', () => {
                 ? 'playbook_on_stats'
                 : e.event === 'result'
                   ? `runner_on_${e.status}`
-                  : '';
+                  : e.event === 'item'
+                    ? `runner_item_on_${e.status}`
+                    : '';
         if (!kind) return [];
         const res = {
           ...(e.group ? { add_group: e.group } : {}),
           ...(e.changed === undefined ? {} : { changed: e.changed }),
+          ...(e.on ? { _ansible_delegated_vars: { ansible_delegated_host: e.on } } : {}),
           // What Ansible's own results say of a background job.
           ...(e.going ? { ansible_job_id: e.going, started: 1, finished: 0 } : {}),
           ...(e.ended ? { ansible_job_id: e.ended, started: 1, finished: 1 } : {}),

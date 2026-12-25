@@ -90,7 +90,9 @@ All notable changes to Ansible Flow Designer.
 - A host that failed in one parallel branch is no longer counted as Done because another branch reached that end; a host stopped halfway is counted as stopped.
 - Text typed in a field is no longer lost when the save is refused or not answered, or when someone else changes the same field: it stays, with why it is not saved and what you can do.
 - A web page asks before it is reloaded or closed over text that is not saved.
-- "Effect verified" and "recovered" are no longer said when the checking step changed the device itself and did not look again afterwards, or looked only at another machine. A report the check writes on the controller, a fetched file and a task that only shows what it would change do not count as a change.
+- The first variable added to a variables file that holds only comments keeps those comments.
+- A device on which one item of a loop failed, or which another device changed through its address, no longer reads "effect verified" or "no effect expected".
+- "Effect verified" and "recovered" are no longer said when the checking step changed the device itself and did not look again afterwards, or looked only at another machine (also over `connection: local`), or only pinged or waited. A report written on the controller, by the check or after it, a fetched file and a task that only shows what it would change do not count as a change.
 - A change delegated to another device of the run leaves that device's effect unknown with Ansible 2.19 and 2.20 too.
 - A version such as 1.10 typed over a number keeps its last zero, a value that is only `=` no longer makes Ansible refuse the inventory, and a `#` inside quotes in an INI inventory is not reported as an error.
 - YAML merge keys (`<<: *anchor`) work again: the generated code, the inventory and roles hold the merged values as Ansible reads them.

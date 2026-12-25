@@ -445,6 +445,11 @@ describe('variables in host_vars/ and group_vars/ files', () => {
     expect(made).toBe('---\nansible_host: 192.0.2.11\n');
     const more = setVarInFile(made, 'vlans', [10, 20]) as string;
     expect(parse(more)).toEqual({ ansible_host: '192.0.2.11', vlans: [10, 20] });
+    // The first variable of a file that only holds comments keeps them.
+    expect(setVarInFile('---\n# owner: Dana Whitfield\n\n# keep\n{}\n', 'site', 'lab')).toBe(
+      '---\n# owner: Dana Whitfield\n\n# keep\nsite: lab\n',
+    );
+    expect(setVarInFile('# owner\r\n', 'site', 'lab')).toBe('# owner\r\nsite: lab\r\n');
     const kept = setVarInFile('# site facts\nsite: lab # where\n', 'site', 'dc1') as string;
     expect(kept).toBe('# site facts\nsite: dc1 # where\n');
     expect(removeVarInFile(more, 'vlans')).toBe(made);

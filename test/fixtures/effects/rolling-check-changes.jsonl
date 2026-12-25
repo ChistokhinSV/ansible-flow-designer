@@ -1,4 +1,4 @@
-{"event":"start","playbook":"effects.yml","record_inputs":true,"tells":1,"ts":0.0}
+{"event":"start","playbook":"effects.yml","record_inputs":true,"tells":2,"ts":0.0}
 {"event":"play","name":"[batches] batches: rolling, 1 at a time","node":"01JW0000000000000000000004","ts":0.029}
 {"event":"host","host":"fw-01","node":"01JW0000000000000000000004","step":"01JW0000000000000000000001","ts":0.064}
 {"event":"result","status":"ok","host":"fw-01","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000004","step":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.892}

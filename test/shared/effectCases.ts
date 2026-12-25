@@ -460,6 +460,86 @@ export const EFFECT_CASES: EffectCase[] = [
     ]),
     hosts: all('verified'),
   },
+  // These hosts are not the controller: their connection is not a local one (AFD-509).
+  {
+    name: 'a check that changes the hosts, then looks over a local connection',
+    file: 'check-looks-here',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_here') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then writes a report over a local connection',
+    file: 'check-reports-here',
+    doc: flow([change(), checks('change', { impl: role('looks_reports_here') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that only looks at the controller',
+    file: 'check-only-elsewhere',
+    doc: flow([
+      change(),
+      checks('change', { impl: mod('stat', { path: '/tmp' }, { delegate_to: 'localhost' }) }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then pings them',
+    file: 'check-pings',
+    doc: flow([change(), checks('change', { impl: role('changes_pings') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then only waits',
+    file: 'check-waits',
+    doc: flow([change(), checks('change', { impl: role('changes_waits') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then changes the hosts by their addresses',
+    file: 'check-changes-address',
+    doc: flow([change(), checks('change', { impl: role('looks_changes_address') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then looks at them by their addresses',
+    file: 'check-looks-address',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_address') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a command for each host from one of them, that fails on one',
+    file: 'loop-item-fails',
+    doc: flow([change('change', { impl: role('spreads') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a file written on another host by its address',
+    file: 'changes-other-address',
+    doc: flow([change('change', { impl: role('writes_other') })]),
+    hosts: { 'fw-01': ['none expected'], 'fw-02': ['none expected'], 'fw-03': ['unknown'] },
+  },
+  {
+    name: 'a report on the controller and nothing else',
+    file: 'only-report',
+    doc: flow([
+      change('change', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('none expected'),
+  },
+  {
+    name: 'a report on the controller after the check',
+    file: 'report-after-check',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('report', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
   {
     name: 'a check that is a subflow: it looks, then writes a report on the controller',
     file: 'subflow-reports',

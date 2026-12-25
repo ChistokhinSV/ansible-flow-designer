@@ -1,4 +1,4 @@
-{"event":"start","playbook":"effects.yml","record_inputs":true,"tells":1,"ts":0.0}
+{"event":"start","playbook":"effects.yml","record_inputs":true,"tells":2,"ts":0.0}
 {"event":"play","name":"[check] check","node":"01JW0000000000000000000001","ts":0.035}
 {"event":"host","host":"fw-01","node":"01JW0000000000000000000001","ts":0.07}
 {"event":"host","host":"fw-02","node":"01JW0000000000000000000001","ts":0.087}
