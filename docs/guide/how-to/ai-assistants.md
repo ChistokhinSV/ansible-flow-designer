@@ -207,7 +207,8 @@ Runs from the MCP server show in **Run shown** in Run mode once they end.
   a step is refused; the check lists them. It reads the bindings, and in the repository the roles,
   playbooks and task files the steps use, with the roles and files those use in turn. What it
   cannot read it names as not known: a role or a file that is not in the repository, one chosen
-  at run time, an encrypted file, a module of your own that does not know check mode, a lookup
+  at run time, an encrypted file, a module or an action plugin of your own that does not look at check
+  mode (in `library/`, `action_plugins/`, a role, or a collection kept in the repository), a lookup
   that runs a command (`pipe`). Such a flow is not refused, so decide before you let it run.
   Run the refused ones yourself from VS Code.
 - **See a secret.** A secret input (marked **Secret**, or secret by its name) is never taken as an argument, and a flow that needs

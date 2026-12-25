@@ -87,21 +87,21 @@ import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
 For Node 22.13 or later. It depends on `@ansible-flow/core` at exactly its own version and imports
 it by name, so a host that uses both has one copy of the core.
 
-| Module                                | Main exports                                                                                       |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                                      |
-| `env/probeClient`                     | `ProbeClient`                                                                                      |
-| `scenario/runner`                     | `runScenarios`                                                                                     |
-| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                                 |
-| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary`                 |
-| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                                            |
-| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                                       |
-| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                                 |
-| `ai/checkModeScan`                    | `realInCheckRun`: the steps that act in a check run, and those not known, read from the repository |
-| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                                 |
-| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                                           |
-| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                                          |
-| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state                         |
+| Module                                | Main exports                                                                                                                                                                      |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                                                                                                                     |
+| `env/probeClient`                     | `ProbeClient`                                                                                                                                                                     |
+| `scenario/runner`                     | `runScenarios`                                                                                                                                                                    |
+| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                                                                                                                |
+| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary`                                                                                                |
+| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                                                                                                                           |
+| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                                                                                                                      |
+| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                                                                                                                |
+| `ai/checkModeScan`                    | `realInCheckRun`: the steps that act in a check run, and those not known, read from the repository; `mayKeepPlugins(files)`: whether a flow of module steps alone needs that scan |
+| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                                                                                                                |
+| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                                                                                                                          |
+| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                                                                                                                         |
+| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state                                                                                                        |
 
 Two modules are programs, not libraries: they do their work when loaded. `catalog/catalogWorker`
 is started as a worker thread and `ssh/sshRun` as a process; find their files with

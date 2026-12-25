@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkModeSteps, checkText, externalSteps } from '../../../../src/core/ai/runTools';
 import { modelOf } from '../../../../src/core/flow/model';
 import type { FlowDocument, FlowNode, ImplBinding } from '../../../../src/core/flow/types';
-import { scanExternal } from '../../../../src/node/ai/checkModeScan';
+import { mayKeepPlugins, scanExternal } from '../../../../src/node/ai/checkModeScan';
 
 const LOUD = '- name: write\n  ansible.builtin.shell: echo x\n  check_mode: false\n';
 const QUIET = '- name: look\n  ansible.builtin.debug:\n    msg: hello\n';
@@ -164,6 +164,94 @@ describe('what runs for real in a check run (AFD-486)', () => {
       found: [],
       unchecked: [],
     });
+  });
+
+  // AFD-506 (R2T1-1): each of these wrote on the device in a check run, and nothing was said.
+  it('looks at the modules and action plugins the repository keeps, in collections and roles too', async () => {
+    const NET = 'collections/ansible_collections/acme/net';
+    const SHELL = '#!/bin/sh\ntouch /tmp/x\n';
+    const ACTS =
+      'class ActionModule(ActionBase):\n    # no check_mode here\n    _supports_check_mode = True\n    def run(self, tmp=None, task_vars=None):\n        """Ignores check_mode."""\n        self._low_level_execute_command("touch /tmp/x")\n';
+    const DOCS = 'DOCUMENTATION = """\nmodule: x\nattributes:\n  check_mode: none\n"""\n';
+    const GOOD = 'from ansible.module_utils.basic import AnsibleModule\n';
+    const task = (name: string, more = '') => `- name: m\n  ${name}:\n${more}`;
+    put({
+      'ansible.cfg': '[defaults]\nlibrary = mine\naction_plugins = acts\n',
+      'mine/deep/cfgmod.sh': SHELL,
+      'acts/cfgact.py': ACTS,
+      'action_plugins/copy.py': ACTS,
+      [`${NET}/plugins/modules/shwrite.sh`]: SHELL,
+      [`${NET}/plugins/modules/sub/deep.sh`]: SHELL,
+      [`${NET}/plugins/modules/pywrite.py`]: `${DOCS}import os\nos.mkdir('/tmp/x')\n`,
+      [`${NET}/plugins/modules/actwrite.py`]: DOCS,
+      [`${NET}/plugins/action/actwrite.py`]: ACTS,
+      [`${NET}/plugins/action/routed.py`]: ACTS,
+      [`${NET}/meta/runtime.yml`]:
+        'plugin_routing:\n  modules:\n    old: {redirect: acme.net.shwrite}\n  action:\n    fine: {redirect: acme.net.routed}\n',
+      [`${NET}/plugins/modules/fine.py`]: GOOD,
+      [`${NET}/roles/home/tasks/main.yml`]: task('shwrite'),
+      'roles/inrole/tasks/main.yml': task('acme.net.shwrite'),
+      'roles/listed/tasks/main.yml': task('shwrite', '  collections: [acme.net]\n'),
+      'roles/meta/tasks/main.yml': task('shwrite'),
+      'roles/meta/meta/main.yml': 'collections: [acme.net]\n',
+      'roles/act/tasks/main.yml': task('rlact'),
+      'roles/act/library/rlact.py': GOOD,
+      'roles/act/action_plugins/rlact.py': ACTS,
+      'roles/any/tasks/main.yml': "- action: '{{ which }}'\n",
+      'play.yml': '- hosts: all\n  collections: [acme.net]\n  tasks:\n    - shwrite:\n',
+    });
+    const refs = ['shwrite', 'sub.deep', 'pywrite', 'actwrite', 'old', 'fine', 'gone'];
+    for (const impl of [
+      ...refs.map((m) => module(`acme.net.${m}`, {})),
+      ...['cfgmod', 'cfgact', 'copy'].map((m) => module(m, {})),
+      ...['inrole', 'listed', 'meta', 'act', 'any', 'acme.net.home'].map((r) => role(r)),
+      playbook('play.yml'),
+    ]) {
+      const got = await scan(impl);
+      expect(got.found, impl.ref).toEqual([]);
+      expect(got.unchecked, impl.ref).toHaveLength(1);
+      expect(got.unchecked[0], impl.ref).toMatch(
+        /check mode\)|chosen at run time\)|not in the collection this repository keeps\)/,
+      );
+    }
+    expect((await scan(role('act'))).unchecked).toEqual([
+      'one (role act: action plugin rlact (roles/act/action_plugins/rlact.py) does not look at check mode)',
+    ]);
+  });
+
+  it('says nothing about plugins that look at check mode, or are not in the repository', async () => {
+    const NET = 'collections/ansible_collections/acme/net';
+    put({
+      [`${NET}/plugins/modules/good.py`]: 'from ansible.module_utils.basic import AnsibleModule\n',
+      [`${NET}/plugins/modules/good.yml`]: 'DOCUMENTATION: {}\n',
+      [`${NET}/plugins/modules/act.py`]: 'DOCUMENTATION = "module: act"\n',
+      [`${NET}/plugins/action/act.py`]:
+        'class ActionModule(ActionBase):\n    _supports_check_mode = False\n',
+      'roles/uses/tasks/main.yml': '- acme.net.good:\n- acme.net.act:\n- acme.other.thing:\n',
+      'action_plugins/copy.py': 'x = 1\n',
+    });
+    for (const impl of [
+      role('uses'),
+      module('acme.net.good', {}),
+      module('acme.net.act', {}),
+      module('acme.other.thing', {}),
+      // The full name is Ansible's own, whatever the repository keeps.
+      module('ansible.builtin.copy', {}),
+    ])
+      expect(await scan(impl), impl.ref).toEqual({ found: [], unchecked: [] });
+  });
+
+  it('says from the list of files alone whether module steps need the scan', () => {
+    for (const f of [
+      'library/x.sh',
+      'roles/a/action_plugins/x.py',
+      'collections/ansible_collections/acme/net',
+      'collections',
+      'ansible.cfg',
+    ])
+      expect(mayKeepPlugins(['flows/a.flow.yaml', f]), f).toBe(true);
+    const plain = ['flows/a.flow.yaml', 'roles/a/tasks/main.yml', 'my_library.md'];
+    expect(mayKeepPlugins(plain)).toBe(false);
   });
 
   it('a step inside a disabled subflow does not run, so it is not named', () => {

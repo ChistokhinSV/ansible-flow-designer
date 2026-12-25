@@ -16,7 +16,7 @@ import {
   includedRole,
 } from '../../core/ai/runTools';
 import type { FlowModel } from '../../core/flow/model';
-import { isVaultFile, parseAnsible, parseConfig } from '../../core/import/read';
+import { type AnsibleConfig, isVaultFile, parseAnsible, parseConfig } from '../../core/import/read';
 import { runsForReal } from '../../core/run/impact';
 
 /** Files read for one step; past it the rest is not known. */
@@ -58,6 +58,30 @@ async function isFile(path: string): Promise<boolean> {
 /** `ansible.builtin.include_role`, `ansible.legacy.include_role`, `include_role`: the short name. */
 const builtin = (key: string) => key.replace(/^ansible\.(builtin|legacy)\./, '');
 
+/** Files beside plugins that Ansible does not take for one: docs, compiled code, backups. */
+const NO_PLUGIN = /^[._]_|^\.|~$|\.(py[co]|swp|bak|rpm|md|txt|rst|ya?ml|ini)$/i;
+
+/**
+ * AFD-506: whether a repository with these files (paths from its root) may keep modules or action
+ * plugins of its own, so that a step that is only a module has to be scanned too. For a host that
+ * has the list of files and wants to know before it takes them out. A folder may be a link, which
+ * a list names without what is in it, and `ansible.cfg` can name any folder.
+ */
+export function mayKeepPlugins(files: Iterable<string>): boolean {
+  for (const f of files)
+    if (
+      /(^|\/)((library|action_plugins|ansible_collections|collections)(\/|$)|ansible\.cfg$)/.test(f)
+    )
+      return true;
+  return false;
+}
+
+/** What a plugin's code says, without the comments and texts of a Python file, which do nothing. */
+function code(file: string, text: string): string {
+  if (!/\.py$/i.test(file) && !/^#!.*python/.test(text)) return text;
+  return text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, "''").replace(/^\s*#.*$/gm, '');
+}
+
 /** Where a list of tasks stands: what its relative paths and roles are looked up from. */
 interface Place {
   /** Folders a relative file is looked up in. */
@@ -65,6 +89,21 @@ interface Place {
   playbookDirs: string[];
   /** The role the tasks belong to. */
   role?: string;
+  /** `collections:` of the play, the role or the task: where a short name is looked up first. */
+  collections?: string[];
+}
+
+type PluginKind = 'modules' | 'action';
+
+/** The names in a `collections:` list. */
+const names = (v: unknown) => list(v).filter((c): c is string => typeof c === 'string');
+
+/** Where a collection's `meta/runtime.yml` sends a plugin of this name. */
+function redirectOf(runtime: unknown, kind: PluginKind, name: string): string | undefined {
+  const routing = isMap(runtime) ? runtime.plugin_routing : undefined;
+  const all = isMap(routing) ? routing[kind] : undefined;
+  const one = isMap(all) ? all[name] : undefined;
+  return isMap(one) && typeof one.redirect === 'string' ? one.redirect : undefined;
 }
 
 /** Reads what one step runs. */
@@ -75,11 +114,15 @@ class Scan {
   missing = false;
   private readonly seen = new Set<string>();
   private files = 0;
-  private readonly custom = new Map<string, string>();
+  /** The files of the repository's own modules and action plugins, by the short name of each. */
+  private readonly own = {
+    modules: new Map<string, Set<string>>(),
+    action: new Map<string, Set<string>>(),
+  };
 
   constructor(
     private readonly root: string,
-    private readonly rolesPath: string[],
+    private readonly config: AnsibleConfig,
     private readonly flowDir: string,
   ) {}
 
@@ -96,21 +139,112 @@ class Scan {
     if ('check_mode' in map && runsForReal(map.check_mode)) this.hit(map.check_mode, file);
   }
 
-  /** The folders of custom modules: a module there can do what it likes in a check run. */
-  private async modulesOf(dir: string): Promise<void> {
-    for (const e of await readdir(join(dir, 'library'), { withFileTypes: true }).catch(() => []))
-      if (e.isFile() && !e.name.startsWith('.') && !e.name.startsWith('__'))
-        this.custom.set(basename(e.name, extname(e.name)), join(dir, 'library', e.name));
+  /** The plugins of a folder by name, with those of the folders in it, as Ansible looks. */
+  private async pluginsIn(dir: string, kind: PluginKind, depth = 0): Promise<void> {
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const path = join(dir, e.name);
+      if (await isDir(path)) {
+        if (depth < 2) await this.pluginsIn(path, kind, depth + 1);
+      } else if (!NO_PLUGIN.test(e.name)) {
+        const name = basename(e.name, extname(e.name));
+        const files = this.own[kind].get(name) ?? new Set<string>();
+        this.own[kind].set(name, files.add(path));
+      }
+    }
   }
 
-  private async customModule(key: string): Promise<void> {
-    const file = this.custom.get(key.replace(/^ansible\.legacy\./, ''));
-    if (!file) return;
+  /** The modules and action plugins kept beside a playbook or in a role. */
+  private async modulesOf(dir: string): Promise<void> {
+    await this.pluginsIn(join(dir, 'library'), 'modules');
+    await this.pluginsIn(join(dir, 'action_plugins'), 'action');
+  }
+
+  /** The repository's folder of a collection: the first there is, as Ansible takes it. */
+  private async collection(ns: string, name: string, place: Place): Promise<string | undefined> {
+    for (const base of [
+      ...this.config.collectionsPath,
+      join(this.root, 'collections'),
+      ...place.playbookDirs.map((d) => join(d, 'collections')),
+    ]) {
+      const top =
+        basename(base) === 'ansible_collections' ? base : join(base, 'ansible_collections');
+      const dir = join(top, ns, name);
+      if (inside(this.root, dir) && (await isDir(dir))) return dir;
+    }
+    return undefined;
+  }
+
+  /**
+   * AFD-506: the files a collection has for a plugin, by its full name, through the renames of its
+   * `meta/runtime.yml`. Undefined: neither it nor a rename is in a collection of the repository.
+   */
+  private async inCollection(
+    fullName: string,
+    kind: PluginKind,
+    place: Place,
+    hops = 0,
+  ): Promise<string[] | undefined> {
+    const [ns = '', name = '', ...rest] = fullName.split('.');
+    const dir = rest.length ? await this.collection(ns, name, place) : undefined;
+    if (!dir) return undefined;
+    const runtime = await readFile(join(dir, 'meta', 'runtime.yml'), 'utf8').catch(() => '');
+    const to = redirectOf(runtime ? parseAnsible(runtime).value : undefined, kind, rest.join('.'));
+    if (to && hops < 5) return this.inCollection(to, kind, place, hops + 1);
+    const last = rest.pop() as string;
+    const folder = join(dir, 'plugins', kind, ...rest);
+    const found: string[] = [];
+    for (const e of await readdir(folder).catch(() => []))
+      if (!NO_PLUGIN.test(e) && basename(e, extname(e)) === last && !(await isDir(join(folder, e))))
+        found.push(join(folder, e));
+    return found;
+  }
+
+  /** What is not known of a module or action plugin the repository keeps itself. */
+  private async customModule(key: string, place: Place): Promise<void> {
+    const name = key.replace(/^ansible\.legacy\./, '');
+    if (name.startsWith('ansible.builtin.')) return;
+    if (name.includes('.')) {
+      const modules = await this.inCollection(name, 'modules', place);
+      const action = await this.inCollection(name, 'action', place);
+      if (modules?.length || action?.length) await this.judge(key, modules ?? [], action ?? []);
+      else if (modules && action)
+        this.unknown.push(`module ${key} is not in the collection this repository keeps`);
+      return;
+    }
+    for (const c of place.collections ?? []) {
+      const modules = (await this.inCollection(`${c}.${name}`, 'modules', place)) ?? [];
+      const action = (await this.inCollection(`${c}.${name}`, 'action', place)) ?? [];
+      if (modules.length || action.length) return this.judge(key, modules, action);
+    }
+    await this.judge(
+      key,
+      [...(this.own.modules.get(name) ?? [])],
+      [...(this.own.action.get(name) ?? [])],
+    );
+  }
+
+  private async judge(key: string, modules: string[], action: string[]): Promise<void> {
+    const read = async (f: string) => code(f, await readFile(f, 'utf8').catch(() => ''));
+    // An action plugin runs on the controller, in a check too, and does there what it likes. One
+    // that looks at check mode, or says it does not support it, names it.
+    for (const f of action)
+      if (!/check_mode/.test((await read(f)).replace(/_supports_check_mode\s*=\s*True/g, '')))
+        this.unknown.push(`action plugin ${key} (${this.rel(f)}) does not look at check mode`);
     // Ansible's own module class skips a module that does not support check mode; any other
     // program (a shell script, a binary) runs as in a real run.
-    const text = await readFile(file, 'utf8').catch(() => '');
-    if (!/AnsibleModule|check_mode/.test(text))
-      this.unknown.push(`module ${key} (${this.rel(file)}) is not told about check mode`);
+    for (const f of modules) {
+      const text = await read(f);
+      if (/Ansible\w*Module|check_mode/.test(text)) continue;
+      // Beside an action plugin, a module of texts alone is there for its documentation.
+      if (
+        action.length &&
+        /\.py$/i.test(f) &&
+        text &&
+        !/^\s*(import|from(?! __future__))\s/m.test(text)
+      )
+        continue;
+      this.unknown.push(`module ${key} (${this.rel(f)}) is not told about check mode`);
+    }
   }
 
   private lookups(value: unknown): void {
@@ -195,8 +329,9 @@ class Scan {
       this.checkMode(task, file);
       const { block, rescue, always, ...own } = task;
       this.lookups(own);
-      for (const part of [block, rescue, always]) await this.tasks(part, place, file);
-      await this.action(own, place, file);
+      const here = task.collections ? { ...place, collections: names(task.collections) } : place;
+      for (const part of [block, rescue, always]) await this.tasks(part, here, file);
+      await this.action(own, here, file);
     }
   }
 
@@ -206,7 +341,10 @@ class Scan {
     // `action:` and `local_action:` name the module inside.
     for (const key of ['action', 'local_action']) {
       const v = task[key];
-      if (typeof v === 'string') {
+      const chosen = isMap(v) ? v.module : v;
+      if (typeof chosen === 'string' && /^\s*\{[{%]/.test(chosen))
+        this.unknown.push(`module ${chosen.trim()} is chosen at run time`);
+      else if (typeof v === 'string') {
         const [name = '', ...rest] = v.trim().split(/\s+/);
         entries.push([name, rest.join(' ')]);
       } else if (isMap(v) && typeof v.module === 'string') entries.push([v.module, v]);
@@ -221,7 +359,7 @@ class Scan {
         const inc = includedRole(value, args);
         if (inc.apply) this.checkMode(inc.apply, file);
         for (const name of looped(inc.name, task)) await this.role(name, place, inc);
-      } else await this.customModule(key);
+      } else await this.customModule(key, place);
     }
   }
 
@@ -238,14 +376,19 @@ class Scan {
     }
     const dirs = [
       ...place.playbookDirs.flatMap((d) => [join(d, 'roles', name), join(d, name)]),
-      ...this.rolesPath.map((d) => join(d, name)),
+      ...this.config.rolesPath.map((d) => join(d, name)),
       join(this.root, 'roles', name),
       join(this.flowDir, 'roles', name),
       ...(place.role ? [join(dirname(place.role), name)] : []),
     ];
     const [ns, coll, ...rest] = name.split('.');
-    if (ns && coll && rest.length)
-      dirs.push(join(this.root, 'collections/ansible_collections', ns, coll, 'roles', ...rest));
+    const kept = ns && coll && rest.length ? await this.collection(ns, coll, place) : undefined;
+    if (kept) dirs.push(join(kept, 'roles', ...rest));
+    for (const c of name.includes('.') ? [] : (place.collections ?? [])) {
+      const [from = '', its = ''] = c.split('.');
+      const dir = await this.collection(from, its, place);
+      if (dir) dirs.push(join(dir, 'roles', name));
+    }
     let any = false;
     for (const dir of new Set(dirs.map((d) => resolve(d)))) {
       if (!inside(this.root, dir) || !(await isRole(dir))) continue;
@@ -269,6 +412,18 @@ class Scan {
       playbookDirs: outer.playbookDirs,
       role: dir,
     };
+    const metas: [file: string, meta: Map_][] = [];
+    for (const f of ['main.yml', 'main.yaml', 'main.json']) {
+      const file = join(dir, 'meta', f);
+      const meta = (await isFile(file)) ? await this.load(file, place) : undefined;
+      if (isMap(meta)) metas.push([file, meta]);
+    }
+    // A role looks in its own collection first, then in those its meta names, not in the play's.
+    const home = /\/ansible_collections\/([^/]+)\/([^/]+)\/roles\//.exec(posix(dir));
+    place.collections = [
+      ...(home ? [`${home[1]}.${home[2]}`] : []),
+      ...metas.flatMap(([, meta]) => names(meta.collections)),
+    ];
     for (const [part, from] of [
       ['tasks', use.tasksFrom],
       ['handlers', use.handlersFrom],
@@ -296,12 +451,7 @@ class Scan {
           !(await vaulted(join(dir, part, e.name)))
         )
           this.lookups(await this.load(join(dir, part, e.name), place));
-    for (const f of ['main.yml', 'main.yaml', 'main.json']) {
-      const file = join(dir, 'meta', f);
-      if (!(await isFile(file))) continue;
-      const meta = await this.load(file, place);
-      if (isMap(meta)) await this.roles(meta.dependencies, place, file);
-    }
+    for (const [file, meta] of metas) await this.roles(meta.dependencies, place, file);
   }
 
   /** `roles:` of a play, `dependencies:` of a role. */
@@ -343,14 +493,17 @@ class Scan {
       this.checkMode(play, said);
       const { roles, tasks, pre_tasks, post_tasks, handlers, ...own } = play;
       this.lookups(own);
-      await this.roles(roles, place, said);
+      const here = { ...place, collections: names(play.collections) };
+      await this.roles(roles, here, said);
       for (const part of [pre_tasks, tasks, post_tasks, handlers])
-        await this.tasks(part, place, said);
+        await this.tasks(part, here, said);
     }
   }
 
   async step(step: ExternalStep): Promise<void> {
     await this.modulesOf(this.root);
+    for (const d of this.config.libraryPath ?? []) await this.pluginsIn(d, 'modules');
+    for (const d of this.config.actionPluginsPath ?? []) await this.pluginsIn(d, 'action');
     const generated = join(this.flowDir, 'generated');
     // A relative file is looked up beside the generated play; the others are where one may mean it.
     const place: Place = {
@@ -364,7 +517,7 @@ class Scan {
     else if (step.kind === 'tasks') await this.include(step.ref, place, true);
     else if (step.kind === 'playbook')
       await this.playbook(step.ref, [this.root, this.flowDir], true);
-    else await this.customModule(step.ref);
+    else await this.customModule(step.ref, place);
   }
 }
 
@@ -412,9 +565,17 @@ export async function scanExternal(
   if (!steps.length) return { found, unchecked };
   const base = resolve(root);
   const cfg = await readFile(join(base, 'ansible.cfg'), 'utf8').catch(() => '');
-  const rolesPath = parseConfig(cfg, '.').rolesPath.map((p) => resolve(base, p));
+  const written = parseConfig(cfg, '.');
+  const at = (paths: string[] = []) => paths.map((p) => resolve(base, p));
+  const config: AnsibleConfig = {
+    ...written,
+    rolesPath: at(written.rolesPath),
+    collectionsPath: at(written.collectionsPath),
+    libraryPath: at(written.libraryPath),
+    actionPluginsPath: at(written.actionPluginsPath),
+  };
   for (const s of steps) {
-    const scan = new Scan(base, rolesPath, resolve(flowDir));
+    const scan = new Scan(base, config, resolve(flowDir));
     await scan.step(s);
     const what = s.kind === 'task' ? s.ref || 'step' : `${s.kind} ${s.ref}`.trim();
     if (scan.found.length) found.push(`${s.path} (${what}: ${said(scan.found)})`);

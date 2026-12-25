@@ -201,6 +201,9 @@ export interface AnsibleConfig {
   dir: string;
   rolesPath: string[];
   collectionsPath: string[];
+  /** The folders of the repository's own modules and action plugins (`library`, `action_plugins`). */
+  libraryPath?: string[];
+  actionPluginsPath?: string[];
   /** `explicit`: plays gather facts only when they ask. */
   gathering?: string;
 }
@@ -228,6 +231,8 @@ export function parseConfig(text: string, dir: string): AnsibleConfig {
     dir,
     rolesPath: paths(values.roles_path),
     collectionsPath: paths(values.collections_path ?? values.collections_paths),
+    libraryPath: paths(values.library),
+    actionPluginsPath: paths(values.action_plugins),
     gathering: values.gathering?.toLowerCase(),
   };
 }
