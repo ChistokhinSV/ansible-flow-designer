@@ -131,6 +131,29 @@ describe('Delete heals the path (AFD-235)', () => {
   });
 });
 
+describe('A file with no last newline (AFD-514)', () => {
+  // Its last lines are the wires.
+  const BARE = EDGE.replace(/^(?:layout|decisions|annotations):[\s\S]*/m, '');
+
+  it('any two steps go as they do with one, and none is added', () => {
+    for (const text of [BARE, BARE.replaceAll('\n', '\r\n')]) {
+      const eol = text.includes('\r') ? '\r\n' : '\n';
+      const full = text.trimEnd() + eol;
+      const ids = all(text)
+        .filter((n) => n.type !== 'start' && n.type !== 'end')
+        .map((n) => n.id);
+      for (const a of ids)
+        for (const b of ids.slice(ids.indexOf(a)))
+          for (const heal of [true, false]) {
+            const cmd: FlowCommand = { kind: 'deleteNodes', ids: [a, b], heal };
+            const plain = planCommand(text.trimEnd(), cmd, ctx);
+            expect(plain.text).toBe(planCommand(full, cmd, ctx).text.trimEnd());
+            expect(applyEdits(text.trimEnd(), plain.edits)).toBe(plain.text);
+          }
+    }
+  });
+});
+
 describe('Detach (AFD-235)', () => {
   it('the node stays, free of wires, and the path closes behind it', () => {
     const r = apply(EDGE, { kind: 'detachNodes', ids: [id(EDGE, 'backup-config')] });
