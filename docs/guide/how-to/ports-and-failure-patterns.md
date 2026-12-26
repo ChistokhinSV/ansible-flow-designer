@@ -97,8 +97,9 @@ rolled back". Two settings make that count say what you mean.
   there came to, such as `upgraded` or `skipped`. It shows under the end on the canvas. Without
   one the count shows the end's title. An end inside a subflow is an exit and has no label.
 - **Verifies the recovery** (a task or a subflow, Details › Behavior): mark the step that checks a
-  host after a rollback, such as a ping, a version check or a service test. Wire it after the
-  rollback.
+  host after a rollback, such as a version check or a service test. A ping is enough for "recovery
+  verified", where the point is that the host answers again; its effect then reads unknown, because
+  nothing looked at what is on it. Wire the step after the rollback.
 
 A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
 
@@ -177,7 +178,8 @@ the controller (`delegate_to: localhost` or `connection: local`):
 - a command run there may still reach the device, so it reads unknown. Give it `changed_when: false`
   when it changes nothing;
 - `uri`, `wait_for` and the modules of a collection count as work on the device wherever they run;
-- `ping`, `pause` and a `wait_for` with neither a port nor a path look at nothing;
+- `ping`, `pause`, `wait_for_connection` and a `wait_for` with neither a port nor a path look at
+  nothing. A check that does nothing else, whatever it is marked, leaves the effect unknown;
 - a task with `check_mode: true` only shows what it would change: it counts as a look.
 
 The AI tools set it with `verifies_change` on `add_node` and `update_node`.

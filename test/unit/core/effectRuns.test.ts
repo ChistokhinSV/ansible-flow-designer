@@ -56,7 +56,8 @@ describe('what a run proves of each host', () => {
           ]),
         );
         const rc = { ...kept, work: { ...(work?.told ? { told: true } : {}), steps: before } };
-        // Neither says that an item of a loop failed, nor on which machine a task worked.
+        // Neither says that an item of a loop failed, nor on which machine a task worked, nor what
+        // the tasks of a role that changed nothing were.
         const mute = [
           'loop-item-fails',
           'changes-alias',
@@ -64,6 +65,7 @@ describe('what a run proves of each host', () => {
           'changes-dns-name',
           'changes-unknown-name',
           'check-network-file',
+          'check-pings-asserts',
         ];
         if ([...mute, 'changes-task-address'].includes(c.file)) return;
         // The step a stopped run names is all an older one says of a step that was cut off.

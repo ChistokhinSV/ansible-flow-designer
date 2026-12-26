@@ -278,7 +278,9 @@ export function hostOutcomes(
     if (after.some((v) => failedIn(v, host))) return 'failed';
     // An older run whose rollback was a role does not say whether anything in it ran.
     const proven = ran.some((w) => !w.guessed || w.did);
-    return proven && after.some((v) => work.verifies(v, host, since)) ? 'verified' : 'not verified';
+    return proven && after.some((v) => work.verifies(v, host, since, 'answers'))
+      ? 'verified'
+      : 'not verified';
   };
   const endsOf = endsReached(doc, s);
 

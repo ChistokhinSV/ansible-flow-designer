@@ -20,6 +20,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A task keyword in impl.keywords that the flow models itself (register, tags, become, timeout, retries, until, notify, block) or that is no task keyword.',
     fix: 'Move it where the message says (impl.register, settings, a handler step, a subflow), or remove it.',
   },
+  'setting-ignored': {
+    meaning:
+      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (delegate_to, run_once, when; an error, because the step would run otherwise than written), or a name settings does not have.',
+    fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it.',
+  },
   'keyword-ignored': {
     meaning:
       'Task keywords that cannot apply: on a playbook binding, or vars on a role binding (role variables belong in params).',

@@ -868,4 +868,51 @@ export const EFFECT_CASES: EffectCase[] = [
       'fw-03': ['unknown', 'not verified'],
     },
   },
+  // AFD-518: a host that answers is not a change that took effect.
+  {
+    name: 'a check that only pings the hosts',
+    file: 'check-only-pings',
+    doc: flow([change(), checks('change', { impl: mod('ping') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that only waits',
+    file: 'check-only-waits',
+    doc: flow([change(), checks('change', { impl: mod('wait_for', { timeout: 1 }) })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that pings the hosts and judges the answer',
+    file: 'check-pings-asserts',
+    doc: flow([change(), checks('change', { impl: role('pings_asserts') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that pings the hosts, then reads their facts',
+    file: 'check-pings-facts',
+    doc: flow([change(), checks('change', { impl: role('pings_facts') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a subflow: a ping, then a command',
+    file: 'subflow-pings-asks',
+    doc: flow([
+      change(),
+      {
+        ...checks('change'),
+        impl: undefined,
+        steps: [
+          { key: 'answers', impl: mod('ping') },
+          { key: 'probe', impl: sh('true') },
+        ],
+      },
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a rollback, then a ping: the hosts are back, and what is on them nobody saw',
+    file: 'rollback-pinged',
+    doc: recovery({ impl: mod('ping') }),
+    hosts: all('unknown', 'verified'),
+  },
 ];
