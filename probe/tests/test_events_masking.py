@@ -273,12 +273,21 @@ class _Inventory:
     def get_host(self, name):
         return self.hosts.get(name)
 
-    def get_hosts(self):
-        return list(self.hosts.values())
+    def get_hosts(self, ignore_limits=False, ignore_restrictions=False):
+        # A play of one host: the others are found only by who asks for all.
+        return list(self.hosts.values())[: None if ignore_limits and ignore_restrictions else 1]
 
 
-def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run):
+def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run, monkeypatch):
     # AFD-509
+    known = {"backup.example.com": ["192.0.2.50"], "edge.example.com": ["192.0.2.11"]}
+    asked: list[str] = []
+
+    def look_up(names, _seconds):
+        asked.extend(names)
+        return {n: known[n] for n in names if n in known}
+
+    monkeypatch.setattr(events, "_look_up", look_up)
     cb, _host, _task, out = run
     own = {
         "fw-01": {"ansible_host": "192.0.2.11"},
@@ -296,7 +305,7 @@ def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run):
         _vars_cache: dict = {}
 
         def get_vars(self, play=None, host=None, task=None, include_hostvars=True):
-            return {**(own[host.get_name()] if host else {}), **getattr(task, "given", {})}
+            return {**(own.get(host.get_name(), {}) if host else {}), **getattr(task, "given", {})}
 
     vm = cb._vm = Vars({}, {})
     vm._inventory = _Inventory(list(own))
@@ -325,11 +334,20 @@ def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run):
     del own["fw-01"]["ansible_connection"]
     # A host that is the controller, and one whose network modules run there.
     assert where("sw-edge-01", connection="local") == {}
-    assert where("sw-edge-02") == {**there, "files": True}
+    assert where("sw-edge-02") == {"files": True}
+    network = {"ansible_connection": "ansible.netcommon.network_cli"}
+    said = where("fw-01", {**network, "ansible_host": "{{ x }}"}, delegate_to="fw-02")
+    assert said == {"on": "fw-02", "unsure": True, "stray": True, "files": True}
+    # The controller is that wherever the play's other variables point.
+    assert where("fw-01", {"ansible_host": "{{ x }}", "ansible_connection": "local"}) == there
     # An address is the host that has it; one or a name nobody has may be any host.
     assert where("fw-01", delegate_to="192.0.2.11") == {}
     assert where("fw-01", {"ansible_host": "192.0.2.12"}) == {"on": "fw-02"}
     assert where("fw-01", delegate_to="192.0.2.99") == {"on": "192.0.2.99"}
+    assert asked == []
+    assert where("fw-01", delegate_to="backup.example.com") == {"on": "backup.example.com"}
+    assert where("fw-01", delegate_to="edge.example.com") == {}
+    assert where("fw-02", delegate_to="edge.example.com") == {"on": "fw-01"}
     unknown = {"on": "fw.example.com", "unsure": True, "stray": True}
     assert where("fw-01", delegate_to="fw.example.com") == unknown
     assert where("fw-01", delegate_to="{{ item }}") == {"unsure": True, "stray": True}
@@ -338,6 +356,32 @@ def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run):
         cb._link(name)
     same = [e["hosts"] for e in _lines(out) if e["event"] == "same"]
     assert same == [["localhost", "sw-edge-01"], ["fw-02", "fw-03"]]
+    # Many devices behind one address: one event each, not one for each pair.
+    for n in range(2, 60):
+        own[f"nat-{n}"] = {"ansible_host": "192.0.2.30", "ansible_port": n}
+        hosts[f"nat-{n}"] = _Host(f"nat-{n}")
+        cb._link(f"nat-{n}")
+    assert sum(e["event"] == "same" for e in _lines(out)) == 2 + 57
+
+
+def test_a_lookup_that_hangs_is_cut_and_keeps_its_answers():
+    # AFD-509
+    assert events._look_up(["127.0.0.1", "no such name"], 20) == {
+        "127.0.0.1": ["127.0.0.1"],
+        "no such name": [],
+    }
+    assert events._look_up(["127.0.0.1"], 0.001) == {}
+
+
+def test_a_loop_says_of_its_items_what_core_2_21_leaves_out(run):
+    # AFD-509
+    cb, host, _task, out = run
+    task = _Task("write", "ansible.builtin.copy")
+    task.changed_when = ["false"]
+    cb.v2_runner_item_on_ok(_Result(host, task, {"changed": False}))
+    task.changed_when = None
+    cb.v2_runner_on_ok(_Result(host, task, {"changed": False}))
+    assert _lines(out)[-1]["changed_when"] is True
 
 
 def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):

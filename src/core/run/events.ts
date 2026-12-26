@@ -180,10 +180,12 @@ interface Event {
   unsure?: boolean;
   /** AFD-509: that machine may be any host of the run. */
   stray?: boolean;
-  /** AFD-509: `on` holds only for a task that works with files: a network module reaches the device. */
+  /** AFD-509: over a network connection: a task that works with files did so on the controller. */
   files?: boolean;
   /** AFD-509: on a `same` event: its hosts may be one machine, which nobody can tell. */
   maybe?: boolean;
+  /** AFD-509: on a `same` event: that machine is the controller. */
+  here?: boolean;
   /** AFD-509: a wait_for that only passes time. */
   waits?: boolean;
   /** AFD-509: `check_mode: true` on the task: in a real run it only told what it would change. */
@@ -198,6 +200,8 @@ interface Event {
 /** AFD-483: one step on one host, as it is put together. */
 interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
   entered?: true;
+  /** A task of the step may have changed the host, also when a later one of it looked. */
+  wrote?: true;
 }
 
 /** AFD-341: an input as the run view keeps it; a name that looks secret never keeps a value. */
@@ -370,6 +374,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** AFD-509: the names one machine has, and those that may be one machine's, each by one of them. */
   const same = new Map<string, string>();
   const near = new Map<string, string>();
+  /** The names of one device. Not of the controller: hosts managed over an API are all there. */
+  const twins = new Map<string, string>();
   const rootOf = (names: Map<string, string>, host: string): string => {
     let at = host;
     for (let up = names.get(at); up !== undefined; up = names.get(at)) at = up;
@@ -402,8 +408,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** The marks on the hosts they are about, beside what plays of no step did there. */
   const loose = (): Map<string, { w: Work; going: boolean }> => {
     const out = new Map<string, { w: Work; going: boolean }>();
-    const add = (host: string, w: Work) => {
-      const going = !!jobs.get(w)?.size;
+    const add = (host: string, w: Work, going = !!jobs.get(w)?.size) => {
       const had = out.get(host);
       if (!had) out.set(host, { w: { ...w }, going });
       else {
@@ -425,6 +430,17 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       for (const host of hosts)
         if (host !== by && (any || rootOf(near, host) === rootOf(near, on))) add(host, w);
     }
+    // What a device did under one of its names it did under the others.
+    if (twins.size)
+      for (const byHost of work.values())
+        for (const [host, w] of byHost)
+          for (const other of w.wrote ? hosts : [])
+            if (other !== host && rootOf(twins, other) === rootOf(twins, host))
+              add(
+                other,
+                { first: w.first, last: w.last, trace: true, real: w.real },
+                !!jobs.get(w)?.size,
+              );
     return out;
   };
   /**
@@ -451,13 +467,17 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       delete w.open;
       return true;
     }
+    w.wrote = true;
     if (w.open !== 'changed') w.open = command && !said ? 'command' : 'changed';
     return false;
   };
   /** AFD-483: what a task's result says the step did on the host. */
   const note = (said: Event, host: string) => {
     const action = said.action ?? '';
-    const e = said.files && !isHereOnly(action) ? { ...said, on: undefined } : said;
+    const e: Event =
+      said.files && isHereOnly(action)
+        ? { ...said, on: 'localhost', unsure: undefined, stray: undefined }
+        : said;
     const task = e.task ?? '';
     const generated = isGenerated(task);
     // Its own report leaves out a change: it did something else than it can tell, or the events
@@ -538,6 +558,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const [a, b] = e.hosts.map(String) as [string, string];
       join(near, a, b);
       if (!e.maybe) join(same, a, b);
+      if (!e.maybe && !e.here) join(twins, a, b);
     }
     // AFD-509: a loop's failed item, whose machine the loop's own result does not name.
     if (e.event === 'item' && e.host) note(e, e.host);
@@ -695,7 +716,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     for (const [step, byHost] of all) {
       const groups = new Map<string, WorkGroup>();
       for (const [host, of] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
-        const { entered, ...w } = of.w;
+        const { entered, wrote: _wrote, ...w } = of.w;
         const { going } = of;
         const cut = entered && !w.done;
         const key = [

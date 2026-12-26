@@ -151,7 +151,8 @@ these tasks proves nothing, also inside a role, an included task file or a rolli
 
 A verifying step proves a change by the same rules as a recovery (above). When a run did not record
 the order or the work of its steps, as an older run or one in AWX, less can be verified. AWX also does
-not say that two names are one device: there, a change made through the second name is not seen.
+not say that two names are one device, or over which connection a task ran: there, a change made
+through the second name is not seen, and a look at a file counts as a look at the device.
 
 A check that is a role, a playbook or a subflow may also write a report on another machine, such as
 the controller (`delegate_to: localhost` or `connection: local`):
@@ -159,11 +160,17 @@ the controller (`delegate_to: localhost` or `connection: local`):
 - files copied, written or fetched there are no change of the device, and looking at a file there is
   no look at the device. The check has to look at the device itself as well. A report step after the
   check leaves the device verified;
-- a device is the same device by its address or by a second name in the inventory, and the
-  controller is a device of the run when the inventory connects to it with
-  `ansible_connection=local`;
-- a file changed on a machine whose name the inventory does not have may have been changed on any
-  device that is not told apart by its IP address. Those devices read unknown until a later check;
+- a device is the same device by its address, by the name DNS has for that address, or by a second
+  name in the inventory. A second IP address of it, one the inventory does not give, counts as
+  another machine;
+- over a network connection (`network_cli`, `netconf`, `httpapi`), a task that works with files does
+  so on the controller, and so looks at nothing on the device;
+- the controller is a device of the run when the inventory connects to it with
+  `ansible_connection=local`. Devices managed over an API are often all given that way: a file
+  written on the controller then counts as a change of each of them;
+- a machine the inventory does not have, such as a backup server, is told apart from the devices by
+  its IP address. Where a name of either has no address on the controller, every device may be that
+  machine and reads unknown until a later check. Adding the server to the inventory settles it;
 - a command run there may still reach the device, so it reads unknown. Give it `changed_when: false`
   when it changes nothing;
 - `uri`, `wait_for` and the modules of a collection count as work on the device wherever they run;

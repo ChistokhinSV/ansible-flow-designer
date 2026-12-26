@@ -8,9 +8,11 @@ import ipaddress
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from ansible.plugins.callback import CallbackBase
@@ -338,30 +340,51 @@ class _Place(NamedTuple):
 LOCAL = _Place("local")
 UNKNOWN = _Place("unknown")
 
+# Runs beside Ansible: a lookup that hangs must not hold the run, and a thread of this process
+# would be copied into the workers it forks. Each answer is written at once, for a cut one.
+LOOK_UP = """
+import json, socket, sys
+from concurrent.futures import ThreadPoolExecutor
 
-def _is_ip(text: str) -> bool:
+def ask(name):
     try:
-        ipaddress.ip_address(text)
+        found = sorted({a[4][0] for a in socket.getaddrinfo(name, 22, proto=socket.IPPROTO_TCP)})
+    except (OSError, UnicodeError):
+        found = []
+    sys.stdout.write(json.dumps([name, found]) + chr(10))
+    sys.stdout.flush()
+
+with ThreadPoolExecutor(32) as pool:
+    list(pool.map(ask, json.load(sys.stdin)))
+"""
+LOOK_UP_SECONDS = 5.0
+
+
+def _look_up(names: list[str], seconds: float) -> dict[str, list[str]]:
+    """The addresses the controller has for names; a name without an answer in time is left out."""
+    try:
+        said = subprocess.run(
+            [sys.executable, "-I", "-c", LOOK_UP],
+            input=json.dumps(names).encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=seconds,
+            check=False,
+        ).stdout
+    except subprocess.TimeoutExpired as ex:
+        said = ex.stdout
+    except OSError:
+        said = b""
+    # A cut answer ends in a part of a line.
+    lines = (said or b"").decode("utf-8", "replace").split("\n")[:-1]
+    return dict(json.loads(line) for line in lines)
+
+
+def _number(text: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(text))
     except ValueError:
-        return False
-    return True
-
-
-def _same_place(a: _Place, b: _Place) -> bool | None:
-    """Whether two places are one machine; None when nobody can tell from the inventory."""
-    if a == b:
-        return a.kind != "unknown" or None
-    if "unknown" in (a.kind, b.kind):
         return None
-    if "local" in (a.kind, b.kind):
-        other = b if a.kind == "local" else a
-        # A port of the controller forwarded to somewhere else is another machine.
-        back = other.addresses & set(LOCAL_NAMES)
-        return bool(back) and other.port in (None, "22")
-    if a.addresses & b.addresses:
-        exact = a.port == b.port and len(a.addresses) == len(b.addresses) == 1
-        return True if exact else None
-    return False
 
 
 class _Places:
@@ -373,6 +396,10 @@ class _Places:
         self._usual = usual or "ssh"
         self._own: dict[str, _Place] = {}
         self._given: dict[object, bool] = {}
+        self._numbers: dict[str, frozenset[str]] = {}
+        self._found: dict[_Place, tuple[list[str], list[str], list[str]]] = {}
+        # What looking names up may take of one run in all.
+        self._seconds = 4 * LOOK_UP_SECONDS
 
     @property
     def inventory(self):
@@ -381,8 +408,78 @@ class _Places:
     def known(self, name: str) -> bool:
         return name in self.inventory.hosts
 
+    def hosts(self) -> list:
+        """Every host of the inventory: a task may go to one outside its play, batch or limit."""
+        return self.inventory.get_hosts(ignore_limits=True, ignore_restrictions=True)
+
+    def forget(self) -> None:
+        """After an add_host, which may give a host another address."""
+        self._own.clear()
+        self._found.clear()
+
+    def _ask(self, places: Iterable[_Place]) -> None:
+        names = {a for p in places for a in p.addresses if not _number(a)} - set(self._numbers)
+        if not names:
+            return
+        found: dict[str, list[str]] = {}
+        if self._seconds > 0:
+            began = time.monotonic()
+            found = _look_up(sorted(names), min(LOOK_UP_SECONDS, self._seconds))
+            self._seconds -= time.monotonic() - began
+        for name in names:
+            numbers = (_number(a) for a in found.get(name, []))
+            self._numbers[name] = frozenset(n for n in numbers if n)
+
+    def numbers(self, place: _Place) -> frozenset[str] | None:
+        """The IP addresses of a place; None when one of its names has none here."""
+        out: set[str] = set()
+        for address in place.addresses:
+            number = _number(address)
+            found = frozenset({number}) if number else self._numbers.get(address)
+            if not found:
+                return None
+            out |= found
+        return frozenset(out) or None
+
+    def compare(self, a: _Place, b: _Place) -> str:
+        """`same` machine, `near` (it may be: one address with two ports, or one of several
+        addresses), `other`, or `blind` when nothing tells."""
+        if "unknown" in (a.kind, b.kind):
+            return "blind"
+        if "local" in (a.kind, b.kind):
+            other = b if a.kind == "local" else a
+            # A port of the controller forwarded to somewhere else is another machine.
+            back = other.kind == "local" or other.addresses & set(LOCAL_NAMES)
+            return "same" if back and other.port in (None, "22") else "other"
+        if a.addresses and a.addresses == b.addresses:
+            return "same" if a.port == b.port else "near"
+        if a.addresses & b.addresses:
+            return "near"
+        x, y = self.numbers(a), self.numbers(b)
+        if x is None or y is None:
+            return "blind"
+        four = [frozenset(n for n in s if ":" not in n) for s in (x, y)]
+        if all(four):
+            x, y = four
+        if x == y and a.port == b.port:
+            return "same"
+        return "near" if x & y else "other"
+
+    def _kind(self, values: Mapping, keyword: object) -> str:
+        used = str(values.get("ansible_connection") or keyword or self._usual)
+        return used if "{{" in used else used.rsplit(".", 1)[-1]
+
+    def _somewhere(self, values: Mapping, keyword: object) -> _Place:
+        """A place whose address cannot be read. Over a network connection a task that works with
+        files is on the controller all the same."""
+        network = self._kind(values, keyword) in NETWORK_CONNECTIONS
+        return _Place("network") if network else UNKNOWN
+
     def _read(self, name: str, variables: Mapping, keyword: object, full) -> _Place:
         values = {k: variables.get(k) for k in CONNECTION_KEYS}
+        # The controller is that wherever the other values point.
+        if self._kind(values, keyword) == "local":
+            return LOCAL
         if any("{{" in str(v) for v in values.values()):
             from ansible.template import Templar
 
@@ -392,12 +489,9 @@ class _Places:
                 if "{{" in str(value):
                     with contextlib.suppress(Exception):
                         values[key] = templar.template(value)
-        if any("{{" in str(v) for v in values.values()):
-            return UNKNOWN
-        used = str(values["ansible_connection"] or keyword or self._usual)
-        kind = used.rsplit(".", 1)[-1]
-        if "{{" in used:
-            return UNKNOWN
+        kind = self._kind(values, keyword)
+        if any("{{" in str(v) for v in values.values()) or "{{" in kind:
+            return self._somewhere(values, keyword)
         if kind == "local":
             return LOCAL
         given = {values["ansible_host"], values["ansible_ssh_host"]} - {None, ""}
@@ -466,32 +560,31 @@ class _Places:
             return self._vm.get_vars(play=play, host=host, task=task)
 
         variables = full()
-        # A template of a delegated task may read the variables of either host.
-        if delegated and any(
-            "{{" in str(variables.get(k)) and variables.get(k) != host.vars.get(k)
-            for k in CONNECTION_KEYS
-        ):
-            return UNKNOWN
+        # A template of a delegated task may read the variables of either host. One the inventory
+        # gives is about the host it is written for.
+        if delegated and self._kind(variables, keyword) != "local":
+            given = host.vars
+            if self.known(name):
+                given = self._vm.get_vars(host=host, include_hostvars=False)
+            if any(
+                "{{" in str(variables.get(k)) and variables.get(k) != given.get(k)
+                for k in CONNECTION_KEYS
+            ):
+                return self._somewhere(variables, keyword)
         return self._read(name, variables, keyword, lambda: variables)
 
-    def names(self, place: _Place) -> tuple[list[str], list[str]]:
-        """The inventory hosts that are this machine, and those that may be it. A name or an
-        address nothing is known of may be any host that is not told apart by its address."""
-        sure: list[str] = []
-        maybe: list[str] = []
-        numbers = all(_is_ip(a) for a in place.addresses)
-        for host in self.inventory.get_hosts():
-            own = self.own(host.get_name())
-            same = _same_place(own, place)
-            if same:
-                sure.append(host.get_name())
-            elif same is None or (
-                own.kind != "local"
-                and place.kind != "local"
-                and not (numbers and all(_is_ip(a) for a in own.addresses))
-            ):
-                maybe.append(host.get_name())
-        return sure, maybe
+    def names(self, place: _Place) -> tuple[list[str], list[str], list[str]]:
+        """The inventory hosts that are this machine, those that may be it, and those of which
+        nothing tells."""
+        if place not in self._found:
+            hosts = {h.get_name(): self.own(h.get_name()) for h in self.hosts()}
+            if place.kind != "local":
+                self._ask([place, *hosts.values()])
+            by: dict[str, list[str]] = {"same": [], "near": [], "blind": [], "other": []}
+            for name, own in hosts.items():
+                by[self.compare(own, place)].append(name)
+            self._found[place] = (by["same"], by["near"], by["blind"])
+        return self._found[place]
 
 
 def _reads(action: str, args: object) -> bool:
@@ -552,8 +645,9 @@ class CallbackModule(CallbackBase):
         self._play = None
         self._places: _Places | None = None
         self._linked: set[str] = set()
-        self._names: dict[str, list[str]] = {}
-        self._items: dict[tuple[str, object], list[dict[str, object]]] = {}
+        self._names: dict[object, str] = {}
+        self._joined: dict[bool, dict[str, str]] = {True: {}, False: {}}
+        self._items: dict[tuple[str, object], list[tuple[dict[str, object], dict[str, bool]]]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
         # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
         # step's plays carry the step's tag, and those of the subflows around it).
@@ -743,7 +837,9 @@ class CallbackModule(CallbackBase):
             out["reads"] = True
         if str(task.action).rsplit(".", 1)[-1] == "wait_for" and self._sleeps(fields, task):
             out["waits"] = True
-        out.update(self._whereabouts(fields, result, item))
+        if self._places and str(task.action).rsplit(".", 1)[-1] == "add_host":
+            self._places.forget()
+        out.update(self._whereabouts(fields, result, item, out))
         out.update(self._background(fields, result))
         return out
 
@@ -756,8 +852,8 @@ class CallbackModule(CallbackBase):
     def _where(self, fields: Mapping, result) -> dict[str, object]:
         """AFD-487, AFD-509: the machine the task worked on when that is not its host: `on`, by the
         inventory's name where it has one. `unsure`: that may be its host all the same. `stray`: it
-        may be any host of the run. `files`: only where the task works with files, since a network
-        module reaches the device from the controller."""
+        may be any host of the run. `files`: a task that works with files did so on the controller,
+        since only a network module reaches the device over such a connection."""
         task, name = result._task, result._host.get_name()
         delegated = result._result.get("_ansible_delegated_vars")
         on = delegated.get("ansible_delegated_host") if isinstance(delegated, Mapping) else None
@@ -776,71 +872,115 @@ class CallbackModule(CallbackBase):
             return {} if on == name else {"on": on}
         if on != name and not places.known(on) and on not in LOCAL_NAMES:
             # Ansible takes the host with this address, with its variables.
-            by_address = (h for h in places.inventory.get_hosts() if h.address == on)
+            by_address = (h for h in places.hosts() if h.address == on)
             on = next((h.get_name() for h in by_address), on)
         keyword = getattr(task, "connection", None)
         if not keyword or "{{" in str(keyword):
             keyword = fields.get("connection")
         place = places.at(on, self._play, task, keyword, on != name)
-        if place.kind == "unknown":
+        where = self._reached(place, on, name)
+        if place.kind == "network":
+            self._link("localhost")
+            where["files"] = True
+        return where
+
+    def _reached(self, place: _Place, on: str, name: str) -> dict[str, object]:
+        """What to say of a task of `name` that went to `on`, which is at `place`."""
+        places = self._places
+        if place.kind != "local" and not place.addresses:
             return {**({"on": on} if on != name else {}), "unsure": True, "stray": True}
         if place == places.own(on) and (places.known(on) or place == LOCAL):
-            if on != name:
-                on = on if places.known(on) else "localhost"
-                self._link(on)
-                return {"on": on}
-            return {"on": "localhost", "files": True} if place.kind == "network" else {}
+            if on == name:
+                return {}
+            on = on if places.known(on) else "localhost"
+            self._link(on)
+            if place != LOCAL:
+                sure, near, _blind = places.names(place)
+                for other in sure:
+                    self._tell(other, on, True)
+                for other in near:
+                    self._tell(other, on, False)
+            return {"on": on}
         if place == LOCAL:
             self._link("localhost")
             return {"on": "localhost"}
-        sure, maybe = places.names(place)
+        sure, near, blind = places.names(place)
         if name in sure:
             return {}
+        # The inventory's own name for it leads nowhere: this address is how it is reached.
+        nameless = name in blind and places.numbers(places.own(name)) is None
+        if on == name and nameless and not sure and not near:
+            return {}
+        unsure = {"unsure": True} if name in near or name in blind else {}
         if sure:
             self._link(sure[0])
-            return {"on": sure[0], **({"unsure": True} if name in maybe else {})}
+            return {"on": sure[0], **unsure}
         address = min(place.addresses)
-        return {
-            "on": address,
-            **({"unsure": True} if name in maybe else {}),
-            **({"stray": True} if maybe else {}),
-        }
+        for other in near:
+            self._tell(other, address, False)
+        return {"on": address, **unsure, **({"stray": True} if blind else {})}
 
     def _link(self, name: str) -> None:
-        """AFD-509: says once of a name that it is the machine of another one, or may be: a device
+        """AFD-509: says of a name that it is the machine of an earlier one, or may be: a device
         with two names, or the controller among the hosts."""
         if self._places is None or name in self._linked:
             return
         self._linked.add(name)
         place = self._places.own(name)
-        here = _same_place(place, LOCAL)
-        for token in {"local"} if here else place.addresses:
-            others = self._names.setdefault(token, [])
-            for other in others:
-                same = True if here else _same_place(self._places.own(other), place)
-                if same is not False:
-                    maybe = {} if same else {"maybe": True}
-                    self._emit(event="same", hosts=[other, name], **maybe)
-                if same:
-                    break
-            else:
-                others.append(name)
+        if self._places.compare(place, LOCAL) == "same":
+            first = self._names.setdefault(LOCAL, name)
+            if first != name:
+                self._tell(first, name, True, here=True)
+            return
+        if not place.addresses:
+            return
+        first = self._names.setdefault((place.addresses, place.port), name)
+        if first != name:
+            self._tell(first, name, True)
+        for address in place.addresses:
+            self._tell(self._names.setdefault(address, name), name, False)
 
-    def _whereabouts(self, fields: Mapping, result, item: bool) -> dict[str, object]:
+    def _tell(self, a: str, b: str, sure: bool, **more: object) -> None:
+        """One event per name at most: what follows from the earlier ones is not said again."""
+
+        def root(names: dict[str, str], name: str) -> str:
+            while name in names:
+                name = names[name]
+            return name
+
+        joined = self._joined[sure]
+        x, y = root(joined, a), root(joined, b)
+        if x == y:
+            return
+        joined[y] = x
+        if sure:
+            near = self._joined[False]
+            x, y = root(near, a), root(near, b)
+            if x != y:
+                near[y] = x
+        self._emit(event="same", hosts=[a, b], **({} if sure else {"maybe": True}), **more)
+
+    def _whereabouts(self, fields: Mapping, result, item: bool, out: Mapping) -> dict[str, object]:
         """The machine of a task or of a loop's item. A loop's own result names at most the machine
-        of its last item: it says of its host what the items together say."""
+        of its last item, and on core 2.21 not its changed_when: it says of its host what the items
+        together say."""
         task = result._task
         key = (result._host.get_name(), getattr(task, "_uuid", None) or id(task))
         if item:
             where = self._where(fields, result)
-            self._items.setdefault(key, []).append(where)
+            told = {k: True for k in ("changed_when", "real") if k in out}
+            self._items.setdefault(key, []).append((where, told))
             return where
         items = self._items.pop(key, None)
         if not items:
             return self._where(fields, result)
-        own = [w for w in items if "on" not in w and not w.get("unsure")]
-        unsure = [w for w in items if w.get("unsure")]
-        return (own or unsure or items)[0]
+        places = [where for where, _told in items]
+        own = [w for w in places if "on" not in w and not w.get("unsure")]
+        unsure = [w for w in places if w.get("unsure")]
+        said = dict((own or unsure or places)[0])
+        for _where, told in items:
+            said.update(told)
+        return said
 
     @staticmethod
     def _background(fields: Mapping, result) -> dict[str, object]:

@@ -625,6 +625,72 @@ export const EFFECT_CASES: EffectCase[] = [
     hosts: { 'fw-01': ['verified'], 'fw-02': ['verified'], 'fw-03': ['unknown'] },
   },
   {
+    name: 'a copy to a backup server the inventory does not have, after the check',
+    file: 'backup-server',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'backup.example.com' },
+        ),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a change by the name the controller has for the address of a host',
+    file: 'changes-dns-name',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'edge.example.com', when: "inventory_hostname == 'fw-03'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a change on a device under its second name, by that name itself',
+    file: 'changes-alias-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a check that looks, then writes in a loop and says it changes nothing',
+    file: 'check-loop-quiet',
+    doc: flow([change(), checks('change', { impl: role('looks_loop_quiet') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check over a network connection its role sets, then a report on the controller',
+    file: 'check-network-reports',
+    doc: flow([change(), checks('change', { impl: role('network_look_reports') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check over a network connection that looks at a file, which is on the controller',
+    file: 'check-network-file',
+    doc: flow([change(), checks('change', { impl: role('network_look_file') })]),
+    hosts: all('unknown'),
+  },
+  {
     name: 'a check that is a subflow: it looks, then writes a report on the controller',
     file: 'subflow-reports',
     doc: flow([
