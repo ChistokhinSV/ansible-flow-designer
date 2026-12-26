@@ -656,6 +656,106 @@ export const EFFECT_CASES: EffectCase[] = [
     ]),
     hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
   },
+  // AFD-516. NEEDS A RECORDING ON THE LAB: these ran in a local core 2.21 with a stand-in for ssh and
+  // for its configuration, not against machines. The inventory of each is said beside it.
+  // fw-01 on ansible_connection=local; fw-02 192.0.2.12; fw-03 192.0.2.13
+  {
+    name: 'a change on the controller, one of the hosts, over ssh by an address of its own',
+    file: 'changes-controller-address',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          {
+            delegate_to: '127.0.1.1',
+            when: "inventory_hostname == 'fw-03'",
+          },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
+  },
+  // fw-01 on ansible_connection=local; fw-02 127.0.1.1 over ssh; fw-03 192.0.2.13
+  {
+    name: 'the controller among the hosts twice, changed over ssh',
+    file: 'changes-controller-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  // fw-01 192.0.2.11; fw-02 edge.example.com, which is 192.0.2.11; fw-03 192.0.2.13
+  {
+    name: 'a device in the run by its address and by its name, changed by the name itself',
+    file: 'changes-dns-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  // fw-01 192.0.2.11; fw-02 edge.example.com, a name nobody knows; fw-03 192.0.2.13
+  {
+    name: 'a change by a name nobody can look up may be on any host',
+    file: 'changes-blind-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  // the hosts by names nobody can look up
+  {
+    name: 'hosts nobody can look up, changed and then checked',
+    file: 'change-blind-checked',
+    doc: flow([change(), checks('change')]),
+    hosts: all('verified'),
+  },
+  // fw-01 192.0.2.11; fw-02 192.0.2.12; fw-03 192.0.2.13
+  {
+    name: 'a change on a host that an add_host moved to the address of another',
+    file: 'changes-moved-host',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('move', {
+        impl: mod('add_host', { name: 'fw-02', ansible_host: '192.0.2.11' }),
+      }),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
   {
     name: 'a change on a device under its second name, by that name itself',
     file: 'changes-alias-itself',

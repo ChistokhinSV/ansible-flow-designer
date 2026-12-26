@@ -285,7 +285,7 @@ def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run, m
 
     def look_up(names, _seconds):
         asked.extend(names)
-        return {n: known[n] for n in names if n in known}
+        return {n: (known[n], "22") for n in names if n in known}
 
     monkeypatch.setattr(events, "_look_up", look_up)
     cb, _host, _task, out = run
@@ -367,8 +367,8 @@ def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run, m
 def test_a_lookup_that_hangs_is_cut_and_keeps_its_answers():
     # AFD-509
     assert events._look_up(["127.0.0.1", "no such name"], 20) == {
-        "127.0.0.1": ["127.0.0.1"],
-        "no such name": [],
+        "127.0.0.1": [["127.0.0.1"], "22"],
+        "no such name": [[], "22"],
     }
     assert events._look_up(["127.0.0.1"], 0.001) == {}
 

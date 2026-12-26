@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -320,6 +321,17 @@ def _hidden(value: object, secrets: _Known) -> bool:
 # AFD-509: the controller's own names, and the connections whose file tasks run there.
 LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
 NETWORK_CONNECTIONS = ("network_cli", "netconf", "httpapi")
+# The connections that look their host's name up. To the others (docker, kubectl) it is an id.
+NAMED_CONNECTIONS = (
+    "ssh",
+    "smart",
+    "paramiko",
+    "paramiko_ssh",
+    "libssh",
+    "winrm",
+    "psrp",
+    *NETWORK_CONNECTIONS,
+)
 CONNECTION_KEYS = (
     "ansible_connection",
     "ansible_host",
@@ -335,6 +347,8 @@ class _Place(NamedTuple):
     kind: str
     addresses: frozenset[str] = frozenset()
     port: str | None = None
+    # Its addresses are names of the network, not ids of a container.
+    named: bool = True
 
 
 LOCAL = _Place("local")
@@ -342,16 +356,32 @@ UNKNOWN = _Place("unknown")
 
 # Runs beside Ansible: a lookup that hangs must not hold the run, and a thread of this process
 # would be copied into the workers it forks. Each answer is written at once, for a cut one.
+# AFD-516: a name may be known only to the ssh configuration, which may also give it another
+# address or port. One behind a jump host is looked up there: `localhost` is not this machine then.
 LOOK_UP = """
-import json, socket, sys
+import json, socket, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
-def ask(name):
+def configured(name):
     try:
-        found = sorted({a[4][0] for a in socket.getaddrinfo(name, 22, proto=socket.IPPROTO_TCP)})
+        said = subprocess.run(["ssh", "-G", "--", name], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    pairs = (line.split(" ", 1) for line in said.decode("utf-8", "replace").splitlines())
+    return dict(p for p in pairs if len(p) == 2)
+
+def ask(name):
+    ssh = configured(name)
+    jumps = any(ssh.get(k, "none") != "none" for k in ("proxyjump", "proxycommand"))
+    try:
+        found = sorted({a[4][0] for a in socket.getaddrinfo(
+            ssh.get("hostname", name), 22, proto=socket.IPPROTO_TCP)})
     except (OSError, UnicodeError):
         found = []
-    sys.stdout.write(json.dumps([name, found]) + chr(10))
+    if jumps and any(a == "::1" or a.startswith("127.") for a in found):
+        found = []
+    sys.stdout.write(json.dumps([name, [found, ssh.get("port", "22")]]) + chr(10))
     sys.stdout.flush()
 
 with ThreadPoolExecutor(32) as pool:
@@ -360,8 +390,9 @@ with ThreadPoolExecutor(32) as pool:
 LOOK_UP_SECONDS = 5.0
 
 
-def _look_up(names: list[str], seconds: float) -> dict[str, list[str]]:
-    """The addresses the controller has for names; a name without an answer in time is left out."""
+def _look_up(names: list[str], seconds: float) -> dict[str, tuple[list[str], str]]:
+    """The addresses the controller has for names, and the ssh port each is configured with; a
+    name without an answer in time is left out."""
     try:
         said = subprocess.run(
             [sys.executable, "-I", "-c", LOOK_UP],
@@ -387,6 +418,22 @@ def _number(text: str) -> str | None:
         return None
 
 
+def _is_mine(number: str) -> bool:
+    """AFD-516: whether an IP address is the controller's own. Connecting a datagram socket sends
+    nothing: the system only picks the address it would send from, which is that same one."""
+    ip = ipaddress.ip_address(number)
+    if ip.is_loopback or ip.is_unspecified:
+        return True
+    try:
+        with socket.socket(
+            socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM
+        ) as s:
+            s.connect((number, 9))
+            return _number(s.getsockname()[0]) == number
+    except OSError:
+        return False
+
+
 class _Places:
     """AFD-509: which machine a task really worked on. Ansible does not say it, so it is read from
     the variables the task had. A machine is another one only where that is certain."""
@@ -397,6 +444,9 @@ class _Places:
         self._own: dict[str, _Place] = {}
         self._given: dict[object, bool] = {}
         self._numbers: dict[str, frozenset[str]] = {}
+        self._ports: dict[str, str] = {}
+        self._mine: dict[str, bool] = {}
+        self._asked = False
         self._found: dict[_Place, tuple[list[str], list[str], list[str]]] = {}
         # What looking names up may take of one run in all.
         self._seconds = 4 * LOOK_UP_SECONDS
@@ -414,6 +464,7 @@ class _Places:
 
     def forget(self) -> None:
         """After an add_host, which may give a host another address."""
+        self._asked = False
         self._own.clear()
         self._found.clear()
 
@@ -421,14 +472,49 @@ class _Places:
         names = {a for p in places for a in p.addresses if not _number(a)} - set(self._numbers)
         if not names:
             return
-        found: dict[str, list[str]] = {}
+        found: dict[str, tuple[list[str], str]] = {}
         if self._seconds > 0:
             began = time.monotonic()
             found = _look_up(sorted(names), min(LOOK_UP_SECONDS, self._seconds))
             self._seconds -= time.monotonic() - began
         for name in names:
-            numbers = (_number(a) for a in found.get(name, []))
-            self._numbers[name] = frozenset(n for n in numbers if n)
+            addresses, port = found.get(name, ([], "22"))
+            self._numbers[name] = frozenset(n for n in map(_number, addresses) if n)
+            self._ports[name] = str(port)
+
+    def ask_run(self, place: _Place) -> None:
+        """AFD-516: looks up a host's name with those of all the run's hosts: one by one, each that
+        does not answer would hold the run."""
+        own = [place]
+        if self._asked:
+            self._ask(own)
+            return
+        self._asked = True
+        for host in self.inventory.get_hosts(ignore_restrictions=True):
+            # One that cannot be read is said so when it is linked.
+            with contextlib.suppress(Exception):
+                own.append(self.own(host.get_name()))
+        self._ask(own)
+
+    def port(self, place: _Place) -> str:
+        """The port of a place, by the ssh configuration where Ansible names none."""
+        if place.port not in (None, "22") or len(place.addresses) != 1:
+            return place.port or "22"
+        return self._ports.get(min(place.addresses), "22")
+
+    def controller(self, place: _Place) -> str:
+        """Whether an address is the controller's: `same`, `near` (one of its addresses is), or
+        `other`, also for a name nobody here knows: the controller knows its own."""
+        # A port of the controller forwarded to somewhere else is another machine.
+        if self.port(place) != "22":
+            return "other"
+        if place.addresses & {*LOCAL_NAMES, socket.gethostname().lower()}:
+            return "same"
+        numbers = self.numbers(place) or frozenset()
+        for n in numbers - set(self._mine):
+            self._mine[n] = _is_mine(n)
+        mine = {n for n in numbers if self._mine[n]}
+        return "other" if not mine else "same" if mine == numbers else "near"
 
     def numbers(self, place: _Place) -> frozenset[str] | None:
         """The IP addresses of a place; None when one of its names has none here."""
@@ -448,11 +534,10 @@ class _Places:
             return "blind"
         if "local" in (a.kind, b.kind):
             other = b if a.kind == "local" else a
-            # A port of the controller forwarded to somewhere else is another machine.
-            back = other.kind == "local" or other.addresses & set(LOCAL_NAMES)
-            return "same" if back and other.port in (None, "22") else "other"
+            return "same" if other.kind == "local" else self.controller(other)
+        ports = self.port(a) == self.port(b)
         if a.addresses and a.addresses == b.addresses:
-            return "same" if a.port == b.port else "near"
+            return "same" if ports else "near"
         if a.addresses & b.addresses:
             return "near"
         x, y = self.numbers(a), self.numbers(b)
@@ -461,7 +546,7 @@ class _Places:
         four = [frozenset(n for n in s if ":" not in n) for s in (x, y)]
         if all(four):
             x, y = four
-        if x == y and a.port == b.port:
+        if x == y and ports:
             return "same"
         return "near" if x & y else "other"
 
@@ -500,6 +585,7 @@ class _Places:
             "network" if kind in NETWORK_CONNECTIONS else "remote",
             frozenset(str(a).lower() for a in given) or frozenset({name.lower()}),
             str(port or "22"),
+            kind in NAMED_CONNECTIONS,
         )
 
     def own(self, name: str) -> _Place:
@@ -644,8 +730,11 @@ class CallbackModule(CallbackBase):
         # AFD-509: which machine each task worked on, and the names one machine has.
         self._play = None
         self._places: _Places | None = None
-        self._linked: set[str] = set()
+        self._linked: dict[str, _Place] = {}
         self._names: dict[object, str] = {}
+        self._numbered: dict[object, list[str]] = {}
+        self._here: list[str] = []
+        self._said: set[object] = set()
         self._joined: dict[bool, dict[str, str]] = {True: {}, False: {}}
         self._items: dict[tuple[str, object], list[tuple[dict[str, object], dict[str, bool]]]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
@@ -765,10 +854,7 @@ class CallbackModule(CallbackBase):
             return
         self._hosts_learned.add(name)
         self._learn("host", lambda: self._vm.get_vars(host=host, include_hostvars=False))
-        try:
-            self._link(name)
-        except Exception as ex:  # noqa: BLE001
-            self._display.vvv(f"afd_events: place of {name} not read: {type(ex).__name__}")
+        self._link(name)
 
     def _inputs(self, status: str, result) -> bool:
         """The record inputs task: an inputs event (when recorded), never a task result."""
@@ -839,6 +925,7 @@ class CallbackModule(CallbackBase):
             out["waits"] = True
         if self._places and str(task.action).rsplit(".", 1)[-1] == "add_host":
             self._places.forget()
+            self._moved(result._result)
         out.update(self._whereabouts(fields, result, item, out))
         out.update(self._background(fields, result))
         return out
@@ -916,6 +1003,15 @@ class CallbackModule(CallbackBase):
             self._link(sure[0])
             return {"on": sure[0], **unsure}
         address = min(place.addresses)
+        # The controller by a name of its own, which the inventory does not have.
+        here = places.compare(place, LOCAL)
+        if here == "same":
+            if places.own(name) == LOCAL:
+                return {}
+            self._link("localhost")
+            return {"on": "localhost", **unsure, **({"stray": True} if blind else {})}
+        if here == "near":
+            self._tell("localhost", address, False)
         for other in near:
             self._tell(other, address, False)
         return {"on": address, **unsure, **({"stray": True} if blind else {})}
@@ -925,20 +1021,98 @@ class CallbackModule(CallbackBase):
         with two names, or the controller among the hosts."""
         if self._places is None or name in self._linked:
             return
-        self._linked.add(name)
-        place = self._places.own(name)
-        if self._places.compare(place, LOCAL) == "same":
-            first = self._names.setdefault(LOCAL, name)
-            if first != name:
-                self._tell(first, name, True, here=True)
-            return
+        self._linked[name] = UNKNOWN
+        try:
+            self._linked[name] = place = self._places.own(name)
+            self._places.ask_run(place)
+            self._relate(name, place)
+        except Exception as ex:  # noqa: BLE001 - what cannot be read may be any machine
+            self._display.vvv(f"afd_events: place of {name} not read: {type(ex).__name__}")
+            self._blind(name)
+
+    def _relate(self, name: str, place: _Place) -> None:
+        places = self._places
+        here = "other" if place.kind == "unknown" else places.compare(place, LOCAL)
+        if here != "other":
+            # A host over ssh at the controller is that machine. One on a local connection may be
+            # it too, or a device managed from there.
+            for other in self._here:
+                if not place == self._linked[other] == LOCAL:
+                    self._own_too(other, name)
+            if here == "same":
+                first = self._names.setdefault(LOCAL, name)
+                if first != name:
+                    self._tell(first, name, True, here=True)
+            elif LOCAL in self._names:
+                self._tell(self._names[LOCAL], name, False, here=True)
+            self._here.append(name)
+            if here == "same":
+                return
         if not place.addresses:
+            self._blind(name)
             return
         first = self._names.setdefault((place.addresses, place.port), name)
         if first != name:
             self._tell(first, name, True)
         for address in place.addresses:
             self._tell(self._names.setdefault(address, name), name, False)
+        # AFD-516: and by the addresses its names have: one host by a name, another by its address.
+        numbers = places.numbers(place)
+        if numbers is None:
+            if place.named:
+                self._blind(name)
+            return
+        # Of many devices behind one address, each by its port, the first stands for all.
+        port = places.port(place)
+        met = {o for n in numbers for o in self._numbered.get((n, port), [])}
+        met |= {o for n in numbers for o in self._numbered.get(n, [])[:1]}
+        for other in sorted(met - {name}):
+            # An add_host may have moved it since.
+            known = places.own(other)
+            how = places.compare(known, place)
+            if how in ("same", "near"):
+                self._tell(other, name, how == "same")
+            if how == "near" and places.port(known) == port:
+                self._own_too(other, name)
+        for n in numbers:
+            for key in (n, (n, port)):
+                self._numbered.setdefault(key, []).append(name)
+
+    def _moved(self, data: Mapping) -> None:
+        """AFD-516: an add_host may give a host the run knows another address: it is the machine
+        there from now on, and may be one the run knows by another name."""
+        results = data.get("results")
+        names: list[object] = []
+        for one in results if isinstance(results, list) else [data]:
+            added = one.get("add_host") if isinstance(one, Mapping) else None
+            # Hidden by no_log, it may be any of them.
+            names += [added.get("host_name")] if isinstance(added, Mapping) else self._linked
+        for name in dict.fromkeys(names):
+            if name not in self._linked:
+                continue
+            try:
+                stays = self._places.own(name) == self._linked[name]
+            except Exception:  # noqa: BLE001 - linking it says that it is not known
+                stays = False
+            if not stays:
+                del self._linked[name]
+                if name in self._here:
+                    self._here.remove(name)
+                self._link(name)
+
+    def _blind(self, name: str) -> None:
+        """AFD-516: nothing tells which machine the name is: it may be that of any other host."""
+        if name not in self._said:
+            self._said.add(name)
+            self._emit(event="blind", host=name)
+
+    def _own_too(self, a: str, b: str) -> None:
+        """AFD-516: two hosts that may be one machine, where what either does to itself it may have
+        done to the other. Not said of one address with two ports: those are mostly two machines."""
+        pair = frozenset((a, b))
+        if pair not in self._said:
+            self._said.add(pair)
+            self._emit(event="alike", hosts=sorted(pair))
 
     def _tell(self, a: str, b: str, sure: bool, **more: object) -> None:
         """One event per name at most: what follows from the earlier ones is not said again."""

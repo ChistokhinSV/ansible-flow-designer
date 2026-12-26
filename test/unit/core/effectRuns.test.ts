@@ -63,6 +63,11 @@ describe('what a run proves of each host', () => {
           'changes-alias',
           'changes-alias-itself',
           'changes-dns-name',
+          'changes-controller-address',
+          'changes-controller-itself',
+          'changes-dns-itself',
+          'changes-blind-itself',
+          'changes-moved-host',
           'changes-unknown-name',
           'check-network-file',
           'check-pings-asserts',
@@ -276,6 +281,10 @@ describe('the same runs in AWX', () => {
   const unsaid = [
     'changes-alias',
     'changes-alias-itself',
+    'changes-controller-itself',
+    'changes-dns-itself',
+    'changes-blind-itself',
+    'changes-moved-host',
     'controller-managed',
     'check-network-file',
   ];

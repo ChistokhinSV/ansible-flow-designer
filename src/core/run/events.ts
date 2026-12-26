@@ -388,13 +388,21 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (x !== y) names.set(y, x);
   };
   const isSame = (a: string, b: string) => rootOf(same, a) === rootOf(same, b);
+  /** AFD-516: hosts of which nobody can tell which machine they are, and pairs that may be one. */
+  const blind = new Set<string>();
+  const alike = new Map<string, Set<string>>();
+  /** Two names that may be one machine because one cannot be told. The controller knows itself. */
+  const unseen = (a: string, b: string): boolean =>
+    (blind.has(a) || blind.has(b)) && a !== b && a !== 'localhost' && b !== 'localhost';
   /** The machine a task worked on may be its host, and may be another one. */
   const isUnsure = (e: Event, host: string): boolean =>
     !!e.unsure ||
     (!!e.on &&
       !isSame(e.on, host) &&
       // Events that do not say which names one machine has: only the controller is told apart.
-      (rootOf(near, e.on) === rootOf(near, host) || (!places && e.on !== 'localhost')));
+      (rootOf(near, e.on) === rootOf(near, host) ||
+        unseen(e.on, host) ||
+        (!places && e.on !== 'localhost')));
   /** A task that worked on another machine, and can have done nothing to its host. */
   const elsewhere = (e: Event, host: string): boolean =>
     !!e.on && !isSame(e.on, host) && !isUnsure(e, host) && isHereOnly(e.action ?? '');
@@ -430,19 +438,27 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       // Without a word on the machine, a name that is no host of the run may be any of them.
       const any = !on || (!places && !known && on !== 'localhost');
       for (const host of hosts)
-        if (host !== by && (any || rootOf(near, host) === rootOf(near, on))) add(host, w);
+        if (host !== by && (any || rootOf(near, host) === rootOf(near, on) || unseen(host, on)))
+          add(host, w);
     }
-    // What a device did under one of its names it did under the others.
-    if (twins.size)
+    // What a device did under one of its names it did under the others. AFD-516: also where two
+    // names only may be one device.
+    const both = (a: string, b: string) =>
+      rootOf(twins, a) === rootOf(twins, b) || unseen(a, b) || !!alike.get(a)?.has(b);
+    // One command, which each of them ran in the same step: its own says the same of it. A check
+    // of all the hosts at once would undo itself otherwise.
+    const lone = (w: Work | undefined) =>
+      w?.open === 'command' && w.acts === 1 && !jobs.get(w)?.size;
+    if (twins.size || blind.size || alike.size)
       for (const byHost of work.values())
         for (const [host, w] of byHost)
-          for (const other of w.wrote ? hosts : [])
-            if (other !== host && rootOf(twins, other) === rootOf(twins, host))
-              add(
-                other,
-                { first: w.first, last: w.last, trace: true, real: w.real },
-                !!jobs.get(w)?.size,
-              );
+          for (const other of w.wrote ? hosts : []) {
+            if (other === host || !both(other, host)) continue;
+            const own = byHost.get(other);
+            if (lone(w) && lone(own) && (own?.last ?? 0) >= w.last) continue;
+            const { first, last, real } = w;
+            add(other, { first, last, trace: true, real }, !!jobs.get(w)?.size);
+          }
     return out;
   };
   /**
@@ -566,6 +582,12 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       join(near, a, b);
       if (!e.maybe) join(same, a, b);
       if (!e.maybe && !e.here) join(twins, a, b);
+    }
+    if (e.event === 'blind' && e.host) blind.add(e.host);
+    if (e.event === 'alike' && Array.isArray(e.hosts)) {
+      const [a, b] = e.hosts.map(String) as [string, string];
+      alike.set(a, (alike.get(a) ?? new Set()).add(b));
+      alike.set(b, (alike.get(b) ?? new Set()).add(a));
     }
     // AFD-509: a loop's failed item, whose machine the loop's own result does not name.
     if (e.event === 'item' && e.host) note(e, e.host);
