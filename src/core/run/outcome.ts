@@ -65,10 +65,11 @@ export interface HostOutcome {
   step?: { id: Ulid; key: string; title: string };
   /**
    * AFS-362: a stopped host's place against its `step`, in the words the run's header uses:
-   * `before` the step it had not finished, `after` the step a failure pause was stopped at (it ran
-   * it), `at` an approval it waited at. `outcomeText` says it.
+   * `before` a step it had not started (or, in an older run, not finished), `after` the step a failure pause was stopped at (it ran
+   * it), `at` an approval it waited at. AFD-494: `in` the step it had started when the run was cut
+   * off. `outcomeText` says it.
    */
-  stoppedWhere?: 'before' | 'after' | 'at';
+  stoppedWhere?: 'before' | 'after' | 'at' | 'in';
   /**
    * A rollback step put it back as it was (`outcome` is then `failed`; `ok` is true only when the
    * rollback led to an end that did not fail).
@@ -349,7 +350,14 @@ export function hostOutcomes(
       const atGood = ends?.good.has(host);
       const bound = s.stoppedAll || atGood ? boundFor(host) : undefined;
       if (!atGood || bound) {
-        const at = (s.stoppedAll ? bound : undefined) ?? s.running ?? options.stoppedAt ?? bound;
+        // The step the host had started, when the run does not name the one it was stopped in.
+        const cutIn = [...steps.keys()].find((id) => work.of(id, host)?.cut);
+        const at =
+          (s.stoppedAll ? bound : undefined) ??
+          s.running ??
+          options.stoppedAt ??
+          (work.told ? cutIn : undefined) ??
+          bound;
         const step = stepOf(at);
         const where = !step
           ? undefined
@@ -357,7 +365,9 @@ export function hostOutcomes(
             ? 'at'
             : options.stoppedAfter
               ? 'after'
-              : 'before';
+              : work.told && work.of(at as Ulid, host)?.cut
+                ? 'in'
+                : 'before';
         out.set(host, {
           name: host,
           outcome: 'stopped',

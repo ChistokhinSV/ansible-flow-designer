@@ -8,7 +8,7 @@ import type { AwxJobEvent } from '../../../src/core/awx/types';
 import { optionA } from '../../../src/core/engine/optionA';
 import { hostEffects } from '../../../src/core/run/effect';
 import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
-import { hostOutcomes } from '../../../src/core/run/outcome';
+import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
 import { EFFECT_CASES, type EffectCase } from '../../shared/effectCases';
 
 const eventsOf = (c: EffectCase) =>
@@ -179,6 +179,33 @@ describe('what a run proves of each host', () => {
     // The controller, and a host of the run by whatever name, are not strangers.
     for (const file of ['only-report', 'changes-alias', 'changes-dns-name', 'change-checked'])
       expect(others(file)).toBeUndefined();
+  });
+
+  it('a run cut off inside a step says its hosts were in it; one that had not begun it, before', () => {
+    // AFD-494
+    const c = named('change-cut');
+    const cut = summaryOf(c);
+    const more = c.doc.nodes.find((n) => n.key === 'more');
+    if (!more) throw new Error('the case has another shape');
+    const said = (s: RunSummary) =>
+      hostOutcomes(c.doc, s, { stopped: true, stoppedAt: more.id }).map(outcomeText);
+    expect(said(cut)).toEqual(cut.hosts.map(() => `stopped in ${more.title}`));
+    const without = eventsOf(c)
+      .split('\n')
+      .filter((l) => !(l.includes(more.id) && l.includes('"host":"fw-03"')));
+    expect(said(summaryOf(c, without.join('\n')))).toEqual([
+      `stopped in ${more.title}`,
+      `stopped in ${more.title}`,
+      `stopped before ${more.title}`,
+    ]);
+    // Without the running step's name (a finished summary), by the hosts' own work.
+    const { running: _r, ...finished } = cut;
+    expect(hostOutcomes(c.doc, finished, { stopped: true }).map(outcomeText)).toEqual(
+      cut.hosts.map(() => `stopped in ${more.title}`),
+    );
+    // A run kept before its hosts' work was recorded claims no more than it did.
+    const { work: _w, ...old } = cut;
+    expect(said(old)).toEqual(cut.hosts.map(() => `stopped before ${more.title}`));
   });
 
   it('a retried check counts by its last attempt', () => {

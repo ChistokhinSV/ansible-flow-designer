@@ -729,7 +729,8 @@ const lines = hostOutcomes(doc, view.summary, {
 - **`step`** is where the host went wrong: its earliest failing step, the inner step of a
   subflow, except in a rolling subflow, which is one play (the subflow). For a stopped host it is
   the step the run stopped it at, and `stoppedWhere` says how: `before` a step it had not
-  finished, `after` the step a failure pause was stopped at, `at` an approval it waited at.
+  started, `in` the step it had started and not finished, `after` the step a failure pause was
+  stopped at, `at` an approval it waited at. New values may be added.
 - **`outcomeText(line)`** says it in words without the name: "failed at Apply config", "stopped
   before Hold the host", "changed". The words match a run header that says "3 stopped before the
   end (before Hold the host)".
