@@ -750,6 +750,9 @@ const lines = hostOutcomes(doc, view.summary, {
   another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
   A group's `open`, `looked` and `acts` (known when `work.looks` is true) say whether a step that
   verifies changed the host itself and did not look at it again: such a step verifies nothing.
+- `RunSummary.others` names the machines that are no hosts of the run and on which a task may have
+  changed something (`delegate_to` a backup server; in a check, would change), each with its steps.
+  They are in no count and have no outcome. The controller (`localhost`) is not among them.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

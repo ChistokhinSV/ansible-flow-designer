@@ -94,6 +94,12 @@ export interface RunSummary {
    * effect and recovery rest on (`readWork`). Absent from older runs.
    */
   work?: RunWork;
+  /**
+   * AFD-499: machines that are no hosts of the run, on which a task may have changed something
+   * (`delegate_to` a server), by the name or address the task had, with the steps. Not the
+   * controller (`localhost`). They are in no count. Absent when there are none, or in older runs.
+   */
+  others?: Record<string, Ulid[]>;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -436,6 +442,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     marks.set(key, { on, by, w });
     return w;
   };
+  /** AFD-499: the machines of those marks, with the steps that went there. */
+  const wentTo = new Map<string, Set<string>>();
+  /** Those that are no host of the run, under any name. */
+  const others = (): RunSummary['others'] => {
+    const known = new Set([...hosts, 'localhost'].map((h) => rootOf(same, h)));
+    const out = [...wentTo].filter(([on]) => !known.has(rootOf(same, on)));
+    return out.length
+      ? Object.fromEntries(out.map(([on, steps]) => [on, [...steps].filter(Boolean)]))
+      : undefined;
+  };
   /** The marks on the hosts they are about, beside what plays of no step did there. */
   const loose = (): Map<string, { w: Work; going: boolean }> => {
     const out = new Map<string, { w: Work; going: boolean }>();
@@ -558,6 +574,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     for (const on of there) {
       const w = marked(on, host);
       w.trace = true;
+      if (on) wentTo.set(on, new Set([...(wentTo.get(on) ?? []), ...stepsOf(e)]));
       if (e.real) w.real = true;
       if (e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, false));
     }
@@ -847,6 +864,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(inputsOff ? { inputsOff: true } : {}),
       ...(stoppedAll ? { stoppedAll } : {}),
       ...(work.size ? { work: grouped() } : {}),
+      ...(wentTo.size && others() ? { others: others() } : {}),
       ...(Object.values(skipped).some((h) => h.size)
         ? {
             skipped: Object.fromEntries(

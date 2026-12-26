@@ -167,6 +167,20 @@ describe('what a run proves of each host', () => {
     expect(wordsOf(c, summaryOf(c, lost))['fw-01']).toEqual(['unknown', 'failed']);
   });
 
+  it('a machine a task was delegated to is named beside the hosts of the run', () => {
+    // AFD-499
+    const step = (c: EffectCase, key: string) => c.doc.nodes.find((n) => n.key === key)?.id;
+    const others = (file: string) => summaryOf(named(file)).others;
+    const backup = summaryOf(named('backup-server'));
+    expect(backup.others).toEqual({
+      'backup.example.com': [step(named('backup-server'), 'more')],
+    });
+    expect(backup.hosts).toEqual(['fw-01', 'fw-02', 'fw-03']);
+    // The controller, and a host of the run by whatever name, are not strangers.
+    for (const file of ['only-report', 'changes-alias', 'changes-dns-name', 'change-checked'])
+      expect(others(file)).toBeUndefined();
+  });
+
   it('a retried check counts by its last attempt', () => {
     const c = named('change-checked');
     const check = c.doc.nodes.find((n) => n.key === 'check')?.id;
