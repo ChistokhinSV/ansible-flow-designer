@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isMap, isSeq, type Node, parse } from 'yaml';
+import { isMap, isSeq, type Node, parse, stringify } from 'yaml';
 import {
   applyEdits,
   deleteKey,
@@ -33,7 +33,10 @@ const inputs = [
 // AFD-514: a flow kept as JSON, in the layouts JSON tools write.
 const asJson = parse(readFileSync(join(EXAMPLES_DIR, 'edge-baseline.flow.yaml'), 'utf8'));
 const pretty = `${JSON.stringify(asJson, null, 2)}\n`;
+const bom = '\ufeff';
 const json = [
+  { name: 'byte order mark', text: bom + stringify(asJson) },
+  { name: 'JSON, byte order mark', text: bom + pretty },
   { name: 'JSON', text: pretty },
   { name: 'JSON, 4 spaces, no last newline', text: JSON.stringify(asJson, null, 4) },
   { name: 'JSON, tabs', text: `${JSON.stringify(asJson, null, '\t')}\n` },
@@ -277,8 +280,9 @@ describe('YAML edit engine fuzz', () => {
         const where = `${name} step ${i} ${step.name}\n--- before\n${current}\n--- after\n${next}`;
         expect(reparsed.errors, where).toEqual([]);
         expect(parse(next), where).toEqual(step.expect(data));
+        if (name.endsWith('mark')) expect(next.lastIndexOf(bom), where).toBe(0);
         if (name.startsWith('JSON')) {
-          expect(JSON.parse(next), where).toEqual(parse(next));
+          expect(JSON.parse(next.replace(bom, '')), where).toEqual(parse(next));
           if (name.endsWith('CRLF')) expect(next, where).not.toMatch(/[^\r]\n/);
         }
         if (step.inverse) {

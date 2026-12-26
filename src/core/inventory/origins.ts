@@ -97,7 +97,7 @@ interface YamlSource {
 
 function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines, uniqueKeys });
+  const doc = parseDocument(text.replace(/^\ufeff/, ''), { lineCounter: lines, uniqueKeys });
   if (!doc.errors.length) readMergeKeys(doc, text);
   return { lines, doc };
 }

@@ -14,7 +14,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
-import { isMergeKey, pairsOf, readFile, readFlowValues, uniqueKeys } from './ansible';
+import { afterMark, isMergeKey, pairsOf, readFile, readFlowValues, uniqueKeys } from './ansible';
 import type { Style } from './render';
 
 export type Path = readonly (string | number)[];
@@ -40,7 +40,7 @@ export interface YamlFile {
 export type Reads = 'flow' | 'ansible' | 'tasks';
 
 export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
-  const doc = parseDocument(text, {
+  const doc = parseDocument(afterMark(text), {
     keepSourceTokens: true,
     prettyErrors: false,
     uniqueKeys: reads === 'tasks' ? false : uniqueKeys,
@@ -52,7 +52,9 @@ export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
 }
 
 export function lineStart(text: string, offset: number): number {
-  return text.lastIndexOf('\n', offset - 1) + 1;
+  const start = offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0;
+  // A byte order mark stands before the first line, it is not a column of it.
+  return start === 0 && offset > 0 && text.startsWith('\ufeff') ? 1 : start;
 }
 
 export function column(text: string, offset: number): number {
@@ -100,7 +102,7 @@ function detectStyle(text: string, doc: Document.Parsed): Style {
 function jsonStyle(text: string, doc: Document.Parsed): Pick<Style, 'json'> {
   if (!isMap(doc.contents) || !doc.contents.flow || !/^\s*\{/.test(text)) return {};
   try {
-    JSON.parse(text);
+    JSON.parse(text.replace(/^\ufeff/, ''));
   } catch {
     return {};
   }

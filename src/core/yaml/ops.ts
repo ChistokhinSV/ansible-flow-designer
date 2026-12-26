@@ -364,7 +364,7 @@ function insertPair(
 function wholeLines(text: string, start: number, end: number): [number, number] {
   const s = lineStart(text, start);
   const e = lineEnd(text, end);
-  if (e === text.length && !text.endsWith('\n') && s > 0) {
+  if (e === text.length && !text.endsWith('\n') && text[s - 1] === '\n') {
     return [s - (text[s - 2] === '\r' ? 2 : 1), e];
   }
   return [s, e];
