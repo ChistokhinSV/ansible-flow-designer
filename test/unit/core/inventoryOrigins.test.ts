@@ -218,6 +218,7 @@ describe('AFD-262: what Ansible refuses in an inventory file', () => {
   });
 
   it('INI: a word after a host that is not name=value', () => {
+    expect(iniProblems('hosts', '[lab]\nh01 note="it\'s # x" port=22 # ok, 1 2\n')).toEqual([]);
     expect(
       iniProblems('hosts', '[lab]\nh01 192.0.2.11\nh02 ansible_host=192.0.2.12 # ok\n'),
     ).toEqual([

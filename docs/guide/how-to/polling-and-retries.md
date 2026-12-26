@@ -54,6 +54,14 @@ retries × delay. It succeeds when the test holds, and fails (`failed_hosts`) wh
   written otherwise in the file is left out of the task, with a warning (`timeout-unreadable`). With
   the optional `timeout` port enabled, hosts that time out leave through it.
 - A try that runs over its Timeout ends the step: Ansible makes no more tries after it.
+- Ansible then stops waiting, but the command it started on the device goes on, beside a rollback or
+  the next item of a loop. The checks warn about it on `command`, `shell`, `raw` and `expect` steps
+  (`timeout-goes-on`). Give the command a limit of its own: `timeout 60 /opt/backup` in the command
+  line, or the task keywords `async: 60` and `poll: 5`, and leave the step's Timeout longer or out.
+  Such a command has ended when the next try starts. A [script step](script-steps.md) over SSH is
+  stopped at its timeout.
+- A playbook step takes neither Timeout nor Retries, and a role step no Retries: the checks say the
+  setting does nothing (`timing-not-applied`). A role step's Timeout limits each of its tasks.
 
 ## A wait the operator sets at run time
 

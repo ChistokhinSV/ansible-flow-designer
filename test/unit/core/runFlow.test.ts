@@ -20,6 +20,8 @@ import type { RunView } from '../../../src/core/protocol';
 import type { ProcessSpec } from '../../../src/core/run/command';
 import type { Environment } from '../../../src/core/run/environment';
 import { summarizeRun } from '../../../src/core/run/events';
+import { reasonOf } from '../../../src/core/run/reason';
+import { redactPlain } from '../../../src/core/run/redact';
 import { auditFile } from '../../../src/node/run/audit';
 import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
@@ -106,7 +108,9 @@ describe('AFD-271: runFlow without VS Code', () => {
     await runFlow(req, { report: () => undefined, execute: host.execute });
 
     // The process gets the secrets in its environment only.
-    expect(host.seen.env?.AFD_SECRET_VARS).toBe(JSON.stringify({ api_token: 'hunter2-secret' }));
+    expect(host.seen.env?.AFD_SECRET_VARS).toBe(
+      JSON.stringify({ api_token: { __ansible_unsafe: 'hunter2-secret' } }),
+    );
     expect(host.seen.env?.AFD_VAULT_PASSWORD).toBe('vault-pass-123');
     expect(host.seen.varsAtStart).toContain('h01');
     expect(host.seen.varsAtStart).not.toContain('hunter2-secret');
@@ -122,6 +126,66 @@ describe('AFD-271: runFlow without VS Code', () => {
       expect(text, name).not.toContain('vault-pass-123');
     }
     expect(readFileSync(auditFile(storage), 'utf8')).not.toContain('hunter2-secret');
+  });
+
+  // AFD-502 (R1T6-16): Ansible renders every text of an extra vars file as a template, so a typed
+  // lookup read the controller's files and environment. A marked text is never rendered.
+  it('hands what was typed at launch to Ansible as data, and only the own default as a template', async () => {
+    const typed = "{{ lookup('env', 'HOME') }}";
+    const withDefault = {
+      ...doc,
+      flow: {
+        ...doc.flow,
+        inputs: {
+          ...doc.flow.inputs,
+          web: { type: 'string', default: "{{ groups['web'] | first }}" },
+          names: { type: 'list', default: ['{{ site }}-a'] },
+        },
+      },
+    } as FlowDocument;
+    const host = writesEvents(events);
+    await runFlow(
+      request({
+        doc: withDefault,
+        inputs: {
+          devices: ['h01'],
+          text: typed,
+          // As the author wrote it, and changed by the person.
+          web: "{{ groups['web'] | first }}",
+          names: ['{{ site }}-b'],
+          deep: { a: [{ b: typed }], n: 5, on: true, none: null },
+          flag: 'true',
+          api_token: typed,
+        },
+      }),
+      { report: () => undefined, execute: host.execute },
+    );
+    const data = (text: string) => ({ __ansible_unsafe: text });
+    expect(JSON.parse(host.seen.varsAtStart ?? '')).toEqual({
+      devices: [data('h01')],
+      text: data(typed),
+      web: "{{ groups['web'] | first }}",
+      names: [data('{{ site }}-b')],
+      deep: { a: [{ b: data(typed) }], n: 5, on: true, none: null },
+      flag: 'true',
+    });
+    expect(JSON.parse(host.seen.env?.AFD_SECRET_VARS ?? '')).toEqual({ api_token: data(typed) });
+  });
+
+  it('starts nothing when a typed map holds a key Ansible would obey', async () => {
+    for (const key of ['__ansible_vault', '__ansible_unsafe']) {
+      const host = writesEvents(events);
+      const done = await runFlow(
+        request({ inputs: { devices: ['h01'], map: { a: [{ [key]: 5 }] } } }),
+        {
+          report: () => undefined,
+          execute: host.execute,
+        },
+      );
+      expect(done).toMatchObject({ state: 'error' });
+      expect(done.error).toContain(`the value of map has the key ${key}`);
+      expect(host.seen.spec).toBeUndefined();
+    }
   });
 
   it('keeps the run for later and writes the launch and the finish to the audit log', async () => {
@@ -231,6 +295,22 @@ describe('AFD-271: runFlow without VS Code', () => {
       }),
     });
     await expect(pending).resolves.toMatchObject({ state: 'error', errorCode: 'cancelled' });
+  });
+
+  // AFD-511: Ansible's own reason, without what the run hides.
+  it('says why Ansible ended before its first event', () => {
+    const of = (...lines: string[]) => {
+      const r = reasonOf();
+      for (const l of lines) r.take(l);
+      return r.reason();
+    };
+    expect(
+      of("[ERROR]: the role 'nope' was not found in /repo/roles", 'Origin: /repo/a.yml:2:11'),
+    ).toBe("the role 'nope' was not found in /repo/roles");
+    expect(of('ERROR! Unexpected Exception', '[WARNING]: later')).toBe('Unexpected Exception');
+    expect(of('sh: 1: ansible-playbook: not found')).toBe('sh: 1: ansible-playbook: not found');
+    expect(of('[WARNING]: no inventory', 'PLAY [all] *****')).toBeUndefined();
+    expect(redactPlain('bad key s3cret', ['s3cret'])).toBe('bad key ********');
   });
 
   it('a process that cannot start, or says nothing, is an error with its reason', async () => {

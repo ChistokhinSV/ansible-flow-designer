@@ -21,6 +21,11 @@ export interface ScriptField {
   switch?: boolean;
   /** For a switch: the flag is passed when the input is false (store_false). */
   whenFalse?: boolean;
+  /**
+   * AFD-503: the option that says no (`--no-color`, argparse's BooleanOptionalAction): the script
+   * gets this one or `flag`, and neither when the input has no value.
+   */
+  noFlag?: string;
   /** It takes several values (nargs + or *, action append). */
   many?: boolean;
   /** The flag is written again for each value (action append), not once before them all. */
@@ -160,8 +165,9 @@ function argumentField(body: string): ScriptField | undefined {
   }
   if (!flags.length) return undefined;
   const action = (literal(kw.action ?? '')?.value as string | undefined) ?? 'store';
-  // What prints and exits is not an input.
+  // What prints and exits is not an input, nor is the rest of a command line.
   if (['help', 'version', 'count'].includes(action)) return undefined;
+  if (/\b(REMAINDER|PARSER)$/.test(kw.nargs ?? '')) return undefined;
   const long = flags.find((f) => f.startsWith('--'));
   const option = long ?? flags.find((f) => f.startsWith('-'));
   const dest = literal(kw.dest ?? '')?.value;
@@ -170,6 +176,7 @@ function argumentField(body: string): ScriptField | undefined {
   ).replace(/-/g, '_');
   if (!NAME.test(name)) return undefined;
   const isSwitch = action === 'store_true' || action === 'store_false';
+  const yesNo = /\bBooleanOptionalAction$/.test(kw.action ?? '') && !!long;
   const nargs = literal(kw.nargs ?? '')?.value;
   const many = action === 'append' || nargs === '+' || nargs === '*' || typeof nargs === 'number';
   const choices = literal(kw.choices ?? '')?.value;
@@ -178,11 +185,12 @@ function argumentField(body: string): ScriptField | undefined {
   const required = option ? literal(kw.required ?? '')?.value === true : nargs !== '?' && !many;
   return {
     name,
-    type: isSwitch ? 'boolean' : many ? 'list' : (TYPES[kw.type ?? 'str'] ?? 'string'),
+    type: isSwitch || yesNo ? 'boolean' : many ? 'list' : (TYPES[kw.type ?? 'str'] ?? 'string'),
     from: 'argument',
     ...(option ? { flag: option } : {}),
     ...(isSwitch ? { switch: true } : {}),
     ...(action === 'store_false' ? { whenFalse: true } : {}),
+    ...(yesNo ? { noFlag: long.replace(/^--/, '--no-') } : {}),
     ...(many ? { many: true } : {}),
     ...(action === 'append' && option ? { repeat: true } : {}),
     ...(required && !isSwitch ? { required: true } : {}),
@@ -290,26 +298,42 @@ export function fieldInput(field: ScriptField): ContractField {
   };
 }
 
-/** How an argument is written on the script's command line, reading the input of its name. */
+/**
+ * How an argument is written on the script's command line, reading the input of its name.
+ * AFD-503: one value is joined to its flag with `=`, since argparse takes a word of its own that
+ * begins with a dash (`--text --dry-run`) for another option. Several values after one flag
+ * cannot be joined: argparse itself takes none that begins with a dash there.
+ */
 export function fieldArgument(field: ScriptField): string | undefined {
   if (field.from !== 'argument') return undefined;
-  const { name, flag } = field;
+  const { name, flag, noFlag } = field;
   if (field.switch)
     return `{{ '${flag}' if ${field.whenFalse ? `not (${name} | default(true) | bool)` : `${name} | default(false) | bool`} else '' }}`;
   // argparse's append takes one value for each time the flag is written.
   if (field.repeat)
-    return `{% for one in ${name} | default([], true) %}${flag} {{ one | string | quote }} {% endfor %}`;
-  const value = field.many
-    ? `{{ ${name} | map('string') | map('quote') | join(' ') }}`
-    : `{{ ${name} | string | quote }}`;
-  if (!flag) return value;
+    return `{% for one in ${name} | default([], true) %}${flag}={{ one | string | quote }} {% endfor %}`;
+  const value = noFlag
+    ? `{{ '${flag}' if ${name} | bool else '${noFlag}' }}`
+    : field.many
+      ? `{{ ${name} | map('string') | map('quote') | join(' ') }}`
+      : // `type=bool` is true for every text but the empty one, "False" included.
+        field.type === 'boolean'
+        ? `{{ 'true' if ${name} | bool else '' }}`
+        : `{{ ${name} | string | quote }}`;
+  const written = !flag || noFlag ? value : field.many ? `${flag} ${value}` : `${flag}=${value}`;
   // An optional argument with no value is left off the command line, flag and all.
   return field.required || field.default !== undefined
-    ? `${flag} ${value}`
-    : `{% if ${name} is defined and ${name} is not none %}${flag} ${value}{% endif %}`;
+    ? written
+    : `{% if ${name} is defined and ${name} is not none %}${written}{% endif %}`;
 }
 
-/** `args` with the field's argument added, unless the line already reads that input. */
+/** The word after which argparse takes everything as a positional argument, dash or not. */
+const POSITIONALS = /(^|\s)--(?=\s|$)/;
+
+/**
+ * `args` with the field's argument added, unless the line already reads that input. AFD-503:
+ * positional arguments go last, after a `--`, and options before it.
+ */
 export function withFieldArgument(
   args: string | undefined,
   field: ScriptField,
@@ -317,10 +341,12 @@ export function withFieldArgument(
   const add = fieldArgument(field);
   const had = args?.trim() ?? '';
   if (!add) return had || undefined;
-  if (field.flag ? had.split(/\s+/).includes(field.flag) || had.includes(`'${field.flag}'`) : false)
-    return had;
+  if (field.flag && had.split(/[\s'=]+|%\}/).includes(field.flag)) return had;
   if (new RegExp(`{{\\s*${field.name}\\b`).test(had)) return had;
-  return [had, add].filter(Boolean).join(' ');
+  const at = POSITIONALS.exec(had);
+  if (!field.flag) return [had, ...(at ? [] : ['--']), add].filter(Boolean).join(' ');
+  if (!at) return [had, add].filter(Boolean).join(' ');
+  return [had.slice(0, at.index), add, had.slice(at.index).trim()].filter(Boolean).join(' ');
 }
 
 export type ScriptRuns = 'targets' | 'first' | 'controller' | 'once';

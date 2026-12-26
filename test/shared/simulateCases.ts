@@ -58,6 +58,15 @@ const privileged = (subflow: string, user: string) => (text: string) => {
   ).text;
 };
 
+/** A copy of the flow whose steps of these keys are modules that run once for all hosts. */
+function withRunOnce(doc: FlowDocument, ...keys: string[]): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (keys.includes(node.key))
+      node.impl = { kind: 'module', ref: 'ansible.builtin.ping', keywords: { run_once: true } };
+  return copy;
+}
+
 /** A random scenario on any flow: its targets input gets the hosts, other inputs a value. */
 function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, string[]>): Run {
   const s = fuzzScenario(doc, seed);
@@ -73,6 +82,7 @@ function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, stri
 const LEVELS = 'test/fixtures/engine/routing-levels.flow.yaml';
 const PORTS = 'test/fixtures/engine/routing-ports.flow.yaml';
 const TARGET = 'test/fixtures/engine/inventory-target.flow.yaml';
+const ONCE = 'test/fixtures/engine/run-once-failure.flow.yaml';
 const OS = 'examples/os-upgrade.flow.yaml';
 const FIVE = ['h01', 'h02', 'h03', 'h04', 'h05'];
 const LB = { lb: ['lb-01', 'lb-02'] };
@@ -130,6 +140,20 @@ export function simulateCases(fuzz = 60): Case[] {
     inputs: { devices: ['h01', 'h02'] },
     force: { ...toApproval, approve: { rejected: ['h02'] } as Record<string, string[]> },
   });
+  // AFD-504: a step that runs once has one result, so what one host is given all of them have.
+  const once = load(ONCE);
+  for (const [name, force] of Object.entries<Run['force']>({
+    'a failure on the second host': { 'once-script': { failed: ['h02'] } },
+    'the second of two steps fails': { 'once-module': { failed: ['h01'] } },
+    'a host that is not there': { 'once-module': { failed: ['h09'] } },
+  }))
+    add(`run once: ${name}`, once, { inputs: { devices: ['h01', 'h02', 'h03'] }, force });
+  const portsOnce = withRunOnce(ports, 'probe', 'work');
+  for (const port of ['unreachable', 'unchanged', 'failed'])
+    add(`run once: ${port} for one is for all`, portsOnce, {
+      inputs: { devices: eight },
+      force: { probe: { [port]: ['h03'] }, work: { timeout: ['h02'], failed: ['h05'] } },
+    });
   const target = load(TARGET);
   const lb = (force?: Run['force'], lb_group = 'lb'): Run => ({
     inputs: { devices: ['h01', 'h02'], lb_group },
@@ -138,6 +162,11 @@ export function simulateCases(fuzz = 60): Case[] {
   });
   add('target: arrivals pass', target, lb());
   add('target: one of two within the limit', target, lb({ drain: { failed: ['lb-02'] } }));
+  add(
+    'target: a step that runs once fails on both, over the limit',
+    withRunOnce(target, 'drain'),
+    lb({ drain: { failed: ['lb-02'] } }),
+  );
   add('target: the whole target fails', target, lb({ drain: { failed: ['lb-01', 'lb-02'] } }));
   add('target: no host matched', target, lb(undefined, 'no_such_group'));
   add('target: inherited, bubbles', target, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));

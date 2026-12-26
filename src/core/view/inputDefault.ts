@@ -3,6 +3,7 @@
 // could go without a value the flow needed.
 import type { ContractType } from '../flow/types';
 import { parseAnsibleValue } from '../yaml/ansible';
+import { typedValue } from '../yaml/typed';
 
 /** The default as the box shows it. */
 export function defaultText(value: unknown): string {
@@ -19,6 +20,8 @@ export function defaultText(value: unknown): string {
 export function defaultValue(
   type: ContractType,
   text: string,
+  /** The default it replaces: text stays text in an input of any type. */
+  was?: unknown,
 ): { value?: unknown; problem?: string } {
   const t = text.trim();
   if (!t) return {};
@@ -49,11 +52,7 @@ export function defaultValue(
       return { problem: 'A map, like {site: fra1}' };
     }
     case 'any':
-      try {
-        return { value: parseAnsibleValue(t) };
-      } catch {
-        return { value: t };
-      }
+      return { value: typedValue(t, was) };
     default:
       return { value: t };
   }

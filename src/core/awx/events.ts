@@ -106,6 +106,13 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
       ts,
     };
     if (typeof res.add_group === 'string') out.group = res.add_group;
+    // AFD-509: what a delegated task did, it did there.
+    const on = (res._ansible_delegated_vars as { ansible_delegated_host?: unknown } | undefined)
+      ?.ansible_delegated_host;
+    if (typeof on === 'string' && on && on !== out.host) out.on = on;
+    // AFD-509: a wait_for with nothing to wait for looked at nothing.
+    if (/(^|\.)wait_for$/.test(String(data.task_action ?? '')) && !res.port && !res.path)
+      out.waits = true;
     const added = res.add_host as { host_name?: string; groups?: string[] | string } | undefined;
     if (added && typeof added === 'object')
       out.added = { host: added.host_name, groups: added.groups };
@@ -114,6 +121,8 @@ export function awxEventsToLines(events: AwxJobEvent[], plays: Map<string, Ulid>
     if (job && /(^|\.)async_status$/.test(String(data.task_action ?? ''))) {
       if (res.finished) out.ended = job;
     } else if (job && res.started && !res.finished) out.going = job;
+    // AFD-513: Ansible gave up on it at its timeout, and the device may go on with it.
+    if (res.timedout) out.going = true;
     const msg = res.msg ?? res.reason;
     if ((status === 'failed' || status === 'unreachable') && msg)
       out.msg = String(msg).slice(0, 500);

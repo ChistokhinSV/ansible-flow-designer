@@ -155,3 +155,8 @@ raised its budget to 1,280 KB rather than keep a renderer of the designer's own.
 The fixes of 2.0's first test round (what a run may say of a device, values read as Ansible reads
 them, role saves that patch the text in place) took `extension.js` to 1,477 KB of 1,440 KB and
 `mcp.js` to 1,303 KB of 1,280 KB. The product owner raised them to 1,536 KB and 1,344 KB.
+
+## Amendment: webview 1,312 KB (AFD-505, 2026-12-25)
+
+Keeping what a person typed when a save is refused, not answered or met by another person's change
+took the webview to 1,284 KB of 1,280 KB. The product owner raised its budget to 1,312 KB.

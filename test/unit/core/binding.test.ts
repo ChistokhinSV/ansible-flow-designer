@@ -21,6 +21,7 @@ import {
 import { bindingTask, bindingTaskText, inputVars } from '../../../src/core/engine/binding';
 import { CommandError, type FlowCommand, planCommand } from '../../../src/core/flow/commands';
 import { outputVar } from '../../../src/core/flow/dataNames';
+import { parseFlow } from '../../../src/core/flow/document';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { joinSegments, parseRefs, refsIn, renameRef, segments } from '../../../src/core/flow/jinja';
 import { buildModel } from '../../../src/core/flow/model';
@@ -144,6 +145,47 @@ describe('setBinding (Save binding, one edit)', () => {
         .filter((e) => e.node.id !== backup.id)
         .map((e) => e.node);
     expect(others(text)).toEqual(others(EDGE));
+  });
+
+  it('a changed parameter leaves its neighbours as they are written (AFD-508)', () => {
+    const written = `  impl:
+    kind: module
+    ref: ansible.builtin.copy
+    params:
+      dest: /etc/motd   # the banner
+      mode: 0600   # octal
+      force: yes
+      tags: [a, b]
+    keywords:
+      no_log: yes   # a banner`;
+    const own = `schema_version: 2
+flow: {id: 01JDP000000000000000000001, key: one, name: One, version: 1}
+nodes:
+- id: 01JDP000000000000000000002
+  key: one
+  type: task
+  title: One
+  status: implemented
+${written}
+edges: []
+`;
+    const node = parseFlow(own).doc?.nodes[0] as FlowNode;
+    const params = node.impl?.params as Record<string, unknown>;
+    expect(params).toMatchObject({ mode: 384, force: true });
+    const save = (impl: object) =>
+      apply(own, { kind: 'setBinding', id: node.id, impl: { ...node.impl, ...impl } } as never);
+    expect(save({ params: { ...params, dest: '/etc/issue' } })).toBe(
+      own.replace('/etc/motd', '/etc/issue'),
+    );
+    const { tags: _gone, ...rest } = params;
+    expect(save({ params: rest })).toBe(own.replace('      tags: [a, b]\n', ''));
+    expect(save({})).toBe(own);
+    expect(nodeOf(save({ params: undefined }), 'one').impl?.params).toBeUndefined();
+    const added = nodeOf(save({ params: { ...params, owner: 'root' }, register: 'r' }), 'one').impl;
+    expect(added).toMatchObject({ register: 'r', params: { owner: 'root' } });
+    // Another module: its parameters are its own.
+    const other = save({ ref: 'ansible.builtin.file', params: { path: '/x' } });
+    expect(nodeOf(other, 'one').impl?.params).toEqual({ path: '/x' });
   });
 
   it('unbinds with impl null and refuses bad names and node types', () => {
@@ -385,6 +427,7 @@ describe('a default that holds a template (AFD-428)', () => {
     const { defaultExpr } = await import('../../../src/core/engine/binding');
     // A whole template keeps its type (a list here): the role's default was a lazy template.
     expect(defaultExpr("{{ groups['lab'] }}")).toBe("(groups['lab'])");
+    expect(defaultExpr([-1 / 0, Number.NaN])).toBe("[('-inf' | float), ('nan' | float)]");
     // Text around templates is joined.
     expect(defaultExpr('registry.example.com/afs:{{ afs_version }}')).toBe(
       "('registry.example.com/afs:' ~ (afs_version))",

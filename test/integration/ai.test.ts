@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { parse } from 'yaml';
 import type { FlowIO } from '../../src/core/ai/handlers';
+import { runConfirmation } from '../../src/core/ai/runTools';
 import { TOOL_SPECS, type ToolSpec } from '../../src/core/ai/specs';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { runPrepared, scenariosConfirmation } from '../../src/extension/ai/lmTools';
@@ -205,10 +206,15 @@ describe('AFD-19 acceptance: AI assistants', () => {
     const io = {
       runs: {
         call: async () => ({ text: '' }),
-        preview: async () => ({ path: 'flows/x/x.flow.yaml', environment: 'local', hosts: 2 }),
-        runMinutes: async () => 20,
+        confirmation: async (name, input) =>
+          runConfirmation(
+            name,
+            input,
+            { path: 'flows/x/x.flow.yaml', environment: 'local', hosts: 2 },
+            20,
+          ),
       },
-    } as unknown as FlowIO;
+    } satisfies Pick<FlowIO, 'runs'> as unknown as FlowIO;
     const launch = await runPrepared(spec('flow_run_launch'), { debug: true }, io);
     const text = (m: unknown) =>
       typeof m === 'string' ? m : ((m as vscode.MarkdownString | undefined)?.value ?? '');

@@ -56,7 +56,9 @@ if (parsed.doc) {
 theirs, choices)` in `@ansible-flow/core/flow/merge` gives the merged document and its conflicts
 (each with a stable `id`; `choices` maps ids to `'ours'` or `'theirs'`, ours by default), and
 `writeMergedFlow(oursText, doc)` in `@ansible-flow/core/flow/mergeText` writes it over ours's text
-keeping its comments. See [Merging flows in git](guide/how-to/merging-flows.md).
+keeping its comments. For an undo, pass the earlier texts as a third argument,
+`writeMergedFlow(currentText, doc, [beforeText])`: one that says exactly `doc` is returned as it was
+written, so an edit and its undo leave no change in the file. See [Merging flows in git](guide/how-to/merging-flows.md).
 
 **One copy of the core.** A flow's model is cached per document (`modelOf`), and objects are
 compared by identity. Install one version of `@ansible-flow/core`, and do not copy its modules
@@ -87,21 +89,21 @@ import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
 For Node 22.13 or later. It depends on `@ansible-flow/core` at exactly its own version and imports
 it by name, so a host that uses both has one copy of the core.
 
-| Module                                | Main exports                                                                                       |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                                      |
-| `env/probeClient`                     | `ProbeClient`                                                                                      |
-| `scenario/runner`                     | `runScenarios`                                                                                     |
-| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                                 |
-| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary`                 |
-| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                                            |
-| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                                       |
-| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                                 |
-| `ai/checkModeScan`                    | `realInCheckRun`: the steps that act in a check run, and those not known, read from the repository |
-| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                                 |
-| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                                           |
-| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                                          |
-| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state                         |
+| Module                                | Main exports                                                                                                                                                                      |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autoLayout`                          | `layoutLevel`, `layoutAll`, `autoPositions`, `shownPositions`                                                                                                                     |
+| `env/probeClient`                     | `ProbeClient`                                                                                                                                                                     |
+| `scenario/runner`                     | `runScenarios`                                                                                                                                                                    |
+| `run/runFlow`, `run/exec`, `run/ids`  | `runFlow`; `startProcess`; `stamp`                                                                                                                                                |
+| `run/segments`                        | `runSegments`; `segmentOutcome`, `nextSegment`, `segmentInputs`, `segmentsSummary`                                                                                                |
+| `run/facts`                           | `launchFacts`, `inventoryGroups`, `repositoryCallbacks`                                                                                                                           |
+| `run/pastRuns`, `run/audit`           | `listRuns`, `loadRun`, `keepRun`; `appendAudit`, `auditFile`                                                                                                                      |
+| `run/storage`, `run/tail`, `run/stop` | `pruneRuns`, `dropVars`; `tailFile`; `stopStarted`                                                                                                                                |
+| `ai/checkModeScan`                    | `realInCheckRun`: the steps that act in a check run, and those not known, read from the repository; `mayKeepPlugins(files)`: whether a flow of module steps alone needs that scan |
+| `awx/client`, `awx/awxWorkflow`       | `AwxClient`; the workflow follower                                                                                                                                                |
+| `catalog/catalogIndex`                | the module catalog index (`node:sqlite`)                                                                                                                                          |
+| `ssh/remote`, `ssh/sync`, `ssh/exec`  | runs and the probe on a remote Linux host                                                                                                                                         |
+| `flowMerge`                           | `mergeFlowTexts` (three texts merged into ours's), the waiting-merge state                                                                                                        |
 
 Two modules are programs, not libraries: they do their work when loaded. `catalog/catalogWorker`
 is started as a worker thread and `ssh/sshRun` as a process; find their files with
@@ -149,6 +151,10 @@ const run = await runFlow(
 - Secret inputs (names that look secret) and the vault password reach the process in its
   environment only. `vars.json` holds the other inputs and is removed when the run ends; the kept
   events have the secret values taken out.
+- `inputs` reach Ansible as data: a string is marked unsafe (`{"__ansible_unsafe": "..."}`), so `{{ }}`
+  in it is never rendered. Two are left as they are: a string equal to the flow input's own default,
+  which the flow's author wrote, and the words true and false. A map input with the key
+  `__ansible_unsafe` or `__ansible_vault` refuses the run. A host does not mark or escape anything.
 - The finished run is kept as `run.json` beside its events (`run/pastRuns`: `listRuns`,
   `loadRun`) and the launch and the finish go to the audit log (`run/audit`) when `audit` is given.
 - `runFlow` never rejects: a run that cannot start or is stopped resolves with `state: 'error'`.
@@ -228,7 +234,11 @@ const results = await runScenarios({
   README, or a step's binding the stubs never run (a script included), reuses the verdict before. Key order and
   comments in the file do not count. `source` is the flow file's name (default
   `<key>.flow.yaml`); give the same one each time. A key of one scenario is the key of a file
-  holding it alone.
+  holding it alone. The key also changes when a release judges scenarios differently: compare a
+  kept verdict's key with the key now before you trust it, at the same commit too.
+- `runScenarios` and `simulateScenario` check the file themselves: a scenario with an error in it (no
+  hosts, nothing expected, a step that does not exist, a `flow:` of another flow) is not passed, with
+  the reason in `error`.
 - `onResult` gets each `ScenarioResult` as its scenario ends; one that throws is logged and the run
   goes on. `runScenarios` resolves with all of them, in file order.
 - `mask` passes every string of the results and every log line; object keys (host names, node
@@ -275,6 +285,15 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
   a `snapshot`, and answers every message that has a `reqId` with an `ack` (or its own reply). The
   designer never computes file text: the host applies each command with `planCommand` and sends
   the next snapshot.
+- **Text not saved yet:** in a web page the designer sends `unsavedText` (`texts`: a list of
+  `{ field, node?, state }`, never the text) each time the list changes. A field in it holds text the
+  flow does not: `typed` (not sent yet, or held back because the value changed elsewhere meanwhile),
+  `saving` (sent, not answered) or `refused` (the host's `ack` was not ok, or none came). An empty
+  list: all is saved. Leaving a field (`blur()` on the frame's `document.activeElement`) sends its
+  text; a text held back or refused is never sent again by itself. A host uses the list to offer its
+  Save while someone types, and to ask before it takes the canvas away. The designer itself has the
+  browser ask before a reload or a closed tab (`beforeunload`). VS Code is sent nothing, and a host
+  that does not know the message ignores it.
 - **The designer is the whole page.** As in a VS Code webview, its stylesheet styles `<body>`, its
   keys are handled on the window and its menus open on `<body>`. Give it a page or an iframe of its
   own.
@@ -589,6 +608,10 @@ change an inventory as the designer's `inventory` tool does, with the same rules
 INI files only: a dynamic source, a host of a range and a vaulted file are read-only, with the
 reason said.
 
+What a person types for a value goes through `parseValue(text, was)` of `inventory/edit`. `was` is the
+value it replaces: leave it out for a new variable, and pass it for a change, so that a text stays a
+text (`0600` changed to `0644` or `120`).
+
 | Module            | Main exports                                                                        |
 | ----------------- | ----------------------------------------------------------------------------------- |
 | `inventory/model` | `inventoryModel`, `InventoryModel`, `ModelGroup`, `ModelHost`, `ModelVar`           |
@@ -716,10 +739,17 @@ const lines = hostOutcomes(doc, view.summary, {
   a port that is not a failure, and the run did not fail it after: `outcome` is then `failed`
   (where it failed) and `ok` is true, as a failure the flow handled counts as going well.
   `handled` marks every host whose failure a wired fail port took on.
+- **`end`** is the end the host is counted at. When its parallel branches reached different ends, a
+  failed end comes first; a host that failed in one branch and reached only ends that did not fail
+  in others has no `end` and is counted as failed. **`ends`** then lists every end it reached. In a
+  run that was stopped, a host with a branch still before it is `stopped`, also when another branch
+  had reached an end.
 - `RunSummary.work` holds what each step did on each host, in the run's order (`run/work`): what
   `hostOutcomes` and `hostEffects` say of a rollback, a recovery and an effect rests on it. Keep it
   with the summary. A host that joins summaries itself must not put one run's `work` beside
   another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
+  A group's `open`, `looked` and `acts` (known when `work.looks` is true) say whether a step that
+  verifies changed the host itself and did not look at it again: such a step verifies nothing.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

@@ -53,6 +53,25 @@ describe('moves after undo and redo (AFS-203)', () => {
     expect(doc(moved).layout).toEqual({ [a]: { x: 7, y: 8 }, [b]: { x: 9, y: 10 } });
   });
 
+  it('an edit taken back leaves the file as it was written (AFD-508)', () => {
+    // Kept as JSON: putting a step back wrote its list on one line, and Save stayed enabled.
+    const json = `${JSON.stringify(doc(sample('hello')), null, 2)}\n`;
+    const commented = sample('hello').replace(/( *- id: .*)/g, '$1 # kept');
+    for (const t0 of [json, commented]) {
+      const step = doc(t0).nodes.find((n) => n.type === 'task')?.id as string;
+      const t1 = planCommand(t0, { kind: 'deleteNodes', ids: [step] }, { newId: () => 'X' }).text;
+      const merged = mergeFlows(doc(t1), doc(t1), doc(t0));
+      expect(writeMergedFlow(t1, merged.doc, [t0])).toBe(t0);
+      // Something else changed since: that stays, and the known text is not the answer.
+      const id = doc(t0).nodes[0]?.id as string;
+      const moved = plan(t1, 'moveNodes', { [id]: { x: 1, y: 2 } });
+      const both = mergeFlows(doc(t1), doc(moved), doc(t0));
+      const text = writeMergedFlow(moved, both.doc, [t0]);
+      expect(doc(text).layout).toMatchObject({ [id]: { x: 1, y: 2 } });
+      expect(doc(text).nodes).toHaveLength(doc(t0).nodes.length);
+    }
+  });
+
   it('a move undone and redone comes back, and the next move works', () => {
     const t0 = sample('firewall-upgrade');
     const [a, b] = doc(t0).nodes.map((n) => n.id) as [string, string];

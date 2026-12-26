@@ -15,7 +15,9 @@ import {
   column,
   findPair,
   hasAnchor,
+  hasMerge,
   hasRefs,
+  isMergedIn,
   type Located,
   lineStart,
   locate,
@@ -87,6 +89,9 @@ function linesAt(file: YamlFile, pos: number, lines: string[]): TextEdit {
 function rerenderFlow(node: Node, value: YamlValue): OpResult {
   const range = node.range;
   if (!range) return fail('invalid', 'node has no source range');
+  // Written anew as plain data, the aliases and merge keys beside the changed value would be lost.
+  if (hasRefs(node) || hasMerge(node))
+    return fail('unsupported', 'edit touches YAML anchors or aliases');
   return ok([{ start: range[0], end: range[1], newText: renderFlow(value) }]);
 }
 
@@ -200,6 +205,16 @@ export function setIn(
   const parent = locate(file, parentPath);
   if (parent?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
   if (!parent) {
+    // Written here, the map would take the place of the one an anchor brings, with all it holds.
+    const merged = parentPath.findIndex((key, i) => {
+      const map = locate(file, parentPath.slice(0, i))?.node;
+      return typeof key === 'string' && isMap(map) && isMergedIn(map, key);
+    });
+    if (merged >= 0)
+      return fail(
+        'unsupported',
+        `${parentPath[merged]} comes from a YAML anchor (<<): change it in the text`,
+      );
     if (typeof last !== 'string')
       return fail('not-found', `no sequence at ${parentPath.join('.')}`);
     return setIn(file, parentPath, { [last]: value });
@@ -318,6 +333,8 @@ export function deleteKey(file: YamlFile, mapPath: Path, key: string): OpResult 
   if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
   if (!loc || !isMap(map)) return fail('not-found', `no map at ${mapPath.join('.')}`);
   const pair = findPair(map, key);
+  if (!pair && isMergedIn(map, key))
+    return fail('unsupported', `${key} comes from a YAML anchor (<<): change it in the text`);
   if (!pair) return fail('not-found', `no key ${key}`);
   if (loc.ancestors.some(hasAnchor) || hasAnchor(map) || hasRefs(pair.value) || hasRefs(pair.key)) {
     return fail('unsupported', 'edit touches YAML anchors or aliases');

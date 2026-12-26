@@ -43,6 +43,10 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- A scenario with a mistake in it (no hosts, nothing expected, a step that does not exist, another flow's name) is not passed, and says what to correct. Scenarios have to be checked again once after this update.
+- After a step ran over its timeout, the device reads "effect unknown", also when a later step checked it.
+- New warnings: a command that goes on after its step's timeout, and a timeout or retries that do nothing on a playbook or role step.
+- Web pages that embed the canvas are told which fields hold text not saved yet (message `unsavedText`).
 - Importing a playbook makes a play variable a flow input only when nothing else in the playbook sets it. Otherwise the steps that read it have its value as a default, and the import notes say which and why.
 - Running on Ansible Flow Server needs a 2.0 server: the extension speaks its 2.0 API and asks the server which APIs it speaks before it sends anything. Against an older server it says which version the server is and stops. A real run started from VS Code runs what its confirmation showed, or does not start; a launch sent again after a lost answer never starts a second run.
 - **Where a run goes is said:** with Ansible Flow Server set up, the run menu reads **Run on Server (afs.example.com)**, and **Run** and **Run for Real…** name the local environment they run in (`WSL: Debian`). **Switch Ansible Environment…** shows its two choices under **Runs here** and **Modules and checks from Ansible Flow Server (runs stay here)**.
@@ -70,6 +74,30 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- With `afd.problems.scope` set to `open`, the problems of a closed flow no longer stay in the Problems panel.
+- Text typed for an input at launch is never evaluated as a template: `{{ }}` and lookups reach the steps as text. A default written in the flow still is a template.
+- Script steps: values that begin with a dash, optional positional arguments, `--color/--no-color` options and Python scripts without a `#!` line work.
+- Script steps: messages a script writes to standard error no longer break its outputs over SSH, and a script with outputs or a timeout also ends on the device when its step times out.
+- Inventory: a value typed as text stays that text (23:00, 0644, no, 1.10), in YAML and INI files.
+- Launch: a text nobody edited runs exactly as written, with its leading spaces and last line end.
+- Changing one parameter of a step leaves the others as they are written, with their comments.
+- A warning when an input or output has the name of an Ansible function, such as q or lookup.
+- Undo in a flow kept as JSON gives the file back as it was.
+- Scenarios: a failure forced on one host of a step that runs once is every host's, as in a real run.
+- A check run says "not known" for the repository's own modules and action plugins that do not look at check mode, also in collections and roles.
+- Reading a YAML inventory of 1,000 hosts takes about a second instead of over a minute.
+- Two AI assistants that change one flow, its scenarios or the inventory at the same moment no longer lose an edit: one is refused and told to read it again.
+- A host that failed in one parallel branch is no longer counted as Done because another branch reached that end; a host stopped halfway is counted as stopped.
+- Text typed in a field is no longer lost when the save is refused or not answered, or when someone else changes the same field: it stays, with why it is not saved and what you can do.
+- A web page asks before it is reloaded or closed over text that is not saved.
+- The first variable added to a variables file that holds only comments keeps those comments.
+- A device on which one item of a loop failed, or which another device changed through its address, no longer reads "effect verified" or "no effect expected".
+- "Effect verified" and "recovered" are no longer said when the checking step changed the device itself and did not look again afterwards, or looked only at another machine (also over `connection: local`), or only pinged or waited. A report written on the controller, by the check or after it, a fetched file and a task that only shows what it would change do not count as a change.
+- A change delegated to another device of the run leaves that device's effect unknown with Ansible 2.19 and 2.20 too.
+- A version such as 1.10 typed over a number keeps its last zero, a value that is only `=` no longer makes Ansible refuse the inventory, and a `#` inside quotes in an INI inventory is not reported as an error.
+- YAML merge keys (`<<: *anchor`) work again: the generated code, the inventory and roles hold the merged values as Ansible reads them.
+- Scenarios with a long name can be verified with Ansible 2.21, and runs no longer fail to start there because of the length of a folder's path.
+- When Ansible ends before the first step, the message gives Ansible's own reason.
 - A start value nobody edited runs as it is written: a list of maps, an item with a comma, `null` or `1.5` no longer reaches the run as another value.
 - A device reads "effect verified" or "recovery verified" only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure, ran once for another device or ran before the change no longer counts, nor does one after a change left running in the background (`async` with `poll: 0`) that the run did not wait for.
 - "No effect expected" is no longer said of a device whose connection was lost, whose step was cut off, or that was changed inside a rolling subflow, an included task file or a role that hides its changes.

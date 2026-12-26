@@ -357,6 +357,29 @@ describe('AFD-93: the workspace in the Problems panel', () => {
     }
   });
 
+  it('AFD-515: scope "open" also clears a flow the list does not have', async () => {
+    const api = await testApi();
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri as vscode.Uri;
+    // The list leaves node_modules out; a flow opened and closed there has Problems all the same.
+    const top = vscode.Uri.joinPath(root, 'flows', 'afd515', 'node_modules');
+    const uri = vscode.Uri.joinPath(top, 'unlisted', 'unlisted.flow.yaml');
+    const config = vscode.workspace.getConfiguration('afd');
+    mkdirSync(vscode.Uri.joinPath(top, 'unlisted').fsPath, { recursive: true });
+    writeFileSync(
+      uri.fsPath,
+      readFileSync(EDGE.fsPath, 'utf8').replace('port: ok_hosts', 'port: no_such_port'),
+    );
+    try {
+      await api.indexed(uri);
+      await until(() => errors(uri).length > 0, 'the unlisted flow in Problems');
+      await config.update('problems.scope', 'open', vscode.ConfigurationTarget.Workspace);
+      await until(() => errors(uri).length === 0, 'left out with scope open');
+    } finally {
+      await config.update('problems.scope', undefined, vscode.ConfigurationTarget.Workspace);
+      rmSync(vscode.Uri.joinPath(root, 'flows', 'afd515').fsPath, { recursive: true, force: true });
+    }
+  });
+
   it('AFD-154: after Revert, the index does not keep the facts of the unsaved text', async () => {
     const api = await testApi();
     const root = vscode.workspace.workspaceFolders?.[0]?.uri as vscode.Uri;

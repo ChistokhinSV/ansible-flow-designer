@@ -20,7 +20,8 @@ export interface LaunchField {
   text: string;
   /**
    * AFD-498: the value the text was made of, where reading the text again may give another (a list
-   * of maps, null, 1.5): a field left as it was runs with it. Never set on a secret.
+   * of maps, null, 1.5): a field left as it was runs with it. A text too, byte for byte (AFD-512):
+   * a key file ends with a line end. Never set on a secret.
    */
   value?: unknown;
   /** The host list the start node runs on (`targets`). */
@@ -43,6 +44,13 @@ export function inputText(value: unknown): string {
   if (value !== null && typeof value === 'object') return JSON.stringify(value);
   return value === undefined ? '' : String(value);
 }
+
+const isText = (type: string | undefined): boolean =>
+  type === undefined || type === 'any' || type === 'string';
+
+/** A text of an input of another type is read by that type ("3"), unless it is a template. */
+const keptAsText = (type: string | undefined, value: unknown): boolean =>
+  typeof value !== 'string' || isText(type) || value.includes('{{');
 
 /**
  * The fields of a run of this flow: required inputs and host lists first (what the prompts asked),
@@ -67,7 +75,7 @@ export function launchFields(
       required: !!field?.required || field?.type === 'host_list',
       secret,
       text: inputText(value),
-      ...(value === undefined || typeof value === 'string' || field?.type === 'host_list'
+      ...(value === undefined || field?.type === 'host_list' || !keptAsText(field?.type, value)
         ? {}
         : { value }),
       ...(field?.targets ? { targets: true } : {}),
@@ -147,7 +155,8 @@ export function parseInput(
       }
     }
     default:
-      return { value: t };
+      // A text of several lines (a key, a certificate) is kept whole: its last line end counts.
+      return { value: text.includes('\n') && t ? text : t };
   }
 }
 
@@ -166,6 +175,12 @@ export function parsedPreview(type: string | undefined, text: string): string {
 function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput> {
   const { value } = f;
   if (value === undefined) return parseInput(f.type, text);
+  if (typeof value === 'string') {
+    if (text === value) return { value };
+    // Its spaces and lines count, so those typed in their place do too.
+    if (isText(f.type) && (value !== value.trim() || value.includes('\n'))) return { value: text };
+    return parseInput(f.type, text);
+  }
   if (inputText(value).trim() === text.trim()) return { value };
   // An input of any kind: a number typed over a number is one, as is a list or a map.
   if (f.type === undefined || f.type === 'any') {

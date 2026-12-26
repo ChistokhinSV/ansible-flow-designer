@@ -16,15 +16,36 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const idOf = (v: unknown) => (isRecord(v) && typeof v.id === 'string' ? v.id : undefined);
 const byId = (list: unknown[]) => list.length > 0 && list.every((v) => idOf(v) !== undefined);
 
-/** `text` (ours) rewritten to say `doc`. */
-export function writeMergedFlow(text: string, doc: FlowDocument): string {
+/** Lists of things with IDs in one order: a merge puts back a removed step at the list's end. */
+function sorted(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    const list = v.map(sorted);
+    return byId(v) ? list.sort((a, b) => String(idOf(a)).localeCompare(String(idOf(b)))) : list;
+  }
+  return isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sorted(x)])) : v;
+}
+
+/**
+ * `text` (ours) rewritten to say `doc`. `known`: earlier texts of the flow; one that says exactly
+ * `doc` is the answer as it was written. Undo takes back the edit then, and not only what it said
+ * (AFD-508: a flow kept as JSON lost its line breaks, a step put back its comments).
+ */
+export function writeMergedFlow(
+  text: string,
+  doc: FlowDocument,
+  known: readonly string[] = [],
+): string {
+  const read = (t: string) => parseYaml(t).doc.toJS() as unknown;
+  const current = read(text);
+  if (same(current, doc)) return text;
+  for (const earlier of known) if (same(sorted(read(earlier)), sorted(doc))) return earlier;
   const tx = new YamlTransaction(text);
-  const current = parseYaml(text).doc.toJS() as unknown;
   sync(tx, [], current, doc);
   return tx.text;
 }
 
-function sync(tx: YamlTransaction, path: Path, was: unknown, now: unknown): void {
+/** The value at `path`, now `was`, changed to `now` with an edit only where the two differ. */
+export function sync(tx: YamlTransaction, path: Path, was: unknown, now: unknown): void {
   if (same(was, now)) return;
   if (isRecord(was) && isRecord(now)) {
     for (const key of Object.keys(was))

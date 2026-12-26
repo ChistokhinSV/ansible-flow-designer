@@ -23,6 +23,7 @@ import { useEditable } from '../editActions';
 import { OriginChain, OriginHostPicker, useOriginOptions } from '../properties/OriginView';
 import { RunHostPicker, RunValues } from '../properties/RunValues';
 import { useUi } from '../store';
+import { TypedNote, TypedPart, useTyped } from '../typed';
 
 const TYPES: ContractType[] = ['string', 'integer', 'boolean', 'list', 'dict', 'host_list', 'any'];
 
@@ -34,28 +35,30 @@ const NAME_HELP = 'Letters, digits and _, starting with a letter or _';
 
 /** A text box that saves when it is left or Enter is pressed (and follows the flow when it changes). */
 function CommitBox({
+  field,
   value,
   onCommit,
   validate,
   ...rest
 }: {
+  /** The field's name, for a text that could not be saved. */
+  field: string;
   value: string;
   onCommit(text: string): void;
   validate?(text: string): string | undefined;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
-  const [text, setText] = useState(value);
-  const [was, setWas] = useState(value);
+  // AFD-505: the typing stays the person's until it is saved, or they drop it.
+  const typed = useTyped(field, value);
+  const { text } = typed;
   const [problem, setProblem] = useState<string>();
-  // The flow changed under the box (undo, an agent): show what it says now.
-  if (value !== was) {
-    setWas(value);
-    setText(value);
-  }
-  const commit = () => {
-    if (text.trim() === value) return setProblem(undefined);
+  const commit = (opts?: { retry?: boolean; mine?: boolean }) => {
+    if (text.trim() === value) {
+      typed.revert();
+      return setProblem(undefined);
+    }
     const why = validate?.(text);
     setProblem(why);
-    if (!why) onCommit(text.trim());
+    if (!why) typed.save((t) => onCommit(t.trim()), opts);
   };
   return (
     <>
@@ -64,16 +67,17 @@ function CommitBox({
         className={`afd-input ${rest.className ?? ''}${problem ? ' invalid' : ''}`}
         aria-invalid={!!problem}
         value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
+        onChange={(e) => typed.change(e.target.value)}
+        onBlur={() => commit()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
+          if (e.key === 'Enter') commit({ retry: true });
           if (e.key === 'Escape') {
-            setText(value);
+            typed.revert();
             setProblem(undefined);
           }
         }}
       />
+      <TypedNote typed={typed} save={() => commit({ mine: true })} />
       {problem ? <span className="afd-field-error">{problem}</span> : null}
     </>
   );
@@ -182,129 +186,131 @@ export function ContractEditor({ title, target, side, contract, withFrom, hint }
     await set(c.name, c.field);
   };
   return (
-    <section className="afd-section afd-contract-section">
-      <div className="afd-section-head">
-        <h3>{title}</h3>
-        {!adding && !readOnly ? (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setAdding(true);
-              setOpen(undefined);
-            }}
-          >
-            <span className="codicon codicon-add" aria-hidden="true" /> Add {one}
-          </button>
-        ) : null}
-      </div>
-      {hint ? <p className="muted afd-help">{hint}</p> : null}
-      {/* AFD-340: the host where a value comes from is worked out for (the repository's hosts);
+    <TypedPart name={side}>
+      <section className="afd-section afd-contract-section">
+        <div className="afd-section-head">
+          <h3>{title}</h3>
+          {!adding && !readOnly ? (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setAdding(true);
+                setOpen(undefined);
+              }}
+            >
+              <span className="codicon codicon-add" aria-hidden="true" /> Add {one}
+            </button>
+          ) : null}
+        </div>
+        {hint ? <p className="muted afd-help">{hint}</p> : null}
+        {/* AFD-340: the host where a value comes from is worked out for (the repository's hosts);
         AFD-341: in Run mode, the run's hosts. AFS-188: here in every mode, in the panel's padding. */}
-      {side === 'inputs' && node ? (
-        mode === 'run' ? (
-          <RunHostPicker node={node.id} />
-        ) : (
-          <OriginHostPicker />
-        )
-      ) : null}
-      {entries.length === 0 && !adding ? <p className="muted">None yet.</p> : null}
-      <ul className="afd-contract">
-        {entries.map(([name, field]) => {
-          const isOpen = open === name;
-          const origin = originOf(name, field);
-          const meta =
-            side === 'outputs'
-              ? undefined
-              : field?.default !== undefined
-                ? `= ${defaultText(field.default)}`
-                : field?.required
-                  ? 'required'
-                  : 'optional';
-          return (
-            <li key={name} className={isOpen ? 'open' : undefined} data-contract-field={name}>
-              <button
-                type="button"
-                className="afd-contract-row"
-                title={origin?.hops.length && !field?.from ? originText(origin) : undefined}
-                aria-expanded={isOpen}
-                aria-label={`${name}: ${TYPE_WORDS[field?.type ?? 'any']}${meta ? `, ${meta}` : ''}`}
-                onClick={() => setOpen(isOpen ? undefined : name)}
-              >
-                <span className="mono afd-contract-name">{name}</span>
-                <span className="afd-chip">{TYPE_WORDS[field?.type ?? 'any']}</span>
-                {field?.targets ? (
-                  <span className="afd-chip accent" title="The hosts the run starts on">
-                    targets
-                  </span>
-                ) : null}
-                {withFrom && field?.from ? (
+        {side === 'inputs' && node ? (
+          mode === 'run' ? (
+            <RunHostPicker node={node.id} />
+          ) : (
+            <OriginHostPicker />
+          )
+        ) : null}
+        {entries.length === 0 && !adding ? <p className="muted">None yet.</p> : null}
+        <ul className="afd-contract">
+          {entries.map(([name, field]) => {
+            const isOpen = open === name;
+            const origin = originOf(name, field);
+            const meta =
+              side === 'outputs'
+                ? undefined
+                : field?.default !== undefined
+                  ? `= ${defaultText(field.default)}`
+                  : field?.required
+                    ? 'required'
+                    : 'optional';
+            return (
+              <li key={name} className={isOpen ? 'open' : undefined} data-contract-field={name}>
+                <button
+                  type="button"
+                  className="afd-contract-row"
+                  title={origin?.hops.length && !field?.from ? originText(origin) : undefined}
+                  aria-expanded={isOpen}
+                  aria-label={`${name}: ${TYPE_WORDS[field?.type ?? 'any']}${meta ? `, ${meta}` : ''}`}
+                  onClick={() => setOpen(isOpen ? undefined : name)}
+                >
+                  <span className="mono afd-contract-name">{name}</span>
+                  <span className="afd-chip">{TYPE_WORDS[field?.type ?? 'any']}</span>
+                  {field?.targets ? (
+                    <span className="afd-chip accent" title="The hosts the run starts on">
+                      targets
+                    </span>
+                  ) : null}
+                  {withFrom && field?.from ? (
+                    <span
+                      className="muted afd-contract-from"
+                      title={`Comes from ${field.from}${
+                        origin?.hops.length ? `\n${originText(origin)}` : ''
+                      }`}
+                    >
+                      ← {fromWords(field.from)}
+                    </span>
+                  ) : null}
+                  {meta ? <span className="muted afd-contract-meta">{meta}</span> : null}
                   <span
-                    className="muted afd-contract-from"
-                    title={`Comes from ${field.from}${
-                      origin?.hops.length ? `\n${originText(origin)}` : ''
-                    }`}
-                  >
-                    ← {fromWords(field.from)}
-                  </span>
+                    className={`codicon codicon-chevron-${isOpen ? 'up' : 'down'}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {runValues && node ? (
+                  <RunValues node={node.id} name={name} originFor={originForHost(name)} />
                 ) : null}
-                {meta ? <span className="muted afd-contract-meta">{meta}</span> : null}
-                <span
-                  className={`codicon codicon-chevron-${isOpen ? 'up' : 'down'}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {runValues && node ? (
-                <RunValues node={node.id} name={name} originFor={originForHost(name)} />
-              ) : null}
-              {isOpen ? (
-                <FieldForm
-                  readOnly={readOnly}
-                  name={name}
-                  field={field}
-                  side={side}
-                  flowInputs={flowInputs}
-                  taken={(n) => n !== name && n in (contract ?? {})}
-                  from={withFrom && field?.from ? fromWords(field.from) : undefined}
-                  origin={comesFrom(origin, node?.id)}
-                  onChange={(next, rename) => {
-                    void set(name, next, rename).then((a) => {
-                      if (a.ok && rename) setOpen(rename);
-                    });
-                  }}
-                  onRemove={() => {
-                    setOpen(undefined);
-                    void set(name, null);
-                  }}
-                />
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-      {adding ? (
-        <NewField
-          one={one}
-          taken={(n) => n in (contract ?? {})}
-          onAdd={async (name, type) => {
-            // AFD-106 (round 3: R6): a run must give a new flow input until it has a default.
-            const field: ContractField = flowInputs ? { type, required: true } : { type };
-            const a = await set(name, field);
-            if (a.ok) {
+                {isOpen ? (
+                  <FieldForm
+                    readOnly={readOnly}
+                    name={name}
+                    field={field}
+                    side={side}
+                    flowInputs={flowInputs}
+                    taken={(n) => n !== name && n in (contract ?? {})}
+                    from={withFrom && field?.from ? fromWords(field.from) : undefined}
+                    origin={comesFrom(origin, node?.id)}
+                    onChange={(next, rename) => {
+                      void set(name, next, rename).then((a) => {
+                        if (a.ok && rename) setOpen(rename);
+                      });
+                    }}
+                    onRemove={() => {
+                      setOpen(undefined);
+                      void set(name, null);
+                    }}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {adding ? (
+          <NewField
+            one={one}
+            taken={(n) => n in (contract ?? {})}
+            onAdd={async (name, type) => {
+              // AFD-106 (round 3: R6): a run must give a new flow input until it has a default.
+              const field: ContractField = flowInputs ? { type, required: true } : { type };
+              const a = await set(name, field);
+              if (a.ok) {
+                setAdding(false);
+                setOpen(name);
+              }
+            }}
+            onCancel={() => setAdding(false)}
+            sources={sources.map((c) => ({ label: c.label, detail: c.detail }))}
+            fromLabel={flowOutputs ? "Take a step's output" : 'Take one that reaches this step'}
+            onAddFrom={(label) => {
               setAdding(false);
-              setOpen(name);
-            }
-          }}
-          onCancel={() => setAdding(false)}
-          sources={sources.map((c) => ({ label: c.label, detail: c.detail }))}
-          fromLabel={flowOutputs ? "Take a step's output" : 'Take one that reaches this step'}
-          onAddFrom={(label) => {
-            setAdding(false);
-            void addFrom(label);
-          }}
-        />
-      ) : null}
-    </section>
+              void addFrom(label);
+            }}
+          />
+        ) : null}
+      </section>
+    </TypedPart>
   );
 }
 
@@ -359,6 +365,7 @@ function FieldForm({
       <div className="afd-field">
         <label htmlFor={`${id}-name`}>Name</label>
         <CommitBox
+          field={`Name of ${name}`}
           id={`${id}-name`}
           className="mono"
           value={name}
@@ -472,6 +479,7 @@ function FieldForm({
           <div className="afd-field">
             <label htmlFor={`${id}-asked`}>Asked as</label>
             <CommitBox
+              field={`Asked as of ${name}`}
               id={`${id}-asked`}
               aria-label={`What ${name} is for`}
               data-input-description={name}
@@ -522,6 +530,7 @@ function DefaultField({
     <div className="afd-field">
       <label htmlFor={id}>Default</label>
       <CommitBox
+        field={`Default for ${name}`}
         id={id}
         className="mono"
         aria-label={`Default for ${name}`}
@@ -530,7 +539,7 @@ function DefaultField({
         validate={(t) => defaultValue(type, t).problem}
         onCommit={(t) => {
           const next = { ...field } as ContractField;
-          const read = defaultValue(type, t);
+          const read = defaultValue(type, t, field.default);
           if (read.value === undefined) delete next.default;
           else {
             next.default = read.value;

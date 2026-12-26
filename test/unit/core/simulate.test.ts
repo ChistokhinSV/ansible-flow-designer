@@ -4,14 +4,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { completeIds } from '../../../src/core/flow/completeIds';
+import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { matchHosts } from '../../../src/core/scenario/hostPattern';
 import {
   blocking,
   checkScenarios,
+  judge,
   parseScenarios,
   type Scenario,
+  scenarioError,
   targetsInput,
 } from '../../../src/core/scenario/scenarios';
 import { prepare, simulateRun, simulateScenario } from '../../../src/core/scenario/simulate';
@@ -69,6 +73,51 @@ describe('the scenario simulator (AFD-114)', () => {
     expect(results[3]?.hosts).toEqual([
       { host: 'h01', expected: 'done', actual: 'gate.failed_hosts' },
     ]);
+  });
+
+  // AFD-504 (R1T6-14): each of these "passed 1 of 1", which opens real runs on a server.
+  it('does not pass a scenario that shows nothing', () => {
+    const good = { name: 'x', inputs: { devices: ['h01'] }, expect: { h01: 'done' } };
+    expect(simulateScenario(LEVELS, good).passed).toBe(true);
+    for (const [s, why] of [
+      [{ ...good, inputs: { devices: [] }, expect: {} }, 'Set inputs.devices'],
+      [{ ...good, expect: {} }, 'Say where each host must end'],
+      [{ ...good, force: { gone: { failed: ['h01'] } } }, 'No step gone'],
+    ] as const) {
+      const r = simulateScenario(LEVELS, s as Scenario);
+      expect(r.passed).toBe(false);
+      expect(r.error).toContain('it says nothing about the flow');
+      expect(r.error).toContain(why);
+    }
+    const summary = simulateRun(LEVELS, good).summary;
+    expect(judge(LEVELS, { ...good, expect: {} }, summary).passed).toBe(false);
+    const file = (flow: string) => ({
+      flow,
+      scenarios: [good, { ...good, name: 'y', expect: {} }],
+    });
+    expect(scenarioError(LEVELS, file('another'), 0)).toContain('This file is for flow another');
+    // One scenario's mistake is its own.
+    expect(scenarioError(LEVELS, file(LEVELS.flow.key), 0)).toBeUndefined();
+    expect(scenarioError(LEVELS, file(LEVELS.flow.key), 1)).toBeDefined();
+  });
+
+  // AFD-504: Ansible fails every host on a run_once step's failure (AFD-469).
+  it("a failure forced on one host of a step that runs once is every host's", () => {
+    const once = parse(
+      completeIds(readFileSync(join(FIX, 'run-once-failure.flow.yaml'), 'utf8'), createIdFactory())
+        .text,
+    ) as FlowDocument;
+    const s = {
+      name: 'h01 fails',
+      inputs: { devices: ['h01', 'h02', 'h03'] },
+      force: { 'once-module': { failed: ['h02'] } },
+      expect: { h01: 'stopped', h02: 'stopped', h03: 'stopped' },
+    };
+    expect(simulateScenario(once, s)).toMatchObject({ passed: true });
+    // With ignore_errors every host goes on, so a failure is not passed round.
+    for (const n of once.nodes)
+      if (n.key === 'once-module' && n.impl?.keywords) n.impl.keywords.ignore_errors = true;
+    expect(simulateScenario(structuredClone(once), s).passed).toBe(false);
   });
 
   it('records a stub failure as the TODO task, with the intent as its message', () => {

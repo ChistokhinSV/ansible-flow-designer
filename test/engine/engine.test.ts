@@ -14,8 +14,10 @@ import { planCommand } from '../../src/core/flow/commands';
 import { completeIds } from '../../src/core/flow/completeIds';
 import { createIdFactory } from '../../src/core/flow/ids';
 import { buildModel } from '../../src/core/flow/model';
+import { scriptFields, withFieldArgument } from '../../src/core/flow/scriptFields';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
+import { launchVars } from '../../src/core/run/launchVars';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -103,6 +105,8 @@ const tries = (run: Run, host: string) =>
     // The step's own task; its routing tasks print nothing.
     .filter((e) => e.event === 'result' && e.host === host && e.task === '[count] Count the tries')
     .map((e) => Number(String((e.out as { stdout?: string } | undefined)?.stdout).split(' ')[0]));
+/** The tasks the run says may still be going on a host. */
+const left = (run: Run) => run.events.filter((e) => e.going).map((e) => e.task);
 /** AFD-66: notes on nodes become comments in the code. */
 /** AFD-281: the Hello sample. */
 const HELLO = 'samples/hello.flow.yaml';
@@ -143,6 +147,58 @@ const todoRuns = (run: Run, key: string, host: string) =>
       e.node === nodeId(SEG, key) &&
       e.task === `[${key}] TODO`,
   ).length;
+/** AFD-502: typed text through every place a value reaches. */
+const TYPED = 'test/fixtures/engine/typed-data.flow.yaml';
+const LOOKUP = "{{ lookup('ansible.builtin.env', 'HOME') }}";
+/** AFD-503, 492: a script with ordinary argparse options, called as its fields are written. */
+const OPTIONS = 'test/fixtures/engine/script-options.flow.yaml';
+const OPTIONS_ARGS = () =>
+  scriptFields(
+    readFileSync(join(CONTENT, 'scripts/options.py'), 'utf8'),
+    'scripts/options.py',
+  ).reduce<string | undefined>(withFieldArgument, undefined) as string;
+const optionsRun = (
+  name: string,
+  given: Record<string, unknown>,
+  want: Record<string, unknown>,
+  more: Partial<Scenario> = {},
+): Scenario => ({
+  name: `script options: ${name}`,
+  flow: OPTIONS,
+  transform: (text) => byKey(text.replace('args: ARGS', `args: ${JSON.stringify(OPTIONS_ARGS())}`)),
+  vars: {
+    devices: ['h01'],
+    target: 't',
+    ...given,
+    want: {
+      target: 't',
+      files: [],
+      text: 'd',
+      count: 3,
+      note: null,
+      short: null,
+      color: true,
+      fast: null,
+      strict: true,
+      tag: null,
+      ports: ['a', 'b'],
+      dry_run: false,
+      ...want,
+    },
+  },
+  root: '../../content',
+  rc: 0,
+  expect: { h01: { ports: ['run.ok_hosts', 'check.ok_hosts'] } },
+  ...more,
+});
+/** Over ssh, through a stand-in that gives a terminal when asked for one, as sshd does. */
+const OVER_SSH: Partial<Scenario> = {
+  env: {
+    ANSIBLE_SSH_EXECUTABLE: '/work/content/scripts/ssh.sh',
+    ANSIBLE_SSH_TRANSFER_METHOD: 'piped',
+  },
+  flags: '-e ansible_connection=ssh',
+};
 const LAB = ['h01', 'h02', 'h03', 'h04', 'h05', 'h06', 'h07'];
 /** AFD-460: an end that stops the run for every host. */
 const STOP_ALL = 'test/fixtures/engine/stop-all.flow.yaml';
@@ -974,7 +1030,10 @@ const SCENARIOS: Scenario[] = [
       poll_case: 'tries',
     },
     expect: { h01: { ports: ['poll.failed_hosts', 'count.ok_hosts'] } },
-    also: (run) => expect(tries(run, 'h01')).toEqual([4]),
+    also: (run) => {
+      expect(tries(run, 'h01')).toEqual([4]);
+      expect(left(run)).toEqual([]);
+    },
   },
   // A try that runs over the timeout given at run time ends the step: no more tries.
   {
@@ -990,7 +1049,11 @@ const SCENARIOS: Scenario[] = [
       poll_case: 'timeout',
     },
     expect: { h01: { ports: ['poll.timeout', 'count.ok_hosts'] } },
-    also: (run) => expect(tries(run, 'h01')).toEqual([1]),
+    also: (run) => {
+      expect(tries(run, 'h01')).toEqual([1]);
+      // AFD-513: the shell it started is still going on the host.
+      expect(left(run)).toEqual(['[poll] Poll until it works']);
+    },
   },
   // AFD-53: two steps set the same fact; each reader gets the step's own value (the assert fails
   // when it reads whichever ran last).
@@ -1168,6 +1231,64 @@ const SCENARIOS: Scenario[] = [
       );
     },
   },
+  // AFD-502 (R1T6-16): a typed lookup was run on the controller, in every step that read it.
+  {
+    name: 'text typed at launch stays as typed in every place it reaches',
+    flow: TYPED,
+    transform: byKey,
+    vars: {
+      devices: ['h01'],
+      text: LOOKUP,
+      items_in: [LOOKUP, `a ${LOOKUP}`],
+      condition: "lookup('ansible.builtin.env', 'HOME') != ''",
+      first: "{{ groups['all'] | first }}",
+    },
+    root: '../../content',
+    rc: 0,
+    expect: {
+      h01: {
+        ports: ['fact.ok_hosts', 'each.ok_hosts', 'which.true', 'guarded.failed_hosts'],
+      },
+    },
+    also: (run) => {
+      const stats = run.events.find((e) => e.event === 'stats') as { custom?: unknown } | undefined;
+      expect(Object.values(recordedSummaries(stats?.custom))).toEqual([`Text ${LOOKUP}`]);
+    },
+  },
+  optionsRun('nothing given but what is needed, no #! line', {}, {}),
+  optionsRun(
+    'values that begin with a dash, spaces, quotes, templates, several values',
+    {
+      target: '-t',
+      files: ['-x', '1 2'],
+      text: '--dry-run',
+      count: -5,
+      note: `it's "q" $HOME ${LOOKUP}`,
+      short: '-s=1',
+      color: false,
+      fast: true,
+      strict: false,
+      tag: ['--a', 'b c'],
+      ports: ['1', '2 3'],
+      dry_run: true,
+    },
+    {
+      target: '-t',
+      files: ['-x', '1 2'],
+      text: '--dry-run',
+      count: -5,
+      note: `it's "q" $HOME ${LOOKUP}`,
+      short: '-s=1',
+      color: false,
+      fast: true,
+      strict: false,
+      tag: ['--a', 'b c'],
+      ports: ['1', '2 3'],
+      dry_run: true,
+    },
+  ),
+  // AFD-492 (R1T8-10): with a terminal the message was part of the output, and no JSON was read.
+  optionsRun('a message on standard error over ssh', { fast: false }, { fast: false }, OVER_SSH),
   // AFD-341: the values each step's inputs had, per host: recorded, redacted, cut, limited, off.
   {
     name: 'record inputs: values per host, secrets as placeholders, long values cut',
@@ -1305,12 +1426,18 @@ function generate(s: Scenario): GenerateResult {
 
 /** Merges the set_stats data of a segment's run into the next segment's extra vars (AFD-11). */
 const CARRY = `import json, sys
+def marked(v):
+    if isinstance(v, str):
+        return v if v.lower() in ("true", "false") else {"__ansible_unsafe": v}
+    if isinstance(v, list):
+        return [marked(x) for x in v]
+    return {k: marked(x) for k, x in v.items()} if isinstance(v, dict) else v
 events, given, out = sys.argv[1:4]
 data = json.load(open(given))
 for line in open(events):
     e = json.loads(line)
     if e.get("event") == "stats" and e.get("custom"):
-        data.update(e["custom"])
+        data.update(marked(e["custom"]))
 json.dump(data, open(out, "w"))
 `;
 
@@ -1323,9 +1450,11 @@ function stage(dir: string): GenerateResult[] {
     const sdir = join(dir, `s${i}`);
     mkdirSync(join(sdir, 'generated'), { recursive: true });
     for (const f of result.files) writeFileSync(join(sdir, 'generated', f.name), f.text);
-    writeFileSync(join(sdir, 'vars.json'), JSON.stringify(s.vars));
+    // AFD-502: as a run hands them over: data, not templates.
+    const vars = JSON.stringify(launchVars(scenarioDoc(s), s.vars));
+    writeFileSync(join(sdir, 'vars.json'), vars);
     if (s.chain) {
-      writeFileSync(join(sdir, 'vars-0.json'), JSON.stringify(s.vars));
+      writeFileSync(join(sdir, 'vars-0.json'), vars);
       s.chain.forEach((name, k) => {
         const file = result.segments?.find((g) => g.name === name)?.file;
         if (!file) throw new Error(`${s.name}: no segment ${name}`);

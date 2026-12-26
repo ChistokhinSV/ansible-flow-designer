@@ -12,7 +12,13 @@ import {
   type ScalarTag,
   visit,
 } from 'yaml';
-import { ansibleScalar, isPlainScalar, readAsAnsible } from '../yaml/ansible';
+import {
+  ansibleScalar,
+  isMergeKey,
+  isPlainScalar,
+  readAsAnsible,
+  readMergeKeys,
+} from '../yaml/ansible';
 import { VAULT } from './secrets';
 
 /** Files by repository path (forward slashes, no leading slash). */
@@ -91,6 +97,7 @@ export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIB
 export function parseAnsible(text: string): { value: Plain; error?: string; inexact?: string[] } {
   const lineCounter = new LineCounter();
   const doc = parseDocument(text, { lineCounter, customTags: [vault, unsafe], uniqueKeys: false });
+  if (!doc.errors.length) readMergeKeys(doc, text);
   if (doc.errors.length) return { value: null, error: doc.errors[0]?.message.split('\n')[0] };
   readAsAnsible(doc.contents, doc);
   const inexact: string[] = [];
@@ -137,9 +144,9 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
             ? String(pair.key.value)
             : String(pair.key);
         const value = plain(pair.value, depth + 1, aliased);
-        if (key === '<<') {
-          for (const m of Array.isArray(value) ? value : [value])
-            if (m && typeof m === 'object' && !Array.isArray(m)) merged.push(m as PlainMap);
+        if (isMergeKey(pair.key)) {
+          // The first of a list wins, and a later `<<` over an earlier one.
+          merged.unshift(...((Array.isArray(value) ? value : [value]) as PlainMap[]));
         } else set(out, key, value);
       }
       for (const m of merged)
@@ -201,6 +208,9 @@ export interface AnsibleConfig {
   dir: string;
   rolesPath: string[];
   collectionsPath: string[];
+  /** The folders of the repository's own modules and action plugins (`library`, `action_plugins`). */
+  libraryPath?: string[];
+  actionPluginsPath?: string[];
   /** `explicit`: plays gather facts only when they ask. */
   gathering?: string;
 }
@@ -228,6 +238,8 @@ export function parseConfig(text: string, dir: string): AnsibleConfig {
     dir,
     rolesPath: paths(values.roles_path),
     collectionsPath: paths(values.collections_path ?? values.collections_paths),
+    libraryPath: paths(values.library),
+    actionPluginsPath: paths(values.action_plugins),
     gathering: values.gathering?.toLowerCase(),
   };
 }

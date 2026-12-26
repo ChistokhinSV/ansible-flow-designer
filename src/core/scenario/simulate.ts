@@ -17,6 +17,7 @@ import {
   judge,
   type Scenario,
   type ScenarioResult,
+  scenarioError,
   scenarioHosts,
   type Unsupported,
 } from './scenarios';
@@ -123,6 +124,24 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
     const list = (s.force?.[step.key] as Record<string, unknown> | undefined)?.[outcome];
     return new Set(Array.isArray(list) ? (list as string[]) : []);
   };
+  /** AFD-504: forced on a host here; a step that runs once passes it on to all of them. */
+  const forcedHere = (
+    step: PlanStep & { kind: 'task' | 'target' },
+    outcome: string,
+    hosts: string[],
+  ) => {
+    const set = forced(step, outcome);
+    const shared =
+      step.once && (step.once.failure || outcome === 'unreachable' || outcome === 'unchanged');
+    if (!shared || !hosts.some((h) => set.has(h))) return set;
+    if (step.serial || step.attribute !== step.node)
+      needs.push({
+        code: 'run-once-batches',
+        node: step.node,
+        message: `${step.label} runs once per batch: which hosts share its result is Ansible's`,
+      });
+    return new Set(hosts);
+  };
   const keyOf = (step: PlanStep) => step.key.split('/').at(-1) as string;
   /** Every host of a play fails without rescue: Ansible stops the playbook there. */
   const abort = (step: PlanStep, hosts: string[], task: string, msg: (h: string) => string) => {
@@ -151,10 +170,13 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             node: step.node,
             message: `${step.label} has serial and max_fail_percentage: the limit is checked per batch`,
           });
+        const timedOut = forcedHere(step, 'timeout', hosts);
         const failing = new Set([
-          ...forced(step, 'failed'),
-          ...(p.timeout ? forced(step, 'timeout') : []),
+          ...forcedHere(step, 'failed', hosts),
+          ...(p.timeout ? timedOut : []),
         ]);
+        const unreachable = forcedHere(step, 'unreachable', hosts);
+        const unchanged = forcedHere(step, 'unchanged', hosts);
         // AFD-144: what max_fail_percentage counts: the hosts this step fails, unreachable included.
         let failedHere = 0;
         for (const h of hosts) {
@@ -165,11 +187,11 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
               status: 'failed',
               msg: step.todo,
             });
-            add(p.timeout && forced(step, 'timeout').has(h) ? p.timeout : p.failed_hosts, h);
-          } else if (p.unreachable && forced(step, 'unreachable').has(h)) {
+            add(p.timeout && timedOut.has(h) ? p.timeout : p.failed_hosts, h);
+          } else if (p.unreachable && unreachable.has(h)) {
             failedHere++;
             add(p.unreachable, h);
-          } else if (p.unchanged && forced(step, 'unchanged').has(h)) add(p.unchanged, h);
+          } else if (p.unchanged && unchanged.has(h)) add(p.unchanged, h);
           else add(p.ok_hosts, h);
           if (p.always) add(p.always, h);
         }
@@ -249,9 +271,10 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             message: `${step.label} runs on ${step.pattern}, a pattern the simulator cannot read`,
           });
         const target = matched ?? [];
+        const late = forcedHere(step, 'timeout', target);
         const failing = new Set([
-          ...forced(step, 'failed'),
-          ...(p.timeout ? forced(step, 'timeout') : []),
+          ...forcedHere(step, 'failed', target),
+          ...(p.timeout ? late : []),
         ]);
         const done = new Set<string>();
         let timedOut = 0;
@@ -264,7 +287,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
               status: 'failed',
               msg: step.todo,
             });
-            if (p.timeout && forced(step, 'timeout').has(t)) timedOut++;
+            if (p.timeout && late.has(t)) timedOut++;
           }
         }
         const missed = target.length - done.size;
@@ -338,9 +361,11 @@ function dedupe(list: Unsupported[]): Unsupported[] {
 
 /** A scenario judged on the simulation: pass or fail as the Ansible stub run would say. */
 export function simulateScenario(doc: FlowDocument, s: Scenario): ScenarioResult {
+  // AFD-504: a scenario with mistakes in it (no hosts, nothing expected) proves nothing.
+  const wrong = scenarioError(doc, { scenarios: [s] }, 0);
   const sim = simulateRun(doc, s);
   return {
-    ...judge(doc, s, sim.summary, sim.error),
+    ...judge(doc, s, sim.summary, wrong ?? sim.error),
     engine: 'simulated',
     ...(sim.needsAnsible.length ? { needsAnsible: sim.needsAnsible } : {}),
   };

@@ -4,6 +4,7 @@
 // its line. Pure: text in, entries out. What a file means is still Ansible's to say; this only
 // finds names.
 import { isMap, isScalar, LineCounter, parseDocument, type YAMLMap } from 'yaml';
+import { nodeOf, pairsOf, readMergeKeys, uniqueKeys } from '../yaml/ansible';
 
 /** What an inventory source is, by how Ansible's inventory plugins take it. */
 export type SourceKind =
@@ -89,10 +90,24 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
   return out;
 }
 
-/** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
-export function yamlEntries(file: string, text: string): OriginEntry[] {
+interface YamlSource {
+  lines: LineCounter;
+  doc: ReturnType<typeof parseDocument>;
+}
+
+function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines });
+  const doc = parseDocument(text, { lineCounter: lines, uniqueKeys });
+  if (!doc.errors.length) readMergeKeys(doc, text);
+  return { lines, doc };
+}
+
+/** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
+export function yamlEntries(
+  file: string,
+  text: string,
+  { lines, doc }: YamlSource = yamlSource(text),
+): OriginEntry[] {
   const out: OriginEntry[] = [];
   const lineOf = (node: unknown): number => {
     const at = (node as { range?: [number, number, number] } | null)?.range?.[0];
@@ -103,19 +118,21 @@ export function yamlEntries(file: string, text: string): OriginEntry[] {
   const walk = (groups: YAMLMap, depth: number) => {
     // A group inside itself, however it is written, is not followed forever.
     if (depth > 32) return;
-    for (const pair of groups.items) {
+    for (const pair of pairsOf(groups)) {
       const group = keyName(pair.key);
+      const held = nodeOf(pair.value);
       if (!group) continue;
       out.push({ type: 'group', name: group, file, line: lineOf(pair.key) });
-      if (!isMap(pair.value)) continue;
-      for (const part of pair.value.items) {
+      if (!isMap(held)) continue;
+      for (const part of pairsOf(held)) {
         const what = keyName(part.key);
-        if (what === 'hosts' && isMap(part.value))
-          for (const host of part.value.items) {
+        const names = nodeOf(part.value);
+        if (what === 'hosts' && isMap(names))
+          for (const host of pairsOf(names)) {
             const name = keyName(host.key);
             if (name) out.push({ type: 'host', name, group, file, line: lineOf(host.key) });
           }
-        else if (what === 'children' && isMap(part.value)) walk(part.value, depth + 1);
+        else if (what === 'children' && isMap(names)) walk(names, depth + 1);
       }
     }
   };
@@ -141,9 +158,11 @@ const scalarText = (node: unknown): string => {
  * only in a warning of its own. The usual one is a value where a mapping belongs (a host given
  * its address directly). Found here so the view can point at the line.
  */
-export function yamlProblems(file: string, text: string): InventoryProblem[] {
-  const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines });
+export function yamlProblems(
+  file: string,
+  text: string,
+  { lines, doc }: YamlSource = yamlSource(text),
+): InventoryProblem[] {
   const at = (node: unknown): number => {
     const start = (node as { range?: [number, number, number] } | null)?.range?.[0];
     return start === undefined ? 0 : lines.linePos(start).line - 1;
@@ -156,7 +175,8 @@ export function yamlProblems(file: string, text: string): InventoryProblem[] {
   if (out.length) return out;
   const name = (key: unknown) => (isScalar(key) ? String(key.value) : '?');
   const empty = (v: unknown) => v === null || v === undefined || (isScalar(v) && v.value === null);
-  const group = (key: unknown, value: unknown, depth: number) => {
+  const group = (key: unknown, given: unknown, depth: number) => {
+    const value = nodeOf(given);
     if (empty(value) || depth > 32) return;
     if (!isMap(value)) {
       out.push({
@@ -166,8 +186,9 @@ export function yamlProblems(file: string, text: string): InventoryProblem[] {
       });
       return;
     }
-    for (const part of value.items) {
+    for (const part of pairsOf(value)) {
       const what = name(part.key);
+      const under = nodeOf(part.value);
       if (!['hosts', 'vars', 'children'].includes(what)) {
         out.push({
           file,
@@ -176,32 +197,35 @@ export function yamlProblems(file: string, text: string): InventoryProblem[] {
         });
         continue;
       }
-      if (empty(part.value)) continue;
-      if (!isMap(part.value)) {
+      if (empty(under)) continue;
+      if (!isMap(under)) {
         out.push({
           file,
           line: at(part.key),
-          message: `${what} of ${name(key)} is a ${isScalar(part.value) ? 'value' : 'list'}: write ${what === 'vars' ? 'name: value' : 'each name as a key'} under it`,
+          message: `${what} of ${name(key)} is a ${isScalar(under) ? 'value' : 'list'}: write ${what === 'vars' ? 'name: value' : 'each name as a key'} under it`,
         });
         continue;
       }
       if (what === 'hosts')
-        for (const host of part.value.items)
-          if (!empty(host.value) && !isMap(host.value))
+        for (const host of pairsOf(under)) {
+          const vars = nodeOf(host.value);
+          if (!empty(vars) && !isMap(vars))
             out.push({
               file,
               line: at(host.key),
-              message: isScalar(host.value)
-                ? `${name(host.key)} has the value ${scalarText(host.value)}: a host's variables go under it, so its address is written as ansible_host: ${scalarText(host.value)} on the next line, indented`
+              message: isScalar(vars)
+                ? `${name(host.key)} has the value ${scalarText(vars)}: a host's variables go under it, so its address is written as ansible_host: ${scalarText(vars)} on the next line, indented`
                 : `${name(host.key)} has a list: a host's variables go under it as name: value`,
             });
+        }
       if (what === 'children')
-        for (const child of part.value.items) group(child.key, child.value, depth + 1);
+        for (const child of pairsOf(under)) group(child.key, child.value, depth + 1);
     }
   };
   if (doc.contents && !isMap(doc.contents))
     out.push({ file, line: 0, message: 'The inventory is not a mapping of groups (all: …)' });
-  else if (isMap(doc.contents)) for (const top of doc.contents.items) group(top.key, top.value, 0);
+  else if (isMap(doc.contents))
+    for (const top of pairsOf(doc.contents)) group(top.key, top.value, 0);
   return out;
 }
 
@@ -230,7 +254,10 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
     if (section === 'vars' && !t.includes('='))
       out.push({ file, line, message: `${t}: a variable is written name=value` });
     if (section !== 'hosts') return;
-    const words = t.replace(/\s+#.*$/, '').match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+    // A comment starts at a `#` outside quotes, as Ansible reads the line.
+    const all = t.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+    const comment = all.findIndex((w) => w.startsWith('#'));
+    const words = comment < 0 ? all : all.slice(0, comment);
     const bad = words.slice(1).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
     if (bad)
       out.push({
@@ -242,16 +269,35 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
   return out;
 }
 
-export function sourceProblems(file: string, text: string, kind: SourceKind): InventoryProblem[] {
+/** The entries of a source and what Ansible refuses in it, from one parse (AFD-485). */
+export function readSource(
+  file: string,
+  text: string,
+  kind: SourceKind,
+): { entries: OriginEntry[]; problems: InventoryProblem[] } {
+  const orNone = <T>(read: () => T[]): T[] => {
+    try {
+      return read();
+    } catch {
+      return [];
+    }
+  };
+  if (kind === 'ini')
+    return {
+      entries: orNone(() => iniEntries(file, text)),
+      problems: orNone(() => iniProblems(file, text)),
+    };
+  if (kind !== 'yaml') return { entries: [], problems: [] };
+  let source: YamlSource;
   try {
-    return kind === 'yaml'
-      ? yamlProblems(file, text)
-      : kind === 'ini'
-        ? iniProblems(file, text)
-        : [];
+    source = yamlSource(text);
   } catch {
-    return [];
+    return { entries: [], problems: [] };
   }
+  return {
+    entries: orNone(() => yamlEntries(file, text, source)),
+    problems: orNone(() => yamlProblems(file, text, source)),
+  };
 }
 
 export function sourceEntries(file: string, text: string, kind: SourceKind): OriginEntry[] {

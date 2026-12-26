@@ -1,8 +1,9 @@
 // AFD-443: the variables a flow says are set outside it (flow.external_vars): the inventory, extra
 // vars, a credential. Until now only the unknown-variable fix or a text editor wrote them. A name
 // here is known to every step, so reading it raises no unknown-variable problem.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { run } from '../actions';
+import { TypedNote, useTyped } from '../typed';
 import { Fold } from './Fold';
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -12,7 +13,7 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
   const [name, setName] = useState('');
   const [where, setWhere] = useState('');
   const set = (patch: Record<string, string | null>) =>
-    void run({ kind: 'updateFlow', patch: { external_vars: patch } });
+    run({ kind: 'updateFlow', patch: { external_vars: patch } });
   const taken = names.includes(name.trim());
   const problem =
     name.trim() === ''
@@ -25,7 +26,12 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
   const add = () => {
     const n = name.trim();
     if (!n || problem) return;
-    set({ [n]: where.trim() || 'set at run time' });
+    void set({ [n]: where.trim() || 'set at run time' }).then((ack) => {
+      // AFD-505: refused: what was typed comes back, to be added again.
+      if (ack.ok) return;
+      setName((now) => now || name);
+      setWhere((now) => now || where);
+    });
     setName('');
     setWhere('');
   };
@@ -43,13 +49,13 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
         {names.map((n) => (
           <div key={n} className="afd-list-row" data-external-var={n}>
             <span className="mono afd-freevar-name">{n}</span>
-            <Where name={n} value={vars?.[n] ?? ''} onCommit={(v) => set({ [n]: v })} />
+            <Where name={n} value={vars?.[n] ?? ''} onCommit={(v) => void set({ [n]: v })} />
             <button
               type="button"
               className="icon"
               aria-label={`Remove ${n}`}
               title={`Remove ${n}`}
-              onClick={() => set({ [n]: null })}
+              onClick={() => void set({ [n]: null })}
             >
               <span className="codicon codicon-close" aria-hidden="true" />
             </button>
@@ -96,25 +102,29 @@ function Where({
   value: string;
   onCommit(v: string): void;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const commit = () => {
-    if (draft.trim() !== value) onCommit(draft);
+  const typed = useTyped(`Where ${name} is set`, value);
+  const draft = typed.text;
+  const commit = (opts?: { retry?: boolean; mine?: boolean }) => {
+    if (draft.trim() === value) typed.revert();
+    else typed.save(onCommit, opts);
   };
   return (
-    <input
-      className="afd-input"
-      aria-label={`Where ${name} is set`}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          setDraft(value);
-        }
-      }}
-    />
+    <>
+      <input
+        className="afd-input"
+        aria-label={`Where ${name} is set`}
+        value={draft}
+        onChange={(e) => typed.change(e.target.value)}
+        onBlur={() => commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit({ retry: true });
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            typed.revert();
+          }
+        }}
+      />
+      <TypedNote typed={typed} save={() => commit({ mine: true })} />
+    </>
   );
 }

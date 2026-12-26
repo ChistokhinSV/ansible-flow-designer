@@ -1241,7 +1241,7 @@ function RunEnds({
               className={h.recovery === 'verified' ? '' : 'tone-warn'}
             >
               <span className="mono">{h.name}</span>: {recoveryText(h)}
-              {h.end ? ` · ended at ${h.end.title}` : ''}
+              {h.end ? ` · ended at ${(h.ends ?? [h.end]).map((e) => e.title).join(' and ')}` : ''}
             </li>
           ))}
         </ul>

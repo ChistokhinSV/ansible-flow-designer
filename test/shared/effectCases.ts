@@ -157,6 +157,10 @@ const inside = (impl: ImplBinding = sh('true')) => ({
   impl: undefined,
   steps: [{ key: 'probe', impl }],
 });
+/** A module that says whether it changed the host: here it always did. */
+const touch = (keywords?: Record<string, unknown>) =>
+  mod('file', { path: '/tmp/afd-x', state: 'touch' }, keywords);
+const look = () => mod('stat', { path: '/tmp' });
 /** A step that is only a stop on the way: `break` needs a step whose ok_hosts lead past it. */
 const recovery = (over: Partial<Step>, more: Step[] = []) =>
   flow([breaks(), undo(), checks('recovery', over), ...more]);
@@ -262,6 +266,448 @@ export const EFFECT_CASES: EffectCase[] = [
     file: 'change-ignored',
     doc: flow([change(), checks('change', inside(sh('exit 3', { ignore_errors: true })))]),
     hosts: all('unknown'),
+  },
+  // AFD-509: a check that changed the host itself.
+  {
+    name: 'a check that changes the host, and nothing else',
+    file: 'check-changes',
+    doc: flow([checks('change', { impl: touch() })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change, then a check that changes the host again',
+    file: 'change-check-changes',
+    doc: flow([change(), checks('change', { impl: touch() })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check whose module changes the host and is told to say it did not',
+    file: 'check-changes-quietly',
+    doc: flow([change(), checks('change', { impl: touch({ changed_when: false }) })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a role: it looks, then changes the host',
+    file: 'role-looks-changes',
+    doc: flow([change(), checks('change', { impl: role('looks_changes') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a role: it changes the host, then looks',
+    file: 'role-changes-looks',
+    doc: flow([change(), checks('change', { impl: role('changes_looks') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role whose handler changes the host after its last look',
+    file: 'role-handler',
+    doc: flow([change(), checks('change', { impl: role('handled') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a subflow: it looks, then runs a command',
+    file: 'subflow-looks-changes',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: undefined,
+        steps: [
+          { key: 'look', impl: look() },
+          { key: 'again', impl: sh('true') },
+        ],
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a subflow: it runs a command, then looks',
+    file: 'subflow-changes-looks',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: undefined,
+        steps: [
+          { key: 'again', impl: sh('true') },
+          { key: 'look', impl: look() },
+        ],
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a playbook whose last play changes the hosts',
+    file: 'playbook-looks-changes',
+    doc: flow([change(), checks('change', { impl: playbook('playbooks/looks_changes.yml') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a playbook whose last play looks at the hosts',
+    file: 'playbook-changes-looks',
+    doc: flow([change(), checks('change', { impl: playbook('playbooks/changes_looks.yml') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a rolling subflow whose check changes the hosts',
+    file: 'rolling-check-changes',
+    doc: flow([
+      {
+        key: 'batches',
+        settings: { rolling: 1 },
+        steps: [change(), checks('change', { impl: touch() })],
+      },
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a recovery check that changes the hosts itself',
+    file: 'recovery-changes',
+    doc: recovery({ impl: touch() }),
+    hosts: all('unknown', 'not verified'),
+  },
+  {
+    name: 'a check that changed the hosts, then another that looked',
+    file: 'check-changes-checked',
+    doc: flow([
+      change(),
+      checks('change', { impl: touch() }),
+      { ...checks('change', { impl: look() }), key: 'second' },
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role of commands said to change nothing',
+    file: 'role-commands',
+    doc: flow([change(), checks('change', { impl: role('commands') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that is a role: facts, one command, an assert',
+    file: 'role-asserts',
+    doc: flow([change(), checks('change', { impl: role('asserts') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check left running in the background and waited for',
+    file: 'check-awaited',
+    doc: flow([change(), checks('change', { impl: role('awaited') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check left running in the background',
+    file: 'check-background',
+    doc: flow([change(), checks('change', { impl: sh('sleep 1', { async: 60, poll: 0 }) })]),
+    hosts: all('unknown'),
+  },
+  // AFD-509: what a check does on another machine is neither its look nor its change.
+  {
+    name: 'a check that changes the host, then looks at the controller',
+    file: 'check-looks-elsewhere',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_away') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then writes a report on the controller',
+    file: 'check-reports',
+    doc: flow([change(), checks('change', { impl: role('looks_reports') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check whose report on the controller comes first',
+    file: 'check-reports-first',
+    doc: flow([change(), checks('change', { impl: role('reports_looks') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that only writes a file on the controller',
+    file: 'check-only-reports',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then runs a command on the controller',
+    file: 'check-command-away',
+    doc: flow([change(), checks('change', { impl: role('looks_command_away') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that asks the device from the controller',
+    file: 'check-asks-away',
+    doc: flow([change(), checks('change', { impl: role('changes_asks_away') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that fetches a file',
+    file: 'check-fetches',
+    doc: flow([
+      change(),
+      checks('change', { impl: mod('fetch', { src: '/etc/hosts', dest: '/tmp/afd-got/' }) }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that shows what a change would do',
+    file: 'check-shows',
+    doc: flow([
+      change(),
+      checks('change', {
+        impl: mod('file', { path: '/tmp/afd-z', state: 'touch' }, { check_mode: true }),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  // These hosts are not the controller: their connection is not a local one (AFD-509).
+  {
+    name: 'a check that changes the hosts, then looks over a local connection',
+    file: 'check-looks-here',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_here') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then writes a report over a local connection',
+    file: 'check-reports-here',
+    doc: flow([change(), checks('change', { impl: role('looks_reports_here') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check that only looks at the controller',
+    file: 'check-only-elsewhere',
+    doc: flow([
+      change(),
+      checks('change', { impl: mod('stat', { path: '/tmp' }, { delegate_to: 'localhost' }) }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then pings them',
+    file: 'check-pings',
+    doc: flow([change(), checks('change', { impl: role('changes_pings') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then only waits',
+    file: 'check-waits',
+    doc: flow([change(), checks('change', { impl: role('changes_waits') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that looks, then changes the hosts by their addresses',
+    file: 'check-changes-address',
+    doc: flow([change(), checks('change', { impl: role('looks_changes_address') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that changes the hosts, then looks at them by their addresses',
+    file: 'check-looks-address',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_address') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a command for each host from one of them, that fails on one',
+    file: 'loop-item-fails',
+    doc: flow([change('change', { impl: role('spreads') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a file written on another host by its address',
+    file: 'changes-other-address',
+    doc: flow([change('change', { impl: role('writes_other') })]),
+    hosts: { 'fw-01': ['none expected'], 'fw-02': ['none expected'], 'fw-03': ['unknown'] },
+  },
+  {
+    name: 'a report on the controller and nothing else',
+    file: 'only-report',
+    doc: flow([
+      change('change', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('none expected'),
+  },
+  {
+    name: 'a report on the controller after the check',
+    file: 'report-after-check',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('report', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check whose role says it connects to the controller',
+    file: 'check-looks-by-var',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_by_var') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that sets the controller as its connection, then looks',
+    file: 'check-looks-by-fact',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_by_fact') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change on the hosts by a role whose variable wins over connection: local',
+    file: 'changes-by-var',
+    doc: flow([change(), checks('change'), change('more', { impl: role('writes_by_var') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a report over a loop of the controller alone, after the check',
+    file: 'check-reports-loop',
+    doc: flow([change(), checks('change', { impl: role('looks_reports_loop') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a report on the controller, which is one of the hosts',
+    file: 'controller-managed',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: { 'fw-01': ['verified'], 'fw-02': ['verified'], 'fw-03': ['unknown'] },
+  },
+  {
+    name: 'a change from another host by a second name of the device',
+    file: 'changes-alias',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'fw-02', when: "inventory_hostname == 'fw-03'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a change on a machine by a name the inventory does not have',
+    file: 'changes-unknown-name',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'device.example.com', run_once: true },
+        ),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change that another address in the task sends to another host',
+    file: 'changes-task-address',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { vars: { ansible_host: '192.0.2.13' }, when: "inventory_hostname == 'fw-01'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['verified'], 'fw-02': ['verified'], 'fw-03': ['unknown'] },
+  },
+  {
+    name: 'a copy to a backup server the inventory does not have, after the check',
+    file: 'backup-server',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'backup.example.com' },
+        ),
+      }),
+    ]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a change by the name the controller has for the address of a host',
+    file: 'changes-dns-name',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'edge.example.com', when: "inventory_hostname == 'fw-03'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a change on a device under its second name, by that name itself',
+    file: 'changes-alias-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a check that looks, then writes in a loop and says it changes nothing',
+    file: 'check-loop-quiet',
+    doc: flow([change(), checks('change', { impl: role('looks_loop_quiet') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check over a network connection its role sets, then a report on the controller',
+    file: 'check-network-reports',
+    doc: flow([change(), checks('change', { impl: role('network_look_reports') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a check over a network connection that looks at a file, which is on the controller',
+    file: 'check-network-file',
+    doc: flow([change(), checks('change', { impl: role('network_look_file') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that is a subflow: it looks, then writes a report on the controller',
+    file: 'subflow-reports',
+    doc: flow([
+      change(),
+      {
+        ...checks('change'),
+        impl: undefined,
+        steps: [
+          { key: 'see', impl: look() },
+          {
+            key: 'report',
+            impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+          },
+        ],
+      },
+    ]),
+    hosts: all('verified'),
   },
   // AFD-484
   {

@@ -392,6 +392,9 @@ async function placeFor(
   return picked?.place;
 }
 
+const VALUE_HELP =
+  'A number, true or false, a list [a, b] or a mapping {k: v}. Anything else is text, 0644 and no too.';
+
 async function setVar(
   ctx: EditContext,
   target: { host?: string; group?: string },
@@ -420,12 +423,7 @@ async function addVar(ctx: EditContext, item?: EditTarget) {
     known.includes(v) ? `${v} is set already: edit its value` : varNameProblem(v),
   );
   if (!key) return false;
-  const typed = await ask(
-    `${name}: ${key.trim()}`,
-    'The value, as it would be in YAML: text, a number, true or false, a list [a, b], a mapping {k: v}.',
-    '',
-    () => undefined,
-  );
+  const typed = await ask(`${name}: ${key.trim()}`, VALUE_HELP, '', () => undefined);
   if (typed === undefined) return false;
   const place = await placeFor(files, target);
   return place ? setVar(ctx, target, key.trim(), parseValue(typed), place) : false;
@@ -443,12 +441,7 @@ async function editVar(ctx: EditContext, item?: EditTarget) {
   }
   const target = targetOf(item);
   const name = (target.host ?? target.group) as string;
-  const typed = await ask(
-    `${name}: ${v.key}`,
-    'The value, as it would be in YAML: text, a number, true or false, a list [a, b], a mapping {k: v}.',
-    showValue(v),
-    () => undefined,
-  );
+  const typed = await ask(`${name}: ${v.key}`, VALUE_HELP, showValue(v), () => undefined);
   // Left as it was shown: the text "no" stays text, and is not read as the word no.
   if (typed === undefined || typed === showValue(v)) return false;
   const file = files.varFiles.find((f) => f.path === v.file);
@@ -456,7 +449,7 @@ async function editVar(ctx: EditContext, item?: EditTarget) {
     ctx,
     target,
     v.key,
-    parseValue(typed),
+    parseValue(typed, v.value),
     v.inline || !file ? { inline: true } : { file: file.path, text: file.text },
   );
 }

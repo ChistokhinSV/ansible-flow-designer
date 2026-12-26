@@ -117,6 +117,14 @@ interface StepBase {
   stops?: Record<string, Ulid>;
 }
 
+/**
+ * AFD-504: a step whose binding runs once for all its hosts: an outcome forced on one of them is
+ * every host's, as the one result is in a run. `failure`: the failure too (no ignore_errors).
+ */
+export interface RunOnce {
+  failure: boolean;
+}
+
 export type PlanStep =
   | (StepBase & {
       kind: 'task';
@@ -124,6 +132,7 @@ export type PlanStep =
       todo: string;
       /** max_fail_percentage: the limit, against the hosts this step fails (AFD-144). */
       maxFail?: { limit: number };
+      once?: RunOnce;
     })
   | (StepBase & { kind: 'decision' })
   | (StepBase & { kind: 'approval' })
@@ -145,6 +154,7 @@ export type PlanStep =
       pattern: string;
       todo: string;
       maxFail?: number;
+      once?: RunOnce;
     });
 
 export interface Engine {

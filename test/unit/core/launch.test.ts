@@ -188,6 +188,29 @@ describe('readFields', () => {
     });
   });
 
+  it('a text nobody edited runs byte for byte (AFD-512)', () => {
+    const inputs = {
+      cert: { type: 'string', default: '-----BEGIN-----\nabc\n-----END-----\n' },
+      lead: { type: 'string', default: '  lead' },
+      any: { type: 'any', default: ' x ' },
+      sites: { type: 'list', default: "{{ groups['web'] }}" },
+      count: { type: 'integer', default: '3' },
+    };
+    const fields = launchFields({ flow: { inputs } } as unknown as FlowDocument, {}, false);
+    const values = Object.fromEntries(Object.entries(inputs).map(([n, f]) => [n, f.default]));
+    const asShown = Object.fromEntries(fields.map((f) => [f.name, f.text]));
+    for (const texts of [{}, asShown])
+      expect(readFields(fields, texts)).toEqual({ inputs: { ...values, count: 3 } });
+    // Taking the spaces out, or a line of the text, is an edit.
+    const edited = { lead: 'lead', cert: 'abc\n', any: ' y', sites: 'a, b' };
+    expect(readFields(fields, edited)).toEqual({
+      inputs: { ...edited, count: 3, sites: ['a', 'b'] },
+    });
+    // Typed on one line, spaces round a text are not meant; several lines are kept whole.
+    expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    expect(parseInput('string', 'a\nb\n')).toEqual({ value: 'a\nb\n' });
+  });
+
   it('checkInputs counts the hosts while other fields are empty; only a host list holds it (AFD-91)', () => {
     // Round 2 (S5): devices set, ntp_servers still empty.
     expect(checkInputs(fields, { timezone: 'UTC', devices: 'lab' })).toEqual({

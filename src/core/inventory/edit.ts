@@ -5,11 +5,20 @@
 //
 // What is not written as plain names is not edited: a host that is one of a range (`sw[01:10]`),
 // a dynamic source, an anchor or alias. The error says so, and the file opens as text instead.
-import { parseAnsibleValue, stringifyAnsible } from '../yaml/ansible';
+import { type Document, isMap } from 'yaml';
+import {
+  nodeOf,
+  pairsOf,
+  parseAnsible,
+  parseAnsibleValue,
+  plainOf,
+  stringifyAnsible,
+} from '../yaml/ansible';
 import { deleteKey, renameKey, setIn } from '../yaml/ops';
 import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
+import { typedValue } from '../yaml/typed';
 import { expandRange, isStatic, type SourceKind } from './origins';
 
 export interface InventoryFile {
@@ -97,9 +106,22 @@ function iniLines(text: string): IniLine[] {
 
 /**
  * A comment after a host and its variables. Only `#` starts one there: `;` is a comment at the
- * start of a line, and after a host Ansible reads it as a (broken) variable.
+ * start of a line, and after a host Ansible reads it as a (broken) variable. With the space before
+ * it; a `#` inside quotes is part of the value.
  */
-const HOST_COMMENT = /\s+#.*$/;
+function hostComment(raw: string): string {
+  let quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i] as string;
+    if (quote) {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === quote) quote = '';
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '#' && /\s/.test(raw[i - 1] ?? ''))
+      return raw.slice(raw.slice(0, i).trimEnd().length);
+  }
+  return '';
+}
 
 const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
@@ -146,14 +168,57 @@ function iniAdd(
   return out;
 }
 
-/** A value on an INI line: plain when it can be, quoted when it has spaces or a comment sign. */
-function iniValue(value: unknown): string | undefined {
+// AFD-507: Ansible reads an INI value as a Python literal when it is one: 0x1F is 31, `1,2` a list
+// and True a yes, while true, no, 0644 and 23:00 are text. On a host's line it takes the quotes off
+// first, so text that looks like a literal needs quotes inside the quotes there.
+const PY_ATOM = String.raw`(?:[-+]*(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][-+]?\d+)?[jJ]?)|None|True|False|[bBrRuU]{0,2}(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"))`;
+const PY_WORD = new RegExp(`^${PY_ATOM}(?:\\s*,\\s*${PY_ATOM})*\\s*,?$`);
+const PY_COLLECTION = new RegExp(`^[[{(](?:${PY_ATOM}|[\\s,:[\\]{}()])*[\\]})]$`);
+const PY_COMPLEX = /^[-+.\d_eE\s]+[jJ]$/;
+const pyLiteral = (text: string): boolean => {
+  // Python's own comment too: `5 # five` is 5.
+  const s = text.replace(/\s*#.*$/, '').trim();
+  return (
+    (PY_WORD.test(s) || PY_COLLECTION.test(s) || PY_COMPLEX.test(s)) && !/^0\d*[1-9]\d*$/.test(s)
+  );
+};
+
+/**
+ * A value on an INI line, for a host's line or a `:vars` section: plain when it can be, quoted when
+ * it has spaces or a comment sign, or would be read as something else than the text it is.
+ */
+function iniValue(value: unknown, onHost: boolean): string | undefined {
+  if (value instanceof IniWord) return value.word;
   if (value === null || value === undefined) return '';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
   if (typeof value === 'number') return String(value);
   if (typeof value !== 'string') return undefined;
   if (/[\r\n]/.test(value)) return undefined;
-  return /[\s#;"'=]/.test(value) || value === '' ? JSON.stringify(value) : value;
+  const literal = pyLiteral(value);
+  if (onHost && literal) {
+    const python = `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+    return `"${python.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  }
+  // Unquoted on a host's line, a backslash is dropped.
+  const quote = literal || value === '' || /[\s#;"'=]/.test(value);
+  return quote || (onHost && value.includes('\\')) ? JSON.stringify(value) : value;
+}
+
+/** The text inside the quotes, or undefined when `s` is not one quoted text. */
+function unquoted(s: string): string | undefined {
+  if (/^"(?:\\.|[^"\\])*"$/.test(s)) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return /^'(?:\\.|[^'\\])*'$/.test(s) ? s.slice(1, -1).replace(/\\(['\\])/g, '$1') : undefined;
+}
+
+/** An INI word carried as it is written, for a value this file does not read as Ansible does. */
+class IniWord {
+  constructor(readonly word: string) {}
 }
 
 /** `key=value` words of a host line, quotes kept together. */
@@ -292,15 +357,28 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
     }
     case 'set_var':
     case 'remove_var': {
-      const value = op.op === 'set_var' ? iniValue(op.value) : '';
+      const value = op.op === 'set_var' ? iniValue(op.value, !op.group) : '';
       if (value === undefined)
         return {
           error: `An INI inventory holds simple values on a line: put ${op.key} in host_vars/ or group_vars/, or use a YAML inventory`,
         };
+      /** The text of a list typed over the list: written, it would be a text and not the list. */
+      const overList = (old: string) =>
+        op.op === 'set_var' &&
+        typeof op.value === 'string' &&
+        pyLiteral(op.value) &&
+        iniRead(old, !op.group).raw !== undefined
+          ? {
+              error: `${op.key} is a list or a map written on an INI line: change it in the file, or put it in host_vars/ or group_vars/`,
+            }
+          : undefined;
       if (op.group) {
         const at = lines.findIndex(
           (l) => l.group === op.group && l.section === 'vars' && l.name === op.key,
         );
+        const old = lines[at]?.raw;
+        const refused = old && overList(old.slice(old.indexOf('=') + 1).trim());
+        if (refused) return refused;
         if (op.op === 'remove_var') {
           if (at < 0) return { error: `${op.key} is not written for ${op.group} in ${file.path}` };
           lines = lines.filter((_, i) => i !== at);
@@ -321,12 +399,14 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
       let done = false;
       for (const i of at) {
         const l = lines[i] as IniLine;
-        const comment = HOST_COMMENT.exec(l.raw)?.[0] ?? '';
+        const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         const indent = /^\s*/.exec(body)?.[0] ?? '';
         const words = iniWords(body.trim().slice(host.length));
         const found = words.findIndex((w) => w.startsWith(`${op.key}=`));
         if (found < 0) continue;
+        const refused = overList((words[found] as string).slice(op.key.length + 1));
+        if (refused) return refused;
         if (op.op === 'remove_var') words.splice(found, 1);
         else words[found] = `${op.key}=${value}`;
         lines[i] = { ...l, raw: `${indent}${[host, ...words].join(' ')}${comment}` };
@@ -338,7 +418,7 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
           return { error: `${op.key} is not written for ${host} in ${file.path}` };
         const i = at[0] as number;
         const l = lines[i] as IniLine;
-        const comment = HOST_COMMENT.exec(l.raw)?.[0] ?? '';
+        const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         lines[i] = { ...l, raw: `${body.trimEnd()} ${op.key}=${value}${comment}` };
       }
@@ -363,7 +443,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** Every place a group is written, top level first, then children in order. */
-function yamlGroups(text: string): YamlGroup[] {
+const yamlGroups = (text: string): YamlGroup[] => groupsOf(parseAnsibleValue(text));
+
+function groupsOf(data: unknown): YamlGroup[] {
   const out: YamlGroup[] = [];
   const walk = (groups: unknown, at: Path, depth: number) => {
     if (!isObject(groups) || depth > 32) return;
@@ -373,7 +455,7 @@ function yamlGroups(text: string): YamlGroup[] {
       if (isObject(value)) walk(value.children, [...path, 'children'], depth + 1);
     }
   };
-  walk(parseAnsibleValue(text), [], 0);
+  walk(data, [], 0);
   return out;
 }
 
@@ -566,6 +648,10 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
     }
     case 'set_var':
     case 'remove_var': {
+      if (op.op === 'set_var' && op.value instanceof IniWord)
+        return {
+          error: `${op.key} is written the INI way (${op.value.word}): move it to ${file.path} in the files`,
+        };
       let mapPath: Path;
       let now: unknown;
       let who: string;
@@ -628,13 +714,20 @@ function editFile(file: InventoryFile, op: InventoryOp): string | { error: strin
 export function written(file: InventoryFile): { groups: string[]; hosts: Map<string, string[]> } {
   const hosts = new Map<string, string[]>();
   const groups: string[] = [];
+  const known = new Set<string>();
   const add = (group: string, host?: string) => {
-    if (!groups.includes(group)) groups.push(group);
-    if (host) hosts.set(group, [...(hosts.get(group) ?? []), host]);
+    if (!known.has(group)) {
+      known.add(group);
+      groups.push(group);
+    }
+    if (!host) return;
+    const list = hosts.get(group);
+    if (list) list.push(host);
+    else hosts.set(group, [host]);
   };
   try {
     if (file.kind === 'yaml')
-      for (const g of yamlGroups(file.text)) {
+      for (const g of parsedFile(file).groups) {
         add(g.name);
         for (const h of Object.keys(hostsOf(g) ?? {})) add(g.name, h);
       }
@@ -672,7 +765,7 @@ export function groupTree(
   for (const file of files)
     try {
       if (file.kind === 'yaml')
-        for (const g of yamlGroups(file.text)) {
+        for (const g of parsedFile(file).groups) {
           const entry = group(g.name);
           const parent = g.path.length >= 3 ? String(g.path[g.path.length - 3]) : undefined;
           if (parent && parent !== g.name) entry.parents.add(parent);
@@ -767,7 +860,12 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
         { op: 'remove_host', host: op.host, group: op.from },
         { op: 'add_host', host: op.host, group: op.to },
         ...carried.map(
-          (v): InventoryOp => ({ op: 'set_var', host: op.host, key: v.key, value: v.value }),
+          (v): InventoryOp => ({
+            op: 'set_var',
+            host: op.host,
+            key: v.key,
+            value: v.raw === undefined ? v.value : new IniWord(v.raw),
+          }),
         ),
       ];
       for (const step of steps) {
@@ -850,50 +948,200 @@ export interface VarEntry {
   value?: unknown;
   /** The value is vault-encrypted: never shown, never edited here. */
   vaulted?: true;
+  /** In an INI file: the word as written, when `value` is only its text (a list, a map). */
+  raw?: string;
   file: string;
   /** Zero-based line. */
   line: number;
 }
 
-const lineOfOffset = (text: string, offset: number) => text.slice(0, offset).split('\n').length - 1;
+/** Zero-based line of an offset. The line starts are found once: a large file has many keys. */
+function lineFinder(text: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if ((starts[mid] as number) <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low;
+  };
+}
 
-/** The keys of the YAML map at `path` of a text, with their lines; `!vault` values are not read. */
-function yamlMapVars(file: string, text: string, path: Path): VarEntry[] {
-  let tx: YamlTransaction;
-  try {
-    tx = new YamlTransaction(text, undefined, 'ansible');
-  } catch {
-    return [];
-  }
-  const node = path.length ? tx.current.doc.getIn(path, true) : tx.current.doc.contents;
-  const items = (node as { items?: { key: unknown; value: unknown }[] } | undefined)?.items;
-  if (!Array.isArray(items)) return [];
+/** A YAML text parsed for reading its variables, with the line of an offset. */
+interface VarText {
+  file: string;
+  doc: Document;
+  lineOf: (offset: number) => number;
+}
+
+/** Throws for a text that does not read. */
+function varText(file: string, text: string): VarText {
+  const doc = parseAnsible(text);
+  return { file, doc, lineOf: lineFinder(text) };
+}
+
+const itemsOf = (given: unknown): readonly { key: unknown; value: unknown }[] | undefined => {
+  const node = nodeOf(given);
+  return isMap(node) ? pairsOf(node) : undefined;
+};
+
+const nodeAt = ({ doc }: VarText, path: Path): unknown =>
+  path.reduce<unknown>(
+    (node, name) =>
+      itemsOf(node)?.find((p) => (p.key as { value?: unknown } | null)?.value === name)?.value,
+    doc.contents,
+  );
+
+/** The keys of a YAML map with their lines; `!vault` values are not read. */
+function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
   const out: VarEntry[] = [];
-  for (const pair of items) {
+  for (const pair of itemsOf(node) ?? []) {
     const key = (pair.key as { value?: unknown; range?: [number, number, number] } | null) ?? {};
     if (typeof key.value !== 'string') continue;
-    const value = pair.value as { tag?: string; toJSON?: () => unknown } | null;
-    const entry: VarEntry = { key: key.value, file, line: lineOfOffset(text, key.range?.[0] ?? 0) };
+    const value = nodeOf(pair.value) as { tag?: string } | null;
+    const entry: VarEntry = { key: key.value, file, line: lineOf(key.range?.[0] ?? 0) };
     if (value?.tag === '!vault') entry.vaulted = true;
-    else entry.value = value?.toJSON ? value.toJSON() : null;
+    else entry.value = plainOf(value);
     out.push(entry);
   }
   return out;
 }
 
-/** A word of an INI line as data, the way the INI inventory plugin reads simple values. */
-function iniRead(word: string): unknown {
-  if (/^".*"$/.test(word)) {
-    try {
-      return JSON.parse(word);
-    } catch {
-      return word.slice(1, -1);
-    }
+/** The host names that ranges stand for, each with the first key that names it. */
+function rangeMembers(names: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const name of names)
+    if (name.includes('['))
+      for (const one of expandRange(name) ?? []) if (!out.has(one)) out.set(one, name);
+  return out;
+}
+
+/** A group's hosts in a file, ready to be asked for by name. */
+interface GroupHosts {
+  /** Host key as written, to its variables. */
+  nodes: Map<string, unknown>;
+  members: Map<string, string>;
+}
+
+/**
+ * AFD-485: what was read of an inventory file, kept while the file's object lives. A reader asks
+ * for one host after another, and parsing the file for each took minutes at 1,000 hosts. Only
+ * readers use it: the edits parse the text they change.
+ */
+class ParsedFile {
+  constructor(readonly file: InventoryFile) {
+    this.text = file.text;
   }
-  if (/^'.*'$/.test(word)) return word.slice(1, -1);
-  if (/^-?\d+$/.test(word)) return Number(word);
-  if (/^(true|false)$/i.test(word)) return word.toLowerCase() === 'true';
-  return word;
+  readonly text: string;
+  private yaml?: { groups: YamlGroup[]; vars: VarText } | { error: unknown };
+  private readonly hosts = new Map<YamlGroup, GroupHosts>();
+  private ini?: IniIndex;
+
+  /** Throws, each time, for a text that does not read. */
+  private get read(): { groups: YamlGroup[]; vars: VarText } {
+    if (!this.yaml)
+      try {
+        const vars = varText(this.file.path, this.text);
+        this.yaml = { groups: groupsOf(vars.doc.toJS()), vars };
+      } catch (error) {
+        this.yaml = { error };
+      }
+    if ('error' in this.yaml) throw this.yaml.error;
+    return this.yaml;
+  }
+
+  get groups(): YamlGroup[] {
+    return this.read.groups;
+  }
+
+  groupVars(g: YamlGroup): VarEntry[] {
+    const { vars } = this.read;
+    return mapVars(vars, nodeAt(vars, [...g.path, 'vars']));
+  }
+
+  /** What the group's `hosts` writes on a host, or on the range it is one of. */
+  hostVars(g: YamlGroup, host: string, ranges: boolean): VarEntry[] {
+    const { vars } = this.read;
+    const written = hostsOf(g);
+    if (!written) return [];
+    let hosts = this.hosts.get(g);
+    if (!hosts) {
+      const nodes = new Map<string, unknown>();
+      for (const pair of itemsOf(nodeAt(vars, [...g.path, 'hosts'])) ?? []) {
+        const key = (pair.key as { value?: unknown } | null)?.value;
+        if (typeof key === 'string' && !nodes.has(key)) nodes.set(key, pair.value);
+      }
+      hosts = { nodes, members: rangeMembers(Object.keys(written)) };
+      this.hosts.set(g, hosts);
+    }
+    const key = Object.hasOwn(written, host) ? host : ranges ? hosts.members.get(host) : undefined;
+    return key === undefined ? [] : mapVars(vars, hosts.nodes.get(key));
+  }
+
+  get iniIndex(): IniIndex {
+    this.ini ??= iniIndex(this.text);
+    return this.ini;
+  }
+}
+
+interface IniIndex {
+  lines: IniLine[];
+  /** Line numbers, in order. */
+  groupVars: Map<string, number[]>;
+  hosts: Map<string, number[]>;
+  members: Map<string, number[]>;
+}
+
+function iniIndex(text: string): IniIndex {
+  const lines = iniLines(text);
+  const groupVars = new Map<string, number[]>();
+  const hosts = new Map<string, number[]>();
+  const members = new Map<string, number[]>();
+  const add = (map: Map<string, number[]>, name: string, i: number) => {
+    const list = map.get(name);
+    if (!list) map.set(name, [i]);
+    else if (list.at(-1) !== i) list.push(i);
+  };
+  lines.forEach((l, i) => {
+    if (l.header || l.name === undefined) return;
+    if (l.section === 'vars' && l.name) add(groupVars, l.group, i);
+    if (l.section !== 'hosts') return;
+    add(hosts, l.name, i);
+    if (l.name.includes('[')) for (const one of expandRange(l.name) ?? []) add(members, one, i);
+  });
+  return { lines, groupVars, hosts, members };
+}
+
+const PARSED = new WeakMap<InventoryFile, ParsedFile>();
+
+function parsedFile(file: InventoryFile): ParsedFile {
+  let p = PARSED.get(file);
+  if (!p || p.text !== file.text || p.file.path !== file.path) {
+    p = new ParsedFile({ ...file });
+    PARSED.set(file, p);
+  }
+  return p;
+}
+
+/**
+ * A word of an INI line as data, the way the INI inventory plugin reads it. A list, a map or another
+ * literal this does not read is its text, with `raw`: the word as written, to carry it unchanged.
+ */
+function iniRead(word: string, onHost: boolean): Pick<VarEntry, 'value' | 'raw'> {
+  const s = (onHost ? unquoted(word) : undefined) ?? word;
+  const text = unquoted(s);
+  if (text !== undefined) return { value: text };
+  if (s === 'True' || s === 'False') return { value: s === 'True' };
+  if (s === 'None') return { value: null };
+  if (!pyLiteral(s)) return { value: s };
+  const digits = s.replaceAll('_', '').replace(/^[-+]/, '');
+  const n = /^[-+]{2}/.test(s) ? Number.NaN : Number(digits) * (s.startsWith('-') ? -1 : 1);
+  if (Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n))) return { value: n };
+  return { value: s, raw: word };
 }
 
 /** The variables written in the inventory files themselves for a host or a group. */
@@ -906,10 +1154,8 @@ export function inlineVars(
    */
   target: { host?: string; group?: string; under?: string; ranges?: boolean },
 ): VarEntry[] {
-  const names = (name: string | undefined): boolean =>
-    name !== undefined &&
-    (name === target.host ||
-      (!!target.ranges && name.includes('[') && !!expandRange(name)?.includes(target.host ?? '')));
+  const { host, group, under } = target;
+  const ranges = !!target.ranges;
   const out: VarEntry[] = [];
   const seen = new Set<string>();
   const push = (v: VarEntry) => {
@@ -918,58 +1164,49 @@ export function inlineVars(
     out.push(v);
   };
   for (const file of files) {
+    const parsed = parsedFile(file);
     if (file.kind === 'yaml') {
       let groups: YamlGroup[];
       try {
-        groups = yamlGroups(file.text);
+        groups = parsed.groups;
       } catch {
         continue;
       }
       for (const g of groups) {
-        if (target.group && g.name === target.group)
-          for (const v of yamlMapVars(file.path, file.text, [...g.path, 'vars'])) push(v);
-        const listed =
-          target.host && (!target.under || g.name === target.under)
-            ? ((target.host in (hostsOf(g) ?? {}) ? target.host : undefined) ??
-              Object.keys(hostsOf(g) ?? {}).find(names))
-            : undefined;
-        if (listed)
-          for (const v of yamlMapVars(file.path, file.text, [...g.path, 'hosts', listed])) push(v);
+        if (group && g.name === group) for (const v of parsed.groupVars(g)) push(v);
+        if (host && (!under || g.name === under))
+          for (const v of parsed.hostVars(g, host, ranges)) push(v);
       }
     } else if (file.kind === 'ini') {
-      iniLines(file.text).forEach((l, i) => {
-        if (target.group && l.group === target.group && l.section === 'vars' && l.name) {
-          const at = l.raw.indexOf('=');
-          push({
-            key: l.name,
-            value: iniRead(l.raw.slice(at + 1).trim()),
-            file: file.path,
-            line: i,
-          });
+      const { lines, groupVars, hosts, members } = parsed.iniIndex;
+      for (const i of (group && groupVars.get(group)) || []) {
+        const { raw, name } = lines[i] as IniLine;
+        const read = iniRead(raw.slice(raw.indexOf('=') + 1).trim(), false);
+        push({ key: name as string, ...read, file: file.path, line: i });
+      }
+      if (!host) continue;
+      const own = hosts.get(host) ?? [];
+      const at = ranges
+        ? [...new Set([...own, ...(members.get(host) ?? [])])].sort((a, b) => a - b)
+        : own;
+      for (const i of at) {
+        const l = lines[i] as IniLine;
+        if (under && l.group !== under) continue;
+        const body = l.raw
+          .slice(0, l.raw.length - hostComment(l.raw).length)
+          .trim()
+          .slice((l.name ?? '').length);
+        for (const word of iniWords(body)) {
+          const eq = word.indexOf('=');
+          if (eq > 0)
+            push({
+              key: word.slice(0, eq),
+              ...iniRead(word.slice(eq + 1), true),
+              file: file.path,
+              line: i,
+            });
         }
-        if (
-          target.host &&
-          (!target.under || l.group === target.under) &&
-          l.section === 'hosts' &&
-          !l.header &&
-          names(l.name)
-        ) {
-          const body = l.raw
-            .replace(HOST_COMMENT, '')
-            .trim()
-            .slice((l.name ?? '').length);
-          for (const word of iniWords(body)) {
-            const at = word.indexOf('=');
-            if (at > 0)
-              push({
-                key: word.slice(0, at),
-                value: iniRead(word.slice(at + 1)),
-                file: file.path,
-                line: i,
-              });
-          }
-        }
-      });
+      }
     }
   }
   return out;
@@ -981,7 +1218,14 @@ export const isVaultFile = (text: string): boolean =>
 
 /** The variables of a `host_vars/` or `group_vars/` file (a YAML mapping). */
 export function fileVars(path: string, text: string): VarEntry[] {
-  return isVaultFile(text) ? [] : yamlMapVars(path, text, []);
+  if (isVaultFile(text)) return [];
+  let t: VarText;
+  try {
+    t = varText(path, text);
+  } catch {
+    return [];
+  }
+  return mapVars(t, t.doc.contents);
 }
 
 /** Sets a variable in a variables file; `text` undefined makes a new file. */
@@ -1003,8 +1247,15 @@ export function setVarInFile(
     if (isObject(now) && Object.keys(now).length > 0)
       tx.apply((f) => setIn(f, [key], value as YamlValue));
     else {
-      // The first variable of the file: written as a block, not into `{}`.
-      return `${base.startsWith('---') ? '---\n' : ''}${stringifyAnsible({ [key]: value })}`;
+      // The first variable of the file: written as a block, not into `{}`, under what the file
+      // says in comments.
+      const eol = base.includes('\r\n') ? '\r\n' : '\n';
+      const kept = base
+        .trimEnd()
+        .split(/\r?\n/)
+        .filter((l) => /^(\s*(#.*)?|---(\s.*)?|%.*)$/.test(l))
+        .map((l) => l.replace(/^---\s+(?!#)[^#]*/, '--- ').trimEnd());
+      return [...kept, stringifyAnsible({ [key]: value }).replaceAll('\n', eol)].join(eol);
     }
     return tx.text;
   } catch (e) {
@@ -1025,18 +1276,11 @@ export function removeVarInFile(text: string, key: string): string | { error: st
 }
 
 /**
- * What the user typed for a value, as data: YAML as it would be in a variables file (`10`, `true`,
- * `[a, b]`, `{k: v}`), else the text itself.
+ * What the user typed for a value, as data: a number, true or false, a list `[a, b]` or a map
+ * `{k: v}`, else the text itself (AFD-507). `was`: the value it replaces, so that text stays text.
  */
-export function parseValue(text: string): unknown {
-  const t = text.trim();
-  if (t === '') return '';
-  try {
-    const v = parseAnsibleValue(t) as unknown;
-    return v === undefined ? t : v;
-  } catch {
-    return t;
-  }
+export function parseValue(text: string, was?: unknown): unknown {
+  return typedValue(text, was);
 }
 
 /** A value on one line, for the view: strings as they are, the rest as compact YAML-like JSON. */

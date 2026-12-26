@@ -22,7 +22,9 @@ import {
 } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { createSummarizer, type RunSummary, summarizeRun } from '../../core/run/events';
-import { redactLine, redactText, secretValues } from '../../core/run/redact';
+import { launchVarsJson, launchVarsProblem } from '../../core/run/launchVars';
+import { reasonOf } from '../../core/run/reason';
+import { redactLine, redactPlain, redactText, secretValues } from '../../core/run/redact';
 import {
   answer,
   type FailureFilters,
@@ -81,7 +83,10 @@ export interface RunFlowRequest {
   storage: string;
   /** How many runs of the flow to keep (default `KEEP_RUNS`). */
   keepRuns?: number;
-  /** Flow input values. Secret ones never reach a file. */
+  /**
+   * Flow input values. Secret ones never reach a file. AFD-502: Ansible gets them as data, so
+   * template text in one is passed as it is; only the flow's own default of an input is rendered.
+   */
   inputs: Record<string, unknown>;
   vaultPassword?: string;
   /** The repository's own callbacks, kept running beside the run's (`repositoryCallbacks`). */
@@ -187,12 +192,16 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     return run;
   };
 
+  // AFD-502: the values reach Ansible as data, never as templates.
+  const refused = launchVarsProblem(doc, request.inputs);
+  if (refused) return fail(refused);
   const runDir = join(runsDir(request.storage, doc.flow.id), id);
   await mkdir(runDir, { recursive: true });
   // Secret inputs travel in an environment variable only; vars.json goes when the run ends.
   const { plain, secret } = splitInputs(request.inputs, (name) => flowInputSecret(doc, name));
   const secrets = Object.keys(secret).length > 0;
-  await writeFile(join(runDir, 'vars.json'), JSON.stringify(plain, null, 2), 'utf8');
+  const vars = launchVarsJson(doc, plain, 2);
+  await writeFile(join(runDir, 'vars.json'), vars, 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(
     () => undefined,
   );
@@ -206,7 +215,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
         { root: request.root, probe: request.probeDir },
         request.syncAlso ?? [],
         !!request.commit,
-      )) ?? (await putRunFile(remote, runDir, 'vars.json', JSON.stringify(plain, null, 2)));
+      )) ?? (await putRunFile(remote, runDir, 'vars.json', vars));
     if (failed) return fail(failed);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
@@ -287,7 +296,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   if (spec.env.WSLENV && process.env.WSLENV)
     env.WSLENV = `${process.env.WSLENV}:${spec.env.WSLENV}`;
   if (vaultPassword !== undefined) env.AFD_VAULT_PASSWORD = vaultPassword;
-  if (secrets) env.AFD_SECRET_VARS = JSON.stringify(secret);
+  if (secrets) env.AFD_SECRET_VARS = launchVarsJson(doc, secret);
 
   const t0 = Date.now();
   // The events as they come: a partial summary at most every LIVE_MS, secrets out.
@@ -409,7 +418,14 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
 
   // Stopping ends the process; the run then ends as stopped, not as an error.
   let stopped = false;
-  const execute = hooks.execute ?? ((s, e) => startProcess(s, e, hooks.log ?? (() => {})));
+  const why = reasonOf();
+  const execute =
+    hooks.execute ??
+    ((s, e) =>
+      startProcess(s, e, (line) => {
+        why.take(line);
+        hooks.log?.(line);
+      }));
   let execution: Execution;
   try {
     execution = await execute(spec, env, () => stopped);
@@ -469,6 +485,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   const title = stoppedAt ? (modelOf(doc).nodes.get(stoppedAt)?.node.title ?? stoppedAt) : '';
   if (step) delete step.paused;
   hooks.finished?.({ stopped: stopped || !!stepStopped, rc, events: !!text.trim(), summary });
+  const reason = redactPlain(why.reason(), hidden);
   const done: RunView = {
     ...running,
     state: rc === undefined || stopped || stepStopped ? 'error' : 'done',
@@ -483,7 +500,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
           ? 'The run could not be started'
           : text
             ? undefined
-            : 'The run produced no events',
+            : `The run produced no events${reason ? `: ${reason}` : ''}`,
     ...(stopped || stepStopped ? { errorCode: 'cancelled' as const } : {}),
     ...(stoppedAt ? { stoppedAt } : {}),
     ...(step ? { step } : {}),

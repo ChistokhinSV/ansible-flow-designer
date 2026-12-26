@@ -1,0 +1,80 @@
+# Engine test flow (AFD-502, 503, 492; written by key): a script with ordinary argparse options and
+# no #! line runs on the targets with the arguments the designer writes for its fields (the test
+# puts them in ARGS), and gives its outputs although it writes to standard error.
+schema_version: 2
+flow:
+  key: script-options
+  name: Engine test · script options
+  version: 1
+  owner: netops
+  inputs:
+    devices: {type: host_list, required: true, targets: true}
+    want: {type: dict, required: true}
+    target: {type: string, required: true}
+    files: {type: list}
+    text: {type: string, default: d}
+    count: {type: integer, default: 3}
+    note: {type: string}
+    short: {type: string}
+    color: {type: boolean, default: true}
+    fast: {type: boolean}
+    strict: {type: boolean, default: true}
+    tag: {type: list}
+    ports: {type: list, default: [a, b]}
+    dry_run: {type: boolean, default: false}
+nodes:
+  - key: start
+    type: start
+    title: Start
+  - key: run
+    type: task
+    title: Run the script
+    status: implemented
+    inputs:
+      target: {type: string, from: flow.target}
+      files: {type: list, optional: true, from: flow.files}
+      text: {type: string, default: d, from: flow.text}
+      count: {type: integer, default: 3, from: flow.count}
+      note: {type: string, optional: true, from: flow.note}
+      short: {type: string, optional: true, from: flow.short}
+      color: {type: boolean, default: true, from: flow.color}
+      fast: {type: boolean, optional: true, from: flow.fast}
+      strict: {type: boolean, default: true, from: flow.strict}
+      tag: {type: list, optional: true, from: flow.tag}
+      ports: {type: list, default: [a, b], from: flow.ports}
+      dry_run: {type: boolean, default: false, from: flow.dry_run}
+    outputs:
+      got: {type: dict}
+      result: {type: dict, from: impl.register}
+    impl:
+      kind: script
+      ref: scripts/options.py
+      params:
+        args: ARGS
+  - key: check
+    type: task
+    title: Check what the script got
+    status: implemented
+    inputs:
+      got: {type: dict, from: run.got}
+      result: {type: dict, from: run.result}
+      want: {type: dict, from: flow.want}
+    impl:
+      kind: module
+      ref: ansible.builtin.assert
+      params:
+        that:
+          - got == want
+          - "'looking at the device' in result.stderr"
+        fail_msg: "got {{ got }}, not {{ want }}"
+  - key: done
+    type: end
+    title: Done
+    outcome: success
+edges:
+  - from: {node: start, port: ok_hosts}
+    to: {node: run, port: in}
+  - from: {node: run, port: ok_hosts}
+    to: {node: check, port: in}
+  - from: {node: check, port: ok_hosts}
+    to: {node: done, port: in}

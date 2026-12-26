@@ -72,7 +72,9 @@ export async function collectInputs(
     if (text === undefined) return undefined;
     // AFD-498: left as it was, it is the value it was, not what its text reads as.
     values[name] =
-      start !== undefined && field?.type !== 'host_list' && text === inputText(start)
+      start !== undefined &&
+      field?.type !== 'host_list' &&
+      (text === inputText(start) || (typeof start === 'string' && sameLine(text, start)))
         ? start
         : parseInput(field?.type, text);
   }
@@ -83,5 +85,9 @@ export async function collectInputs(
   await state.update(inputsKey(doc.flow.id), { ...old, ...keep });
   return values;
 }
+
+/** AFD-512: the prompt has one line, so a text of several comes back without its line ends. */
+const sameLine = (text: string, start: string): boolean =>
+  start.includes('\n') && text.replace(/\s+/g, '') === start.replace(/\s+/g, '');
 
 export { targetsOf } from '../../core/run/launch';

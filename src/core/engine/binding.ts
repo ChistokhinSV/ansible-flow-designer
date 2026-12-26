@@ -7,7 +7,7 @@ import { resolveFrom } from '../flow/dataRefs';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
-import { controllerInterpreter, scriptParams, scriptPath } from '../flow/script';
+import { controllerInterpreter, scriptParams, scriptPath, targetInterpreter } from '../flow/script';
 import type { ContractType, FlowNode, ImplBinding } from '../flow/types';
 import { jinjaLiteral } from './util';
 import { flow, type Out, type OutMap, oneLine, writeBlock } from './yamlWriter';
@@ -54,9 +54,13 @@ function keywordOn(value: unknown): boolean {
  * they took no fail port and reached no end. Steps that ignore errors already go on everywhere.
  */
 export function sharesRunOnceFailure(impl: ImplBinding | null | undefined): boolean {
+  return runsOnce(impl) && !keywordOn(impl?.keywords?.ignore_errors);
+}
+
+/** A module or script step that runs for one host, whose result every host then has. */
+export function runsOnce(impl: ImplBinding | null | undefined): boolean {
   if (impl?.kind !== 'module' && impl?.kind !== 'script') return false;
-  const keywords = (impl.keywords ?? {}) as Record<string, unknown>;
-  return keywordOn(keywords.run_once) && !keywordOn(keywords.ignore_errors);
+  return keywordOn(impl.keywords?.run_once);
 }
 
 /**
@@ -189,6 +193,32 @@ export function scriptOutputCheck(key: string, reg: string, controller: boolean)
 }
 
 /**
+ * AFD-492: over SSH Ansible asks for a terminal, which puts what the script writes to standard
+ * error among its output; the outputs are then no JSON. Without a terminal the device does not
+ * notice that the run was stopped or its connection ended, and the script goes on changing it. So
+ * the script then runs beside a watcher of its standard input, which Ansible holds open for as long
+ * as the connection lives: when it ends, the script and what it started get the hang-up signal a
+ * terminal would have sent. Only where that is known to hold, plain SSH with no become or sudo;
+ * elsewhere (`su` may need the terminal, `local` closes the input at once) nothing changes.
+ * `ansible_connection` is always set for the task, and never while the ssh plugin reads its options.
+ *
+ * AFD-513: a step with a timeout runs its script so too, with or without outputs. At the timeout
+ * Ansible lets go of its ssh client and a script on a terminal goes on beside whatever comes next:
+ * a rollback, the next item of a loop.
+ */
+const OVER_SSH =
+  "{{ ansible_connection | default('ssh') in ['ssh', 'smart', 'ansible.builtin.ssh'] and ansible_shell_type | default('sh') not in ['powershell', 'cmd'] and ansible_become_method | default(lookup('ansible.builtin.config', 'DEFAULT_BECOME_METHOD')) in ['sudo', 'ansible.builtin.sudo'] }}";
+const HANG_UP =
+  'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
+
+/** Whether a step on the targets runs its script beside the watcher, where the host allows it. */
+const watched = (node: FlowNode, keywords: OutMap, timeout?: number | string): boolean =>
+  (Object.keys(node.outputs ?? {}).length > 0 || !!timeout) &&
+  keywords.delegate_to === undefined &&
+  (keywords.become_method === undefined ||
+    ['sudo', 'ansible.builtin.sudo'].includes(String(keywords.become_method)));
+
+/**
  * A script step (AFD-275, ADR-0042): on the targets `script` copies it to each host and runs it
  * there; on the controller `command` runs it, delegated to localhost, once per host. Both read
  * the file from the repository root, report no change unless changed_when says otherwise, and
@@ -219,14 +249,27 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
       },
       delegate_to: 'localhost',
     };
-  } else
+  } else {
+    const interpreter = p.interpreter ?? targetInterpreter(impl.ref);
+    const watch = watched(node, keywords, timeout);
     action = {
       'ansible.builtin.script': {
         cmd: [file, p.args].filter(Boolean).join(' '),
-        executable: p.interpreter,
+        executable: watch
+          ? `{{ afd_over_ssh | ternary(afd_hang_up, '') }}${interpreter ?? ''}`
+          : interpreter,
         creates: p.creates,
       },
     };
+    // The step's own vars win.
+    if (watch)
+      keywords.vars = {
+        afd_over_ssh: OVER_SSH,
+        afd_hang_up: `sh -c '${HANG_UP}' sh `,
+        ansible_ssh_use_tty: '{{ not afd_over_ssh }}',
+        ...((keywords.vars ?? {}) as OutMap),
+      };
+  }
   const reg = registerName(node, impl);
   const { retries, delay, until } = node.settings ?? {};
   const condition = until?.trim() || (retries ? `${reg} is succeeded` : undefined);
@@ -388,6 +431,9 @@ export function jinjaValue(value: unknown): string {
   if (value === null || value === undefined) return 'none';
   if (typeof value === 'string')
     return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  // `.inf` and `.nan`: Jinja has no word for them.
+  if (typeof value === 'number' && !Number.isFinite(value))
+    return `('${String(value).replace('Infinity', 'inf').toLowerCase()}' | float)`;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return `[${value.map(jinjaValue).join(', ')}]`;
   if (typeof value === 'object')

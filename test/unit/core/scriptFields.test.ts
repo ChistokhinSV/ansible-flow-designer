@@ -88,11 +88,11 @@ describe('script fields', () => {
   it('writes each argument for the command line, reading the input of its name', () => {
     const arg = (name: string) => fieldArgument(by(name) as never);
     expect(arg('device')).toBe('{{ device | string | quote }}');
-    expect(arg('site')).toBe('--site {{ site | string | quote }}');
-    expect(arg('timeout')).toBe('--timeout {{ timeout | string | quote }}');
+    expect(arg('site')).toBe('--site={{ site | string | quote }}');
+    expect(arg('timeout')).toBe('--timeout={{ timeout | string | quote }}');
     // Found by a run: with one flag before all the values argparse refused the second value.
     expect(arg('neighbours')).toBe(
-      '{% for one in neighbours | default([], true) %}--neighbour {{ one | string | quote }} {% endfor %}',
+      '{% for one in neighbours | default([], true) %}--neighbour={{ one | string | quote }} {% endfor %}',
     );
     expect(
       fieldArgument({ name: 'ports', type: 'list', from: 'argument', flag: '--ports', many: true }),
@@ -107,10 +107,59 @@ describe('script fields', () => {
   it('adds an argument to the line once', () => {
     const site = by('site') as never;
     const one = withFieldArgument('{{ inventory_hostname }}', site);
-    expect(one).toBe('{{ inventory_hostname }} --site {{ site | string | quote }}');
+    expect(one).toBe('{{ inventory_hostname }} --site={{ site | string | quote }}');
     expect(withFieldArgument(one, site)).toBe(one);
     expect(withFieldArgument(undefined, by('vrf') as never)).toBeUndefined();
     expect(withFieldArgument('x', by('vrf') as never)).toBe('x');
+  });
+
+  // AFD-503 (R1T6-15). The same line is run against argparse in test/engine/engine.test.ts.
+  it('writes ordinary argparse options so that the script takes them', () => {
+    const found = scriptFields(
+      `import argparse
+p = argparse.ArgumentParser()
+p.add_argument("target")
+p.add_argument("files", nargs="*")
+p.add_argument("--color", action=argparse.BooleanOptionalAction, default=True)
+p.add_argument("--fast", action=BooleanOptionalAction)
+p.add_argument("--strict", type=bool, default=True)
+p.add_argument("--text", default="d")
+p.add_argument("command", nargs=argparse.REMAINDER)
+`,
+      'a.py',
+    );
+    expect(found.map((f) => f.name)).toEqual([
+      'target',
+      'files',
+      'color',
+      'fast',
+      'strict',
+      'text',
+    ]);
+    expect(found[2]).toEqual({
+      name: 'color',
+      type: 'boolean',
+      from: 'argument',
+      flag: '--color',
+      noFlag: '--no-color',
+      default: true,
+    });
+    const line = found.reduce<string | undefined>(withFieldArgument, undefined);
+    // Options first; positional arguments after --, where a leading dash is no option.
+    expect(line).toBe(
+      [
+        "{{ '--color' if color | bool else '--no-color' }}",
+        "{% if fast is defined and fast is not none %}{{ '--fast' if fast | bool else '--no-fast' }}{% endif %}",
+        "--strict={{ 'true' if strict | bool else '' }}",
+        '--text={{ text | string | quote }}',
+        '--',
+        '{{ target | string | quote }}',
+        "{% if files is defined and files is not none %}{{ files | map('string') | map('quote') | join(' ') }}{% endif %}",
+      ].join(' '),
+    );
+    // Adding any of them again changes nothing, also where the flag was written by hand.
+    for (const f of found) expect(withFieldArgument(line, f)).toBe(line);
+    expect(withFieldArgument('--text lab', found[5] as never)).toBe('--text lab');
   });
 
   it('makes the step input: what the script gets by without may be undefined', () => {

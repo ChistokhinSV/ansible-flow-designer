@@ -408,6 +408,21 @@
   font-size: var(--afd-fs-12);
 }
 
+.afd-unsaved-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* AFD-505: under a field whose typing is not saved. */
+.afd-typed-note {
+  margin-top: 4px;
+  padding-left: 6px;
+  border-left: 3px solid var(--vscode-editorWarning-foreground, var(--afd-unreachable));
+  font-size: var(--afd-fs-11);
+  overflow-wrap: anywhere;
+}
+
 .afd-swatch.outside {
   display: inline-block;
   width: 14px;

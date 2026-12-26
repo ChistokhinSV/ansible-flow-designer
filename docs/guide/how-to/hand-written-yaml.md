@@ -31,7 +31,8 @@ edges:
 - Keys are lowercase letters, digits and dashes, unique on their level.
 - Input, output and `register` names become Ansible variables: a letter or `_`, then letters,
   digits and `_` (`retry_count`, not `retry-count`). Python and Jinja keywords (`in`, `not`,
-  `true`, `none`, `class`) are not names either. Any other name is a `bad-name` problem.
+  `true`, `none`, `class`) are not names either. Any other name is a `bad-name` problem. The name of an Ansible function (`q`, `lookup`,
+  `now`, `range`, `dict`) is a warning: where the variable is not set, a text gets the function.
 - Wires, subflow entries and exits, decisions and layout may name nodes by key.
 - The [flow file format](../reference/flow-format.md) lists every field.
 
@@ -50,6 +51,19 @@ unquoted value there means what it means in a playbook. Ansible follows YAML 1.1
 
 The canvas, the diffs and the generated code show the value Ansible gets. What the designer writes
 is quoted where it needs to be. The default of a `string` input is always text.
+
+Anchors and merge keys work as in a playbook, anywhere in the file:
+
+```yaml
+keywords:
+  environment:
+    <<: *proxy # or a list, [*proxy, *common]: the first one wins
+    EXTRA: x
+```
+
+The mapping's own keys win over merged ones. The generated code holds the merged values. Edits on
+the canvas leave the anchor as it is: a merged value can be set anew for the step, and taken away
+only in the text. A `"<<"` in quotes is an ordinary key.
 
 ### Notes, sections and text
 

@@ -17,6 +17,7 @@ import {
   setVarInFile,
   showValue,
 } from '../../../src/core/inventory/edit';
+import { parseAnsibleValue } from '../../../src/core/yaml/ansible';
 
 const INI = [
   '# Fictional lab',
@@ -444,6 +445,11 @@ describe('variables in host_vars/ and group_vars/ files', () => {
     expect(made).toBe('---\nansible_host: 192.0.2.11\n');
     const more = setVarInFile(made, 'vlans', [10, 20]) as string;
     expect(parse(more)).toEqual({ ansible_host: '192.0.2.11', vlans: [10, 20] });
+    // The first variable of a file that only holds comments keeps them.
+    expect(setVarInFile('---\n# owner: Dana Whitfield\n\n# keep\n{}\n', 'site', 'lab')).toBe(
+      '---\n# owner: Dana Whitfield\n\n# keep\nsite: lab\n',
+    );
+    expect(setVarInFile('# owner\r\n', 'site', 'lab')).toBe('# owner\r\nsite: lab\r\n');
     const kept = setVarInFile('# site facts\nsite: lab # where\n', 'site', 'dc1') as string;
     expect(kept).toBe('# site facts\nsite: dc1 # where\n');
     expect(removeVarInFile(more, 'vlans')).toBe(made);
@@ -471,5 +477,111 @@ describe('variables in host_vars/ and group_vars/ files', () => {
     expect(parseValue('192.0.2.11')).toBe('192.0.2.11');
     expect(parseValue('{{ lookup("env", "X") }}')).toBe('{{ lookup("env", "X") }}');
     expect(parseValue('')).toBe('');
+  });
+
+  // AFD-507: 23:00 was saved as 1380, 0644 as 420 and no as false.
+  const TEXTS = [
+    ...['23:00', '12:30:00', '0644', '0600', 'no', 'yes', 'On', 'off', 'null', '~', '0x1F', '0b11'],
+    ...[
+      '0o17',
+      '1e3',
+      '1_000',
+      '1.10',
+      '+5',
+      '.5',
+      '2026-01-02',
+      '2026-1-2 3:4:5',
+      '1,2',
+      '=',
+      '<<',
+    ],
+    ...['a: b', '- a', '5 # five', '12345678901234567890', '.inf', "it's", 'None', 'CORP\\netops'],
+    ...['[2001:db8::1]:22', '*all', '{{ site }}', '#1', '007', "'quoted'"],
+  ];
+
+  it('text that YAML would read as another value stays the text typed', () => {
+    for (const t of TEXTS.slice(0, -1)) expect(parseValue(t), t).toBe(t);
+    // Over a text everything is text; so are the quotes when the old text had them.
+    for (const t of ['0644', '120', 'true', '1.5']) expect(parseValue(t, '0600'), t).toBe(t);
+    expect(parseValue("'b'", "'a'")).toBe("'b'");
+    expect(parseValue('[a, b]', '[a]')).toBe('[a, b]');
+    expect(parseValue("'0644'")).toBe('0644');
+    expect(parseValue('[a, b]', 'a')).toEqual(['a', 'b']);
+  });
+
+  it('a value keeps its type when another of that type is typed over it', () => {
+    expect(parseValue('no', true)).toBe(false);
+    expect(parseValue('On', false)).toBe(true);
+    expect(parseValue('2.0', 1.5)).toBe(2);
+    expect(parseValue('-1.5')).toBe(-1.5);
+    expect(parseValue('0644', 384)).toBe('0644');
+    expect(parseValue('False')).toBe(false);
+  });
+
+  it('inside a list or map the same holds, and null is none', () => {
+    expect(parseValue('[23:00, 0644, no, 5, true, "7", null]')).toEqual([
+      '23:00',
+      '0644',
+      'no',
+      5,
+      true,
+      '7',
+      null,
+    ]);
+    expect(parseValue('{at: 23:00, pin: [0600], empty: }')).toEqual({
+      at: '23:00',
+      pin: ['0600'],
+      empty: null,
+    });
+  });
+
+  it('typed text is written so that Ansible reads that text: YAML and variables files', () => {
+    for (const t of TEXTS) {
+      const inFile = setVarInFile('---\nsite: fra1\n', 'x', t) as string;
+      expect(parseAnsibleValue(inFile), t).toEqual({ site: 'fra1', x: t });
+      const fresh = setVarInFile(undefined, 'x', t) as string;
+      expect(parseAnsibleValue(fresh), t).toEqual({ x: t });
+      const inYaml = text(edit(yaml(), { op: 'set_var', host: 'core-sp-01', key: 'x', value: t }));
+      expect(
+        inlineVars([{ path: 'i.yml', kind: 'yaml', text: inYaml }], { host: 'core-sp-01' }),
+        t,
+      ).toContainEqual(expect.objectContaining({ key: 'x', value: t }));
+      // PyYAML would make a date of it, and print another text.
+      if (t.startsWith('2026')) for (const f of [inFile, fresh]) expect(f).toMatch(/x: ['"]2026/);
+    }
+  });
+
+  it('typed text is written so that Ansible reads that text: INI', () => {
+    const line = (value: unknown, group?: string) => {
+      const target = group ? { group } : { host: 'h01' };
+      const out = text(edit(ini(), { op: 'set_var', ...target, key: 'x', value }));
+      const read = inlineVars([{ path: 'hosts', kind: 'ini', text: out }], target);
+      expect(read.find((v) => v.key === 'x')?.value, String(value)).toEqual(value);
+      return out.split('\n').find((l) => /(^| )x=/.test(l));
+    };
+    for (const t of TEXTS) for (const g of [undefined, 'lab']) line(t, g);
+    // As the INI plugin reads them (checked with ansible-inventory): a literal needs quotes that
+    // are still there once a host's line has lost its own.
+    expect(line('0644')).toBe('h01 x=0644');
+    expect(line('22')).toBe(`h01 x="'22'"`);
+    expect(line('22', 'lab')).toBe('x="22"');
+    expect(line('0x1F')).toBe(`h01 x="'0x1F'"`);
+    expect(line('true')).toBe('h01 x=true');
+    // `true` is a text there; the yes or no is Python's.
+    expect(line(true)).toBe('h01 x=True');
+    expect(line(false, 'lab')).toBe('x=False');
+  });
+
+  it('a list on an INI line is carried as written, and is not replaced by its text', () => {
+    const before = `[a]\nfw-01 vlans="[10, 20]" n=0x1F\n\n[b]\nfw-02\n\n[b:vars]\nids=[1, 2]\n`;
+    const file = { path: 'hosts', kind: 'ini' as const, text: before };
+    expect(text(edit(file, { op: 'move_host', host: 'fw-01', from: 'a', to: 'b' }))).toContain(
+      'fw-01 vlans="[10, 20]" n=31\n',
+    );
+    for (const op of [
+      { op: 'set_var' as const, host: 'fw-01', key: 'vlans', value: '[10, 30]' },
+      { op: 'set_var' as const, group: 'b', key: 'ids', value: '[1, 3]' },
+    ])
+      expect(error(edit(file, op))).toMatch(/is a list or a map written on an INI line/);
   });
 });

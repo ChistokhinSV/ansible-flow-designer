@@ -10,6 +10,7 @@ import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
 import type { ProcessSpec } from '../../../src/core/run/command';
 import type { Environment } from '../../../src/core/run/environment';
+import { launchVars, launchVarsJson } from '../../../src/core/run/launchVars';
 import type { Execution } from '../../../src/node/run/exec';
 import type { RunFlowRequest } from '../../../src/node/run/runFlow';
 import {
@@ -122,11 +123,14 @@ describe('AFD-272: segments outside AWX', () => {
       },
     });
     expect(run.ran.map((r) => r.file)).toEqual([fileOf('start'), fileOf('gate-rejected')]);
-    expect(run.ran[1]?.vars).toMatchObject({
-      devices: ['h01', 'h02', 'h03'],
-      afd_hostsets: carried.afd_hostsets,
-      afd_gate_outcome: 'timeout',
-    });
+    // AFD-502: what a segment carried is data for the next one, as the run's own inputs are.
+    expect(run.ran[1]?.vars).toEqual(
+      launchVars(doc, {
+        devices: ['h01', 'h02', 'h03'],
+        ...carried,
+        afd_gate_outcome: 'timeout',
+      }),
+    );
     expect(asked).toHaveLength(1);
     expect(asked[0]?.gate).toBe(GATE);
     expect(asked[0]?.run).toMatchObject({
@@ -140,6 +144,15 @@ describe('AFD-272: segments outside AWX', () => {
       approvals: { [GATE]: { status: 'timed out', by: 'dana', comment: 'Nobody on call' } },
     });
     expect(reports.every((r) => r.id === 'R1')).toBe(true);
+  });
+
+  it('the values file has .inf and .nan in the words Ansible loads (AFD-512)', () => {
+    const json = launchVarsJson(doc, {
+      a: Number.POSITIVE_INFINITY,
+      b: [-1 / 0, Number.NaN],
+      c: 'NaN',
+    });
+    expect(json).toBe('{"a":Infinity,"b":[-Infinity,NaN],"c":{"__ansible_unsafe":"NaN"}}');
   });
 
   it('with nobody at the gate, runs finish and asks for no decision', async () => {

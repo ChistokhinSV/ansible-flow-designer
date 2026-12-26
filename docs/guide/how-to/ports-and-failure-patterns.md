@@ -117,6 +117,12 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   another host (`run_once`) or ran on its own target, or when its playbook has no play for the host.
 - A task of it that failed verifies nothing either, also when the failure was ignored
   (`ignore_errors`) or rescued inside a role or a subflow.
+- A verifying step that changed the device itself verifies nothing, unless a later task of the same
+  step looked at the device and changed nothing. This holds for a role, a playbook (also its
+  handlers) and a subflow too. A verifying subflow, role or playbook should end with its check.
+- A command, shell or script task cannot say whether it changed anything. When it is all the
+  verifying step did on the device, it counts as the check. Beside other tasks, end with one that only
+  reads, or give each command `changed_when: false`.
 - A flow with a rollback and no verifying step gets the note `rollback-not-verified`. Accept it
   when nothing can be checked.
 - The AI tools set both with `result` and `verifies_recovery` on `add_node` and `update_node`.
@@ -144,7 +150,36 @@ these tasks proves nothing, also inside a role, an included task file or a rolli
 - in a check, a task inside a role that has `check_mode: false`.
 
 A verifying step proves a change by the same rules as a recovery (above). When a run did not record
-the order or the work of its steps, as an older run or one in AWX, less can be verified.
+the order or the work of its steps, as an older run or one in AWX, less can be verified. AWX also does
+not say that two names are one device, or over which connection a task ran: there, a change made
+through the second name is not seen, and a look at a file counts as a look at the device.
+
+A check that is a role, a playbook or a subflow may also write a report on another machine, such as
+the controller (`delegate_to: localhost` or `connection: local`):
+
+- files copied, written or fetched there are no change of the device, and looking at a file there is
+  no look at the device. The check has to look at the device itself as well. A report step after the
+  check leaves the device verified;
+- a device is the same device by its address, by the name DNS has for that address, or by a second
+  name in the inventory with the same address. Write that address the same way for both names: one
+  by IP and one by a DNS name are not always recognised, nor is a name only the SSH configuration
+  knows. A second IP address of a device, one the inventory does not give, counts as another
+  machine;
+- over a network connection (`network_cli`, `netconf`, `httpapi`), a task that works with files does
+  so on the controller, and so looks at nothing on the device;
+- the controller is a device of the run when the inventory connects to it with
+  `ansible_connection=local`. A task that reaches it over SSH, by its own name or address, counts
+  as work on another machine. Devices managed over an API are often all given that way: a file
+  written on the controller then counts as a change of each of them;
+- a machine the inventory does not have, such as a backup server, is told apart from the devices by
+  its IP address. Where a name of either has no address on the controller, every device may be that
+  machine and reads unknown until a later check. Adding the server to the inventory settles it;
+- a command run there may still reach the device, so it reads unknown. Give it `changed_when: false`
+  when it changes nothing;
+- `uri`, `wait_for` and the modules of a collection count as work on the device wherever they run;
+- `ping`, `pause` and a `wait_for` with neither a port nor a path look at nothing;
+- a task with `check_mode: true` only shows what it would change: it counts as a look.
+
 The AI tools set it with `verifies_change` on `add_node` and `update_node`.
 
 ### Stop the run for every host

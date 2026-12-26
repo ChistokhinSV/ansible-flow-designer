@@ -252,6 +252,153 @@ def test_what_a_report_leaves_out_is_said_with_it(run, monkeypatch):
     assert [said[k] for k in keys] == ["n-inner", True, True, "sw-edge-01", False]
 
 
+def test_a_delegated_task_and_one_that_only_shows_are_said_to_be(run):
+    # AFD-509: core 2.19 and 2.20 name the other machine only in the task's fields.
+    cb, host, _task, out = run
+    stat = _Task("[check] look", "ansible.builtin.stat")
+    for fields in ({"delegate_to": "localhost"}, {"delegate_to": "fw-01"}, {"check_mode": True}):
+        result = _Result(host, stat, {"changed": False})
+        result._task_fields = fields
+        cb.v2_runner_on_ok(result)
+    said = [(e.get("on"), e.get("shown")) for e in _lines(out)[-3:]]
+    assert said == [("localhost", None), (None, None), (None, True)]
+
+
+class _Inventory:
+    def __init__(self, names: list[str]) -> None:
+        self.hosts = {n: _Host(n) for n in names}
+        for host in self.hosts.values():
+            host.address, host.vars = host.get_name(), {}
+
+    def get_host(self, name):
+        return self.hosts.get(name)
+
+    def get_hosts(self, ignore_limits=False, ignore_restrictions=False):
+        # A play of one host: the others are found only by who asks for all.
+        return list(self.hosts.values())[: None if ignore_limits and ignore_restrictions else 1]
+
+
+def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run, monkeypatch):
+    # AFD-509
+    known = {"backup.example.com": ["192.0.2.50"], "edge.example.com": ["192.0.2.11"]}
+    asked: list[str] = []
+
+    def look_up(names, _seconds):
+        asked.extend(names)
+        return {n: known[n] for n in names if n in known}
+
+    monkeypatch.setattr(events, "_look_up", look_up)
+    cb, _host, _task, out = run
+    own = {
+        "fw-01": {"ansible_host": "192.0.2.11"},
+        "fw-02": {"ansible_host": "192.0.2.12", "ansible_port": 22},
+        "fw-03": {"ansible_ssh_host": "192.0.2.12"},
+        "sw-edge-01": {"ansible_connection": "local"},
+        "sw-edge-02": {
+            "ansible_connection": "ansible.netcommon.network_cli",
+            "ansible_host": "192.0.2.14",
+        },
+    }
+
+    class Vars(_VM):
+        _nonpersistent_fact_cache: dict = {}
+        _vars_cache: dict = {}
+
+        def get_vars(self, play=None, host=None, task=None, include_hostvars=True):
+            return {**(own.get(host.get_name(), {}) if host else {}), **getattr(task, "given", {})}
+
+    vm = cb._vm = Vars({}, {})
+    vm._inventory = _Inventory(list(own))
+    cb._places = events._Places(vm, "ssh")
+    hosts = vm._inventory.hosts
+
+    def where(host: str, given: dict | None = None, **fields):
+        task = _Task("look", "ansible.builtin.stat")
+        task.given = given or {}
+        task._uuid = object()
+        result = _Result(hosts[host], task, {"changed": False})
+        result._task_fields = fields
+        cb.v2_runner_on_ok(result)
+        said = _lines(out)[-1]
+        return {k: said[k] for k in ("on", "unsure", "stray", "files") if k in said}
+
+    there = {"on": "localhost"}
+    assert where("fw-01") == {}
+    assert where("fw-01", connection="local") == there
+    assert where("fw-01", {"ansible_connection": "local"}) == there
+    assert where("fw-01", {"ansible_connection": "ssh"}, connection="local") == {}
+    vm._nonpersistent_fact_cache = {"fw-01": {"ansible_connection": "local"}}
+    own["fw-01"]["ansible_connection"] = "local"
+    assert where("fw-01") == there
+    vm._nonpersistent_fact_cache = {}
+    del own["fw-01"]["ansible_connection"]
+    # A host that is the controller, and one whose network modules run there.
+    assert where("sw-edge-01", connection="local") == {}
+    assert where("sw-edge-02") == {"files": True}
+    network = {"ansible_connection": "ansible.netcommon.network_cli"}
+    said = where("fw-01", {**network, "ansible_host": "{{ x }}"}, delegate_to="fw-02")
+    assert said == {"on": "fw-02", "unsure": True, "stray": True, "files": True}
+    # The controller is that wherever the play's other variables point.
+    assert where("fw-01", {"ansible_host": "{{ x }}", "ansible_connection": "local"}) == there
+    # An address is the host that has it; one or a name nobody has may be any host.
+    assert where("fw-01", delegate_to="192.0.2.11") == {}
+    assert where("fw-01", {"ansible_host": "192.0.2.12"}) == {"on": "fw-02"}
+    assert where("fw-01", delegate_to="192.0.2.99") == {"on": "192.0.2.99"}
+    assert asked == []
+    assert where("fw-01", delegate_to="backup.example.com") == {"on": "backup.example.com"}
+    assert where("fw-01", delegate_to="edge.example.com") == {}
+    assert where("fw-02", delegate_to="edge.example.com") == {"on": "fw-01"}
+    unknown = {"on": "fw.example.com", "unsure": True, "stray": True}
+    assert where("fw-01", delegate_to="fw.example.com") == unknown
+    assert where("fw-01", delegate_to="{{ item }}") == {"unsure": True, "stray": True}
+    # Two names of one machine are said once.
+    for name in ("sw-edge-01", "fw-02", "fw-03", "fw-03"):
+        cb._link(name)
+    same = [e["hosts"] for e in _lines(out) if e["event"] == "same"]
+    assert same == [["localhost", "sw-edge-01"], ["fw-02", "fw-03"]]
+    # Many devices behind one address: one event each, not one for each pair.
+    for n in range(2, 60):
+        own[f"nat-{n}"] = {"ansible_host": "192.0.2.30", "ansible_port": n}
+        hosts[f"nat-{n}"] = _Host(f"nat-{n}")
+        cb._link(f"nat-{n}")
+    assert sum(e["event"] == "same" for e in _lines(out)) == 2 + 57
+
+
+def test_a_lookup_that_hangs_is_cut_and_keeps_its_answers():
+    # AFD-509
+    assert events._look_up(["127.0.0.1", "no such name"], 20) == {
+        "127.0.0.1": ["127.0.0.1"],
+        "no such name": [],
+    }
+    assert events._look_up(["127.0.0.1"], 0.001) == {}
+
+
+def test_a_loop_says_of_its_items_what_core_2_21_leaves_out(run):
+    # AFD-509
+    cb, host, _task, out = run
+    task = _Task("write", "ansible.builtin.copy")
+    task.changed_when = ["false"]
+    cb.v2_runner_item_on_ok(_Result(host, task, {"changed": False}))
+    task.changed_when = None
+    cb.v2_runner_on_ok(_Result(host, task, {"changed": False}))
+    assert _lines(out)[-1]["changed_when"] is True
+
+
+def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):
+    cb, host, _task, out = run
+    shell = _Result(host, _Task("[spread] run", "ansible.builtin.shell"), {"changed": True})
+    shell._task_fields = {"delegate_to": "fw-02"}
+    cb.v2_runner_item_on_failed(shell)
+    said = _lines(out)[-1]
+    assert (said["event"], said["status"], said["on"]) == ("item", "failed", "fw-02")
+    wait = _Task("wait", "ansible.builtin.wait_for")
+    for args in ({"timeout": 1}, {"port": 22}):
+        result = _Result(host, wait, {"changed": False})
+        result._task_fields = {"args": args}
+        cb.v2_runner_on_ok(result)
+    assert [e.get("waits") for e in _lines(out)[-2:]] == [True, None]
+
+
 def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     # AFD-483: its result is only its start, also when no_log hides which job it is.
     cb, host, _task, out = run
@@ -265,6 +412,21 @@ def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     cb.v2_runner_on_ok(_Result(host, _Task("wait", "ansible.builtin.async_status"), waited))
     said = [(e.get("going"), e.get("ended")) for e in _lines(out)[-4:]]
     assert said == [("j1.2", None), (True, None), (None, None), (None, "j1.2")]
+
+
+def test_a_task_over_its_timeout_may_still_be_going(run):
+    # AFD-513: Ansible gives up on it, the device does not; no_log hides which failure it was.
+    cb, host, _task, out = run
+    shell = _Task("[batch] change", "ansible.builtin.shell")
+    for data in (
+        {"failed": True, "timedout": {"period": 3}},
+        {"failed": True, "censored": "hidden"},
+        {"failed": True, "rc": 1},
+    ):
+        result = _Result(host, shell, data)
+        result._task_fields = {"timeout": 3}
+        cb.v2_runner_on_failed(result)
+    assert [e.get("going") for e in _lines(out)[-3:]] == [True, True, None]
 
 
 def test_only_a_task_that_reads_is_said_to_read():

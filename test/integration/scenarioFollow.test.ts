@@ -22,7 +22,7 @@ describe('AFD-115: scenarios stay current', () => {
   let dir = '';
   afterEach(async () => {
     await closeAll();
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('a step renamed in the designer is renamed in the scenarios file; a miss shows on its expect line', async () => {

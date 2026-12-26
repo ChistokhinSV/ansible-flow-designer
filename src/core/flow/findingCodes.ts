@@ -125,7 +125,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'bad-name': {
     meaning:
-      'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class).',
+      'An input, output or register name Ansible cannot use as a variable: not a letter or _ then letters, digits and _, or a Python or Jinja keyword (in, not, true, none, class). A warning: the name of an Ansible function (q, lookup, now), which a text gets where the variable is not set.',
     fix: 'Rename it, e.g. retry_count for retry-count; the readers of an output follow a rename made in the designer.',
   },
   'keyword-is-setting': {
@@ -180,6 +180,16 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       'settings.timeout is not a duration the generated code can read, so the step runs without a timeout. A template ({{ … }}) is read at run time on a step, but not on an approval, whose AWX template needs a number.',
     fix: 'Write it as 30s, 15m or 1h30m (update_node settings.timeout); on a step, a template of whole seconds reading an input works too.',
+  },
+  'timeout-goes-on': {
+    meaning:
+      'At its timeout the step fails and is not tried again, but the command or script it started goes on. Ansible stops only its own waiting; a script step is stopped only over plain SSH, with no become or sudo.',
+    fix: 'Give the command its own limit: `timeout 60 …` in the command line, or impl.keywords async: 60 and poll: 5 (command and shell; it ends the command) with a longer settings.timeout or none. For a script step, remove delegate_to or the become method, or let the script end itself and remove settings.timeout.',
+  },
+  'timing-not-applied': {
+    meaning:
+      'settings.timeout on a playbook step, or settings.retries on a playbook or role step: Ansible has neither for a whole playbook, nor retries for a role.',
+    fix: 'Remove the setting, or set it on a module or script step; a timeout on a role step limits each of its tasks.',
   },
   'timeout-without-setting': {
     meaning: 'The timeout port is enabled but settings.timeout is not set.',

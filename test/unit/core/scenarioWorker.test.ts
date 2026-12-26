@@ -2,7 +2,15 @@
 // a key that says when a verdict still holds, each result as it ends, masked, and runs from a
 // snapshot of a commit that has no .git folder.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -169,6 +177,47 @@ describe('runScenarios on a snapshot (D2, D4)', () => {
     expect(logged[0]).toBe('# Scenarios at a1b2c3d');
     expect(logged.join('\n')).toContain('connecting with token ********');
     expect(logged.join('\n')).not.toContain('hunter2-secret');
+  });
+
+  // AFD-511: ansible-core 2.21 does not start in a temporary folder with a path of 76 characters.
+  it('names the folders short, whatever the scenario is called, and each run its own', async () => {
+    const at: string[] = [];
+    const old = join(work, '1-aBc123');
+    mkdirSync(old);
+    utimesSync(old, new Date(0), new Date(0));
+    mkdirSync(join(work, 'kept by hand'));
+    utimesSync(join(work, 'kept by hand'), new Date(0), new Date(0));
+    const scenario = file().scenarios[0] as ScenarioFile['scenarios'][number];
+    const run = (name: string) =>
+      runScenarios({
+        env,
+        root,
+        probeDir: join(root, 'probe'),
+        flowFile: join(root, 'flows', 'routing-levels', 'routing-levels.flow.yaml'),
+        doc: doc(),
+        file: { scenarios: [{ ...scenario, name }] },
+        workDir: work,
+        execute: (_spec, vars, log) => {
+          at.push(vars.TMPDIR as string);
+          log('[WARNING]: Found variable using reserved name');
+          log('\u001b[0;31m[ERROR]: Local RPC server did not start.\u001b[0m');
+          log('Traceback (most recent call last):');
+          log('TimeoutError: late words');
+          return { exit: Promise.resolve(250), terminate: () => undefined };
+        },
+      });
+    const name = 'A device that does not answer is not read, and says why';
+    const [a, b] = await Promise.all([run(name), run(name)]);
+    const names = at.map((p) => p.replaceAll('\\', '/').split('/').at(-2));
+    for (const n of names) expect(n).toMatch(/^1-[A-Za-z0-9]{6}$/);
+    expect(new Set(names).size).toBe(2);
+    expect(readdirSync(work)).toEqual(['kept by hand']);
+    for (const r of [a, b])
+      expect(r?.[0]).toMatchObject({
+        passed: false,
+        error:
+          'ansible-playbook ended with 250 before any step ran: Local RPC server did not start.',
+      });
   });
 
   it('a host whose onResult throws still gets every result at the end', async () => {

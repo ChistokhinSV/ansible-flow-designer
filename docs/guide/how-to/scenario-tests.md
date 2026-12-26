@@ -52,8 +52,9 @@ now ends at Validate's open failed_hosts; expected Done").
 - **In the tab:** every row has its simulated verdict. Under it is the last run in Ansible
   ("Ansible: passed 5 min ago"), marked _out of date_ once the flow's routing or the scenario
   changes. A status, a position, a note or a step's binding (its module, script or arguments,
-  which the stubs never run) is no routing change, nor is the flow's version that saving or the
-  AI tools move.
+  which the stubs never run; its `run_once` counts) is no routing change, nor is the flow's version
+  that saving or the AI tools move. When Ansible ends before any step runs, the scenario is not
+  judged: the row says so with Ansible's own reason.
 - **In Problems:** the file is checked as you type, open or not. Steps, ports, hosts and ends that do
   not exist are errors. A host that runs but has no expectation is a warning: nothing checks where it
   ends. A host the simulation sends elsewhere gets a warning on its `expect` line, and the flow gets
@@ -63,9 +64,17 @@ now ends at Validate's open failed_hosts; expected Done").
   - a host pattern among the hosts;
   - a regex or slice in an `inventory_target`;
   - Jinja in a title, intent or output default that a stub run renders;
-  - `serial` with `max_fail_percentage`.
+  - `serial` with `max_fail_percentage`;
+  - `serial` with an outcome forced on a step that runs once.
 
   Verify those in Ansible.
+
+- **A mistake in the file is no pass.** A scenario without hosts, with nothing in `expect`, or with a
+  step, host or end that does not exist fails without running, and says what to correct. So does
+  every scenario of a file whose `flow:` names another flow.
+- **A scenario checks the end, not the run's verdict.** A host that fails in one branch and goes on
+  through a join that waits for any branch reaches the end after it, and a scenario says `done`. In a
+  real run that host is still listed as failed, with the step that failed.
 
 ## In the Testing view
 
@@ -119,6 +128,9 @@ where every host reaches the end. A scenario has:
   - `failed` (to failed_hosts);
   - `unreachable`, `timeout` and `unchanged`, when the step has that port;
   - `false` on a decision.
+
+  A module or script step with the keyword `run_once` has one result for all its hosts, so an outcome
+  forced on one of them is every host's.
 - `approvals`: per approval, `approved` (the default), `rejected`, or `timeout` when the approval
   has that port.
 - `groups`: hosts for the patterns an `inventory_target` names.

@@ -47,9 +47,27 @@ describe('what a run proves of each host', () => {
         .join('\n');
     for (const c of EFFECT_CASES)
       it(c.name, () => {
-        const { work: _, ...kept } = summaryOf(c);
+        const { work, ...kept } = summaryOf(c);
+        // AFD-509: one kept before a check's own changes were told apart.
+        const before = Object.fromEntries(
+          Object.entries(work?.steps ?? {}).map(([id, groups]) => [
+            id,
+            groups.map(({ open, looked, acts, ...g }) => g),
+          ]),
+        );
+        const rc = { ...kept, work: { ...(work?.told ? { told: true } : {}), steps: before } };
+        // Neither says that an item of a loop failed, nor on which machine a task worked.
+        const mute = [
+          'loop-item-fails',
+          'changes-alias',
+          'changes-alias-itself',
+          'changes-dns-name',
+          'changes-unknown-name',
+          'check-network-file',
+        ];
+        if ([...mute, 'changes-task-address'].includes(c.file)) return;
         // The step a stopped run names is all an older one says of a step that was cut off.
-        const again = c.cutAt ? [] : [kept, summaryOf(c, older(c))];
+        const again = c.cutAt ? [rc] : [rc, kept, summaryOf(c, older(c))];
         for (const summary of again)
           for (const [host, words] of Object.entries(wordsOf(c, summary as RunSummary))) {
             const [effect, recovery] = c.hosts[host] ?? [];
@@ -58,7 +76,13 @@ describe('what a run proves of each host', () => {
           }
       });
     it('a plain change and check keep their words', () => {
-      for (const file of ['change-checked', 'rollback-checked', 'subflow-checked']) {
+      for (const file of [
+        'change-checked',
+        'rollback-checked',
+        'subflow-checked',
+        'subflow-changes-looks',
+        'check-changes-checked',
+      ]) {
         const { work: _, ...kept } = summaryOf(named(file));
         expect(wordsOf(named(file), kept as RunSummary)).toEqual(named(file).hosts);
       }
@@ -119,6 +143,63 @@ describe('what a run proves of each host', () => {
     expect(wordsOf(c, summaryOf(c, events.join('\n')))).toEqual(c.hosts);
   });
 
+  it('a check of one command that may change anything keeps its word: the mark says it checks', () => {
+    const c = named('change-checked');
+    const only = { ...c, doc: { ...c.doc, nodes: [...c.doc.nodes] } };
+    const [changed] = c.doc.nodes.filter((n) => n.type === 'task').map((n) => n.id);
+    const lines = eventsOf(c)
+      .split('\n')
+      .filter((l) => l && JSON.parse(l).node !== changed);
+    // It ran a command, so "no effect expected" would be too much; it is what looked at the host.
+    expect(wordsOf(only, summaryOf(only, lines.join('\n')))).toEqual(c.hosts);
+    // Told by changed_when that it changed the host, it is a change nothing looked at.
+    const said = lines.map((l) => {
+      const e = JSON.parse(l);
+      return e.task === '[check] check' ? JSON.stringify({ ...e, changed_when: true }) : l;
+    });
+    expect(wordsOf(only, summaryOf(only, said.join('\n')))['fw-01']).toEqual(['unknown']);
+  });
+
+  it('a change that ran over its timeout is not verified by a check after it (AFD-513)', () => {
+    const c = named('change-checked');
+    const s = summaryOf(c);
+    expect(wordsOf(c, s)['fw-01']).toEqual(['verified']);
+    const change = c.doc.nodes.find((n) => n.key === 'change')?.id as string;
+    // The host took the timeout port, and the check runs on that path.
+    const nodes = { ...s.nodes, [change]: { timeout: ['fw-01'] } };
+    expect(wordsOf(c, { ...s, nodes })['fw-01']).toEqual(['unknown']);
+    // Without the port, the run's events say it.
+    const events = eventsOf(c)
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const e = JSON.parse(l);
+        return e.task?.startsWith('[change]') && e.host === 'fw-01' && !e.group
+          ? JSON.stringify({ ...e, status: 'failed', ignored: true, going: true })
+          : l;
+      });
+    expect(wordsOf(c, summaryOf(c, events.join('\n')))['fw-01']).toEqual(['unknown']);
+  });
+
+  it('AWX says of a task that ran over its timeout that it may go on (AFD-513)', () => {
+    const line = (res: Record<string, unknown>) =>
+      JSON.parse(
+        awxEventsToLines(
+          [
+            {
+              counter: 1,
+              event: 'runner_on_failed',
+              event_data: { host: 'fw-01', task: '[change] change', res },
+              created: '2026-11-12T14:02:00.000Z',
+            } as unknown as AwxJobEvent,
+          ],
+          new Map(),
+        ),
+      );
+    expect(line({ timedout: { period: 3 } }).going).toBe(true);
+    expect(line({ rc: 1 }).going).toBeUndefined();
+  });
+
   it('a task delegated to another device leaves that one unknown', () => {
     const c = named('nothing-changed');
     const lines = eventsOf(c)
@@ -131,7 +212,8 @@ describe('what a run proves of each host', () => {
           : l;
       });
     expect(wordsOf(c, summaryOf(c, lines.join('\n')))).toMatchObject({
-      'fw-01': ['unknown'],
+      // A file is written where the task ran, and nowhere else.
+      'fw-01': ['none expected'],
       'fw-02': ['unknown'],
       'fw-03': ['none expected'],
     });
@@ -157,11 +239,14 @@ describe('the same runs in AWX', () => {
                 ? 'playbook_on_stats'
                 : e.event === 'result'
                   ? `runner_on_${e.status}`
-                  : '';
+                  : e.event === 'item'
+                    ? `runner_item_on_${e.status}`
+                    : '';
         if (!kind) return [];
         const res = {
           ...(e.group ? { add_group: e.group } : {}),
           ...(e.changed === undefined ? {} : { changed: e.changed }),
+          ...(e.on ? { _ansible_delegated_vars: { ansible_delegated_host: e.on } } : {}),
           // What Ansible's own results say of a background job.
           ...(e.going ? { ansible_job_id: e.going, started: 1, finished: 0 } : {}),
           ...(e.ended ? { ansible_job_id: e.ended, started: 1, finished: 1 } : {}),
@@ -184,7 +269,15 @@ describe('the same runs in AWX', () => {
       });
     return summaryOf(c, awxEventsToLines(events, playNodes(c.doc)));
   };
-  for (const c of EFFECT_CASES)
+  // AWX does not say that two names are one device, that a host is the controller, or over which
+  // connection a task ran.
+  const unsaid = [
+    'changes-alias',
+    'changes-alias-itself',
+    'controller-managed',
+    'check-network-file',
+  ];
+  for (const c of EFFECT_CASES.filter(({ file }) => !unsaid.includes(file)))
     it(`${c.name}: no more than is known`, () => {
       for (const [host, words] of Object.entries(wordsOf(c, awx(c)))) {
         const [effect, recovery] = c.hosts[host] ?? [];

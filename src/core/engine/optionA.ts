@@ -38,6 +38,7 @@ import {
   isIncludeTasks,
   jinjaValue,
   runOnceFailure,
+  runsOnce,
   scriptOutput,
   scriptOutputCheck,
   sharesRunOnceFailure,
@@ -935,9 +936,7 @@ class Generator {
           'ansible.builtin.debug': {
             msg: `TODO: ${jinjaLiteral(oneLine(node.intent || node.title))}`,
           },
-          failed_when: sim
-            ? `inventory_hostname in ${failing.map((p) => `afd_sim.${p} | default([])`).join(' + ')}`
-            : undefined,
+          failed_when: sim ? simOn(failing, sharesRunOnceFailure(impl)) : undefined,
         };
       }
       const finished: OutMap = {
@@ -950,7 +949,7 @@ class Generator {
         },
       };
       const timedTest = sim
-        ? simIn('timeout')
+        ? simOn(['timeout'], sharesRunOnceFailure(impl))
         : '(ansible_failed_result.timedout | default(false))';
       plays.push({
         name: title,
@@ -1066,6 +1065,7 @@ class Generator {
         pattern: target,
         todo: `TODO: ${oneLine(node.intent || node.title)}`,
         ...(typeof limit === 'number' ? { maxFail: limit } : {}),
+        ...(runsOnce(impl) ? { once: { failure: sharesRunOnceFailure(impl) } } : {}),
       });
     return plays;
   }
@@ -1138,12 +1138,14 @@ class Generator {
       }
       default: {
         const limit = node.settings?.max_fail_percentage;
+        const impl = node.impl?.ref ? node.impl : undefined;
         this.steps.push({
           ...base,
           kind: 'task',
           todo: `TODO: ${oneLine(node.intent || node.title)}`,
           // AFD-144: the hosts this step fails, as the generated code counts them.
           ...(typeof limit === 'number' ? { maxFail: { limit } } : {}),
+          ...(runsOnce(impl) ? { once: { failure: sharesRunOnceFailure(impl) } } : {}),
         });
       }
     }
@@ -1366,9 +1368,7 @@ class Generator {
         'ansible.builtin.debug': {
           msg: `TODO: ${jinjaLiteral(oneLine(node.intent || node.title))}`,
         },
-        failed_when: sim
-          ? `inventory_hostname in ${failing.map((p) => `afd_sim.${p} | default([])`).join(' + ')}`
-          : undefined,
+        failed_when: sim ? simOn(failing, sharesRunOnceFailure(impl)) : undefined,
       };
     }
 
@@ -1384,7 +1384,8 @@ class Generator {
         okChoices.push({ test: `not ${reg}.changed`, group: on('unchanged'), port: 'unchanged' });
     } else if (sim) {
       for (const port of ['unreachable', 'unchanged'])
-        if (enabled.has(port)) okChoices.push({ test: simIn(port), group: on(port), port });
+        if (enabled.has(port))
+          okChoices.push({ test: simOn([port], runsOnce(impl)), group: on(port), port });
     }
     const okRoute = choose(node, okChoices, { group: on('ok_hosts'), port: 'ok_hosts' });
 
@@ -1392,7 +1393,7 @@ class Generator {
     if (enabled.has('timeout')) {
       // AFD-469: a shared run_once failure is the registered result, not the failed task's.
       const test = sim
-        ? simIn('timeout')
+        ? simOn(['timeout'], sharesRunOnceFailure(impl))
         : runOnce
           ? `(ansible_failed_result.timedout | default(false)) or (${reg}.timedout | default(false))`
           : '(ansible_failed_result.timedout | default(false))';
@@ -1920,6 +1921,17 @@ function topoOrder(nodes: FlowNode[], edges: Edge[]): FlowNode[] | undefined {
     }
   }
   return out.length === nodes.length ? out : undefined;
+}
+
+/**
+ * Whether the scenario sends this host down one of the ports. AFD-504: a step that runs once has
+ * one result, so an outcome forced on one of its hosts is all of theirs.
+ */
+function simOn(ports: string[], once: boolean): string {
+  const listed = ports.map((p) => `afd_sim.${p} | default([])`);
+  return once
+    ? `(${listed.map((l) => `(${l})`).join(' + ')}) | intersect(ansible_play_batch) | length > 0`
+    : `inventory_hostname in ${listed.join(' + ')}`;
 }
 
 function simIn(port: string): string {

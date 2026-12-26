@@ -235,8 +235,11 @@ saved, and the view reads it again.
   (`sw-01: 192.0.2.11` instead of `ansible_host: 192.0.2.11` under it): Ansible then leaves out the
   group, or the whole file, and the hosts are missing.
 - **Variables** show under their host or group, each with where it is written: the inventory file,
-  or a file in `host_vars/` or `group_vars/`. A value is typed as it would be in YAML: text, a
-  number, `true`, a list `[a, b]`, a mapping `{k: v}`. A host of a range also shows the variables
+  or a file in `host_vars/` or `group_vars/`. A plain number (`120`, `1.5`), `true` or `false`, a
+  list `[a, b]` and a mapping `{k: v}` are that; anything else you type is text and is written so
+  that Ansible reads that text (`23:00`, `0644`, `no`, `1.10`). A value that was text stays text,
+  also when you type `120` over it: to make it a number, change it in the file. Over a yes or no,
+  `no` is false. A host of a range also shows the variables
   written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
   `host_vars/` for that host.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that
@@ -284,6 +287,12 @@ targets count: a vaulted password in `host_vars/vault-01.yml` does not make a ru
 for it. It is passed through an environment variable, never stored or logged.
 Secret inputs are typed hidden, travel the same way and are never remembered. Other input values
 are written for the run only and deleted when it ends.
+
+What you type for an input is data. `{{ }}` in it is not evaluated, so `{{ lookup('env', 'HOME') }}`
+reaches the steps as that text. Only a default written in the flow, left as it is, is still a
+template (`{{ groups['web'] }}`). The same holds for a value typed as a condition: a step with
+`when: "{{ my_input }}"` fails for a text such as `x == 1`; write the comparison in the flow
+(`when: my_input == 'prod'`).
 
 An input is a secret when its name looks like one (password, secret, token, API key, private key or
 vault), unless the flow says otherwise. In the flow panel, open the input and tick or untick
@@ -337,7 +346,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   rollback ran for, whether its recovery was verified. See
   [Say what the hosts came to](ports-and-failure-patterns.md#say-what-the-hosts-came-to-and-check-a-rollback).
   When [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host), it
-  names that end and says how many hosts were still going.
+  names that end and says how many hosts were still going. A host whose parallel branches reached
+  different ends counts at the failed one; one that failed in a branch is never counted at an end
+  that did not fail, and one stopped before a branch had ended counts as stopped.
 - In **Run** mode, nodes show "3 hosts · 1 failed · 2.1 s", wires show how many hosts took them.
   Select a node or a wire to list the hosts and why they failed. For a local run, **Output** on a
   host's row shows what each task of that step printed for it: `msg`, `stdout` and `stderr` (up to

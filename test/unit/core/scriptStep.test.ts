@@ -1,5 +1,7 @@
 // AFD-275: a script step runs a repository script through Ansible: on the targets with `script`,
 // on the controller with `command`; inputs go in as JSON, outputs come from the JSON it prints.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -163,7 +165,7 @@ describe('script step code', () => {
     const run = tasks.find((t) => t.name === '[collect] Collect facts');
     expect(run?.['ansible.builtin.script']).toEqual({
       cmd: "'{{ afd_repo_root }}/scripts/collect.sh'",
-      executable: 'bash',
+      executable: "{{ afd_over_ssh | ternary(afd_hang_up, '') }}bash",
       creates: '/tmp/done',
     });
     expect(run?.changed_when).toBe('true');
@@ -173,6 +175,94 @@ describe('script step code', () => {
       AFD_INPUT: INPUT_JSON,
       AFD_CHECK_MODE: CHECK_MODE,
     });
+  });
+
+  // AFD-492 (R1T8-10), AFD-503 (R1T6-15). Both run in test/engine/engine.test.ts too.
+  it('on the targets: reads standard output alone, and runs a .py without a #! line', () => {
+    const task = (impl: string) =>
+      stepTasks(flowWith(impl)).find((t) => t.name === '[collect] Collect facts');
+    const run = task('{kind: script, ref: scripts/collect.py}');
+    // Over SSH a terminal mixes standard error into the output the JSON is read from. Without one
+    // the script needs the watcher, or it goes on after the run was stopped (measured with sshd).
+    const names = ['afd_over_ssh', 'afd_hang_up', 'ansible_ssh_use_tty'];
+    expect(Object.keys((run?.vars ?? {}) as object)).toEqual(names);
+    expect(run?.vars).toMatchObject({ ansible_ssh_use_tty: '{{ not afd_over_ssh }}' });
+    const executable = (t: typeof run) =>
+      (t?.['ansible.builtin.script'] as Record<string, string> | undefined)?.executable;
+    const watcher = "{{ afd_over_ssh | ternary(afd_hang_up, '') }}";
+    expect(executable(run)).toMatch(/^\{\{ afd_over_ssh .*startswith\('#!'\) else 'python3' \}\}$/);
+    const own = task(
+      '{kind: script, ref: scripts/collect.sh, keywords: {vars: {ansible_ssh_use_tty: true, x: 1}}}',
+    );
+    expect(own?.vars).toMatchObject({ ansible_ssh_use_tty: true, x: 1 });
+    expect(executable(own)).toBe(watcher);
+    // Where it is not known to work, the terminal stays: another become method, another host's
+    // connection. A script on the controller has none.
+    for (const more of [
+      'keywords: {become_method: su}',
+      'keywords: {delegate_to: jump-01}',
+      'params: {run_on: controller}',
+    ]) {
+      const other = task(`{kind: script, ref: scripts/collect.sh, ${more}}`);
+      expect(other?.vars, more).toBeUndefined();
+      expect(executable(other), more).toBeUndefined();
+    }
+  });
+
+  // Measured against a real sshd too: Stop, a killed ssh client and the step's timeout.
+  it.skipIf(process.platform === 'win32')(
+    'the watcher: the script ends with its input, and else keeps its output and exit code',
+    async () => {
+      const run = stepTasks(flowWith('{kind: script, ref: scripts/collect.sh}')).find(
+        (t) => t.name === '[collect] Collect facts',
+      );
+      const hangUp = (run?.vars as Record<string, string> | undefined)?.afd_hang_up;
+      const go = async (script: string, holdMs: number) => {
+        // sshd gives each command a session of its own, so the signal reaches this group alone.
+        const child = spawn('sh', ['-c', `${hangUp}sh -c '${script}'`], {
+          detached: true,
+        });
+        const out = { stdout: '', stderr: '' };
+        for (const k of ['stdout', 'stderr'] as const)
+          child[k].on('data', (d) => {
+            out[k] += String(d);
+          });
+        const end = setTimeout(() => child.stdin.end(), holdMs);
+        const [code, signal] = await once(child, 'close');
+        clearTimeout(end);
+        child.stdin.destroy();
+        return { ...out, code, signal };
+      };
+      expect(await go('echo note >&2; echo out; exit 4', 20_000)).toEqual({
+        stdout: 'out\n',
+        stderr: 'note\n',
+        code: 4,
+        signal: null,
+      });
+      const cut = await go('echo a; sleep 30; echo b', 500);
+      expect(cut).toMatchObject({ stdout: 'a\n', code: null, signal: 'SIGHUP' });
+    },
+    15_000,
+  );
+
+  it('a timeout ends the script on the device too, without outputs (AFD-513)', () => {
+    const task = (settings: string, impl = '{kind: script, ref: scripts/collect.sh}') =>
+      stepTasks(
+        flowWith(impl)
+          .replace(/ {2}outputs:\n( {4}.*\n)+/, '')
+          .replace('  impl:', `  settings: ${settings}\n  impl:`),
+      ).find((t) => t.name === '[collect] Collect facts');
+    const timed = task('{timeout: 30s, retries: 2}');
+    expect(timed).toMatchObject({
+      timeout: 30,
+      retries: 2,
+      vars: { ansible_ssh_use_tty: '{{ not afd_over_ssh }}' },
+      'ansible.builtin.script': { executable: "{{ afd_over_ssh | ternary(afd_hang_up, '') }}" },
+    });
+    // Without a timeout it runs as it did, on a terminal.
+    const plain = task('{retries: 2}');
+    expect(plain?.vars).toBeUndefined();
+    expect(plain?.['ansible.builtin.script']).not.toHaveProperty('executable');
   });
 
   it('sets afd_repo_root for the play, and a .sh on the controller runs with bash', () => {
@@ -210,6 +300,47 @@ describe('script step checks', () => {
     expect(createSchemaValidator()(docOf(flowWith('{kind: script, ref: scripts/a.py}')))).toEqual(
       [],
     );
+  });
+
+  it('says which timeouts leave the work going, and which settings do nothing (AFD-513)', () => {
+    const found = (settings: string, impl: string) =>
+      validateFlow(docOf(flowWith(impl).replace('  impl:', `  settings: ${settings}\n  impl:`)))
+        .findings.filter((f) => ['timeout-goes-on', 'timing-not-applied'].includes(f.code))
+        .map((f) => `${f.code} ${f.path?.at(-1)}`);
+    const goesOn = ['timeout-goes-on timeout'];
+    const script = (more: string) => `{kind: script, ref: scripts/a.sh${more}}`;
+    for (const more of [
+      ', keywords: {delegate_to: jump-01}',
+      ', keywords: {become_method: su}',
+      ', keywords: {connection: local}',
+      ', params: {run_on: controller}',
+    ])
+      expect(found('{timeout: 30s, retries: 2}', script(more)), more).toEqual(goesOn);
+    for (const more of ['', ', keywords: {become_method: sudo}'])
+      expect(found('{timeout: 30s}', script(more)), more).toEqual([]);
+    expect(found('{retries: 2}', script(', keywords: {become_method: su}'))).toEqual([]);
+
+    const shell = (more: string) => `{kind: module, ref: ansible.builtin.shell, ${more}}`;
+    expect(found('{timeout: 30s}', shell('params: {cmd: /opt/backup}'))).toEqual(goesOn);
+    expect(found('{retries: 2}', shell('params: {cmd: /opt/backup}'))).toEqual([]);
+    expect(found('{timeout: 30s}', shell('params: {cmd: timeout 20 /opt/backup}'))).toEqual([]);
+    expect(
+      found('{timeout: 30s}', shell('params: {cmd: /opt/backup}, keywords: {async: 20, poll: 5}')),
+    ).toEqual([]);
+    expect(
+      found(
+        '{timeout: 30s}',
+        '{kind: module, ref: cisco.ios.ios_command, params: {commands: [x]}}',
+      ),
+    ).toEqual([]);
+
+    expect(found('{timeout: 30s, retries: 2}', '{kind: playbook, ref: playbooks/a.yml}')).toEqual([
+      'timing-not-applied timeout',
+      'timing-not-applied retries',
+    ]);
+    expect(found('{timeout: 30s, retries: 2}', '{kind: role, ref: backup}')).toEqual([
+      'timing-not-applied retries',
+    ]);
   });
 
   it('refuses a path outside the repository, unknown params and a format 1 flow', () => {
