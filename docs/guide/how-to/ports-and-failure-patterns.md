@@ -161,12 +161,15 @@ the controller (`delegate_to: localhost` or `connection: local`):
   no look at the device. The check has to look at the device itself as well. A report step after the
   check leaves the device verified;
 - a device is the same device by its address, by the name DNS has for that address, or by a second
-  name in the inventory. A second IP address of it, one the inventory does not give, counts as
-  another machine;
+  name in the inventory with the same address. Write that address the same way for both names: one
+  by IP and one by a DNS name are not always recognised, nor is a name only the SSH configuration
+  knows. A second IP address of a device, one the inventory does not give, counts as another
+  machine;
 - over a network connection (`network_cli`, `netconf`, `httpapi`), a task that works with files does
   so on the controller, and so looks at nothing on the device;
 - the controller is a device of the run when the inventory connects to it with
-  `ansible_connection=local`. Devices managed over an API are often all given that way: a file
+  `ansible_connection=local`. A task that reaches it over SSH, by its own name or address, counts
+  as work on another machine. Devices managed over an API are often all given that way: a file
   written on the controller then counts as a change of each of them;
 - a machine the inventory does not have, such as a backup server, is told apart from the devices by
   its IP address. Where a name of either has no address on the controller, every device may be that
