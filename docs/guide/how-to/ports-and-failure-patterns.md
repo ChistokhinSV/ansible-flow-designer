@@ -150,7 +150,8 @@ these tasks proves nothing, also inside a role, an included task file or a rolli
 - in a check, a task inside a role that has `check_mode: false`.
 
 A verifying step proves a change by the same rules as a recovery (above). When a run did not record
-the order or the work of its steps, as an older run or one in AWX, less can be verified.
+the order or the work of its steps, as an older run or one in AWX, less can be verified. AWX also does
+not say that two names are one device: there, a change made through the second name is not seen.
 
 A check that is a role, a playbook or a subflow may also write a report on another machine, such as
 the controller (`delegate_to: localhost` or `connection: local`):
@@ -158,8 +159,11 @@ the controller (`delegate_to: localhost` or `connection: local`):
 - files copied, written or fetched there are no change of the device, and looking at a file there is
   no look at the device. The check has to look at the device itself as well. A report step after the
   check leaves the device verified;
-- a device named by its address in `delegate_to` is that device. Where the address fits several
-  devices, the effect stays unknown;
+- a device is the same device by its address or by a second name in the inventory, and the
+  controller is a device of the run when the inventory connects to it with
+  `ansible_connection=local`;
+- a file changed on a machine whose name the inventory does not have may have been changed on any
+  device that is not told apart by its IP address. Those devices read unknown until a later check;
 - a command run there may still reach the device, so it reads unknown. Give it `changed_when: false`
   when it changes nothing;
 - `uri`, `wait_for` and the modules of a collection count as work on the device wherever they run;

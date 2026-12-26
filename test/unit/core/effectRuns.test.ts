@@ -56,8 +56,9 @@ describe('what a run proves of each host', () => {
           ]),
         );
         const rc = { ...kept, work: { ...(work?.told ? { told: true } : {}), steps: before } };
-        // Neither says that an item of a loop failed, nor on which machine.
-        if (c.file === 'loop-item-fails') return;
+        // Neither says that an item of a loop failed, nor on which machine a task worked.
+        const mute = ['loop-item-fails', 'changes-alias', 'changes-unknown-name'];
+        if ([...mute, 'changes-task-address'].includes(c.file)) return;
         // The step a stopped run names is all an older one says of a step that was cut off.
         const again = c.cutAt ? [rc] : [rc, kept, summaryOf(c, older(c))];
         for (const summary of again)
@@ -261,7 +262,9 @@ describe('the same runs in AWX', () => {
       });
     return summaryOf(c, awxEventsToLines(events, playNodes(c.doc)));
   };
-  for (const c of EFFECT_CASES)
+  // AWX does not say that two names are one device, or that a host is the controller.
+  const unsaid = ['changes-alias', 'controller-managed'];
+  for (const c of EFFECT_CASES.filter(({ file }) => !unsaid.includes(file)))
     it(`${c.name}: no more than is known`, () => {
       for (const [host, words] of Object.entries(wordsOf(c, awx(c)))) {
         const [effect, recovery] = c.hosts[host] ?? [];

@@ -267,6 +267,8 @@ def test_a_delegated_task_and_one_that_only_shows_are_said_to_be(run):
 class _Inventory:
     def __init__(self, names: list[str]) -> None:
         self.hosts = {n: _Host(n) for n in names}
+        for host in self.hosts.values():
+            host.address, host.vars = host.get_name(), {}
 
     def get_host(self, name):
         return self.hosts.get(name)
@@ -275,41 +277,67 @@ class _Inventory:
         return list(self.hosts.values())
 
 
-def test_where_a_task_worked_is_said_also_for_a_local_connection_and_an_address(run):
+def test_where_a_task_worked_is_another_machine_only_when_that_is_certain(run):
     # AFD-509
-    cb, host, _task, out = run
-    vm = cb._vm = _VM(
-        {
-            "fw-01": {"ansible_host": "192.0.2.11"},
-            "fw-02": {"ansible_host": "192.0.2.12"},
-            "fw-03": {"ansible_host": "192.0.2.12"},
-            "sw-edge-01": {"ansible_host": "192.0.2.13", "ansible_connection": "local"},
-            "sw-edge-02": {"ansible_connection": "ansible.netcommon.network_cli"},
+    cb, _host, _task, out = run
+    own = {
+        "fw-01": {"ansible_host": "192.0.2.11"},
+        "fw-02": {"ansible_host": "192.0.2.12", "ansible_port": 22},
+        "fw-03": {"ansible_ssh_host": "192.0.2.12"},
+        "sw-edge-01": {"ansible_connection": "local"},
+        "sw-edge-02": {
+            "ansible_connection": "ansible.netcommon.network_cli",
+            "ansible_host": "192.0.2.14",
         },
-        {},
-    )
-    vm._inventory = _Inventory(list(vm.hosts))
+    }
 
-    def where(fields: dict, on: _Host = host, variables: dict | None = None):
+    class Vars(_VM):
+        _nonpersistent_fact_cache: dict = {}
+        _vars_cache: dict = {}
+
+        def get_vars(self, play=None, host=None, task=None, include_hostvars=True):
+            return {**(own[host.get_name()] if host else {}), **getattr(task, "given", {})}
+
+    vm = cb._vm = Vars({}, {})
+    vm._inventory = _Inventory(list(own))
+    cb._places = events._Places(vm, "ssh")
+    hosts = vm._inventory.hosts
+
+    def where(host: str, given: dict | None = None, **fields):
         task = _Task("look", "ansible.builtin.stat")
-        task.get_vars = lambda: variables or {}
-        result = _Result(on, task, {"changed": False})
+        task.given = given or {}
+        task._uuid = object()
+        result = _Result(hosts[host], task, {"changed": False})
         result._task_fields = fields
         cb.v2_runner_on_ok(result)
         said = _lines(out)[-1]
-        return said.get("on"), said.get("unsure")
+        return {k: said[k] for k in ("on", "unsure", "stray", "files") if k in said}
 
-    assert where({}) == (None, None)
-    assert where({"connection": "local"}) == ("localhost", None)
-    assert where({}, variables={"ansible_connection": "local"}) == ("localhost", None)
-    assert where({"connection": "local"}, on=_Host("sw-edge-01")) == (None, None)
-    assert where({}, on=_Host("sw-edge-02")) == ("localhost", None)
-    # Its own address is the host itself, another's is that host; two hosts share one here.
-    assert where({"delegate_to": "192.0.2.11"}) == (None, None)
-    assert where({"delegate_to": "192.0.2.13"}) == ("sw-edge-01", None)
-    assert where({"delegate_to": "192.0.2.12"}) == ("192.0.2.12", True)
-    assert where({"delegate_to": "fw-03"}, on=_Host("fw-02")) == ("fw-03", True)
-    assert where({"delegate_to": "{{ item }}"}) == (None, True)
+    there = {"on": "localhost"}
+    assert where("fw-01") == {}
+    assert where("fw-01", connection="local") == there
+    assert where("fw-01", {"ansible_connection": "local"}) == there
+    assert where("fw-01", {"ansible_connection": "ssh"}, connection="local") == {}
+    vm._nonpersistent_fact_cache = {"fw-01": {"ansible_connection": "local"}}
+    own["fw-01"]["ansible_connection"] = "local"
+    assert where("fw-01") == there
+    vm._nonpersistent_fact_cache = {}
+    del own["fw-01"]["ansible_connection"]
+    # A host that is the controller, and one whose network modules run there.
+    assert where("sw-edge-01", connection="local") == {}
+    assert where("sw-edge-02") == {**there, "files": True}
+    # An address is the host that has it; one or a name nobody has may be any host.
+    assert where("fw-01", delegate_to="192.0.2.11") == {}
+    assert where("fw-01", {"ansible_host": "192.0.2.12"}) == {"on": "fw-02"}
+    assert where("fw-01", delegate_to="192.0.2.99") == {"on": "192.0.2.99"}
+    unknown = {"on": "fw.example.com", "unsure": True, "stray": True}
+    assert where("fw-01", delegate_to="fw.example.com") == unknown
+    assert where("fw-01", delegate_to="{{ item }}") == {"unsure": True, "stray": True}
+    # Two names of one machine are said once.
+    for name in ("sw-edge-01", "fw-02", "fw-03", "fw-03"):
+        cb._link(name)
+    same = [e["hosts"] for e in _lines(out) if e["event"] == "same"]
+    assert same == [["localhost", "sw-edge-01"], ["fw-02", "fw-03"]]
 
 
 def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):

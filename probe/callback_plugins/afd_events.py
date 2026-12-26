@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import ipaddress
 import json
 import os
 import re
 import time
 import urllib.parse
 from collections.abc import Mapping
+from typing import NamedTuple
 
 from ansible.plugins.callback import CallbackBase
 
@@ -312,9 +315,183 @@ def _hidden(value: object, secrets: _Known) -> bool:
     return False
 
 
-# AFD-509: the controller's own names, and the connections whose tasks run there.
+# AFD-509: the controller's own names, and the connections whose file tasks run there.
 LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
 NETWORK_CONNECTIONS = ("network_cli", "netconf", "httpapi")
+CONNECTION_KEYS = (
+    "ansible_connection",
+    "ansible_host",
+    "ansible_ssh_host",
+    "ansible_port",
+    "ansible_ssh_port",
+)
+
+
+class _Place(NamedTuple):
+    """Where a task goes: `local`, `network`, `remote`, or `unknown` when it cannot be read."""
+
+    kind: str
+    addresses: frozenset[str] = frozenset()
+    port: str | None = None
+
+
+LOCAL = _Place("local")
+UNKNOWN = _Place("unknown")
+
+
+def _is_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _same_place(a: _Place, b: _Place) -> bool | None:
+    """Whether two places are one machine; None when nobody can tell from the inventory."""
+    if a == b:
+        return a.kind != "unknown" or None
+    if "unknown" in (a.kind, b.kind):
+        return None
+    if "local" in (a.kind, b.kind):
+        other = b if a.kind == "local" else a
+        # A port of the controller forwarded to somewhere else is another machine.
+        back = other.addresses & set(LOCAL_NAMES)
+        return bool(back) and other.port in (None, "22")
+    if a.addresses & b.addresses:
+        exact = a.port == b.port and len(a.addresses) == len(b.addresses) == 1
+        return True if exact else None
+    return False
+
+
+class _Places:
+    """AFD-509: which machine a task really worked on. Ansible does not say it, so it is read from
+    the variables the task had. A machine is another one only where that is certain."""
+
+    def __init__(self, vm, usual: str | None) -> None:
+        self._vm = vm
+        self._usual = usual or "ssh"
+        self._own: dict[str, _Place] = {}
+        self._given: dict[object, bool] = {}
+
+    @property
+    def inventory(self):
+        return self._vm._inventory
+
+    def known(self, name: str) -> bool:
+        return name in self.inventory.hosts
+
+    def _read(self, name: str, variables: Mapping, keyword: object, full) -> _Place:
+        values = {k: variables.get(k) for k in CONNECTION_KEYS}
+        if any("{{" in str(v) for v in values.values()):
+            from ansible.template import Templar
+
+            templar = Templar(loader=getattr(self._vm, "_loader", None), variables=full())
+            for key, value in values.items():
+                # One that cannot be rendered is left as written: not known.
+                if "{{" in str(value):
+                    with contextlib.suppress(Exception):
+                        values[key] = templar.template(value)
+        if any("{{" in str(v) for v in values.values()):
+            return UNKNOWN
+        used = str(values["ansible_connection"] or keyword or self._usual)
+        kind = used.rsplit(".", 1)[-1]
+        if "{{" in used:
+            return UNKNOWN
+        if kind == "local":
+            return LOCAL
+        given = {values["ansible_host"], values["ansible_ssh_host"]} - {None, ""}
+        port = values["ansible_port"] or values["ansible_ssh_port"]
+        return _Place(
+            "network" if kind in NETWORK_CONNECTIONS else "remote",
+            frozenset(str(a).lower() for a in given) or frozenset({name.lower()}),
+            str(port or "22"),
+        )
+
+    def own(self, name: str) -> _Place:
+        """The place of an inventory host by its own variables, read once per run."""
+        if name not in self._own:
+            if self.known(name):
+                host = self.inventory.get_host(name)
+                variables = self._vm.get_vars(host=host, include_hostvars=False)
+                self._own[name] = self._read(
+                    name, variables, None, lambda: self._vm.get_vars(host=host)
+                )
+            else:
+                outside = _Place("remote", frozenset({name.lower()}), "22")
+                self._own[name] = LOCAL if name in LOCAL_NAMES else outside
+        return self._own[name]
+
+    def _overridden(self, name: str, play, task) -> bool:
+        """Whether something beside the inventory says how to reach the host: the variables of the
+        play, its files, a role or the task, or a fact set while the run goes."""
+        key = getattr(task, "_uuid", None) or id(task)
+        if key not in self._given:
+            try:
+                variables = self._vm.get_vars(play=play, task=task, include_hostvars=False)
+                self._given[key] = any(k in variables for k in CONNECTION_KEYS)
+            except Exception:  # noqa: BLE001 - then every host is asked
+                self._given[key] = True
+        if self._given[key]:
+            return True
+        for cache in ("_nonpersistent_fact_cache", "_vars_cache"):
+            facts = getattr(self._vm, cache, None)
+            if facts is None:
+                return True
+            if any(k in (facts.get(name) or {}) for k in CONNECTION_KEYS):
+                return True
+        return False
+
+    def at(self, name: str, play, task, keyword: object, delegated: bool) -> _Place:
+        """Where a task for (or delegated to) `name` went."""
+        own = self.own(name)
+        if not self._overridden(name, play, task):
+            # A host that says how it is connected keeps to it, whatever the keyword says.
+            if not keyword or str(keyword) == self._usual or not self.known(name):
+                return own
+            host = self.inventory.get_host(name)
+            variables = self._vm.get_vars(host=host, include_hostvars=False)
+            return self._read(name, variables, keyword, lambda: self._vm.get_vars(host=host))
+        host = self.inventory.get_host(name) if self.known(name) else None
+        if host is None:
+            if name in LOCAL_NAMES and not delegated:
+                return own
+            from ansible.inventory.host import Host
+
+            host = Host(name=name)
+            if name in LOCAL_NAMES:
+                host.vars = {"ansible_connection": "local"}
+
+        def full() -> Mapping:
+            return self._vm.get_vars(play=play, host=host, task=task)
+
+        variables = full()
+        # A template of a delegated task may read the variables of either host.
+        if delegated and any(
+            "{{" in str(variables.get(k)) and variables.get(k) != host.vars.get(k)
+            for k in CONNECTION_KEYS
+        ):
+            return UNKNOWN
+        return self._read(name, variables, keyword, lambda: variables)
+
+    def names(self, place: _Place) -> tuple[list[str], list[str]]:
+        """The inventory hosts that are this machine, and those that may be it. A name or an
+        address nothing is known of may be any host that is not told apart by its address."""
+        sure: list[str] = []
+        maybe: list[str] = []
+        numbers = all(_is_ip(a) for a in place.addresses)
+        for host in self.inventory.get_hosts():
+            own = self.own(host.get_name())
+            same = _same_place(own, place)
+            if same:
+                sure.append(host.get_name())
+            elif same is None or (
+                own.kind != "local"
+                and place.kind != "local"
+                and not (numbers and all(_is_ip(a) for a in own.addresses))
+            ):
+                maybe.append(host.get_name())
+        return sure, maybe
 
 
 def _reads(action: str, args: object) -> bool:
@@ -371,8 +548,12 @@ class CallbackModule(CallbackBase):
         self._learner = _Learner(self._secrets)
         self._vm = None
         self._hosts_learned: set[str] = set()
-        self._play_vars: Mapping = {}
-        self._places: dict[str, dict[str, object]] = {}
+        # AFD-509: which machine each task worked on, and the names one machine has.
+        self._play = None
+        self._places: _Places | None = None
+        self._linked: set[str] = set()
+        self._names: dict[str, list[str]] = {}
+        self._items: dict[tuple[str, object], list[dict[str, object]]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
         # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
         # step's plays carry the step's tag, and those of the subflows around it).
@@ -453,7 +634,10 @@ class CallbackModule(CallbackBase):
         # AFD-401: the play's own variables (vars, vars_files, roles), once per play.
         get_vm = getattr(play, "get_variable_manager", None)
         self._vm = get_vm() if callable(get_vm) else None
-        self._play_vars = play.vars if isinstance(play.vars, Mapping) else {}
+        self._play = play
+        if self._vm is not None and self._places is None:
+            usual = (getattr(context, "CLIARGS", None) or {}).get("connection")
+            self._places = _Places(self._vm, usual)
         if self._vm is not None:
             self._learn("play", lambda: self._vm.get_vars(play=play, include_hostvars=False))
         tags = [] if self._node else [str(t) for t in getattr(play, "tags", None) or []]
@@ -487,6 +671,10 @@ class CallbackModule(CallbackBase):
             return
         self._hosts_learned.add(name)
         self._learn("host", lambda: self._vm.get_vars(host=host, include_hostvars=False))
+        try:
+            self._link(name)
+        except Exception as ex:  # noqa: BLE001
+            self._display.vvv(f"afd_events: place of {name} not read: {type(ex).__name__}")
 
     def _inputs(self, status: str, result) -> bool:
         """The record inputs task: an inputs event (when recorded), never a task result."""
@@ -534,7 +722,7 @@ class CallbackModule(CallbackBase):
         )
         return True
 
-    def _untold(self, result) -> dict[str, object]:
+    def _untold(self, result, item: bool = False) -> dict[str, object]:
         """AFD-487: what the task's own report leaves out: that its change was decided by
         changed_when, that it ran for real in a check, that it only told what it would change in
         a real run (AFD-509), that it only read, and the other host it
@@ -555,7 +743,7 @@ class CallbackModule(CallbackBase):
             out["reads"] = True
         if str(task.action).rsplit(".", 1)[-1] == "wait_for" and self._sleeps(fields, task):
             out["waits"] = True
-        out.update(self._where(fields, result))
+        out.update(self._whereabouts(fields, result, item))
         out.update(self._background(fields, result))
         return out
 
@@ -566,89 +754,93 @@ class CallbackModule(CallbackBase):
         return isinstance(args, Mapping) and not (args.get("port") or args.get("path"))
 
     def _where(self, fields: Mapping, result) -> dict[str, object]:
-        """AFD-487, AFD-509: the machine the task worked on when that is not its host (`on`), and
-        whether that may be its host all the same (`unsure`)."""
+        """AFD-487, AFD-509: the machine the task worked on when that is not its host: `on`, by the
+        inventory's name where it has one. `unsure`: that may be its host all the same. `stray`: it
+        may be any host of the run. `files`: only where the task works with files, since a network
+        module reaches the device from the controller."""
         task, name = result._task, result._host.get_name()
         delegated = result._result.get("_ansible_delegated_vars")
         on = delegated.get("ansible_delegated_host") if isinstance(delegated, Mapping) else None
         # Before core 2.21 the result a callback gets has lost that name; the task's fields have it.
-        on = on or fields.get("delegate_to") or getattr(task, "delegate_to", None)
+        on = str(on or fields.get("delegate_to") or getattr(task, "delegate_to", None) or name)
+        if "{{" in on:
+            return {"unsure": True, "stray": True}
         try:
-            if on and str(on) != name:
-                return self._named(str(on), name)
-            return self._through(fields, task, name) if name not in LOCAL_NAMES else {}
+            return self._machine(on, name, fields, task)
         except Exception:  # noqa: BLE001 - what cannot be read is not known, and is said so
-            return {**({"on": str(on)} if on and str(on) != name else {}), "unsure": True}
+            return {**({"on": on} if on != name else {}), "unsure": True, "stray": True}
 
-    def _host_facts(self, name: str) -> dict[str, object]:
-        """A host's address, port and connection by its own variables, read once per run."""
-        if name not in self._places:
-            inventory = getattr(self._vm, "_inventory", None)
-            host = inventory.get_host(name) if inventory else None
-            if host is None:
-                return {}
-            own = self._vm.get_vars(host=host, include_hostvars=False)
-            place = {k: own.get(k) for k in ("ansible_host", "ansible_port", "ansible_connection")}
-            if any("{{" in str(v) for v in place.values()):
-                from ansible.template import Templar
-
-                templar = Templar(loader=getattr(self._vm, "_loader", None), variables=own)
-                for key, value in place.items():
-                    try:
-                        place[key] = templar.template(value)
-                    except Exception:  # noqa: BLE001 - left as written, which matches nothing
-                        pass
-            self._places[name] = place
-        return self._places[name]
-
-    def _named(self, on: str, name: str) -> dict[str, object]:
-        """The inventory's name of the machine a task was delegated to: it may be given by its
-        address, and one device may have two names."""
-        if "{{" in on:  # a loop's own result: its items said where each of them worked
-            return {"unsure": True}
-        if on in LOCAL_NAMES:
+    def _machine(self, on: str, name: str, fields: Mapping, task) -> dict[str, object]:
+        places = self._places
+        if places is None:
+            return {} if on == name else {"on": on}
+        if on != name and not places.known(on) and on not in LOCAL_NAMES:
+            # Ansible takes the host with this address, with its variables.
+            by_address = (h for h in places.inventory.get_hosts() if h.address == on)
+            on = next((h.get_name() for h in by_address), on)
+        keyword = getattr(task, "connection", None)
+        if not keyword or "{{" in str(keyword):
+            keyword = fields.get("connection")
+        place = places.at(on, self._play, task, keyword, on != name)
+        if place.kind == "unknown":
+            return {**({"on": on} if on != name else {}), "unsure": True, "stray": True}
+        if place == places.own(on) and (places.known(on) or place == LOCAL):
+            if on != name:
+                on = on if places.known(on) else "localhost"
+                self._link(on)
+                return {"on": on}
+            return {"on": "localhost", "files": True} if place.kind == "network" else {}
+        if place == LOCAL:
+            self._link("localhost")
             return {"on": "localhost"}
-        if self._vm is None:
-            return {"on": on}
-        inventory = self._vm._inventory
-        if inventory.get_host(on) is not None:
-            there, here = self._host_facts(on), self._host_facts(name)
-            address = there.get("ansible_host")
-            same = address and str(address) == str(here.get("ansible_host"))
-            same = same and str(there.get("ansible_port")) == str(here.get("ansible_port"))
-            same = same or (address and str(address) == name) or here.get("ansible_host") == on
-            return {"on": on, "unsure": True} if same else {"on": on}
-        found = []
-        murky = False
-        for host in inventory.get_hosts():
-            address = str(self._host_facts(host.get_name()).get("ansible_host") or "")
-            murky = murky or "{{" in address
-            if address == on:
-                found.append(host.get_name())
-        if found == [name]:
+        sure, maybe = places.names(place)
+        if name in sure:
             return {}
-        if len(found) == 1:
-            return {"on": found[0]}
-        return {"on": on, "unsure": True} if found or murky else {"on": on}
+        if sure:
+            self._link(sure[0])
+            return {"on": sure[0], **({"unsure": True} if name in maybe else {})}
+        address = min(place.addresses)
+        return {
+            "on": address,
+            **({"unsure": True} if name in maybe else {}),
+            **({"stray": True} if maybe else {}),
+        }
 
-    def _through(self, fields: Mapping, task, name: str) -> dict[str, object]:
-        """A task that did not go to its host: `connection: local`, or a network connection, whose
-        file modules work on the controller. A host whose own connection is local is that machine."""
-        get_vars = getattr(task, "get_vars", None)
-        given = (get_vars() or {}) if callable(get_vars) else {}
-        said = given.get("ansible_connection") or self._play_vars.get("ansible_connection")
-        own = self._host_facts(name).get("ansible_connection") if self._vm is not None else None
-        keyword = fields.get("connection", getattr(task, "connection", None))
-        usual = (getattr(context, "CLIARGS", None) or {}).get("connection") if context else None
-        used = str(said or own or keyword or "")
-        if "{{" in used:
-            return {"unsure": True}
-        kind = used.rsplit(".", 1)[-1]
-        if kind in NETWORK_CONNECTIONS:
-            return {"on": "localhost"}
-        if kind == "local" and used not in (str(own), str(usual)):
-            return {"on": "localhost"}
-        return {}
+    def _link(self, name: str) -> None:
+        """AFD-509: says once of a name that it is the machine of another one, or may be: a device
+        with two names, or the controller among the hosts."""
+        if self._places is None or name in self._linked:
+            return
+        self._linked.add(name)
+        place = self._places.own(name)
+        here = _same_place(place, LOCAL)
+        for token in {"local"} if here else place.addresses:
+            others = self._names.setdefault(token, [])
+            for other in others:
+                same = True if here else _same_place(self._places.own(other), place)
+                if same is not False:
+                    maybe = {} if same else {"maybe": True}
+                    self._emit(event="same", hosts=[other, name], **maybe)
+                if same:
+                    break
+            else:
+                others.append(name)
+
+    def _whereabouts(self, fields: Mapping, result, item: bool) -> dict[str, object]:
+        """The machine of a task or of a loop's item. A loop's own result names at most the machine
+        of its last item: it says of its host what the items together say."""
+        task = result._task
+        key = (result._host.get_name(), getattr(task, "_uuid", None) or id(task))
+        if item:
+            where = self._where(fields, result)
+            self._items.setdefault(key, []).append(where)
+            return where
+        items = self._items.pop(key, None)
+        if not items:
+            return self._where(fields, result)
+        own = [w for w in items if "on" not in w and not w.get("unsure")]
+        unsure = [w for w in items if w.get("unsure")]
+        return (own or unsure or items)[0]
 
     @staticmethod
     def _background(fields: Mapping, result) -> dict[str, object]:
@@ -691,7 +883,7 @@ class CallbackModule(CallbackBase):
             "action": result._task.action,
             "node": self._node,
             **self._step_of(result._task),
-            **self._untold(result),
+            **self._untold(result, bool(extra.get("item"))),
         }
         if data.get("add_group"):
             event["group"] = data["add_group"]
@@ -768,7 +960,7 @@ class CallbackModule(CallbackBase):
             action=result._task.action,
             node=self._node,
             **self._step_of(result._task),
-            **self._untold(result),
+            **self._untold(result, True),
         )
 
     def v2_playbook_on_stats(self, stats) -> None:

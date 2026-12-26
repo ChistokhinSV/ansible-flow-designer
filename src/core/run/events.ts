@@ -178,6 +178,12 @@ interface Event {
   on?: string;
   /** AFD-509: that machine may be the host itself, or the task's own is not known. */
   unsure?: boolean;
+  /** AFD-509: that machine may be any host of the run. */
+  stray?: boolean;
+  /** AFD-509: `on` holds only for a task that works with files: a network module reaches the device. */
+  files?: boolean;
+  /** AFD-509: on a `same` event: its hosts may be one machine, which nobody can tell. */
+  maybe?: boolean;
   /** AFD-509: a wait_for that only passes time. */
   waits?: boolean;
   /** AFD-509: `check_mode: true` on the task: in a real run it only told what it would change. */
@@ -361,9 +367,66 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     turnOf = steps[0] as string;
     return steps;
   };
-  /** AFD-509: a task that worked on another machine, and can have done nothing to its host. */
+  /** AFD-509: the names one machine has, and those that may be one machine's, each by one of them. */
+  const same = new Map<string, string>();
+  const near = new Map<string, string>();
+  const rootOf = (names: Map<string, string>, host: string): string => {
+    let at = host;
+    for (let up = names.get(at); up !== undefined; up = names.get(at)) at = up;
+    return at;
+  };
+  const join = (names: Map<string, string>, a: string, b: string) => {
+    const [x, y] = [rootOf(names, a), rootOf(names, b)];
+    if (x !== y) names.set(y, x);
+  };
+  const isSame = (a: string, b: string) => rootOf(same, a) === rootOf(same, b);
+  /** The machine a task worked on may be its host, and may be another one. */
+  const isUnsure = (e: Event, host: string): boolean =>
+    !!e.unsure ||
+    (!!e.on &&
+      !isSame(e.on, host) &&
+      // Events that do not say which names one machine has: only the controller is told apart.
+      (rootOf(near, e.on) === rootOf(near, host) || (!places && e.on !== 'localhost')));
+  /** A task that worked on another machine, and can have done nothing to its host. */
   const elsewhere = (e: Event, host: string): boolean =>
-    !!e.on && e.on !== host && !e.unsure && isHereOnly(e.action ?? '');
+    !!e.on && !isSame(e.on, host) && !isUnsure(e, host) && isHereOnly(e.action ?? '');
+  /** What tasks did on other machines than their host's: `by` is the host, `on` the machine. */
+  const marks = new Map<string, { on: string; by: string; w: Work }>();
+  const marked = (on: string, by: string): Work => {
+    const key = JSON.stringify([on, by]);
+    const w = marks.get(key)?.w ?? { first: turn, last: turn };
+    w.last = turn;
+    marks.set(key, { on, by, w });
+    return w;
+  };
+  /** The marks on the hosts they are about, beside what plays of no step did there. */
+  const loose = (): Map<string, { w: Work; going: boolean }> => {
+    const out = new Map<string, { w: Work; going: boolean }>();
+    const add = (host: string, w: Work) => {
+      const going = !!jobs.get(w)?.size;
+      const had = out.get(host);
+      if (!had) out.set(host, { w: { ...w }, going });
+      else {
+        had.w.first = Math.min(had.w.first, w.first);
+        had.w.last = Math.max(had.w.last, w.last);
+        for (const k of ['did', 'bad', 'trace', 'real', 'done', 'entered'] as const)
+          if (w[k]) had.w[k] = true;
+        had.w.open ??= w.open;
+        had.going ||= going;
+      }
+    };
+    for (const [host, w] of work.get('') ?? []) add(host, w);
+    const hosts = new Set([...work.values()].flatMap((byHost) => [...byHost.keys()]));
+    for (const { on, by, w } of marks.values()) {
+      const known = !on || hosts.has(on);
+      if (!known) add(on, w);
+      // Without a word on the machine, a name that is no host of the run may be any of them.
+      const any = !on || (!places && !known && on !== 'localhost');
+      for (const host of hosts)
+        if (host !== by && (any || rootOf(near, host) === rootOf(near, on))) add(host, w);
+    }
+    return out;
+  };
   /**
    * AFD-509: whether the step's last change on the host was looked at by a later task of it. Its
    * answer: the task itself leaves no change of its own.
@@ -371,7 +434,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   const sees = (w: Work, e: Event, host: string, generated: boolean, trace: boolean): boolean => {
     const action = e.action ?? '';
     if (generated || !isOnDevice(action) || e.waits) return true;
-    if (elsewhere(e, host) || (e.unsure && !trace && isHereOnly(action))) {
+    if (elsewhere(e, host) || (isUnsure(e, host) && !trace && isHereOnly(action))) {
       if (!w.looked) w.open ??= 'away';
       return true;
     }
@@ -392,8 +455,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     return false;
   };
   /** AFD-483: what a task's result says the step did on the host. */
-  const note = (e: Event, host: string) => {
-    const action = e.action ?? '';
+  const note = (said: Event, host: string) => {
+    const action = said.action ?? '';
+    const e = said.files && !isHereOnly(action) ? { ...said, on: undefined } : said;
     const task = e.task ?? '';
     const generated = isGenerated(task);
     // Its own report leaves out a change: it did something else than it can tell, or the events
@@ -424,15 +488,19 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       // Without a word on it, an inner task of a check may have run for real (check_mode: false).
       if (here && (e.real || (!told && !own))) w.real = true;
     }
-    // AFD-487: a task delegated to another host of the run leaves its mark there, also on a
-    // managed host named localhost.
-    if (trace && e.on && e.on !== host) {
-      const w = worked('', e.on);
+    // AFD-487: a task delegated to another host of the run leaves its mark there, by whatever
+    // name; one that went to a machine nobody knows leaves it on every host.
+    const there = trace ? [...(e.on && e.on !== host ? [e.on] : []), ...(e.stray ? [''] : [])] : [];
+    for (const on of there) {
+      const w = marked(on, host);
       w.trace = true;
       if (e.real) w.real = true;
       if (e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, false));
     }
-    if (e.ended) for (const h of new Set([host, e.on ?? host])) jobEnded(h, e.ended);
+    if (e.ended) {
+      for (const h of new Set([host, e.on ?? host])) jobEnded(h, e.ended);
+      for (const { w } of marks.values()) if (jobs.get(w)?.delete(e.ended)) w.last = turn;
+    }
   };
   const clock = (ts: number | undefined) => {
     if (!playNode || typeof ts !== 'number') return;
@@ -465,6 +533,11 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (e.event === 'start') {
       told = told !== false && !!e.tells;
       places = places !== false && (e.tells ?? 0) >= 2;
+    }
+    if (e.event === 'same' && Array.isArray(e.hosts)) {
+      const [a, b] = e.hosts.map(String) as [string, string];
+      join(near, a, b);
+      if (!e.maybe) join(same, a, b);
     }
     // AFD-509: a loop's failed item, whose machine the loop's own result does not name.
     if (e.event === 'item' && e.host) note(e, e.host);
@@ -608,11 +681,23 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** The work with the hosts that fared alike together: a run has many hosts and few ways. */
   const grouped = (): RunWork => {
     const steps: RunWork['steps'] = {};
-    for (const [step, byHost] of work) {
+    const other = loose();
+    const all = new Map([
+      ...[...work].map(
+        ([step, byHost]) =>
+          [
+            step,
+            new Map([...byHost].map(([h, w]) => [h, { w, going: !!jobs.get(w)?.size }])),
+          ] as const,
+      ),
+      ...(other.size ? [['', other] as const] : []),
+    ]);
+    for (const [step, byHost] of all) {
       const groups = new Map<string, WorkGroup>();
-      for (const [host, { entered, ...w }] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      for (const [host, of] of [...byHost].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const { entered, ...w } = of.w;
+        const { going } = of;
         const cut = entered && !w.done;
-        const going = !!jobs.get(byHost.get(host) as Work)?.size;
         const key = [
           w.first,
           w.last,

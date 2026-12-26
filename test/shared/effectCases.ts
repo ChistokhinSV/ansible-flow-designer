@@ -541,6 +541,90 @@ export const EFFECT_CASES: EffectCase[] = [
     hosts: all('verified'),
   },
   {
+    name: 'a check whose role says it connects to the controller',
+    file: 'check-looks-by-var',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_by_var') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a check that sets the controller as its connection, then looks',
+    file: 'check-looks-by-fact',
+    doc: flow([change(), checks('change', { impl: role('changes_looks_by_fact') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change on the hosts by a role whose variable wins over connection: local',
+    file: 'changes-by-var',
+    doc: flow([change(), checks('change'), change('more', { impl: role('writes_by_var') })]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a report over a loop of the controller alone, after the check',
+    file: 'check-reports-loop',
+    doc: flow([change(), checks('change', { impl: role('looks_reports_loop') })]),
+    hosts: all('verified'),
+  },
+  {
+    name: 'a report on the controller, which is one of the hosts',
+    file: 'controller-managed',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod('file', { path: '/tmp/afd-y', state: 'touch' }, { delegate_to: 'localhost' }),
+      }),
+    ]),
+    hosts: { 'fw-01': ['verified'], 'fw-02': ['verified'], 'fw-03': ['unknown'] },
+  },
+  {
+    name: 'a change from another host by a second name of the device',
+    file: 'changes-alias',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'fw-02', when: "inventory_hostname == 'fw-03'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  {
+    name: 'a change on a machine by a name the inventory does not have',
+    file: 'changes-unknown-name',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { delegate_to: 'device.example.com', run_once: true },
+        ),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  {
+    name: 'a change that another address in the task sends to another host',
+    file: 'changes-task-address',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { vars: { ansible_host: '192.0.2.13' }, when: "inventory_hostname == 'fw-01'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['verified'], 'fw-02': ['verified'], 'fw-03': ['unknown'] },
+  },
+  {
     name: 'a check that is a subflow: it looks, then writes a report on the controller',
     file: 'subflow-reports',
     doc: flow([

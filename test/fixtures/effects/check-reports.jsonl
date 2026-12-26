@@ -1,29 +1,29 @@
 {"event":"start","playbook":"effects.yml","record_inputs":true,"tells":2,"ts":0.0}
-{"event":"play","name":"[change] change","node":"01JW0000000000000000000001","ts":0.012}
-{"event":"host","host":"fw-01","node":"01JW0000000000000000000001","ts":0.019}
-{"event":"host","host":"fw-02","node":"01JW0000000000000000000001","ts":0.024}
-{"event":"host","host":"fw-03","node":"01JW0000000000000000000001","ts":0.029}
-{"event":"result","status":"ok","host":"fw-02","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.366}
-{"event":"result","status":"ok","host":"fw-01","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.366}
-{"event":"result","status":"ok","host":"fw-03","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.367}
-{"event":"result","status":"ok","host":"fw-01","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.396}
-{"event":"result","status":"ok","host":"fw-02","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.402}
-{"event":"result","status":"ok","host":"fw-03","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.409}
-{"event":"play","name":"[check] check","node":"01JW0000000000000000000002","ts":0.412}
-{"event":"host","host":"fw-01","node":"01JW0000000000000000000002","ts":0.419}
-{"event":"host","host":"fw-02","node":"01JW0000000000000000000002","ts":0.424}
-{"event":"host","host":"fw-03","node":"01JW0000000000000000000002","ts":0.428}
-{"event":"result","status":"ok","host":"fw-01","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.433}
-{"event":"result","status":"ok","host":"fw-02","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.435}
-{"event":"result","status":"ok","host":"fw-03","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.441}
-{"event":"result","status":"ok","host":"fw-03","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.986}
-{"event":"result","status":"ok","host":"fw-02","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.987}
-{"event":"result","status":"ok","host":"fw-01","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.993}
-{"event":"result","status":"ok","host":"fw-03","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.387}
-{"event":"result","status":"ok","host":"fw-02","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.39}
-{"event":"result","status":"ok","host":"fw-01","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.39}
-{"event":"result","status":"ok","host":"fw-01","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.425}
-{"event":"result","status":"ok","host":"fw-02","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.427}
-{"event":"result","status":"ok","host":"fw-03","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.434}
-{"event":"play","name":"[effects] Outcome","node":null,"ts":1.438}
-{"event":"stats","ts":1.439}
+{"event":"play","name":"[change] change","node":"01JW0000000000000000000001","ts":0.013}
+{"event":"host","host":"fw-01","node":"01JW0000000000000000000001","ts":0.02}
+{"event":"host","host":"fw-02","node":"01JW0000000000000000000001","ts":0.026}
+{"event":"host","host":"fw-03","node":"01JW0000000000000000000001","ts":0.033}
+{"event":"result","status":"ok","host":"fw-01","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.378}
+{"event":"result","status":"ok","host":"fw-02","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.38}
+{"event":"result","status":"ok","host":"fw-03","task":"[change] change","action":"ansible.builtin.shell","node":"01JW0000000000000000000001","changed":true,"rc":0,"ts":0.38}
+{"event":"result","status":"ok","host":"fw-01","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.406}
+{"event":"result","status":"ok","host":"fw-02","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.411}
+{"event":"result","status":"ok","host":"fw-03","task":"[change] route ok_hosts, unreachable","action":"ansible.builtin.group_by","node":"01JW0000000000000000000001","group":"flow_change_ok_hosts","ts":0.416}
+{"event":"play","name":"[check] check","node":"01JW0000000000000000000002","ts":0.42}
+{"event":"host","host":"fw-01","node":"01JW0000000000000000000002","ts":0.425}
+{"event":"host","host":"fw-02","node":"01JW0000000000000000000002","ts":0.43}
+{"event":"host","host":"fw-03","node":"01JW0000000000000000000002","ts":0.434}
+{"event":"result","status":"ok","host":"fw-01","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.439}
+{"event":"result","status":"ok","host":"fw-02","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.441}
+{"event":"result","status":"ok","host":"fw-03","task":"[check] Apply role","action":"ansible.builtin.include_role","node":"01JW0000000000000000000002","changed":false,"ts":0.445}
+{"event":"result","status":"ok","host":"fw-01","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.831}
+{"event":"result","status":"ok","host":"fw-03","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.839}
+{"event":"result","status":"ok","host":"fw-02","task":"looks_reports : look","action":"ansible.builtin.stat","node":"01JW0000000000000000000002","changed":false,"ts":0.839}
+{"event":"result","status":"ok","host":"fw-02","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.228}
+{"event":"result","status":"ok","host":"fw-01","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.229}
+{"event":"result","status":"ok","host":"fw-03","task":"looks_reports : report","action":"ansible.builtin.file","node":"01JW0000000000000000000002","on":"localhost","changed":true,"ts":1.23}
+{"event":"result","status":"ok","host":"fw-01","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.262}
+{"event":"result","status":"ok","host":"fw-02","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.267}
+{"event":"result","status":"ok","host":"fw-03","task":"[check] route ok_hosts","action":"ansible.builtin.group_by","node":"01JW0000000000000000000002","group":"flow_check_ok_hosts","ts":1.273}
+{"event":"play","name":"[effects] Outcome","node":null,"ts":1.278}
+{"event":"stats","ts":1.278}
