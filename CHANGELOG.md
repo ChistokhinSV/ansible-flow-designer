@@ -74,6 +74,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- A field written into a step's `settings` that nothing reads is reported. An Ansible keyword there, such as `delegate_to`, is an error that says where it belongs: the step ran on the devices instead of the controller, and no check said so. A name `settings` does not have is a warning.
+- A step marked **Verifies the change** that only pings the device or waits no longer gives "effect verified": the effect reads unknown, because nothing looked at what changed. After a rollback a ping still gives "recovery verified".
 - With `afd.problems.scope` set to `open`, the problems of a closed flow no longer stay in the Problems panel.
 - Text typed for an input at launch is never evaluated as a template: `{{ }}` and lookups reach the steps as text. A default written in the flow still is a template.
 - Script steps: values that begin with a dash, optional positional arguments, `--color/--no-color` options and Python scripts without a `#!` line work.

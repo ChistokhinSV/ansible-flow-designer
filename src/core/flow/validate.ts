@@ -14,7 +14,7 @@ import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
 import { joinProblems } from './joins';
-import { BARE_PARAMS, keywordReads } from './keywords';
+import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import {
@@ -706,6 +706,30 @@ function checkEnginePorts(
 const RUNS_COMMAND =
   /^((ansible\.(builtin|legacy)\.)?(command|shell|raw|script|expect)|ansible\.windows\.win_(command|shell)|win_(command|shell))$/;
 
+/** AFD-517: fields of settings nothing reads. A keyword in the wrong place is an error. */
+function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+  const { settings } = node;
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
+  for (const key of Object.keys(settings)) {
+    if (SETTINGS.includes(key)) continue;
+    const place = strayPlace(key);
+    const where =
+      place && node.type !== 'task' && place.startsWith('impl.')
+        ? `${place} of the steps it is meant for`
+        : place;
+    add({
+      code: 'setting-ignored',
+      severity: place ? 'error' : 'warning',
+      message: where
+        ? `${label(node)}: settings.${key} is not read, so the step runs without it. Use ${where}`
+        : `${label(node)}: settings has no field "${key}", so it does nothing`,
+      path: [...path, 'settings', key],
+      node: node.id,
+      subject: key,
+    });
+  }
+}
+
 /**
  * AFD-513: at a timeout Ansible stops waiting, not the command (measured over SSH, su and local on
  * 2.19 to 2.21). It tries no more, but a rollback or the next item of a loop starts beside it. A
@@ -1265,6 +1289,7 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkBindingVars(model, node, level, path, flowInputs, external, add);
     checkConditions(model, node, level, path, flowInputs, external, add);
     checkTimingInputs(model, node, level, path, flowInputs, external, add);
+    checkSettings(node, path, add);
     checkPlaybookDir(node, path, add);
     checkScript(model, node, path, add);
     checkNotify(model, node, level, path, add);

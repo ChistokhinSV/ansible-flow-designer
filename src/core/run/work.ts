@@ -17,7 +17,9 @@
 //                              What a task did or saw on another machine (a report written on the
 //                              controller) is neither a change of the host nor a look at it: a
 //                              check with such a task has to have looked at the host as well. Nor
-//                              do a ping and a plain wait look at anything.
+//                              do a ping and a plain wait look at anything: a check of nothing
+//                              else verifies no change (AFD-518). It does verify a recovery, where
+//                              the host answering again is what there is to see.
 //   a step may have CHANGED it a task of it ran there that reported a change, failed, lost the
 //                              host, or belongs to a module whose report proves nothing (shell, a
 //                              change decided by changed_when); or the step was cut off. A task
@@ -64,6 +66,8 @@ export interface WorkGroup {
   looked?: true;
   /** How many of its tasks worked on the host itself (an assert or a set_fact does not). */
   acts?: number;
+  /** AFD-518: a task of it pinged or waited, and none read the host's facts; or one did. */
+  touch?: 'waited' | 'read';
 }
 
 export interface RunWork {
@@ -134,6 +138,15 @@ const NO_LOOK = new Set([
 
 const shortName = (ref: string) => ref.trim().split('.').at(-1) ?? '';
 const builtin = (ref: string) => /^\s*((ansible\.(builtin|legacy)\.)?[a-z0-9_]+)\s*$/.test(ref);
+
+/** AFD-518: what a task without a look did: it pinged or waited, or it read the host's facts. */
+export const touchOf = (action: string): 'waited' | 'read' | undefined => {
+  const name = shortName(action);
+  if (name === 'win_ping') return 'waited';
+  if (!builtin(action)) return undefined;
+  if (['pause', 'ping', 'wait_for_connection'].includes(name)) return 'waited';
+  return ['gather_facts', 'setup'].includes(name) ? 'read' : undefined;
+};
 
 export const isFrame = (action: string): boolean => builtin(action) && FRAME.has(shortName(action));
 
@@ -238,6 +251,7 @@ export interface HostWork {
   open?: 'changed' | 'command' | 'away';
   looked: boolean;
   acts: number;
+  touch?: 'waited' | 'read';
   /** Read from the ports and the flow: the run did not record this step's work. */
   guessed: boolean;
 }
@@ -281,6 +295,10 @@ function onlyWaits(impl: ImplBinding): boolean {
   return !params.port && !params.path;
 }
 
+/** AFD-518: what a step of one task did when it neither looked nor changed anything. */
+const touchIn = (impl: ImplBinding | null | undefined) =>
+  impl?.kind !== 'module' ? undefined : onlyWaits(impl) ? 'waited' : touchOf(impl.ref);
+
 /** A step whose tasks the flow does not show: what they do is only in the run. */
 const hidesTasks = (impl: ImplBinding) =>
   impl.kind === 'role' ||
@@ -307,8 +325,11 @@ export interface WorkReader {
   changes(host: string, mode: 'check' | 'real'): HostWork[];
   /** Whether a step under way there may change the host (a step a stop names). */
   mayAct(id: Ulid, mode: 'check' | 'real'): boolean;
-  /** Whether this check verifies the host, when it has to start after `since`. */
-  verifies(id: Ulid, host: string, since: number): boolean;
+  /**
+   * Whether this check verifies the host, when it has to start after `since`. AFD-518: one that
+   * only pinged or waited proves the host answers (`answers`), and nothing of a change on it.
+   */
+  verifies(id: Ulid, host: string, since: number, enough?: 'look' | 'answers'): boolean;
   /** The step and, for a subflow, those inside it. */
   within(id: Ulid): Ulid[];
 }
@@ -342,8 +363,10 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     impl: ImplBinding | null | undefined,
     reported: boolean,
     trace: boolean,
-  ): Pick<HostWork, 'open' | 'looked' | 'acts'> => {
+  ): Pick<HostWork, 'open' | 'looked' | 'acts' | 'touch'> => {
     if (!impl) return { looked: false, acts: 0 };
+    const touch = touchIn(impl);
+    if (touch) return { looked: false, acts: 0, touch };
     const acts = 1;
     // A step that works elsewhere looked at nothing here; where it changed something, it may be
     // the device itself by another name.
@@ -429,7 +452,12 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     const plain = !!impl && !hidesTasks(impl);
     // A task of a role that hides its changed_when is known only where the events say so.
     if (summary.work?.looks && (told || !plain))
-      return { open: g.open, looked: !!g.looked, acts: g.acts ?? 0 };
+      return {
+        open: g.open,
+        looked: !!g.looked,
+        acts: g.acts ?? 0,
+        touch: g.touch ?? (plain && (g.did || g.bad) ? touchIn(impl) : undefined),
+      };
     if (!g.did && !g.bad) return { looked: false, acts: 0 };
     return leftBy(impl, reportedAt(id, host), !!g.trace);
   };
@@ -533,6 +561,11 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
       ...(leavesChange(parts) ? { open: 'changed' } : {}),
       looked: some((w) => w.looked),
       acts: parts.reduce((sum, w) => sum + w.acts, 0),
+      touch: some((w) => w.touch === 'read')
+        ? 'read'
+        : some((w) => w.touch === 'waited')
+          ? 'waited'
+          : undefined,
       guessed: some((w) => w.guessed),
     };
   };
@@ -561,12 +594,13 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     return out;
   };
 
-  const verifies = (id: Ulid, host: string, since: number): boolean => {
+  const verifies: WorkReader['verifies'] = (id, host, since, enough = 'look') => {
     const node = nodeOf(id);
     const w = node && !node.disabled ? of(id, host) : undefined;
     if (!w?.did || w.bad || w.cut || !w.done) return false;
     // AFD-509: what the check itself did last is not checked by it.
     if (leavesChange([w])) return false;
+    if (enough === 'look' && w.touch === 'waited' && !w.looked && !w.acts) return false;
     // It left by a port that is not a failure. A host the step only worked on (its own target)
     // leaves by none.
     if (left(id, host) && !left(id, host, (p) => !isFailPort(p))) return false;

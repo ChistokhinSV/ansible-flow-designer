@@ -77,6 +77,33 @@ export const RESERVED_KEYWORDS: Readonly<Record<string, string>> = {
   collections: 'a fully qualified impl.ref',
 };
 
+/** The fields of a node's settings; the schema describes them (AFD-517). */
+export const SETTINGS: readonly string[] = [
+  'max_fail_percentage',
+  'serial',
+  'rolling',
+  'timeout',
+  'retries',
+  'delay',
+  'until',
+  'become',
+  'become_user',
+  'credential',
+  'execution_environment',
+  'inventory_target',
+  'tags',
+];
+
+/**
+ * AFD-517: a field written into settings that nothing reads, with its right place when it is a
+ * keyword Ansible knows. Such a step would run otherwise than its author wrote: on the devices
+ * instead of the controller, for `delegate_to`.
+ */
+export function strayPlace(key: string): string | undefined {
+  if (isAllowedKeyword(key)) return `impl.keywords.${key}`;
+  return Object.hasOwn(RESERVED_KEYWORDS, key) ? RESERVED_KEYWORDS[key] : undefined;
+}
+
 export function isAllowedKeyword(key: string): boolean {
   return ALLOWED_KEYWORDS.includes(key) || WITH.test(key);
 }

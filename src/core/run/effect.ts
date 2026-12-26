@@ -70,7 +70,13 @@ export function hostEffects(
     const all = work.changes(host, mode);
     const changes = all.filter((w) => !checks.has(w.id));
     // Nothing but the check may have changed it, and it looked at the host after that.
-    if (!changes.length) return recovered || all.length ? 'verified' : 'none expected';
+    if (!changes.length) {
+      // AFD-518: a recovery known only by a ping says that the host is back, and nothing more.
+      const answered =
+        !passed.length &&
+        recovery.some((v) => work.verifies(v, host, Number.NEGATIVE_INFINITY, 'answers'));
+      return all.length || (recovered && !answered) ? 'verified' : 'none expected';
+    }
     const since = lastOf(changes);
     return passed.some((v) => work.verifies(v, host, since)) ? 'verified' : 'unknown';
   };

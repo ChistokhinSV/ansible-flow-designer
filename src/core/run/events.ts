@@ -13,6 +13,7 @@ import {
   isOnDevice,
   isOpaque,
   type RunWork,
+  touchOf,
   type WorkGroup,
 } from './work';
 
@@ -291,6 +292,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         delete w.did;
         delete w.looked;
         delete w.acts;
+        delete w.touch;
         if (w.open === 'command') delete w.open;
         delete w.bad;
         delete w.done;
@@ -449,6 +451,11 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
    */
   const sees = (w: Work, e: Event, host: string, generated: boolean, trace: boolean): boolean => {
     const action = e.action ?? '';
+    // AFD-518: facts Ansible gathers at a play's start are no look of the check's own.
+    const touch = e.waits ? 'waited' : touchOf(action);
+    if (!generated && touch === 'waited') w.touch ??= 'waited';
+    else if (touch && e.task !== 'Gathering Facts' && (!e.on || isSame(e.on, host)))
+      w.touch = 'read';
     if (generated || !isOnDevice(action) || e.waits) return true;
     if (elsewhere(e, host) || (isUnsure(e, host) && !trace && isHereOnly(action))) {
       if (!w.looked) w.open ??= 'away';
@@ -732,6 +739,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           w.open,
           w.looked,
           w.acts,
+          w.touch,
         ].join();
         const group = groups.get(key);
         if (group) group.hosts.push(host);
