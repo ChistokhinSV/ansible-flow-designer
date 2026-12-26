@@ -1839,6 +1839,21 @@ function implValue(impl: ImplBinding): YamlValue {
   return out;
 }
 
+/**
+ * AFD-508: with the same module or script, only what changed is written: the other parameters keep
+ * their comments and their way of writing (`mode: 0600` is not turned into 384).
+ */
+function writeImpl(
+  tx: YamlTransaction,
+  path: Path,
+  key: 'impl' | 'undo',
+  was: ImplBinding | null | undefined,
+  now: ImplBinding,
+): void {
+  if (was?.kind === now.kind && was.ref === now.ref) sync(tx, [...path, key], was, implValue(now));
+  else setField(tx, path, key, implValue(now), NODE_ORDER);
+}
+
 /** AFD-454: what reverses a step. The same rules as its binding; it takes no task keywords. */
 function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void {
   const { node, path } = nodeAt(state(tx), id);
@@ -1858,7 +1873,7 @@ function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void 
     if (problem) throw new CommandError('bad-ref', problem);
   }
   const { keywords: _none, ...binding } = undo;
-  setField(tx, path, 'undo', implValue({ ...binding, ref: undo.ref.trim() }), NODE_ORDER);
+  writeImpl(tx, path, 'undo', node.undo, { ...binding, ref: undo.ref.trim() });
 }
 
 function setBinding(
@@ -1902,11 +1917,8 @@ function setBinding(
     cmd.impl && cmd.impl.keywords === undefined && kept && cmd.impl.kind !== 'playbook'
       ? { ...cmd.impl, keywords: kept }
       : cmd.impl;
-  // AFD-508: with the same module or script, only what changed is written: the other parameters
-  // keep their comments and their way of writing (`mode: 0600` is not turned into 384).
-  if (impl && node.impl?.kind === impl.kind && node.impl.ref === impl.ref)
-    sync(tx, [...path, 'impl'], node.impl, implValue(impl));
-  else setField(tx, path, 'impl', impl ? implValue(impl) : null, NODE_ORDER);
+  if (impl) writeImpl(tx, path, 'impl', node.impl, impl);
+  else setField(tx, path, 'impl', null, NODE_ORDER);
   // Format 2: the status follows in planCommand, as for every writer (AFD-50). Format 1 keeps the
   // rule every writer had (AFD-31): bind → implemented, unbind → specified.
   if (formatOf(state(tx).doc) < 2) {
