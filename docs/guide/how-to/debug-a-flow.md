@@ -113,7 +113,9 @@ Every pause holds all hosts, wherever it comes from.
   dict loads in pages. A value cut at
   64 KB says so first, with its whole size: `(cut at 64 KB: 70000 characters in all) "xxxx…"`.
 - **Masked values** say why, never how long they are: `masked: vault`, `masked: no_log`,
-  `masked: credential`, `masked: external secret`, `masked: secret-looking name`. A value that is
+  `masked: credential`, `masked: external secret`, `masked: secret-looking name`
+  (an SNMP community too), `masked: password in a URL` (`https://user:password@host`, hidden whole).
+  A value that is
   a known secret (a credential's, a secret provider's, a vaulted one) says so, also under a
   secret-looking name. A copy made by a filter (`b64encode`, `to_json`, `~`) is masked too.
 - **Debug Console** and **Watch** evaluate a Jinja expression for that host, as you would write it

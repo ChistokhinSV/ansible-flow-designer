@@ -439,3 +439,58 @@ def test_only_a_task_that_reads_is_said_to_read():
     assert not events._reads("cisco.ios.ios_command", {"commands": ["show version\nreload"]})
     assert not events._reads("cisco.ios.ios_command", {"commands": ["show run | redirect tftp:"]})
     assert not events._reads("ansible.builtin.command", {"cmd": "show version"})
+
+
+# AFD-494: SNMP communities and the passwords in URLs, in the events and in the debugger.
+URL = "https://deploy:Url-Fict-19Kd@git.example.com/net.git"
+
+
+def test_communities_and_url_passwords_are_learned_and_hidden():
+    known = events._Known()
+    learner = events._Learner(known)
+    learner.variables(
+        {
+            "snmp_community": "Snmp-Fict-Ro-77",
+            "snmp_rw_community": "public",
+            "bgp_community": "65000:100",
+            "repo": URL,
+            "templated": "https://deploy:{{git_password}}@git.example.com/net.git",
+        }
+    )
+    line = "snmp-server community Snmp-Fict-Ro-77; public 65000:100; cloned with Url-Fict-19Kd"
+    assert known.scrub(line) == (
+        "snmp-server community ********; public 65000:100; cloned with ********"
+    )
+    # A URL no variable held, as a command printed it.
+    empty = events._Known()
+    assert empty.scrub(f"origin {URL} (fetch)") == (
+        "origin https://deploy:********@git.example.com/net.git (fetch)"
+    )
+    assert events._hidden({"repo": URL}, empty)
+    plain = "https://git.example.com:8443/a@b https://deploy:{{git_password}}@h"
+    assert empty.scrub(plain) == plain
+
+
+def test_the_debugger_hides_them_with_the_reason():
+    from afd_lib.mask import Known, Masked, Masker
+
+    masker = Masker(Known())
+    shown = masker.mask(
+        "", {"snmp_community": "public", "repo": URL, "peer": {"bgp_community": "65000:100"}}
+    )
+    assert isinstance(shown["snmp_community"], Masked) and shown["snmp_community"].kind == "name"
+    assert isinstance(shown["repo"], Masked) and shown["repo"].kind == "url"
+    assert shown["peer"] == {"bgp_community": "65000:100"}
+    masker.learn({"repo": URL, "api_token": "https://a:Url-Fict-20Le@example.com"})
+    assert masker.kind("said", "https://a:Url-Fict-20Le@example.com") == "name"
+    assert masker.kind("said", "with Url-Fict-20Le") == "url"
+    assert masker.kind("said", "with Url-Fict-19Kd") == "url"
+    text, kinds = Masker(Known()).scrub(f"from {URL}")
+    assert "Url-Fict" not in text and kinds == {"url"}
+
+
+def test_the_callback_and_the_debugger_hide_by_the_same_rule():
+    from afd_lib import mask
+
+    assert events.SECRET_NAME.pattern == mask.SECRET_NAME.pattern
+    assert events.URL_PASSWORD.pattern == mask.URL_PASSWORD.pattern

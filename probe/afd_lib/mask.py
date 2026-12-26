@@ -4,7 +4,7 @@
 #    and set_fact, and each leaf of a dict or list);
 # 2. origin in a vault file: whole-file vault values carry no VaultedValue tag, only an Origin
 #    naming a file that starts with $ANSIBLE_VAULT;
-# 3. secret-looking names at any depth;
+# 3. secret-looking names at any depth, and a password inside a URL;
 # 4. no_log results (_ansible_no_log): the whole register;
 # 5. known values: credential values (AFD_SECRETS_FILE), external secrets resolved by a server
 #    (AFD_EXTERNAL_SECRETS_FILE), the vault password (AFD_VAULT_FILE), the plain texts of vaulted
@@ -30,13 +30,36 @@ try:  # ansible-core 2.19+: data tagging
 except ImportError:  # pragma: no cover - older cores: the debugger refuses to run there
     TAGS = False
 
-# The import rules' secret-looking names (src/core/import/secrets.ts SECRET, afd_events.py).
-SECRET_NAME = re.compile(r"pass(word|wd)?|secret|token|api_?key|private_?key|vault", re.IGNORECASE)
 # Shorter known values are not matched: they would mask ordinary words and numbers.
 MIN_KNOWN = 4
 REDACTED = "********"
-KINDS = ("vault", "no_log", "credential", "external", "name")
+KINDS = ("vault", "no_log", "credential", "external", "name", "url")
 DEPTH = 40
+# The import rules' secret-looking names (src/core/import/secrets.ts SECRET) and, AFD-494, SNMP
+# communities. The same as in callback_plugins/afd_events.py.
+SECRET_NAME = re.compile(
+    r"pass(word|wd)?|secret|token|api_?key|private_?key|vault"
+    r"|snmp\w*communit|communit(y|ies)_?string|(^|_)r[ow]_?communit",
+    re.IGNORECASE,
+)
+# AFD-494: the password of a URL (`https://user:password@host`), whatever the variable's name.
+URL_PASSWORD = re.compile(r"(://[^\s/:@'\"]*:)([^\s/'\"]+)(?=@)")
+# The communities every device ships with: hiding the word everywhere would hide nothing.
+COMMON_COMMUNITIES = {"public", "private"}
+
+
+def url_passwords(text: str) -> set[str]:
+    """The passwords in the URLs of a text; a template in their place is none."""
+    if "://" not in text:
+        return set()
+    return {m[2] for m in URL_PASSWORD.finditer(text) if "{{" not in m[2]}
+
+
+def hide_urls(text: str) -> str:
+    """The text with the password of each URL in it replaced."""
+    if "://" not in text:
+        return text
+    return URL_PASSWORD.sub(lambda m: m[0] if "{{" in m[2] else m[1] + REDACTED, text)
 
 
 class Masked:
@@ -238,11 +261,16 @@ class Masker:
         elif isinstance(value, (list, tuple)):
             for v in value:
                 self.learn(v, depth + 1, secret)
+        elif not secret and isinstance(value, str):
+            for password in url_passwords(str.__str__(value)):
+                self.known.add(password, "url")
         elif secret and isinstance(value, (str, int, float)) and not isinstance(value, bool):
             text = str.__str__(value) if isinstance(value, str) else str(value)
             # A template is not the secret: its value is not known here.
-            if "{{" not in text and "{%" not in text:
+            if "{{" not in text and "{%" not in text and text.lower() not in COMMON_COMMUNITIES:
                 self.known.add(text, "name")
+                for password in url_passwords(text):
+                    self.known.add(password, "url")
 
     def kind(self, name: str, value: object) -> str | None:
         """Why `value` under `name` is masked whole, or None."""
@@ -256,6 +284,8 @@ class Masker:
                 return known
         if name and SECRET_NAME.search(str(name)):
             return "name"
+        if isinstance(value, str) and url_passwords(str.__str__(value)):
+            return "url"
         if isinstance(value, Mapping) and not _is_hostvars(value):
             try:
                 if value.get("_ansible_no_log") or _censored(value.get("censored")):
@@ -281,7 +311,9 @@ class Masker:
         """A log line: a vaulted result is masked whole, known values inside it are replaced."""
         if value is not None and is_vaulted(value):
             return REDACTED, {"vault"}
-        return self.known.scrub(text)
+        out, kinds = self.known.scrub(text)
+        shown = hide_urls(out)
+        return shown, kinds if shown == out else kinds | {"url"}
 
 
 def _censored(text: object) -> bool:

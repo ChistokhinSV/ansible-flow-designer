@@ -83,8 +83,33 @@ MARK_VAULT = "__afd_vault__"
 MARK_UNDEFINED = "__afd_undefined__"
 # ansible-core 2.22 masks a vaulted value it hands out with this text.
 VAULT_MASK = "$REDACTED$"
-# The import rules' secret-looking names (src/core/import/secrets.ts SECRET).
-SECRET_NAME = re.compile(r"pass(word|wd)?|secret|token|api_?key|private_?key|vault", re.IGNORECASE)
+# The import rules' secret-looking names (src/core/import/secrets.ts SECRET) and, AFD-494, SNMP
+# communities. The same as in afd_lib/mask.py, which a run without the debugger does not load.
+SECRET_NAME = re.compile(
+    r"pass(word|wd)?|secret|token|api_?key|private_?key|vault"
+    r"|snmp\w*communit|communit(y|ies)_?string|(^|_)r[ow]_?communit",
+    re.IGNORECASE,
+)
+# AFD-494: the password of a URL (`https://user:password@host`), whatever the variable's name.
+URL_PASSWORD = re.compile(r"(://[^\s/:@'\"]*:)([^\s/'\"]+)(?=@)")
+# The communities every device ships with: hiding the word everywhere would hide nothing.
+COMMON_COMMUNITIES = {"public", "private"}
+
+
+def url_passwords(text: str) -> set[str]:
+    """The passwords in the URLs of a text; a template in their place is none."""
+    if "://" not in text:
+        return set()
+    return {m[2] for m in URL_PASSWORD.finditer(text) if "{{" not in m[2]}
+
+
+def hide_urls(text: str) -> str:
+    """The text with the password of each URL in it replaced."""
+    if "://" not in text:
+        return text
+    return URL_PASSWORD.sub(lambda m: m[0] if "{{" in m[2] else m[1] + REDACTED, text)
+
+
 # One value, as JSON text; longer ones are cut in the middle.
 VALUE_LIMIT = 2000
 # Every value a run records, as JSON text; past it, a value is not recorded.
@@ -199,11 +224,11 @@ class _Known:
 
     def found(self, text: str) -> bool:
         pattern = self._pattern()
-        return bool(pattern and pattern.search(text))
+        return bool(pattern and pattern.search(text)) or bool(url_passwords(text))
 
     def scrub(self, text: str) -> str:
         pattern = self._pattern()
-        return pattern.sub(REDACTED, text) if pattern else text
+        return hide_urls(pattern.sub(REDACTED, text) if pattern else text)
 
 
 class _Learner:
@@ -269,12 +294,17 @@ class _Learner:
         elif isinstance(value, (list, tuple)):
             for v in value:
                 self.walk(v, secret, depth + 1)
+        elif not secret and isinstance(value, str):
+            for password in url_passwords(str.__str__(value)):
+                self.known.add(password)
         elif secret and isinstance(value, (str, int, float)) and not isinstance(value, bool):
             text = str.__str__(value) if isinstance(value, str) else str(value)
             # A template is not the secret (its value is learned where it is defined).
-            if "{{" in text or "{%" in text or text.lower() in PLAIN_WORDS:
+            if "{{" in text or "{%" in text or text.lower() in PLAIN_WORDS | COMMON_COMMUNITIES:
                 return
             self.known.add(text)
+            for password in url_passwords(text):
+                self.known.add(password)
 
     def variables(self, variables: object) -> None:
         if not isinstance(variables, Mapping):
@@ -780,7 +810,7 @@ class CallbackModule(CallbackBase):
             return text
 
     def scrub_event(self, event: object) -> object:
-        if not self._secrets:
+        if not self._secrets and "://" not in str(event):
             return event
         return _scrub(json.loads(json.dumps(event, default=str)), self._secrets)
 

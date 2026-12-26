@@ -641,10 +641,11 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
   `hostVars: false` or a list of names leaves other hosts' variables out.
 - **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
-  one whose name matches `password|passwd|secret|token|key` reads "(hidden: the name looks like a
+  one whose name matches `password|passwd|secret|token|key` or names an SNMP community
+  (`snmp_community`, `snmp_ro_community`, `ro_community`, `community_string`) reads "(hidden: the name looks like a
   secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
   inside it (`creds: {password: …}`, a list of mappings with `token:`, a dict written as INI
-  text) reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
+  text), or a URL with a password in it (`https://user:password@host`), reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
   no `value`. `maskedValue(v)` is that rule, for a host that masks other values: pass `value` to
   have it looked into (without it, only the name and `vaulted` count). `deepMaskedValue(value)`
   returns `{ value, changed }`: the value with each secret inside it masked, for a host that
