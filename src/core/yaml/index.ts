@@ -1,6 +1,7 @@
 export { applyEdits, diffEdits, type TextEdit } from './edits';
 export {
   deleteKey,
+  deleteKeys,
   insertItem,
   type OpResult,
   removeItem,

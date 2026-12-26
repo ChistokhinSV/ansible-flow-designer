@@ -3,7 +3,15 @@
 
 import { IMPORTED_FIELDS, type ReimportAdd, type ReimportUpdate } from '../import/reimport';
 import type { TextEdit } from '../yaml/edits';
-import { deleteKey, insertItem, type OpResult, removeItem, removeItems, setIn } from '../yaml/ops';
+import {
+  deleteKey,
+  deleteKeys,
+  insertItem,
+  type OpResult,
+  removeItem,
+  removeItems,
+  setIn,
+} from '../yaml/ops';
 import type { Path, YamlFile } from '../yaml/parse';
 import { Literal, type YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
@@ -760,7 +768,7 @@ function unplaceNodes(tx: YamlTransaction, ids: readonly Ulid[]): void {
   const gone = ids.filter((id) => id in layout);
   if (gone.length === 0) return;
   if (gone.length === Object.keys(layout).length) tx.apply((f) => deleteKey(f, [], 'layout'));
-  else tx.applyAll(gone.map((id) => (f: YamlFile) => deleteKey(f, ['layout'], id)));
+  else if (gone.length) tx.apply((f) => deleteKeys(f, ['layout'], gone));
 }
 
 interface NodeSpec {
@@ -1633,7 +1641,7 @@ function deleteNodesAtOnce(tx: YamlTransaction, ids: readonly Ulid[]): number {
   const layoutIds = [...gone].filter((x) => x in layout);
   if (layoutIds.length > 0 && layoutIds.length === Object.keys(layout).length)
     ops.push((f) => deleteKey(f, [], 'layout'));
-  else ops.push(...layoutIds.map((lid) => (f: YamlFile) => deleteKey(f, ['layout'], lid)));
+  else if (layoutIds.length) ops.push((f) => deleteKeys(f, ['layout'], layoutIds));
   tx.applyAll(ops);
   return top.length;
 }
@@ -1755,8 +1763,8 @@ function deleteNode(tx: YamlTransaction, id: Ulid): void {
   const layoutIds = [...gone].filter((x) => x in layout);
   if (layoutIds.length > 0 && layoutIds.length === Object.keys(layout).length) {
     ops.push((f) => deleteKey(f, [], 'layout'));
-  } else {
-    ops.push(...layoutIds.map((lid) => (f: YamlFile) => deleteKey(f, ['layout'], lid)));
+  } else if (layoutIds.length) {
+    ops.push((f) => deleteKeys(f, ['layout'], layoutIds));
   }
 
   ops.push(...removeIndexes(path.slice(0, -1), [path.at(-1) as number], level.nodes.length));

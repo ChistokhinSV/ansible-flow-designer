@@ -93,6 +93,20 @@ function detectStyle(text: string, doc: Document.Parsed): Style {
     eol: crlf > lf ? '\r\n' : '\n',
     indentUnit: unit,
     seqIndentless: indentless >= indented,
+    ...jsonStyle(text, doc),
+  };
+}
+
+function jsonStyle(text: string, doc: Document.Parsed): Pick<Style, 'json'> {
+  if (!isMap(doc.contents) || !doc.contents.flow || !/^\s*\{/.test(text)) return {};
+  try {
+    JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const indent = /^\s*\{[ \t]*\r?\n([ \t]+)/.exec(text)?.[1];
+  return {
+    json: { indent: indent ?? '  ', colon: /"\s*:\s/.test(text) ? ': ' : ':' },
   };
 }
 

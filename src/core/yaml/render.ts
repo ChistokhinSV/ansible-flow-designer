@@ -7,6 +7,8 @@ export interface Style {
   indentUnit: number;
   /** `key:\n- item` (true) versus `key:\n  - item` (false). */
   seqIndentless: boolean;
+  /** AFD-514: the file is JSON, and stays JSON: how its nested lines are indented, and `": "`. */
+  json?: { indent: string; colon: string };
 }
 
 export type QuoteHint = 'PLAIN' | 'QUOTE_SINGLE' | 'QUOTE_DOUBLE' | undefined;
@@ -163,6 +165,35 @@ export function renderFlow(v: YamlValue, hint?: QuoteHint): string {
     .map(([k, x]) => `${flowSafe(renderKey(k))}: ${renderFlow(x)}`)
     .join(', ')}}`;
 }
+
+/**
+ * AFD-514: a value inside a flow collection of the file: JSON in a JSON file, else flow style. With
+ * `pad` (the indentation of its line) a JSON value spreads over lines, as the file's others do.
+ */
+export function renderNested(v: YamlValue, style: Style, pad?: string, hint?: QuoteHint): string {
+  const { json } = style;
+  if (!json) return renderFlow(v, hint);
+  const given = v instanceof FlowList ? [...v.items] : v;
+  if (isPlainValue(given)) {
+    const plain = plainOf(given);
+    return typeof plain === 'string' ? double(plain) : renderScalar(plain);
+  }
+  const list = Array.isArray(given);
+  const spread = pad !== undefined && !(v instanceof FlowList);
+  const inner = spread ? pad + json.indent : undefined;
+  const parts = list
+    ? given.map((x) => renderNested(x, style, inner))
+    : Object.entries(given).map(([k, x]) => double(k) + json.colon + renderNested(x, style, inner));
+  const [open, close] = list ? '[]' : '{}';
+  if (!parts.length) return `${open}${close}`;
+  if (!spread) return open + parts.join(json.colon === ':' ? ',' : ', ') + close;
+  const line = style.eol + inner;
+  return `${open}${line}${parts.join(`,${line}`)}${style.eol}${pad}${close}`;
+}
+
+/** A key as `renderNested` writes the values. */
+export const renderNestedKey = (key: string, style: Style): string =>
+  style.json ? double(key) + style.json.colon : `${renderFlow(key)}: `;
 
 /**
  * Block lines (without line ends) for a non-empty map or sequence whose content starts at `col`.
