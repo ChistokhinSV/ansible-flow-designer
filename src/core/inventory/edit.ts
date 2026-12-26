@@ -107,7 +107,7 @@ function iniLines(text: string): IniLine[] {
 /**
  * A comment after a host and its variables. Only `#` starts one there: `;` is a comment at the
  * start of a line, and after a host Ansible reads it as a (broken) variable. With the space before
- * it; a `#` inside quotes is part of the value.
+ * it, if any; a `#` inside quotes or after a backslash is part of the value.
  */
 function hostComment(raw: string): string {
   let quote = '';
@@ -116,9 +116,9 @@ function hostComment(raw: string): string {
     if (quote) {
       if (c === '\\' && quote === '"') i++;
       else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '#' && /\s/.test(raw[i - 1] ?? ''))
-      return raw.slice(raw.slice(0, i).trimEnd().length);
+    } else if (c === '\\') i++;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '#') return raw.slice(raw.slice(0, i).trimEnd().length);
   }
   return '';
 }
@@ -223,7 +223,7 @@ class IniWord {
 
 /** `key=value` words of a host line, quotes kept together. */
 function iniWords(rest: string): string[] {
-  return rest.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+  return rest.match(/(?:\\.|[^\s"'\\]+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
 }
 
 function iniHostsWritten(lines: IniLine[], host: string, group?: string): number[] {
@@ -1132,7 +1132,9 @@ function parsedFile(file: InventoryFile): ParsedFile {
  * literal this does not read is its text, with `raw`: the word as written, to carry it unchanged.
  */
 function iniRead(word: string, onHost: boolean): Pick<VarEntry, 'value' | 'raw'> {
-  const s = (onHost ? unquoted(word) : undefined) ?? word;
+  // Without quotes on a host's line, a backslash only keeps the next character (AFD-514).
+  const bare = onHost && !/["']/.test(word) ? word.replace(/\\(.)/g, '$1') : word;
+  const s = (onHost ? unquoted(word) : undefined) ?? bare;
   const text = unquoted(s);
   if (text !== undefined) return { value: text };
   if (s === 'True' || s === 'False') return { value: s === 'True' };
