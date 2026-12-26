@@ -85,10 +85,18 @@ describe('merge keys, as PyYAML reads them', () => {
     });
 
   it('merged keys come first, as in Python', () => {
-    const { b } = parseAnsibleValue('{a: &a {x: 1, y: 2}, b: {q: 0, <<: *a, y: 3}}') as {
-      b: object;
-    };
-    expect(Object.keys(b)).toEqual(['x', 'y', 'q']);
+    // The orders PyYAML gives; an import reads with a reader of its own (AFD-514).
+    const cases: [string, string[]][] = [
+      ['{q: 0, <<: *a, y: 3}', ['x', 'y', 'q']],
+      ['{y: 3, <<: *a}', ['x', 'y']],
+      ['{q: 0, <<: [*a, *c], x: 9}', ['z', 'x', 'y', 'q']],
+      ['{<<: *c, q: 0, <<: *a}', ['z', 'x', 'y', 'q']],
+    ];
+    for (const [b, keys] of cases) {
+      const text = `{a: &a {x: 1, y: 2}, c: &c {z: 5, x: 6}, b: ${b}}`;
+      expect(Object.keys((parseAnsibleValue(text) as { b: object }).b)).toEqual(keys);
+      expect(Object.keys((readImport(text).value as { b: object }).b)).toEqual(keys);
+    }
   });
 
   it('refuses what Ansible refuses', () => {

@@ -136,6 +136,7 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
       const range = (node as Node).range;
       if (range) out[LINE] = lineCounter.linePos(range[0]).line;
       const merged: PlainMap[] = [];
+      const own: [string, Plain][] = [];
       for (const pair of node.items) {
         // A key as written: `0600:` is not the key "600".
         const key = isPlainScalar(pair.key)
@@ -147,10 +148,11 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
         if (isMergeKey(pair.key)) {
           // The first of a list wins, and a later `<<` over an earlier one.
           merged.unshift(...((Array.isArray(value) ? value : [value]) as PlainMap[]));
-        } else set(out, key, value);
+        } else own.push([key, value]);
       }
-      for (const m of merged)
-        for (const [k, v] of Object.entries(m)) if (!Object.hasOwn(out, k)) set(out, k, v);
+      // Merged keys come first, as in Python (AFD-514): dict2items and to_json show the order.
+      for (const m of merged.reverse()) for (const [k, v] of Object.entries(m)) set(out, k, v);
+      for (const [k, v] of own) set(out, k, v);
       return out;
     }
     if (isSeq(node)) return node.items.map((i) => plain(i, depth + 1, aliased));
