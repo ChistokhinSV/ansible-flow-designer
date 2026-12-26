@@ -96,7 +96,7 @@ export function runConfirmation(
       '',
       `Environment: ${preview?.environment ?? 'from your settings'}. Hosts: ${preview?.hosts ?? 'as the targets match'}.`,
       '',
-      `Check mode connects to the hosts with your credentials; bound modules only report what they would change. The run stops after ${runMinutes} minutes, and a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
+      `Check mode connects to the hosts with your credentials; bound modules report what they would change, and a task set to run even in a check (check_mode: false), also one inside a role or an included file, changes hosts. The run stops after ${runMinutes} minutes, and a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
       ...(preview?.unchecked?.length
         ? ['', `${UNCHECKED_TEXT}: ${preview.unchecked.join(', ')}.`]
         : []),

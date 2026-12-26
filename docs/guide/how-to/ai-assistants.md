@@ -157,7 +157,8 @@ the same rules as the [Inventory view](runs-and-environments.md#edit-the-invento
   `host_vars/`), vault-encrypted values and files. A host's or group's details name its
   variables files encrypted whole with ansible-vault, without their contents.
 - **What an agent does not see:** a vaulted value, and the value of any variable whose name
-  contains `password`, `passwd`, `secret`, `token` or `key`, or that holds such a name or a
+  contains `password`, `passwd`, `secret`, `token` or `key`, or has a word such as `pass`, `pwd`,
+  `psk`, `passphrase`, `credentials` or `community` (not a BGP one), or that holds such a name or a
   vaulted value anywhere inside it (`creds:` with a `password:` under it reads "(hidden: a value
   in it looks like a secret)", whole). It sees that the variable is there and where. Other values
   go to the agent's model as they are written: keep secrets vaulted, or under such a name.

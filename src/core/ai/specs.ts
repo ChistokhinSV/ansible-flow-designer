@@ -799,7 +799,7 @@ const RUN_TOOL_SPECS: ToolSpec[] = [
     name: 'flow_run_launch',
     title: 'Run in check mode',
     description:
-      'Runs the flow with ansible-playbook in check mode in the user’s Ansible environment (it connects to the hosts; bound modules only report what they would change). debug: true makes it a debug run: it pauses when a host fails a step, before points (step keys, or {node, condition, hits, log}) and, with stop_on_entry, before the first step; then flow_run_step and flow_run_inspect drive it. Answers with the run id and its status once it pauses, ends or wait_s passes. One run per flow; stopped after 15 minutes. When flow_run_check says it is not known whether a step changes something, tell the user first. Only when the user asked to run or debug the flow; flow_run_check first.',
+      'Runs the flow with ansible-playbook in check mode in the user’s Ansible environment (it connects to the hosts; bound modules report what they would change; a task set to run even in a check, also inside a role, changes hosts). debug: true makes it a debug run: it pauses when a host fails a step, before points (step keys, or {node, condition, hits, log}) and, with stop_on_entry, before the first step; then flow_run_step and flow_run_inspect drive it. Answers with the run id and its status once it pauses, ends or wait_s passes. One run per flow; stopped after 15 minutes. When flow_run_check says it is not known whether a step changes something, tell the user first. Only when the user asked to run or debug the flow; flow_run_check first.',
     readOnly: false,
     openWorld: true,
     inputSchema: {

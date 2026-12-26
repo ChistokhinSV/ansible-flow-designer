@@ -505,7 +505,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
             running
               ? 'Stop the run: end the local run, or cancel the job or workflow in AWX'
               : viewer
-                ? 'Run the flow in check mode: bound steps report what they would change'
+                ? 'Run the flow in check mode: bound steps report what they would change; steps set to run even in a check change hosts'
                 : `Generate the code and run it in check mode here, in the local Ansible environment${here}${runner ? '; Run on Server is in the menu' : ''}`
           }
         >

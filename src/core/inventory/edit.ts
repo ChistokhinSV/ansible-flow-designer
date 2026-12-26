@@ -20,6 +20,7 @@ import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
 import { expandRange, isStatic, type SourceKind } from './origins';
+import { secretWord, secretWordInLiteral } from './secretWords';
 
 export interface InventoryFile {
   path: string;
@@ -1301,7 +1302,7 @@ export function showValue(v: VarEntry): string {
 export const SECRET_NAME = /(password|passwd|secret|token|key)/i;
 
 /** Whether a variable's name looks like a secret, by the product owner's list. */
-export const secretName = (name: string): boolean => SECRET_NAME.test(name);
+export const secretName = (name: string): boolean => SECRET_NAME.test(name) || secretWord(name);
 
 /** AFD-400: what a value reads when a secret is somewhere inside it. */
 export const NESTED_SECRET_MASK = '(hidden: a value in it looks like a secret)';
@@ -1325,6 +1326,10 @@ export function deepMaskedValue(value: unknown): { value: unknown; changed: bool
         return '(vaulted)';
       }
       if (SECRET_IN_LITERAL.test(v)) {
+        changed = true;
+        return NESTED_SECRET_MASK;
+      }
+      if (secretWordInLiteral(v)) {
         changed = true;
         return NESTED_SECRET_MASK;
       }

@@ -641,7 +641,7 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
   `hostVars: false` or a list of names leaves other hosts' variables out.
 - **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
-  one whose name matches `password|passwd|secret|token|key` reads "(hidden: the name looks like a
+  one whose name matches `password|passwd|secret|token|key` (or has a word such as `pass`, `pwd`, `psk`, `community`) reads "(hidden: the name looks like a
   secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
   inside it (`creds: {password: …}`, a list of mappings with `token:`, a dict written as INI
   text) reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
@@ -760,8 +760,8 @@ const lines = hostOutcomes(doc, view.summary, {
 
 ### What a run may do
 
-`run/impact` reads from a flow what a run of it may do, before it runs: which steps report what
-they would change, which run for real even in a check (`check_mode` not true), which the flow
+`run/impact` reads from a flow what a run of it may do, before it runs: which steps may change
+the devices (in a check a module reports it; what is inside a role or an included file is not read), which run for real even in a check (`check_mode` not true), which the flow
 cannot vouch for (a playbook, a script, or the shell, command, raw and script modules), the
 approvals a check passes by itself, and whether the run reaches the devices at all. The launch
 dialog, Check Flow and the AI tools say it in these words, and so does Ansible Flow Server. No

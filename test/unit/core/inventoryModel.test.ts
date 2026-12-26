@@ -6,6 +6,7 @@ import { deepMaskedValue, maskedValue, secretName } from '../../../src/core/inve
 import { type InventoryFs, readInventory } from '../../../src/core/inventory/files';
 import { inventoryModel } from '../../../src/core/inventory/model';
 import { planInventoryChanges } from '../../../src/core/inventory/plan';
+import { secretWordInLiteral } from '../../../src/core/inventory/secretWords';
 import { buildVarIndex } from '../../../src/core/inventory/varIndex';
 
 const INI = [
@@ -72,8 +73,32 @@ describe('maskedValue', () => {
     expect(maskedValue({ key: 'banner', vaulted: true })).toBe('(vaulted)');
     for (const key of ['ansible_password', 'enable_secret', 'api_token', 'ssh_key_file', 'PASSWD'])
       expect(maskedValue({ key })).toBe('(hidden: the name looks like a secret)');
-    expect(maskedValue({ key: 'snmp_community' })).toBeUndefined();
-    expect(secretName('vault_pass')).toBe(false);
+  });
+
+  it('AFD-499: hides the names Ansible Flow Server hides, and not words that only look alike', () => {
+    for (const key of [
+      'ansible_ssh_pass',
+      'vault_pass',
+      'sshpass',
+      'enablePwd',
+      'ospf_psk',
+      'wifi_passphrase',
+      'http_authorization',
+      'admin_credentials',
+      'snmp_community',
+      'snmp_communities',
+    ])
+      expect([key, secretName(key)]).toEqual([key, true]);
+    for (const key of ['bypass_checks', 'bgp_community', 'compass', 'creds', 'passive_interface'])
+      expect([key, secretName(key)]).toEqual([key, false]);
+    expect(maskedValue({ key: 'login', value: "{'user': 'netops', 'pass': 'x'}" })).toBe(
+      '(hidden: a value in it looks like a secret)',
+    );
+    expect(maskedValue({ key: 'acl', value: "[{'bypass': 'any'}]" })).toBeUndefined();
+    // Long text costs no more than its length.
+    const t0 = Date.now();
+    expect(secretWordInLiteral(`{${'a'.repeat(300_000)}`)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(3000);
   });
 
   it('AFD-400: a secret inside a value masks the value whole; a value without one is shown', () => {
