@@ -229,7 +229,10 @@ The three settings are read from your user settings only, by VS Code and by the 
 repository cannot set them. Every run goes to the audit log, with `source: mcp` or `chat`, the
 agent's name and whether it was a debug run, never input values. In Copilot, a launch and each
 step ask first and say what runs; check, status and inspect only read. Terminal agents ask by
-their own rules. When the agent's session ends, its runs are stopped.
+their own rules. When the agent's session ends, its runs are stopped. While a run of the MCP server
+goes, its code is in a folder `.afd-agent-<run>` beside the flow, which Git ignores. If the server
+is killed, a paused run stops by itself after the 10 minutes, and the next start of the server
+removes the folder.
 
 ## See what an agent changed
 

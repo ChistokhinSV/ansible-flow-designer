@@ -18,6 +18,7 @@ import { type Environment, resolveEnvironment, settingsFromJson } from '../core/
 import { targetsOf } from '../core/run/launch';
 import { REDACTED, secretValues } from '../core/run/redact';
 import type { Scenario, ScenarioResult } from '../core/scenario/scenarios';
+import { makeCodeDir, sweepCodeDirs } from '../node/ai/agentCode';
 import {
   type AgentRunBackend,
   AgentRuns,
@@ -207,9 +208,8 @@ export class HeadlessRuns implements AgentRunBackend {
     // A folder of the run's own at generated/'s depth, so the code reaches the repository the
     // same way; never committed (it ignores itself), removed when the run ends.
     const codeDir = join(dirname(ctx.file), `.afd-agent-${req.id.toLowerCase()}`);
-    await fs.rm(codeDir, { recursive: true, force: true });
-    await fs.mkdir(codeDir, { recursive: true });
-    await fs.writeFile(join(codeDir, '.gitignore'), '*\n', 'utf8');
+    await sweepCodeDirs(this.o.storage);
+    const removeCode = await makeCodeDir(this.o.storage, codeDir);
     for (const f of code.files) await fs.writeFile(join(codeDir, f.name), f.text, 'utf8');
     const callbacks = ctx.probe ? await repositoryCallbacks(ctx.probe) : undefined;
     const hidden = secretValues(req.vaultPassword ? { '': req.vaultPassword } : {});
@@ -292,9 +292,7 @@ export class HeadlessRuns implements AgentRunBackend {
           hooks.started(stop, driver);
           return undefined;
         },
-        ended: async () => {
-          await fs.rm(codeDir, { recursive: true, force: true }).catch(() => undefined);
-        },
+        ended: removeCode,
       },
     );
   }
