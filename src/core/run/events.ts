@@ -2,6 +2,7 @@
 // the routing groups of the generated code (AFD-4 acceptance 5; full Run mode is M7). AFD-81: line
 // by line while the run goes (createSummarizer), with a partial summary for the canvas.
 import type { Route } from '../engine/types';
+import { isFailPort } from '../flow/ports';
 import type { Ulid } from '../flow/types';
 import { SECRET } from '../import/secrets';
 import {
@@ -250,15 +251,35 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** AFS-208: hosts in a group the outcome play fails, by group. */
   const failing = new Map<string, Set<string>>();
   /** ADR-0040 §7: where each step's play routed each host, so a Retry can take it back. */
-  const placed: { at: string; step?: string; host: string; group: string }[] = [];
+  const placed: { at: string; host: string; group: string; out: Route[] }[] = [];
+  /**
+   * AFD-499: the ports a host left by on its way into the group. Where two of the step's lead
+   * there, the task that routed it names its own; one that names both does not say the host passed.
+   */
+  const wayOut = (route: Route, step: string, host: string, task = ''): Route[] => {
+    const ways = route.ways?.[step];
+    if (!ways) return route.via?.[step] ?? [];
+    const names = / route (.+)$/.exec(task)?.[1]?.split(', ') ?? [];
+    const named = ways.filter((w) => names.includes(w[0]?.port ?? ''));
+    const from = named.length && !lost.has(host) ? named : ways;
+    return from.find((w) => isFailPort(w[0]?.port ?? '')) ?? from[0] ?? [];
+  };
   /** `step`: the step of a rolling subflow's play that routed it (its play is the subflow's). */
-  const add = (group: string, host: string, at: string | null | undefined, step?: string) => {
+  const add = (
+    group: string,
+    host: string,
+    at: string | null | undefined,
+    step?: string,
+    task?: string,
+  ) => {
     const route = routes[group];
     if (!route) return;
     put(nodes, route, host);
     if (route.fails !== undefined) failing.set(group, (failing.get(group) ?? new Set()).add(host));
-    for (const r of (at && route.via?.[step ?? at]) || []) put(exits, r, host);
-    if (at) placed.push({ at, ...(step ? { step } : {}), host, group });
+    if (!at) return;
+    const out = wayOut(route, step ?? at, host, task);
+    for (const r of out) put(exits, r, host);
+    placed.push({ at, host, group, out });
   };
   const take = (into: RunSummary['nodes'], route: Route, host: string) => {
     const list = into[route.node]?.[route.port];
@@ -279,7 +300,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
+      for (const r of p.out) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
     turn++;
@@ -316,7 +337,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
+      for (const r of p.out) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
     for (const h of held) {
@@ -679,14 +700,14 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // (Ansible's implicit localhost as the target, AFD-281) is a host of the run.
     if (e.host !== 'localhost' || (e.node ?? playNode)) hosts.add(e.host);
     if (e.status === 'ok' && e.group) {
-      add(e.group, e.host, e.node ?? playNode, e.step);
+      add(e.group, e.host, e.node ?? playNode, e.step, e.task);
       pending = pending.filter((f) => f.host !== e.host);
       lost.delete(e.host);
     }
     if (e.status === 'ok' && e.added?.host) {
       const groups = Array.isArray(e.added.groups) ? e.added.groups : [e.added.groups ?? ''];
 
-      for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step);
+      for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step, e.task);
     }
     if (e.status === 'unreachable') lost.add(e.host);
     const at = e.node ?? playNode;

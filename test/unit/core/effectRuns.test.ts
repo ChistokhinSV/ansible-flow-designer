@@ -127,6 +127,46 @@ describe('what a run proves of each host', () => {
     expect(wordsOf(c, { ...s, work: { told: true, steps } })['fw-01']).toEqual(['unknown']);
   });
 
+  it('a rollback whose hosts leave its subflow as failed reads by how it went itself', () => {
+    // AFD-499: both ports of the rollback lead out by failed_hosts, so into one group. From the
+    // recording of rolling-rollback, with the group its hosts leave by put in place: needs a
+    // recording of its own.
+    const c = structuredClone(named('rolling-rollback'));
+    const batches = c.doc.nodes.find((n) => n.key === 'batches');
+    const undo = batches?.subflow?.nodes?.find((n) => n.key === 'undo');
+    if (!batches?.subflow || !undo) throw new Error('the case has another shape');
+    batches.subflow.boundary = {
+      in: batches.subflow.boundary?.in,
+      outputs: {
+        failed_hosts: ['ok_hosts', 'failed_hosts'].map((port) => ({ node: undo.id, port })),
+      },
+    };
+    const well = eventsOf(c).replaceAll('flow_batches_ok_hosts', 'flow_batches_failed_hosts');
+    const words = { 'fw-01': ['unknown', 'not verified'], 'fw-02': ['unknown', 'not verified'] };
+    const s = summaryOf(c, well);
+    expect(wordsOf(c, s)).toMatchObject(words);
+    expect(s.exits?.[undo.id]).toEqual({ ok_hosts: ['fw-01', 'fw-02', 'fw-03'] });
+    expect(s.nodes[batches.id]).toEqual({ failed_hosts: ['fw-01', 'fw-02', 'fw-03'] });
+    // On fw-01 the rollback fails.
+    const bad = well.split('\n').map((line) => {
+      if (!line.includes('"host":"fw-01"') || !line.includes('"task":"[undo] ')) return line;
+      return line
+        .replace(
+          '"status":"ok","host":"fw-01","task":"[undo] undo"',
+          '"status":"failed","host":"fw-01","task":"[undo] undo"',
+        )
+        .replace('route ok_hosts, unreachable', 'route failed_hosts');
+    });
+    const failed = summaryOf(c, bad.join('\n'));
+    expect(wordsOf(c, failed)).toMatchObject({ ...words, 'fw-01': ['unknown', 'failed'] });
+    // Lost inside the rollback: the task that routes on is the same, and it did not go well.
+    const lost = well.replace(
+      '"status":"ok","host":"fw-01","task":"[undo] undo"',
+      '"status":"unreachable","host":"fw-01","task":"[undo] undo"',
+    );
+    expect(wordsOf(c, summaryOf(c, lost))['fw-01']).toEqual(['unknown', 'failed']);
+  });
+
   it('a retried check counts by its last attempt', () => {
     const c = named('change-checked');
     const check = c.doc.nodes.find((n) => n.key === 'check')?.id;
