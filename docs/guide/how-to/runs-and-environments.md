@@ -337,7 +337,11 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   read "stopped at the pause". Ansible's temporary files of the run on the
   machine that runs Ansible go with it: the run keeps them in a folder of its own, and the files
   of the task that was running (its arguments, a script step's inputs among them) are removed
-  too. On the hosts a stopped task ran on, Ansible's own cleanup does not run.
+  too. On the hosts a stopped task ran on, Ansible's own cleanup does not run, as when you interrupt
+  `ansible-playbook` yourself: the folder of that task (`~/.ansible/tmp/ansible-tmp-*`) stays there
+  with the task's arguments, secrets included, readable by the connecting user only. Remove it when
+  the arguments held a secret. With `pipelining = True` under `[ssh_connection]` in `ansible.cfg`,
+  most modules leave no such files.
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
