@@ -523,11 +523,13 @@ class Generator {
     const taken = this.taken(ctx);
     const wired = taken.wired.has(portKey(node.id, port));
     const parent = ctx.parent;
+    let out = port;
     if (!wired && parent) {
       const exported = Object.entries(parent.node.subflow?.boundary?.outputs ?? {}).find(
         ([, refs]) => (refs ?? []).some((r) => r?.node === node.id && r.port === port),
       );
-      if (exported) target = this.target(parent.ctx, parent.node, exported[0]);
+      if (exported) out = exported[0];
+      if (exported) target = this.target(parent.ctx, parent.node, out);
       else if (bubbles(parent.node, node.id, port, taken))
         target = this.target(parent.ctx, parent.node, port);
     }
@@ -538,8 +540,16 @@ class Generator {
       const route = this.routes[target];
       if (route) {
         // The subflow's own way up, when its port leaves its level too.
-        const up = route.via?.[parent?.node.id ?? ''] ?? [];
-        route.via = { ...route.via, [node.id]: [{ node: node.id, port }, ...up] };
+        const above = parent?.node.id ?? '';
+        const up = route.ways?.[above]?.find((w) => w[0]?.port === out) ?? route.via?.[above] ?? [];
+        const way = [{ node: node.id, port }, ...up];
+        const had = route.via?.[node.id];
+        if (had)
+          route.ways = {
+            ...route.ways,
+            [node.id]: [...(route.ways?.[node.id] ?? [had]), way],
+          };
+        route.via = { ...route.via, [node.id]: way };
       }
     }
     this.targets.set(memo, target);

@@ -644,7 +644,7 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   one whose name matches `password|passwd|secret|token|key` (or has a word such as `pass`, `pwd`, `psk`, `community`) reads "(hidden: the name looks like a
   secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
   inside it (`creds: {password: …}`, a list of mappings with `token:`, a dict written as INI
-  text) reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
+  text), or a URL with a password in it (`https://user:password@host`), reads "(hidden: a value in it looks like a secret)" (`NESTED_SECRET_MASK`), whole, with
   no `value`. `maskedValue(v)` is that rule, for a host that masks other values: pass `value` to
   have it looked into (without it, only the name and `vaulted` count). `deepMaskedValue(value)`
   returns `{ value, changed }`: the value with each secret inside it masked, for a host that
@@ -729,7 +729,8 @@ const lines = hostOutcomes(doc, view.summary, {
 - **`step`** is where the host went wrong: its earliest failing step, the inner step of a
   subflow, except in a rolling subflow, which is one play (the subflow). For a stopped host it is
   the step the run stopped it at, and `stoppedWhere` says how: `before` a step it had not
-  finished, `after` the step a failure pause was stopped at, `at` an approval it waited at.
+  started, `in` the step it had started and not finished, `after` the step a failure pause was
+  stopped at, `at` an approval it waited at. New values may be added.
 - **`outcomeText(line)`** says it in words without the name: "failed at Apply config", "stopped
   before Hold the host", "changed". The words match a run header that says "3 stopped before the
   end (before Hold the host)".
@@ -750,6 +751,9 @@ const lines = hostOutcomes(doc, view.summary, {
   another's `nodes`: summarize the events of all segments together. Without `work`, less is claimed.
   A group's `open`, `looked` and `acts` (known when `work.looks` is true) say whether a step that
   verifies changed the host itself and did not look at it again: such a step verifies nothing.
+- `RunSummary.others` names the machines that are no hosts of the run and on which a task may have
+  changed something (`delegate_to` a backup server; in a check, would change), each with its steps.
+  They are in no count and have no outcome. The controller (`localhost`) is not among them.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

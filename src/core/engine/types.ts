@@ -46,6 +46,12 @@ export interface Route {
    */
   via?: Record<Ulid, Route[]>;
   /**
+   * AFD-499: a step that leads into this group through several of its ports (a rollback whose
+   * hosts leave the subflow as failed, however it went), by step: each port's way, as in `via`,
+   * which holds one of them. The run's events say which a host took.
+   */
+  ways?: Record<Ulid, Route[][]>;
+  /**
    * AFS-208: the outcome play fails the hosts in this group (an open fail port, a failed end), with
    * this message. Ansible can leave such a host out of that play and still end with 0 (an include
    * error that a rescue routed: Ansible keeps the host failed and runs no later play on it): the

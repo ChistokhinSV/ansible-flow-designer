@@ -2,6 +2,7 @@
 // the routing groups of the generated code (AFD-4 acceptance 5; full Run mode is M7). AFD-81: line
 // by line while the run goes (createSummarizer), with a partial summary for the canvas.
 import type { Route } from '../engine/types';
+import { isFailPort } from '../flow/ports';
 import type { Ulid } from '../flow/types';
 import { SECRET } from '../import/secrets';
 import {
@@ -93,6 +94,12 @@ export interface RunSummary {
    * effect and recovery rest on (`readWork`). Absent from older runs.
    */
   work?: RunWork;
+  /**
+   * AFD-499: machines that are no hosts of the run, on which a task may have changed something
+   * (`delegate_to` a server), by the name or address the task had, with the steps. Not the
+   * controller (`localhost`). They are in no count. Absent when there are none, or in older runs.
+   */
+  others?: Record<string, Ulid[]>;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -250,15 +257,35 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   /** AFS-208: hosts in a group the outcome play fails, by group. */
   const failing = new Map<string, Set<string>>();
   /** ADR-0040 §7: where each step's play routed each host, so a Retry can take it back. */
-  const placed: { at: string; step?: string; host: string; group: string }[] = [];
+  const placed: { at: string; host: string; group: string; out: Route[] }[] = [];
+  /**
+   * AFD-499: the ports a host left by on its way into the group. Where two of the step's lead
+   * there, the task that routed it names its own; one that names both does not say the host passed.
+   */
+  const wayOut = (route: Route, step: string, host: string, task = ''): Route[] => {
+    const ways = route.ways?.[step];
+    if (!ways) return route.via?.[step] ?? [];
+    const names = / route (.+)$/.exec(task)?.[1]?.split(', ') ?? [];
+    const named = ways.filter((w) => names.includes(w[0]?.port ?? ''));
+    const from = named.length && !lost.has(host) ? named : ways;
+    return from.find((w) => isFailPort(w[0]?.port ?? '')) ?? from[0] ?? [];
+  };
   /** `step`: the step of a rolling subflow's play that routed it (its play is the subflow's). */
-  const add = (group: string, host: string, at: string | null | undefined, step?: string) => {
+  const add = (
+    group: string,
+    host: string,
+    at: string | null | undefined,
+    step?: string,
+    task?: string,
+  ) => {
     const route = routes[group];
     if (!route) return;
     put(nodes, route, host);
     if (route.fails !== undefined) failing.set(group, (failing.get(group) ?? new Set()).add(host));
-    for (const r of (at && route.via?.[step ?? at]) || []) put(exits, r, host);
-    if (at) placed.push({ at, ...(step ? { step } : {}), host, group });
+    if (!at) return;
+    const out = wayOut(route, step ?? at, host, task);
+    for (const r of out) put(exits, r, host);
+    placed.push({ at, host, group, out });
   };
   const take = (into: RunSummary['nodes'], route: Route, host: string) => {
     const list = into[route.node]?.[route.port];
@@ -279,7 +306,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
+      for (const r of p.out) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
     turn++;
@@ -316,7 +343,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const route = routes[p.group];
       if (!route) continue;
       take(nodes, route, p.host);
-      for (const r of route.via?.[p.step ?? node] ?? []) take(exits, r, p.host);
+      for (const r of p.out) take(exits, r, p.host);
       failing.get(p.group)?.delete(p.host);
     }
     for (const h of held) {
@@ -388,13 +415,21 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (x !== y) names.set(y, x);
   };
   const isSame = (a: string, b: string) => rootOf(same, a) === rootOf(same, b);
+  /** AFD-516: hosts of which nobody can tell which machine they are, and pairs that may be one. */
+  const blind = new Set<string>();
+  const alike = new Map<string, Set<string>>();
+  /** Two names that may be one machine because one cannot be told. The controller knows itself. */
+  const unseen = (a: string, b: string): boolean =>
+    (blind.has(a) || blind.has(b)) && a !== b && a !== 'localhost' && b !== 'localhost';
   /** The machine a task worked on may be its host, and may be another one. */
   const isUnsure = (e: Event, host: string): boolean =>
     !!e.unsure ||
     (!!e.on &&
       !isSame(e.on, host) &&
       // Events that do not say which names one machine has: only the controller is told apart.
-      (rootOf(near, e.on) === rootOf(near, host) || (!places && e.on !== 'localhost')));
+      (rootOf(near, e.on) === rootOf(near, host) ||
+        unseen(e.on, host) ||
+        (!places && e.on !== 'localhost')));
   /** A task that worked on another machine, and can have done nothing to its host. */
   const elsewhere = (e: Event, host: string): boolean =>
     !!e.on && !isSame(e.on, host) && !isUnsure(e, host) && isHereOnly(e.action ?? '');
@@ -406,6 +441,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     w.last = turn;
     marks.set(key, { on, by, w });
     return w;
+  };
+  /** AFD-499: the machines of those marks, with the steps that went there. */
+  const wentTo = new Map<string, Set<string>>();
+  /** Those that are no host of the run, under any name. */
+  const others = (): RunSummary['others'] => {
+    const known = new Set([...hosts, 'localhost'].map((h) => rootOf(same, h)));
+    const out = [...wentTo].filter(([on]) => !known.has(rootOf(same, on)));
+    return out.length
+      ? Object.fromEntries(out.map(([on, steps]) => [on, [...steps].filter(Boolean)]))
+      : undefined;
   };
   /** The marks on the hosts they are about, beside what plays of no step did there. */
   const loose = (): Map<string, { w: Work; going: boolean }> => {
@@ -430,19 +475,27 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       // Without a word on the machine, a name that is no host of the run may be any of them.
       const any = !on || (!places && !known && on !== 'localhost');
       for (const host of hosts)
-        if (host !== by && (any || rootOf(near, host) === rootOf(near, on))) add(host, w);
+        if (host !== by && (any || rootOf(near, host) === rootOf(near, on) || unseen(host, on)))
+          add(host, w);
     }
-    // What a device did under one of its names it did under the others.
-    if (twins.size)
+    // What a device did under one of its names it did under the others. AFD-516: also where two
+    // names only may be one device.
+    const both = (a: string, b: string) =>
+      rootOf(twins, a) === rootOf(twins, b) || unseen(a, b) || !!alike.get(a)?.has(b);
+    // One command, which each of them ran in the same step: its own says the same of it. A check
+    // of all the hosts at once would undo itself otherwise.
+    const lone = (w: Work | undefined) =>
+      w?.open === 'command' && w.acts === 1 && !jobs.get(w)?.size;
+    if (twins.size || blind.size || alike.size)
       for (const byHost of work.values())
         for (const [host, w] of byHost)
-          for (const other of w.wrote ? hosts : [])
-            if (other !== host && rootOf(twins, other) === rootOf(twins, host))
-              add(
-                other,
-                { first: w.first, last: w.last, trace: true, real: w.real },
-                !!jobs.get(w)?.size,
-              );
+          for (const other of w.wrote ? hosts : []) {
+            if (other === host || !both(other, host)) continue;
+            const own = byHost.get(other);
+            if (lone(w) && lone(own) && (own?.last ?? 0) >= w.last) continue;
+            const { first, last, real } = w;
+            add(other, { first, last, trace: true, real }, !!jobs.get(w)?.size);
+          }
     return out;
   };
   /**
@@ -521,6 +574,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     for (const on of there) {
       const w = marked(on, host);
       w.trace = true;
+      if (on) wentTo.set(on, new Set([...(wentTo.get(on) ?? []), ...stepsOf(e)]));
       if (e.real) w.real = true;
       if (e.going) jobs.set(w, (jobs.get(w) ?? new Map()).set(e.going, false));
     }
@@ -566,6 +620,12 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       join(near, a, b);
       if (!e.maybe) join(same, a, b);
       if (!e.maybe && !e.here) join(twins, a, b);
+    }
+    if (e.event === 'blind' && e.host) blind.add(e.host);
+    if (e.event === 'alike' && Array.isArray(e.hosts)) {
+      const [a, b] = e.hosts.map(String) as [string, string];
+      alike.set(a, (alike.get(a) ?? new Set()).add(b));
+      alike.set(b, (alike.get(b) ?? new Set()).add(a));
     }
     // AFD-509: a loop's failed item, whose machine the loop's own result does not name.
     if (e.event === 'item' && e.host) note(e, e.host);
@@ -657,14 +717,14 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // (Ansible's implicit localhost as the target, AFD-281) is a host of the run.
     if (e.host !== 'localhost' || (e.node ?? playNode)) hosts.add(e.host);
     if (e.status === 'ok' && e.group) {
-      add(e.group, e.host, e.node ?? playNode, e.step);
+      add(e.group, e.host, e.node ?? playNode, e.step, e.task);
       pending = pending.filter((f) => f.host !== e.host);
       lost.delete(e.host);
     }
     if (e.status === 'ok' && e.added?.host) {
       const groups = Array.isArray(e.added.groups) ? e.added.groups : [e.added.groups ?? ''];
 
-      for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step);
+      for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step, e.task);
     }
     if (e.status === 'unreachable') lost.add(e.host);
     const at = e.node ?? playNode;
@@ -804,6 +864,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(inputsOff ? { inputsOff: true } : {}),
       ...(stoppedAll ? { stoppedAll } : {}),
       ...(work.size ? { work: grouped() } : {}),
+      ...(wentTo.size && others() ? { others: others() } : {}),
       ...(Object.values(skipped).some((h) => h.size)
         ? {
             skipped: Object.fromEntries(

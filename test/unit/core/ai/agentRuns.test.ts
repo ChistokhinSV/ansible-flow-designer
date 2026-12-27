@@ -510,6 +510,8 @@ describe('AFD-398: the MCP server’s runs, end to end with the process faked', 
     // The vault password went to the run, never into an answer.
     expect(seen.env?.AFD_VAULT_PASSWORD).toBe(SECRET);
     expect(seen.codeDir).toMatch(/^\.afd-agent-/);
+    // AFD-494: noted while it lives, for the next server when this one is killed.
+    expect(readdirSync(join(storage, 'agent-code'))).toHaveLength(1);
 
     const look = await runs.call('flow_run_inspect', { op: 'vars', host: 'fw-01', scope: 'host' });
     expect(look.text).toContain('masked: vault');
@@ -527,6 +529,7 @@ describe('AFD-398: the MCP server’s runs, end to end with the process faked', 
     expect(seen.controls[0]).toMatchObject({ command: 'continue', reply: 'k-1' });
     // The run's own code folder is gone, the lock released, the run kept for VS Code's history.
     expect(readdirSync(join(repo, 'flows')).filter((n) => n.startsWith('.afd-agent-'))).toEqual([]);
+    expect(readdirSync(join(storage, 'agent-code'))).toEqual([]);
     expect(existsSync(join(runsDir(storage, doc.flow.id), 'debug.lock'))).toBe(false);
     const audit = readFileSync(join(storage, 'audit.jsonl'), 'utf8')
       .trim()

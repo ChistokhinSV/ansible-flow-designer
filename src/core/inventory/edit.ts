@@ -20,7 +20,7 @@ import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
 import { expandRange, isStatic, type SourceKind } from './origins';
-import { secretWord, secretWordInLiteral } from './secretWords';
+import { secretInLiteral, secretWord } from './secretWords';
 
 export interface InventoryFile {
   path: string;
@@ -1297,9 +1297,14 @@ export function showValue(v: VarEntry): string {
 
 /**
  * AFD-394: names whose values are never shown outside the files (the product owner's list), to a
- * model or to a page of a server.
+ * model or to a page of a server. AFD-494: SNMP communities too, which are passwords by another
+ * name.
  */
-export const SECRET_NAME = /(password|passwd|secret|token|key)/i;
+export const SECRET_NAME =
+  /(password|passwd|secret|token|key|snmp\w*communit|communit(y|ies)_?string|(^|_)r[ow]_?communit)/i;
+
+/** AFD-494: a URL with a password in it (`https://user:password@host`); a template is none. */
+const URL_PASSWORD = /:\/\/[^\s/:@'"]*:(?![^\s/'"@]*\{\{)[^\s/'"]+@/;
 
 /** Whether a variable's name looks like a secret, by the product owner's list. */
 export const secretName = (name: string): boolean => SECRET_NAME.test(name) || secretWord(name);
@@ -1307,15 +1312,11 @@ export const secretName = (name: string): boolean => SECRET_NAME.test(name) || s
 /** AFD-400: what a value reads when a secret is somewhere inside it. */
 export const NESTED_SECRET_MASK = '(hidden: a value in it looks like a secret)';
 
-// An INI value Ansible reads as a literal (`creds={'password': 'x'}`) is a string here.
-const SECRET_IN_LITERAL =
-  /^\s*[[{][\s\S]*?["']?[\w.-]*(password|passwd|secret|token|key)[\w.-]*["']?\s*:/i;
-
 /**
  * AFD-400: a value with the secrets inside it masked, and whether there were any: a key whose
  * name looks like a secret at any depth of a mapping or list (whatever its value: a block scalar,
- * a mapping), vault text (a nested `!vault` reads as its `$ANSIBLE_VAULT` text), and a dict or
- * list written as text with such a key (masked whole).
+ * a mapping), a URL with a password in it, vault text (a nested `!vault` reads as its
+ * `$ANSIBLE_VAULT` text), and a dict or list written as text with such a key (masked whole).
  */
 export function deepMaskedValue(value: unknown): { value: unknown; changed: boolean } {
   let changed = false;
@@ -1325,11 +1326,8 @@ export function deepMaskedValue(value: unknown): { value: unknown; changed: bool
         changed = true;
         return '(vaulted)';
       }
-      if (SECRET_IN_LITERAL.test(v)) {
-        changed = true;
-        return NESTED_SECRET_MASK;
-      }
-      if (secretWordInLiteral(v)) {
+      // An INI value Ansible reads as a literal (`creds={'password': 'x'}`) is a string here.
+      if (secretInLiteral(v, secretName) || URL_PASSWORD.test(v)) {
         changed = true;
         return NESTED_SECRET_MASK;
       }

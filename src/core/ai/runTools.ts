@@ -942,6 +942,20 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         'Outcome problems:',
         ...outcome.slice(0, 12).map(([h, why]) => `- ${h}: ${CUT(why, 300)}`),
       );
+    if (s.others)
+      lines.push(
+        '',
+        'Tasks also went to machines that are no hosts of the run (in no count):',
+        ...Object.entries(s.others)
+          .slice(0, 12)
+          .map(
+            ([on, steps]) =>
+              `- ${on}${steps.length ? `: ${steps.map((id) => keyOf(model, id)).join(', ')}` : ''}`,
+          ),
+        ...(Object.keys(s.others).length > 12
+          ? [`- … ${Object.keys(s.others).length - 12} more`]
+          : []),
+      );
     if (s.stoppedEarly) lines.push('The run stopped early: the outcome play never ran.');
     // AFD-459: each host once, by the end it reached; a rollback said as what the run knows.
     if (view.state !== 'running' && s.hosts.length) {

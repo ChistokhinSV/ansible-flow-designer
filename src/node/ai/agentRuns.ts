@@ -5,7 +5,6 @@
 // the stop of every run when the client goes away. Where and how a run starts is the backend's.
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   type AgentRunSettings,
   blockers,
@@ -37,6 +36,8 @@ import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stamp } from '../run/ids';
 import { lockHolder, takeLock } from '../run/lock';
 import type { StepDriver } from '../run/runFlow';
+
+export { mcpStorage } from './agentCode';
 
 type Input = Record<string, unknown>;
 
@@ -519,12 +520,4 @@ export class AgentRuns implements RunTools {
     const ended = [...this.runs.values()].filter((e) => !e.live);
     for (const e of ended.slice(0, Math.max(0, ended.length - ENDED_KEPT))) this.runs.delete(e.id);
   }
-}
-
-/** Where the MCP server keeps runs: the extension's storage it was installed in (…/mcp/..). */
-export function mcpStorage(serverDir: string, env: NodeJS.ProcessEnv, tmp: string): string {
-  if (env.AFD_MCP_STORAGE?.trim()) return env.AFD_MCP_STORAGE.trim();
-  const parts = serverDir.split(/[\\/]/);
-  if (parts.at(-1) === 'mcp') return join(serverDir, '..');
-  return join(tmp, 'afd-mcp-storage');
 }

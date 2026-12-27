@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- A run names the machines a task was delegated to that are not among its hosts, for AI assistants and for programs that use the packages.
 - **Verifies the change** in a step's Details marks a step that checks a device after a change. Ansible Flow Server then says "effect verified" for a device that passed it after every step that may have changed it; a real change nothing checked reads "effect unknown". The AI tools set it with `verifies_change`. See [Verify a change](docs/guide/how-to/ports-and-failure-patterns.md#verify-a-change).
 - The launch dialog and Check Flow say what a run of the flow may do, in the words Ansible Flow Server uses: what bound steps report they would change, which steps change devices even in a check, which steps nobody can tell the effect of from the flow (playbooks, scripts, shell and command tasks), and that a check passes approvals by itself. The AI tools' run check says the same.
 - An approval of a run on Ansible Flow Server says, while it waits, how the run compares with the earlier check of the same operation ("Compared with check 12: inputs and devices differ"), naming what differs and never a value. Approve and Reject are of that comparison: if it changed in the meantime, the server refuses the decision and asks to look again.
@@ -43,6 +44,10 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- A host whose name cannot be looked up may be any other device: its effect reads unknown when another host is changed after the check.
+- A host stopped while a step ran on it reads "stopped in" that step, not "stopped before" it.
+- The inventory tools for AI assistants, the debugger and run output also hide SNMP communities, passwords inside URLs and values of names such as `ansible_ssh_pass`, `psk` and `passphrase`.
+- A flow made by a newer designer opens read-only, with a banner that says to update.
 - A scenario with a mistake in it (no hosts, nothing expected, a step that does not exist, another flow's name) is not passed, and says what to correct. Scenarios have to be checked again once after this update.
 - After a step ran over its timeout, the device reads "effect unknown", also when a later step checked it.
 - New warnings: a command that goes on after its step's timeout, and a timeout or retries that do nothing on a playbook or role step.
@@ -74,6 +79,19 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- An imported task file whose include is tagged `never` no longer runs. The import and the flow check name steps with that tag: they are skipped, and nothing behind them runs.
+- A device or the controller reached by a second name, or moved with `add_host`, no longer reads verified after a later change to it.
+- A rollback that went well no longer reads "recovery failed" when its hosts leave the subflow as failed. Generate the flow again for this.
+- The flow check and the check before a run name a mistyped built-in module, and refuse a module step that can never run, such as `include_role`.
+- Editing a flow kept as JSON, or a one-line map or list, changes only what you edited.
+- Several steps at the end of a file without a last newline can be deleted together.
+- Files that start with a byte order mark open as flows, roles and inventories.
+- INI inventory lines with quotes, backslashes or `#` are read as Ansible reads them.
+- Very long digits typed over a number are kept.
+- An import keeps Ansible's order of merged keys, and says which long numbers and dates it keeps as text.
+- The folder an AI assistant's run keeps in the repository is removed after its server was killed.
+- AI flow tools refuse a URL as a path instead of making an odd folder, and large batches of edits are faster.
+- A very long value in an inventory no longer holds up the inventory tools for minutes.
 - A field written into a step's `settings` that nothing reads is reported. An Ansible keyword there, such as `delegate_to`, is an error that says where it belongs: the step ran on the devices instead of the controller, and no check said so. A name `settings` does not have is a warning.
 - A step marked **Verifies the change** that only pings the device or waits no longer gives "effect verified": the effect reads unknown, because nothing looked at what changed. After a rollback a ping still gives "recovery verified".
 - With `afd.problems.scope` set to `open`, the problems of a closed flow no longer stay in the Problems panel.

@@ -33,10 +33,13 @@ export function secretWord(name: string): boolean {
   );
 }
 
-/** Whether a dict or list written as text (`{'ansible_ssh_pass': 'x'}`) has such a key. */
-export function secretWordInLiteral(text: string): boolean {
+/**
+ * Whether a dict or list written as text (`{'ansible_ssh_pass': 'x'}`) has a key that `secret`
+ * takes for one. Name by name: one pattern for the whole took minutes on a long value.
+ */
+export function secretInLiteral(text: string, secret: (name: string) => boolean): boolean {
   if (!/^\s*[[{]/.test(text)) return false;
   for (const [, name = ''] of text.matchAll(/(?<![\w.-])([\w.-]+)["']?\s*:/g))
-    if (secretWord(name)) return true;
+    if (secret(name)) return true;
   return false;
 }

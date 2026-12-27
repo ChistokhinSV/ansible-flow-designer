@@ -6,7 +6,6 @@ import { deepMaskedValue, maskedValue, secretName } from '../../../src/core/inve
 import { type InventoryFs, readInventory } from '../../../src/core/inventory/files';
 import { inventoryModel } from '../../../src/core/inventory/model';
 import { planInventoryChanges } from '../../../src/core/inventory/plan';
-import { secretWordInLiteral } from '../../../src/core/inventory/secretWords';
 import { buildVarIndex } from '../../../src/core/inventory/varIndex';
 
 const INI = [
@@ -97,8 +96,30 @@ describe('maskedValue', () => {
     expect(maskedValue({ key: 'acl', value: "[{'bypass': 'any'}]" })).toBeUndefined();
     // Long text costs no more than its length.
     const t0 = Date.now();
-    expect(secretWordInLiteral(`{${'a'.repeat(300_000)}`)).toBe(false);
+    expect(deepMaskedValue(`{${'a'.repeat(300_000)}`).changed).toBe(false);
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it('AFD-494: hides SNMP communities and passwords in URLs, not a BGP community', () => {
+    // AFD-494: an SNMP community is a password; a BGP one is not. A URL may hold a password.
+    for (const key of ['snmp_community', 'snmp_ro_community', 'rw_community', 'community_string'])
+      expect(maskedValue({ key, value: 'x' })).toBe('(hidden: the name looks like a secret)');
+    expect(maskedValue({ key: 'bgp_community', value: '65000:100' })).toBeUndefined();
+    const nested = '(hidden: a value in it looks like a secret)';
+    for (const value of [
+      'https://deploy:Fict-Url-19@git.example.com/net.git',
+      { proxy: 'http://:Fict@Url@192.0.2.8:3128' },
+      "{'snmp_community': 'fict'}",
+    ])
+      expect(maskedValue({ key: 'repo', value })).toBe(nested);
+    for (const value of [
+      'https://deploy@git.example.com:8443/net.git',
+      'https://git.example.com:8443/a@b',
+      'https://deploy:{{ git_password }}@git.example.com/net.git',
+      'https://deploy:{{git_password}}@git.example.com/net.git',
+      'mail to noc@example.com: see https://example.com',
+    ])
+      expect(maskedValue({ key: 'repo', value })).toBeUndefined();
   });
 
   it('AFD-400: a secret inside a value masks the value whole; a value without one is shown', () => {
