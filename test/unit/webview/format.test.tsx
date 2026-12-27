@@ -13,7 +13,8 @@ import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { Details } from '../../../src/webview/details/Details';
 import { Lifecycle } from '../../../src/webview/details/sections';
-import { FormatBanner } from '../../../src/webview/panels/Banner';
+import { canEdit } from '../../../src/webview/editActions';
+import { Banner, FormatBanner } from '../../../src/webview/panels/Banner';
 import { AcceptDialog } from '../../../src/webview/panels/LensPanel';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
@@ -52,6 +53,34 @@ describe('the format banner', () => {
     expect(posted).toContainEqual(
       expect.objectContaining({ type: 'command', command: { kind: 'upgradeFormat' } }),
     );
+  });
+
+  it('a flow of a newer format is read-only and says why (AFD-494)', () => {
+    const newer = { ...v1, schema_version: 3 as unknown as 2 };
+    show(newer);
+    render(<Banner />);
+    const said = document.querySelector('[data-newer-format="3"]')?.textContent ?? '';
+    expect(said).toContain('Read-only: this flow uses format 3');
+    expect(said).toContain('Update Ansible Flow Designer');
+    expect(canEdit()).toBe(false);
+    // Another way in, such as an AI tool or a server's page: refused with the same reason.
+    const text = readFileSync(join(__dirname, '../../../examples/edge-baseline.flow.yaml'), 'utf8');
+    const id = v1.nodes[0]?.id ?? '';
+    const rename = (t: string) =>
+      planCommand(
+        t,
+        { kind: 'updateNode', id, patch: { title: 'X' } },
+        { newId: createIdFactory() },
+      );
+    expect(() => rename(text.replace('schema_version: 1', 'schema_version: 3'))).toThrow(
+      /format 3, newer/,
+    );
+    expect(rename(text).text).toContain('X');
+    cleanup();
+    show(v1);
+    expect(canEdit()).toBe(true);
+    render(<Banner />);
+    expect(document.querySelector('[data-newer-format]')).toBeNull();
   });
 
   it('is not there on a current flow, on a broken file, or once closed', () => {

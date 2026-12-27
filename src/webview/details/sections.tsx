@@ -43,6 +43,7 @@ import { run } from '../actions';
 import { send } from '../bus';
 import { useCatalog } from '../catalog';
 import { STATE_LABEL, TYPE_LABEL } from '../constants';
+import { takesEdits } from '../editActions';
 import { ContractEditor } from '../panels/ContractEditor';
 import { Fold } from '../panels/Fold';
 import { CommitField, ReadOnly } from '../panels/fields';
@@ -217,10 +218,9 @@ function SaveToLibrary({ node }: { node: FlowNode }) {
   const on = useUi((s) => s.saveToLibrary && !s.viewer && s.mode === 'design');
   const snapshot = useUi((s) => s.snapshot);
   if (!on || !snapshot?.doc || node.type !== 'subflow') return null;
-  const why =
-    snapshot.stale || snapshot.idGaps
-      ? 'Fix the flow file first'
-      : saveToLibraryRefusal(modelOf(snapshot.doc), node.id, errorNodes(snapshot.findings));
+  const why = !takesEdits(snapshot)
+    ? 'Fix the flow file first'
+    : saveToLibraryRefusal(modelOf(snapshot.doc), node.id, errorNodes(snapshot.findings));
   return (
     <section className="afd-section" data-save-to-library={node.id}>
       <h3>Library</h3>

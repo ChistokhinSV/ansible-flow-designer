@@ -42,6 +42,7 @@ import {
 import { type AnnotationView, sectionContents } from '../../core/flow/annotations';
 import { type Box as ArrangeBox, type Guides, guides as guidesFor } from '../../core/flow/arrange';
 import type { CanvasTarget } from '../../core/flow/canvasMenu';
+import { newerFormat } from '../../core/flow/format';
 import { spliceProblem } from '../../core/flow/heal';
 import { ROOT } from '../../core/flow/model';
 import { handlersNotifiedBy } from '../../core/flow/notify';
@@ -346,8 +347,11 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   const readOnly = useUi(
     (s) => s.mode !== 'design' || (!!s.snapshot?.doc && !!sharedAround(s.snapshot.doc, s.level)),
   );
-  // Written by hand without IDs (AFD-19): shown, not edited, until Complete IDs.
-  const handWritten = useUi((s) => !!s.snapshot?.idGaps);
+  // Written by hand without IDs (AFD-19): shown, not edited, until Complete IDs. A file of a newer
+  // format (AFD-494) too: the banner says so.
+  const handWritten = useUi(
+    (s) => !!s.snapshot?.idGaps || (!!s.snapshot?.doc && !!newerFormat(s.snapshot.doc)),
+  );
   const ran = useUi((s) => (s.mode === 'run' ? s.run?.summary : undefined));
   // Under a lens or in Run mode the flow speaks; annotations step back (AFD-65).
   // AFS-148: notes step back only while a run is shown: a flow's page with no run read them dim.

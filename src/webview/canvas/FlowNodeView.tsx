@@ -5,6 +5,7 @@
 // Ports follow D-14: every port of the type is rendered (so wires can reach them and positions stay
 // fixed), but at rest only connected, open-fail and open-on-purpose ports show; hover, selection,
 // an open port menu or a wire being dragged reveal the rest with labels (CSS in styles/).
+
 import {
   Handle,
   type Node,
@@ -46,6 +47,7 @@ import { type ProblemBadge, problemBadges } from '../../core/view/problemBadges'
 import { gapWords, hasGap, type StatusGap, shownStatus } from '../../core/view/statusGap';
 import { run } from '../actions';
 import { STATE_LABEL } from '../constants';
+import { takesEdits } from '../editActions';
 import { hostMarkOf } from '../hostHooks';
 import { stepKeysLine } from '../panels/StepBar';
 import { useStatusGap } from '../paramGaps';
@@ -924,8 +926,7 @@ export const FlowNodeView = memo(function FlowNodeView({ data, selected }: NodeP
     (s) =>
       s.mode === 'design' &&
       !!s.snapshot?.doc &&
-      !s.snapshot.stale &&
-      !s.snapshot.idGaps &&
+      takesEdits(s.snapshot) &&
       !sharedAround(s.snapshot.doc, s.level),
   );
   const mains = mainOutputs(node);

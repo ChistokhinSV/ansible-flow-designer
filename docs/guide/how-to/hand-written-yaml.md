@@ -28,6 +28,7 @@ edges:
 - `schema_version` is the file's format: 2 for new flows. A flow in format 1 still opens and
   runs; **Upgrade Flow Format** (the banner over the canvas, or the Command Palette) moves it to 2
   in one edit, and one undo reverts it. Nothing is upgraded without asking.
+  A file of a format newer than the designer reads opens read-only, and a banner says to update.
 - Keys are lowercase letters, digits and dashes, unique on their level.
 - Input, output and `register` names become Ansible variables: a letter or `_`, then letters,
   digits and `_` (`retry_count`, not `retry-count`). Python and Jinja keywords (`in`, `not`,

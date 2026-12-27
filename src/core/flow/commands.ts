@@ -37,7 +37,7 @@ import { mapStrings, renameExprRef, renameRef } from './jinja';
 import { BARE_KEYWORDS } from './keywords';
 import { existingLift, liftField, liftName } from './lift';
 import { sync } from './mergeText';
-import { CURRENT_FORMAT, FormatError, formatOf, migrate } from './migrate';
+import { CURRENT_FORMAT, FormatError, formatOf, migrate, newer, newerFormat } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
 import { reasonsRequired } from './policy';
@@ -3694,6 +3694,10 @@ export function planCommand(
   parsed?: YamlFile,
 ): CommandResult {
   const tx = new YamlTransaction(text, parsed);
+  formatGuard(() => {
+    const version = newerFormat({ schema_version: tx.current.doc.get('schema_version') as 2 });
+    if (version) throw newer(version);
+  });
   const before = NO_DESIGN.has(cmd.kind) ? undefined : (tx.current.doc.toJS() as FlowDocument);
   let created: Ulid | undefined;
   let pasted: Ulid[] | undefined;
