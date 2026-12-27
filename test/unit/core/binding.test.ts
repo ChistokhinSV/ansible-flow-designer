@@ -336,6 +336,20 @@ describe('data passing helpers', () => {
     expect(task).not.toHaveProperty('until');
   });
 
+  it('no_log and ignore_errors of an included file reach its tasks (AFD-527)', () => {
+    const task = bindingTask(nodeOf(OS, 'set-boot-variable'), {
+      kind: 'module',
+      ref: 'ansible.builtin.include_tasks',
+      params: { file: 'x.yml' },
+      keywords: { no_log: true, ignore_errors: true },
+    });
+    expect(task).toMatchObject({
+      'ansible.builtin.include_tasks': { apply: { no_log: true, ignore_errors: true } },
+      no_log: true,
+      ignore_errors: true,
+    });
+  });
+
   it('previews the task the binding generates', () => {
     const sbv = nodeOf(OS, 'set-boot-variable');
     const text = bindingTaskText(sbv, sbv.impl ?? { kind: 'module', ref: '' });

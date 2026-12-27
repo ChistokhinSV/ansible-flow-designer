@@ -184,7 +184,7 @@ function itemLines(items: Item[], ctx: Ctx, indent: string): void {
           // AFD-179: one step that runs the file as the source does.
           if (item.path)
             ctx.lines.push(
-              `${indent}   step impl: ${JSON.stringify(includeBinding(item, ctx.playDir))}${item.portability?.length ? ` (the file ${item.portability.join(' and ')}: from generated/ it needs {{ afd_repo_root | default(playbook_dir) }})` : ''}`,
+              `${indent}   step impl: ${JSON.stringify(includeBinding(item, ctx.playDir))}${item.become ? ' settings: {"become":true}' : ''}${item.portability?.length ? ` (the file ${item.portability.join(' and ')}: from generated/ it needs {{ afd_repo_root | default(playbook_dir) }})` : ''}`,
             );
         }
         break;

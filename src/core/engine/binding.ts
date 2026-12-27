@@ -111,8 +111,12 @@ export function bindingTask(node: FlowNode, impl: ImplBinding, timeout?: number 
     // rest reach every included task through apply, with the node's tag, as for a role.
     const onTask: OutMap = {};
     const applied: OutMap = {};
-    for (const [k, v] of keywords)
+    for (const [k, v] of keywords) {
       (INCLUDE_TASK_KEYWORDS.has(k) || WITH.test(k) ? onTask : applied)[k] = v as Out;
+      // AFD-527: on the include alone these say nothing about the tasks of the file: no_log there
+      // hides the file's name and prints what its tasks do.
+      if (k === 'no_log' || k === 'ignore_errors') applied[k] = v as Out;
+    }
     const params = typeof impl.params === 'string' ? { file: impl.params } : (impl.params ?? {});
     return {
       name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}`,

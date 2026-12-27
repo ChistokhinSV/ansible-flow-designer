@@ -102,6 +102,10 @@ export interface IncludeForm {
   when?: unknown[];
   keywords: Record<string, unknown>;
   tags: string[];
+  /** AFD-527: of the play, the block or its `apply`: the tasks of a file not read in run with it. */
+  become?: boolean;
+  /** What of it has no place in a step that runs the file. */
+  dropped?: string[];
   /** AFD-187: the include's own vars (they also reach every task read in). */
   vars?: Record<string, unknown>;
   /**
@@ -1011,7 +1015,26 @@ class Reader {
     const args = isMapping(value) ? (toValue(value) as Record<string, unknown>) : {};
     const target =
       typeof value === 'string' ? value.trim() : String(args.file ?? args._raw_params ?? '');
-    const form: IncludeForm = { kind: 'include', name, file: target, keywords, tags, origin };
+    // AFD-527: what the play, the blocks and `apply` hand to the tasks of a file not read in.
+    const apply = !isStatic && isMapping(args.apply) ? (args.apply as PlainMap) : undefined;
+    const handed = narrow({ ...EMPTY_SCOPE, become: scope.become }, apply ?? {}, 'block');
+    const become = isStatic ? (asBool(raw.become) ?? scope.become) : handed.become;
+    const form: IncludeForm = {
+      kind: 'include',
+      name,
+      file: target,
+      keywords: {
+        ...keywords,
+        ...handed.keywords,
+        ...(isMapping(keywords.vars) && isMapping(handed.keywords.vars)
+          ? { vars: { ...keywords.vars, ...handed.keywords.vars } }
+          : {}),
+      },
+      tags,
+      ...(become !== undefined ? { become } : {}),
+      ...(handed.when.length ? { dropped: ["apply's when"] } : {}),
+      origin,
+    };
     if (isMapping(raw.vars)) form.vars = toValue(raw.vars) as Record<string, unknown>;
     if (!target || isTemplated(target)) {
       form.dynamic = 'its file name is templated';

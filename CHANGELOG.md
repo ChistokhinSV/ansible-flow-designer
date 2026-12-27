@@ -80,6 +80,9 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- An included task file runs with the `become` of its play, block or `apply` when the import or a paste keeps it as one step. It ran without it, and nothing said so. Import or paste it again for this.
+- **No log** and **Ignore errors** on a step that includes a task file reach the tasks of the file. The output of those tasks was printed. Generate the flow again for this.
+- Pasting Ansible tasks names passwords copied as plain text, refuses text that starts inside a task, and no longer asks to look at paths already written from the repository root.
 - Pasting several steps, or adding a failure pattern that brings several wires, works in a flow whose last wire was deleted. It was refused with "overlapping edits".
 - An imported task file whose include is tagged `never` no longer runs. The import and the flow check name steps with that tag: they are skipped, and nothing behind them runs.
 - A device or the controller reached by a second name, or moved with `add_host`, no longer reads verified after a later change to it.

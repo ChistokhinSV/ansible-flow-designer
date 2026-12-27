@@ -58,7 +58,7 @@ steps, mapped as [an import](import.md#how-playbooks-map) maps them:
 | A whole play                       | One subflow, with the play's `vars` as its inputs. It runs on the hosts that arrive at it, not on the play's `hosts`, and gathers facts first if the play does so |
 
 The selection does not have to be tidy: extra indentation, a missing first `-` or a first line cut
-in the middle is fine.
+in the middle is fine. Text that starts below the first line of a task is refused.
 
 A message says what needs a look:
 
@@ -68,8 +68,10 @@ A message says what needs a look:
 - **Variables** the tasks read but do not set: one that is a flow input is connected to it; the
   others are listed.
 - **Vaulted values** are never copied. Each becomes a flow input to give when the flow runs.
+- **Passwords in plain text** are copied, and named so that you can take them out before you save.
 - **Handlers** that were not copied: the `notify` is left out.
-- **Roles** are found by name in the repository; a role that is not there is a draft step.
+- **Roles** are found by name in the repository; a role that is not there is named: add it to `roles/`,
+  or bind the step to another.
 
 ## Duplicate and cut
 

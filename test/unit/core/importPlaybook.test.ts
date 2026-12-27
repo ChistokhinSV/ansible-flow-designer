@@ -272,7 +272,7 @@ describe('mappings', () => {
       "ended-end-host: meta end_host became an end node. In the flow it ends these hosts' run.",
       'ended-end-host: the steps after an unconditional meta end_host never run; they stay in the flow without a wire into them.',
       'ask: the pause with a prompt became an approval (approved locally, asked in AWX).',
-      'tolerant: any_errors_fatal have no place in a flow and were left out.',
+      'tolerant: any_errors_fatal has no place in a flow and was left out.',
     ]);
   });
 

@@ -219,10 +219,49 @@ describe('what the text cannot say', () => {
     expect(notes[0]).toContain('notifies Restart ntpd, which was not copied');
   });
 
-  it('a role is looked up in the repository; one that is not there is a draft', async () => {
+  it('a role is looked up in the repository; one that is not there is named', async () => {
     const clip = '- include_role: {name: netops_backup}\n';
     expect((await paste(clip, { io: fsSource(NETOPS) })).notes.join(' ')).not.toMatch(/not found/);
     expect((await paste(clip)).notes.join(' ')).toContain('netops_backup was not found');
+  });
+
+  it('an included file runs with the become of its play and block (AFD-527)', async () => {
+    const inPlay = await paste(
+      '- hosts: all\n  become: true\n  become_user: ops\n  gather_facts: false\n  tasks:\n    - include_tasks: a.yml\n    - import_tasks: b.yml\n      become: false\n',
+    );
+    const steps = inPlay.nodes[0]?.subflow?.nodes ?? [];
+    expect(steps.map((n) => n.settings?.become)).toEqual([true, undefined]);
+    const inBlock = await paste('- become: true\n  block:\n    - include_tasks: a.yml\n');
+    expect(inBlock.text).toMatch(/ref: ansible\.builtin\.include_tasks[\s\S]*become: true/);
+    const applied = await paste(
+      '- include_tasks:\n    file: a.yml\n    apply: {become: true, vars: {b: 2}, when: x}\n  vars: {a: 1}\n',
+    );
+    expect(applied.nodes[0]?.settings?.become).toBe(true);
+    expect(applied.nodes[0]?.impl?.keywords).toEqual({ vars: { a: 1, b: 2 } });
+    expect(applied.notes.join(' ')).toContain("apply's when has no place in a flow");
+  });
+
+  it('a path from the repository root needs no look (AFD-528)', async () => {
+    const { notes } = await paste(
+      '- include_tasks: "{{ afd_repo_root }}/a.yml"\n- include_tasks: b.yml\n',
+    );
+    expect(notes.join(' ')).toContain('Kept as written: b.yml (run-b).');
+  });
+
+  it('a password in plain text is named, never its value (AFD-528)', async () => {
+    const { notes } = await paste(
+      '- name: Ask\n  uri: {url: "https://example.com", password: not-a-real-one}\n- user: {name: ops, password: "{{ pw }}", update_password: always}\n',
+    );
+    const said = notes.filter((n) => n.startsWith('Copied as plain text'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('plain text: password (ask).');
+    expect(said[0]).not.toContain('not-a-real-one');
+  });
+
+  it('text that starts inside a task is refused, not made a step (AFD-528)', async () => {
+    expect(await refused('    dest: /tmp/x\n  when: a\n- name: Whole\n  ping:\n')).toMatch(
+      /starts inside a task/,
+    );
   });
 });
 
