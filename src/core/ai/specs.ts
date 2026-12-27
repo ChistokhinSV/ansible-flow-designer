@@ -1035,7 +1035,8 @@ export const TOOL_SPECS: ToolSpec[] = [
         ops: {
           type: 'array',
           minItems: 1,
-          description: 'Ops in order; flow_reference topic ops lists them with examples.',
+          description:
+            'Ops in order, at most 100 in one call; flow_reference topic ops lists them with examples.',
           items: { anyOf: OP_SPECS.map(opSchema) },
         },
         revision: {
@@ -1336,9 +1337,19 @@ export function dropNulls(ops: unknown): unknown {
 
 let validators: Map<string, ValidateFunction> | undefined;
 
+/**
+ * AFD-521: ops of one flow_edit call. Each op reads the whole file again, so the time grows with the
+ * square of the batch: 100 wired steps take seconds, 200 four times that.
+ */
+export const MAX_OPS = 100;
+
 /** Checks ops against their specs; messages name the op and the field. */
 export function checkOps(ops: unknown): string[] {
   if (!Array.isArray(ops) || ops.length === 0) return ['ops must be a list of at least one op'];
+  if (ops.length > MAX_OPS)
+    return [
+      `This call has ${ops.length} ops; one call takes at most ${MAX_OPS}. Split them and send the calls in order, each with the revision the answer before it gave.`,
+    ];
   if (!validators) {
     const ajv = new Ajv2020({ allErrors: true, strict: false });
     validators = new Map(OP_SPECS.map((s) => [s.op, ajv.compile(opSchema(s))]));

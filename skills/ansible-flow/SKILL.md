@@ -36,7 +36,7 @@ Workflow:
 2. Plan the change in diagram terms. Steps of one purpose (pre-checks, backup, change, verify,
    rollback) go in a subflow, not one long chain; past 8 steps on a level, `extract_subflow`. When
    the user's intent is unclear (what happens to failed hosts? which module?), ask before editing.
-3. Send one `flow_edit` batch with the revision. Use `dry_run: true` first for large changes.
+3. Send one `flow_edit` batch (100 ops at most) with the revision; `dry_run: true` first for large ones.
 4. Read the answer: `Created`, `New problems`, the new revision. Fix new problems in the next
    batch, or tell the user why they stay.
 5. Tell the user what changed on the diagram. The designer canvas updates by itself.

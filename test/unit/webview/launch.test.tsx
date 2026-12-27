@@ -245,7 +245,7 @@ describe('launch dialog', () => {
     );
     const check = open({ ...plan, mode: 'check' }).querySelector('[data-launch-impact]');
     expect(check?.textContent?.trim()).toBe(
-      'Check mode. It reports what would change. These steps change devices even in a check: Save the running config. It cannot be known from the flow whether Tidy the temp files changes anything. No approval wait in a check: its approvals pass by themselves.',
+      'Check mode. It reports what would change, where a step supports it. These steps change devices even in a check: Save the running config. It cannot be known from the flow whether Tidy the temp files changes anything. No approval wait in a check: its approvals pass by themselves.',
     );
     cleanup();
     const real = open({ ...plan, mode: 'real' }).querySelector('[data-launch-impact]');

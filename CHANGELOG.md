@@ -45,6 +45,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
+- A check run says "It reports what would change, where a step supports it": not every module can tell in a check.
+- AI assistants send at most 100 edits in one `flow_edit` call. A longer list is refused with what to do, instead of taking very long.
 - A host whose name cannot be looked up may be any other device: its effect reads unknown when another host is changed after the check.
 - A host stopped while a step ran on it reads "stopped in" that step, not "stopped before" it.
 - The inventory tools for AI assistants, the debugger and run output also hide SNMP communities, passwords inside URLs and values of names such as `ansible_ssh_pass`, `psk` and `passphrase`.

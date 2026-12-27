@@ -108,6 +108,9 @@ Good to know:
 - **Accepting a warning:** `flow_validate` prints the key after each warning,
   `[accept: check:<code>:<subject>]`, for the `accept` op; one that matches nothing is refused.
   Variables set outside the flow go into `external_vars` with `update_flow`, not one accept each.
+- **Many edits:** one `flow_edit` takes at most 100 ops, since the time grows much faster than their
+  number. A longer list is refused and nothing is written: agents split it, and send each part with
+  the revision the answer before it gave.
 - **Mechanical edits:** `rename` takes a key map, `replace_text` finds and replaces in bindings,
   `dissolve_subflow` moves a subflow's steps up (the reverse of `extract_subflow`), and
   `regenerate` writes `generated/` again after the file was changed outside the tools.

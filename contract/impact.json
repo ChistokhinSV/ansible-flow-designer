@@ -27,7 +27,7 @@
       "check": {
         "codes": ["may-change", "runs-in-check", "unknown", "approvals-skipped"],
         "lines": [
-          "It reports what would change",
+          "It reports what would change, where a step supports it",
           "These steps change devices even in a check: Save the running config",
           "It cannot be known from the flow whether Tidy the temp files changes anything",
           "No approval wait in a check: its approvals pass by themselves"
@@ -51,7 +51,10 @@
         "approvalsSkipped": [],
         "unbound": []
       },
-      "check": { "codes": ["may-change"], "lines": ["It reports what would change"] },
+      "check": {
+        "codes": ["may-change"],
+        "lines": ["It reports what would change, where a step supports it"]
+      },
       "real": { "codes": ["may-change"], "lines": ["It may change the devices"] }
     }
   ]
