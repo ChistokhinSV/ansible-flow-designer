@@ -9,6 +9,7 @@ import { refsIn } from '../flow/jinja';
 import { buildModel, type Level, ROOT } from '../flow/model';
 import type { Contract, FlowDocument, FlowNode, Position, Ulid } from '../flow/types';
 import { walkNodes } from '../flow/walk';
+import { secretWord } from '../inventory/secretWords';
 import { renderBlock, type YamlValue } from '../yaml/render';
 import { builtinFqcn } from './builtins';
 import { nested, UNKNOWN_NOTE } from './expandRole';
@@ -21,6 +22,7 @@ import {
   parseAnsible,
   type SourceIO,
 } from './read';
+import { SECRET } from './secrets';
 import { isTaskKey, moduleOf, type ReadOptions, readPlaybook } from './source';
 
 export interface PasteOptions {
@@ -43,6 +45,9 @@ export type PasteSource =
 const NEITHER =
   'The clipboard holds neither flow nodes nor Ansible tasks: copy nodes from a flow, or tasks, a block or a play from a playbook';
 
+const INSIDE =
+  'The copied text starts inside a task: select from the first line of a task, or leave out what is left of the one before';
+
 const VIRTUAL = '.afd-paste.yml';
 const NO_FILES: SourceIO = { read: async () => undefined, list: async () => [] };
 
@@ -52,7 +57,7 @@ export async function pasteSource(text: string, opts: PasteOptions): Promise<Pas
   if (typeof clip !== 'string') return { text, notes: [] };
   if (clip === SELF_ALIAS) return { error: clip };
   const found = playbookOf(text, opts.resolveModule);
-  if (!found) return { error: NEITHER };
+  if (!found) return { error: startsInside(text, opts.resolveModule) ? INSIDE : NEITHER };
 
   const io = opts.io ?? NO_FILES;
   const source: SourceIO = {
@@ -79,6 +84,7 @@ export async function pasteSource(text: string, opts: PasteOptions): Promise<Pas
   const { nodes, edges } = bare(result.doc);
   if (!nodes.length) return { error: 'The copied Ansible text has no tasks to paste' };
   for (const n of walkNodes(nodes)) delete n.origin;
+  const secrets = plainSecrets(nodes);
   const given = Object.fromEntries(
     Object.entries(result.doc.flow.inputs ?? {}).filter(([, f]) => f?.type !== 'host_list'),
   );
@@ -111,9 +117,42 @@ export async function pasteSource(text: string, opts: PasteOptions): Promise<Pas
       ...result.notes
         .filter((n) => !n.startsWith(UNKNOWN_NOTE))
         .map((n) => n.replaceAll(/\.afd-paste\.yml(:\d+)?/g, 'the pasted text')),
+      ...(secrets.length
+        ? [
+            `Copied as plain text: ${secrets.join(', ')}. Saving the flow saves the value with it: make it a flow input to give when running, or a vaulted variable.`,
+          ]
+        : []),
       ...unknownNotes(result.unknown ?? [], opts.setBy),
     ],
   };
+}
+
+/** Names that hold a secret's file, age or policy (`update_password: always`), not a secret. */
+const ABOUT_A_SECRET =
+  /^(update|no|generate|show|reset|remove|check|validate)_|_(file|path|name|type|id|url|length|lock|policy|store|expires?|expiry\w*|expire_\w+|hash_\w+)$/i;
+
+/** AFD-528: secrets the pasted tasks hold as plain text: `password (step)`, never the value. */
+function plainSecrets(nodes: FlowNode[]): string[] {
+  const found = new Set<string>();
+  const look = (value: unknown, key: string, name?: string): void => {
+    if (Array.isArray(value)) for (const v of value) look(v, key, name);
+    else if (value && typeof value === 'object')
+      for (const [k, v] of Object.entries(value)) look(v, key, k);
+    else if (
+      name &&
+      (typeof value === 'number' || (typeof value === 'string' && value.trim())) &&
+      !String(value).includes('{{') &&
+      (SECRET.test(name) || secretWord(name)) &&
+      !ABOUT_A_SECRET.test(name)
+    )
+      found.add(`${name} (${key})`);
+  };
+  for (const n of walkNodes(nodes)) {
+    look(n.impl?.params, n.key);
+    look(n.impl?.keywords?.vars, n.key);
+    look(n.impl?.keywords?.environment, n.key);
+  }
+  return [...found];
 }
 
 /** The import's level without the start and the Done end it adds around the steps. */
@@ -229,6 +268,22 @@ function playbookOf(
   return undefined;
 }
 
+/** Whether the text is the end of one task and whole ones after it (AFD-528). */
+function startsInside(text: string, resolve: ReadOptions['resolveModule']): boolean {
+  const lines = text.replaceAll(/\r\n?/g, '\n').split('\n');
+  const dashes = lines.flatMap((l, i) => (/^\s*-\s/.test(l) ? [i] : []));
+  if (!dashes.length) return false;
+  const column = Math.min(...dashes.map((i) => indentOf(lines[i] as string)));
+  const at = dashes.find((i) => indentOf(lines[i] as string) === column) as number;
+  // `handlers:` above a list is its section, not the end of a task.
+  const above = lines.slice(0, at).findLast((l) => !blank(l));
+  return (
+    above !== undefined &&
+    indentOf(above) > column &&
+    playbookOf(lines.slice(at).join('\n'), resolve) !== undefined
+  );
+}
+
 const play = (sections: string) => `- hosts: all\n  gather_facts: false\n${sections}\n`;
 const tasks = (list: string) => play(`  tasks:\n${nested(list, '    ')}`);
 
@@ -315,6 +370,8 @@ function isTask(v: Plain, resolve: ReadOptions['resolveModule']): boolean {
   const { module, value } = found;
   if (!/^[A-Za-z_]\w*(\.\w+)*$/.test(module)) return false;
   if (!direct || module === 'include' || builtinFqcn(module) || resolve?.(module, [])) return true;
+  // AFD-528: an argument left of the task above (`dest: /tmp/x`) reads like a module.
+  if (v.name === undefined && !isMapping(value) && !String(value ?? '').includes('=')) return false;
   const keywords = Object.keys(v).filter(
     (k) => isTaskKey(k) && !['name', 'tags', 'port', 'vars'].includes(k),
   );

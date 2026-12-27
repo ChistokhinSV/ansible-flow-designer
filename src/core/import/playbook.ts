@@ -219,9 +219,11 @@ class PlaybookImporter {
       this.notes.push(
         `Read but not set in the playbook (inventory, role defaults or extra vars): ${[...this.unknownReads].sort().join(', ')}. The banner shows them as unknown variables; those set at run time outside the flow (AWX or Kestra extra vars, a caller) go into flow.external_vars (update_flow).`,
       );
-    if (this.relative.length)
+    // AFD-528: a path from the repository root is already right.
+    const relative = this.relative.filter((p) => !/^\{\{-?\s*afd_repo_root\b/.test(p));
+    if (relative.length)
       this.notes.push(
-        `Kept as written: ${[...new Set(this.relative)].join(', ')}. Pasted text does not say which folder these start from, and the flow runs from another one: write them from the repository root ({{ afd_repo_root }}/...).`,
+        `Kept as written: ${[...new Set(relative)].join(', ')}. Pasted text does not say which folder these start from, and the flow runs from another one: write them from the repository root ({{ afd_repo_root }}/...).`,
       );
     const never = [...walkNodes(top.nodes)].filter((n) => n.settings?.tags?.includes('never'));
     if (never.length)
@@ -618,8 +620,7 @@ class PlaybookImporter {
         `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.`,
       );
     }
-    if (play.dropped.length)
-      this.notes.push(`Play "${play.name}": ${play.dropped.join(', ')} have no place in a flow.`);
+    if (play.dropped.length) this.notes.push(`Play "${play.name}": ${noPlace(play.dropped)}.`);
     if (play.collections.length)
       this.notes.push(
         `Play "${play.name}" searches collections ${play.collections.join(', ')}: steps are bound by full name where it was known.`,
@@ -747,10 +748,7 @@ class PlaybookImporter {
       this.notes.push(
         `${key}: module ${t.module} is not fully qualified and not known here; check the binding (draft).`,
       );
-    if (t.dropped.length)
-      this.notes.push(
-        `${key}: ${[...new Set(t.dropped)].join(', ')} have no place in a flow and were left out.`,
-      );
+    if (t.dropped.length) this.notes.push(`${key}: ${noPlace(t.dropped, true)}.`);
     const info = this.info(node, level);
     if (register) info.produces.set(register, 'register');
     if (shortName(ref) === 'set_fact')
@@ -964,6 +962,9 @@ class PlaybookImporter {
       pasted ? inc.keywords : localize({}, inc.keywords, [], this.playDir).keywords,
       'keywords',
     ) as Record<string, unknown>;
+    const settings: NodeSettings = {};
+    if (inc.become) settings.become = true;
+    if (inc.tags.length) settings.tags = [...new Set(inc.tags)];
     const node: FlowNode = {
       id: this.opts.newId(),
       key,
@@ -977,11 +978,12 @@ class PlaybookImporter {
         params: { file: pasted ? inc.file : fromRoot(inc.path ?? inc.file) },
         ...(Object.keys(keywords).length ? { keywords } : {}),
       },
-      ...(inc.tags.length ? { settings: { tags: [...new Set(inc.tags)] } } : {}),
+      ...(Object.keys(settings).length ? { settings } : {}),
       origin: this.origin(inc.origin.path, inc.name || inc.file),
     };
     this.info(node, level);
     this.place(level, node);
+    if (inc.dropped?.length) this.notes.push(`${key}: ${noPlace(inc.dropped, true)}.`);
     if (pasted) {
       if (!inc.file.startsWith('/')) this.relative.push(`${inc.file} (${key})`);
       return;
@@ -1055,16 +1057,15 @@ class PlaybookImporter {
     const found = !!r.dir || r.onRolesPath;
     const status = found ? 'implemented' : 'draft';
     if (!found)
-      this.notes.push(`Role ${r.ref} was not found in the repository: its step is a draft.`);
+      this.notes.push(
+        `Role ${r.ref} was not found in the repository: add it to roles/, or bind its step to another.`,
+      );
     else if (!r.onRolesPath)
       this.notes.push(
         // AFS-210: the two ways on, with the folder named (runs search the project's top roles/).
         `Role ${r.ref} is in ${r.dir}, which runs do not search: move it to roles/ at the top of the project, or add ${(r.dir ?? '').split('/').slice(0, -1).join('/') || '.'} to roles_path in ansible.cfg.`,
       );
-    if (r.dropped.length)
-      this.notes.push(
-        `Role ${r.ref}: ${[...new Set(r.dropped)].join(', ')} have no place in a flow.`,
-      );
+    if (r.dropped.length) this.notes.push(`Role ${r.ref}: ${noPlace(r.dropped)}.`);
     const binding = (extra: Record<string, unknown>, kw: Record<string, unknown>): ImplBinding => ({
       kind: 'role',
       ref: r.ref,
@@ -1414,6 +1415,13 @@ export function flatPlays(book: PlaybookForm): PlayForm[] {
   return book.plays.flatMap((p) =>
     p.kind === 'play' ? [p] : p.playbook ? flatPlays(p.playbook) : [],
   );
+}
+
+/** "a and b have no place in a flow" of the keywords left out, each once. */
+function noPlace(keywords: string[], left = false): string {
+  const names = [...new Set(keywords)];
+  const one = names.length === 1;
+  return `${names.join(', ')} ${one ? 'has' : 'have'} no place in a flow${left ? ` and ${one ? 'was' : 'were'} left out` : ''}`;
 }
 
 /** A playbook (as read by readPlaybook) as a flow. */
