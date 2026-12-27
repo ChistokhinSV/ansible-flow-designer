@@ -491,6 +491,33 @@ export function insertItem(
   return ok([{ start: dash, end: dash, newText: body + style.eol + ' '.repeat(col) }]);
 }
 
+/**
+ * Appends several items to a list as one op. One `insertItem` per item in a batch does not do for a
+ * list that is absent or empty (AFD-526): each writes the list itself, so they take the same place.
+ */
+export function appendItems(file: YamlFile, seqPath: Path, values: readonly YamlValue[]): OpResult {
+  if (values.length === 0) return ok([]);
+  const loc = locate(file, seqPath);
+  if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  const seq = loc?.node;
+  if (!loc || seq == null || (isScalar(seq) && seq.value === null))
+    return setIn(file, seqPath, [...values]);
+  if (isSeq(seq) && seq.flow && !flowItems(file, seq)) {
+    if (loc.ancestors.some(hasAnchor) || hasAnchor(seq))
+      return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return seq.items.length === 0
+      ? replaceAt(file, loc, [...values])
+      : rerenderFlow(file, seq, [...(seq.toJSON() as YamlValue[]), ...values]);
+  }
+  const edits: TextEdit[] = [];
+  for (const value of values) {
+    const result = insertItem(file, seqPath, 'end', value);
+    if (!result.ok) return result;
+    edits.push(...result.edits);
+  }
+  return ok(edits);
+}
+
 export function removeItem(file: YamlFile, seqPath: Path, index: number): OpResult {
   const loc = locate(file, seqPath);
   const seq = loc?.node;

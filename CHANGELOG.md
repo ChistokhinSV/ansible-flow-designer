@@ -80,6 +80,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- Pasting several steps, or adding a failure pattern that brings several wires, works in a flow whose last wire was deleted. It was refused with "overlapping edits".
 - An imported task file whose include is tagged `never` no longer runs. The import and the flow check name steps with that tag: they are skipped, and nothing behind them runs.
 - A device or the controller reached by a second name, or moved with `add_host`, no longer reads verified after a later change to it.
 - A rollback that went well no longer reads "recovery failed" when its hosts leave the subflow as failed. Generate the flow again for this.

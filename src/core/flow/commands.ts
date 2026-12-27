@@ -4,6 +4,7 @@
 import { IMPORTED_FIELDS, type ReimportAdd, type ReimportUpdate } from '../import/reimport';
 import type { TextEdit } from '../yaml/edits';
 import {
+  appendItems,
   deleteKey,
   deleteKeys,
   insertItem,
@@ -1223,8 +1224,8 @@ function applyPattern(
   // nodes, and new edges precede a layout block created right after the edges.
   tx.applyAll([
     ...enablePortOps(st, cmd.from.node, cmd.from.port),
-    ...nodes.map((item) => (f: YamlFile) => insertItem(f, level.nodesPath, 'end', item)),
-    ...edges.map((item) => (f: YamlFile) => insertItem(f, level.edgesPath, 'end', item)),
+    (f) => appendItems(f, level.nodesPath, nodes),
+    (f) => appendItems(f, level.edgesPath, edges),
     ...positionOps(st, positions),
     ...decisionRemovalOps(st, cmd.from.node, cmd.from.port),
   ]);
@@ -3566,8 +3567,7 @@ function pasteNodes(
   const append = (path: Path, values: unknown[], order: readonly string[]) => {
     if (values.length === 0) return;
     const items = values as YamlValue[];
-    if (tx.current.doc.getIn(path) !== undefined)
-      for (const item of items) ops.push((f) => insertItem(f, path, 'end', item));
+    if (tx.current.doc.getIn(path) !== undefined) ops.push((f) => appendItems(f, path, items));
     else ops.push((f) => setIn(f, path, items, { before: after(order, path.at(-1) as string) }));
   };
   const subflow = parent?.node.subflow;

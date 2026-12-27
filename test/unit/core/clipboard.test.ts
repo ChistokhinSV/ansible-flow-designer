@@ -231,4 +231,40 @@ describe('paste', () => {
     const { pasted } = paste(EDGE, copy(EDGE, ['start', 'precheck']));
     expect(pasted.map((n) => n.type)).toEqual(['task']);
   });
+
+  // AFD-526: deleting a flow's last wire leaves `edges: []`; each wire then replaced that same `[]`.
+  describe.each([
+    ['an empty list', 'edges: []\n'],
+    ['a key without a value', 'edges:\n'],
+    ['no key', ''],
+  ])('several wires into a flow without wires: %s', (_what, edges) => {
+    const bare = `${EDGE.slice(0, EDGE.search(/^edges:/m))}${edges}`;
+
+    it('pastes the steps and the wires between them', () => {
+      const { after, pasted } = paste(
+        bare,
+        copy(EDGE, ['precheck', 'backup-config', 'push-baseline']),
+      );
+      expect(pasted).toHaveLength(3);
+      const mine = new Set(pasted.map((n) => n.id));
+      expect(after.edges.length).toBeGreaterThan(1);
+      expect(after.edges.every((e) => mine.has(e.from.node) && mine.has(e.to.node))).toBe(true);
+      expect(schema(after)).toEqual([]);
+    });
+
+    it('a failure pattern adds its wires', () => {
+      const from = {
+        node: keyed(parse(EDGE) as FlowDocument, 'push-baseline').id,
+        port: 'failed_hosts',
+      };
+      const { text } = planCommand(
+        bare,
+        { kind: 'applyPattern', from, pattern: 'notify-stop' },
+        { newId: createIdFactory() },
+      );
+      const after = parse(text) as FlowDocument;
+      expect(after.edges.length).toBeGreaterThan(1);
+      expect(schema(after)).toEqual([]);
+    });
+  });
 });

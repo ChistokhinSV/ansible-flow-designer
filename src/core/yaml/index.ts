@@ -1,5 +1,6 @@
 export { applyEdits, diffEdits, type TextEdit } from './edits';
 export {
+  appendItems,
   deleteKey,
   deleteKeys,
   insertItem,
