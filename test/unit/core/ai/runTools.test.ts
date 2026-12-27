@@ -358,6 +358,14 @@ describe('AFD-398: answers', () => {
     const text = statusText(view, { run: 'R1', path: 'f', model, debug: false });
     expect(text.indexOf('- work: ok_hosts 1')).toBeGreaterThan(0);
     expect(text.indexOf('- work: ok_hosts 1')).toBeLessThan(text.indexOf('- probe: ok_hosts 1'));
+    // AFD-499: a machine only delegated to is no host of the run, and is named all the same.
+    const others = {
+      ...view,
+      summary: { ...view.summary, others: { 'backup.example.com': [WORK] } },
+    };
+    expect(statusText(others as RunView, { run: 'R1', path: 'f', model, debug: false })).toContain(
+      'no hosts of the run (in no count):\n- backup.example.com: work',
+    );
   });
 
   // AFD-418: a stop at a failure pause takes the failed host off the fail port it was on while

@@ -97,7 +97,7 @@ interface YamlSource {
 
 function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  const doc = parseDocument(text, { lineCounter: lines, uniqueKeys });
+  const doc = parseDocument(text.replace(/^\ufeff/, ''), { lineCounter: lines, uniqueKeys });
   if (!doc.errors.length) readMergeKeys(doc, text);
   return { lines, doc };
 }
@@ -229,42 +229,81 @@ export function yamlProblems(
   return out;
 }
 
+/**
+ * The words of a host's line as Ansible splits it (Python's shlex, AFD-514): quotes join and go, a
+ * backslash keeps the next character, and `#` outside quotes starts a comment, also inside a word.
+ * Undefined when a quote does not close or a backslash ends the line: Ansible refuses the file.
+ */
+export function iniHostWords(line: string): string[] | undefined {
+  const words: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] as string;
+    if (c === '#') break;
+    if (/[ \t\r\n]/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else if (c === '\\') {
+      if (++i >= line.length) return undefined;
+      word = (word ?? '') + line[i];
+    } else if (c === '"' || c === "'") {
+      word ??= '';
+      for (i++; line[i] !== c; i++) {
+        if (i >= line.length) return undefined;
+        // Between double quotes only a quote or a backslash is escaped.
+        if (c === '"' && line[i] === '\\' && /["\\]/.test(line[i + 1] ?? '')) i++;
+        word += line[i];
+      }
+    } else word = (word ?? '') + c;
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** A host whose name starts with a bracket: a range (`[01:10]-sw`) or an IPv6 address. */
+const BRACKET_HOST =
+  /^\[(?:[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
+
 /** What Ansible refuses in a static INI inventory: a word after a host that is not name=value. */
 export function iniProblems(file: string, text: string): InventoryProblem[] {
   const out: InventoryProblem[] = [];
   let section: 'hosts' | 'children' | 'vars' = 'hosts';
   text.split(/\r?\n/).forEach((raw, line) => {
     const t = raw.trim();
+    const problem = (message: string) => void out.push({ file, line, message });
     if (!t || t.startsWith('#') || t.startsWith(';')) return;
-    const header = /^\[([^\]:]+)(?::(\w+))?\]/.exec(t);
+    const header = /^\[([^:\]\s]+)(?::(\w+))?\]\s*(?:#.*)?$/.exec(t);
     if (header) {
       if (header[2] && header[2] !== 'vars' && header[2] !== 'children')
-        out.push({
-          file,
-          line,
-          message: `[${header[1]}:${header[2]}]: a section is a group, [group:vars] or [group:children]`,
-        });
-      section = (header[2] as 'vars' | 'children' | undefined) ?? 'hosts';
+        problem(
+          `[${header[1]}:${header[2]}]: a section is a group, [group:vars] or [group:children]`,
+        );
+      section = header[2] === 'vars' || header[2] === 'children' ? header[2] : 'hosts';
       return;
     }
-    if (t.startsWith('[')) {
-      out.push({ file, line, message: 'A section header that does not close: [group]' });
+    if (t.startsWith('[') && (t.endsWith(']') || !BRACKET_HOST.test(t))) {
+      const rest = /^\[[^\]\s]+\]\s*(\S.*)$/.exec(t)?.[1];
+      problem(
+        !t.includes(']')
+          ? 'A section header that does not close: [group]'
+          : rest
+            ? `${t}: only a comment that starts with # may follow a section header`
+            : `${t}: a section is a group without spaces, [group:vars] or [group:children]`,
+      );
       return;
     }
-    if (section === 'vars' && !t.includes('='))
-      out.push({ file, line, message: `${t}: a variable is written name=value` });
+    if (section === 'vars' && !t.includes('=')) problem(`${t}: a variable is written name=value`);
     if (section !== 'hosts') return;
-    // A comment starts at a `#` outside quotes, as Ansible reads the line.
-    const all = t.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
-    const comment = all.findIndex((w) => w.startsWith('#'));
-    const words = comment < 0 ? all : all.slice(0, comment);
-    const bad = words.slice(1).find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
-    if (bad)
-      out.push({
-        file,
-        line,
-        message: `${words[0]}: "${bad}" is not name=value (a host's address is written ansible_host=${bad})`,
-      });
+    const words = iniHostWords(t);
+    if (!words) {
+      problem(`${t.split(/\s/)[0]}: a quote on this line does not close, or it ends with a \\`);
+      return;
+    }
+    const bad = words.slice(1).find((w) => !w.includes('='));
+    if (bad !== undefined)
+      problem(
+        `${words[0]}: "${bad}" is not name=value (a host's address is written ansible_host=${bad})`,
+      );
   });
   return out;
 }

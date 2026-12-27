@@ -14,6 +14,7 @@ import { partialFlow, partialLine } from '../../core/engine/partial';
 import type { GenerateResult } from '../../core/engine/types';
 import { parseFlow } from '../../core/flow/document';
 import { type FlowModel, modelOf } from '../../core/flow/model';
+import { moduleProblems } from '../../core/flow/moduleCheck';
 import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import { validateFlow } from '../../core/flow/validate';
@@ -101,6 +102,7 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
     impact: impactLines(impactOf(runDoc), 'check'),
     unchecked: reach.unchecked,
     scriptReads: scriptOutputReads(runModel),
+    modules: moduleProblems(runModel),
     ...(generateError ? { generateError } : {}),
     ...(partialError ? { partialError } : {}),
     ...(line ? { partialLine: line } : {}),

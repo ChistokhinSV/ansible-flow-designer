@@ -183,9 +183,48 @@ edges: []
     expect(nodeOf(save({ params: undefined }), 'one').impl?.params).toBeUndefined();
     const added = nodeOf(save({ params: { ...params, owner: 'root' }, register: 'r' }), 'one').impl;
     expect(added).toMatchObject({ register: 'r', params: { owner: 'root' } });
+    // The step that undoes it is written the same way.
+    const undone = own.replace(
+      'edges:',
+      `${written.replace('impl:', 'undo:').replace(/ {4}keywords:[\s\S]*/, '')}edges:`,
+    );
+    const undo = parseFlow(undone).doc?.nodes[0]?.undo as object;
+    const next = apply(undone, {
+      kind: 'updateNode',
+      id: node.id,
+      patch: { undo: { ...undo, params: { ...params, dest: '/etc/issue' } } },
+    } as never);
+    expect(next).toBe(undone.replace(/\/etc\/motd(?![\s\S]*\/etc\/motd)/, '/etc/issue'));
     // Another module: its parameters are its own.
     const other = save({ ref: 'ansible.builtin.file', params: { path: '/x' } });
     expect(nodeOf(other, 'one').impl?.params).toEqual({ path: '/x' });
+  });
+
+  it('a parameter taken out of a map on one line leaves the others (AFD-508)', () => {
+    const params = '{path: /tmp/b, mode: 0755, state: touch, force: yes}   # one line';
+    const own = `schema_version: 2
+flow: {id: 01JDP000000000000000000001, key: one, name: One, version: 1}
+nodes:
+- id: 01JDP000000000000000000002
+  key: one
+  type: task
+  title: One
+  status: implemented
+  impl:
+    kind: module
+    ref: ansible.builtin.file
+    params: ${params}
+edges: []
+`;
+    const node = parseFlow(own).doc?.nodes[0] as FlowNode;
+    const { state: _gone, ...rest } = (node.impl?.params ?? {}) as Record<string, unknown>;
+    expect(
+      apply(own, {
+        kind: 'setBinding',
+        id: node.id,
+        impl: { ...node.impl, params: rest },
+      } as never),
+    ).toBe(own.replace(' state: touch,', ''));
   });
 
   it('unbinds with impl null and refuses bad names and node types', () => {

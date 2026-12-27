@@ -241,10 +241,14 @@ describe('AFD-160: names, upgrades and list removals', () => {
     const block = new YamlTransaction(lines('a:', '  - 1', '  - 2', '  - 3'));
     block.apply((f) => removeItems(f, ['a'], [2, 0]));
     expect(block.text).toBe(lines('a:', '  - 2'));
+    // AFD-508: two items apart are two edits, each of its own part of the line.
+    const apart = new YamlTransaction(lines('a: [1, 2, 3]'));
+    apart.applyAll([(f) => removeItem(f, ['a'], 0), (f) => removeItem(f, ['a'], 2)]);
+    expect(apart.text).toBe(lines('a: [2]'));
     // Two ops on one region are an edit error the commands report, not a plain Error.
     const both = new YamlTransaction(lines('a: [1, 2, 3]'));
     expect(() =>
-      both.applyAll([(f) => removeItem(f, ['a'], 0), (f) => removeItem(f, ['a'], 2)]),
+      both.applyAll([(f) => removeItem(f, ['a'], 1), (f) => removeItem(f, ['a'], 2)]),
     ).toThrow(YamlEditError);
   });
 });

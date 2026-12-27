@@ -725,6 +725,17 @@ describe('AI tools', () => {
     expect(n.text).toContain('Goal: Report VLANs that differ from the standard');
     expect(errorsOf(io.files.get('flows/vlan/vlan-audit.flow.yaml') as string)).toEqual([]);
     expect((await call(io, 'flow_new', { path: 'flows/x.yaml', name: 'X' })).isError).toBe(true);
+    // AFD-494: a URL is no path: it made a folder named `file:`.
+    for (const url of ['file:///repo/flows/u.flow.yaml', 'file:/repo/u.flow.yaml']) {
+      const made = await call(io, 'flow_new', { path: url, name: 'U' });
+      expect(made.isError).toBe(true);
+      expect(made.text).toContain('path is a URL');
+    }
+    const out = await call(io, 'flow_export', {
+      path: 'flows/x.flow.yaml',
+      out: 'file:///x.drawio',
+    });
+    expect(out.text).toContain('out is a URL');
   });
 
   it('every op example is a valid op', () => {

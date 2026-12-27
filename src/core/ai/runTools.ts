@@ -96,7 +96,7 @@ export function runConfirmation(
       '',
       `Environment: ${preview?.environment ?? 'from your settings'}. Hosts: ${preview?.hosts ?? 'as the targets match'}.`,
       '',
-      `Check mode connects to the hosts with your credentials; bound modules only report what they would change. The run stops after ${runMinutes} minutes, and a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
+      `Check mode connects to the hosts with your credentials; bound modules report what they would change, and a task set to run even in a check (check_mode: false), also one inside a role or an included file, changes hosts. The run stops after ${runMinutes} minutes, and a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
       ...(preview?.unchecked?.length
         ? ['', `${UNCHECKED_TEXT}: ${preview.unchecked.join(', ')}.`]
         : []),
@@ -683,6 +683,8 @@ export interface RunPreflight {
   unchecked: string[];
   /** AFD-416: steps that read what a script step prints, which a check run leaves unset. */
   scriptReads?: string[];
+  /** AFD-494: steps whose module cannot run (`stops`) or that may not exist (`doubts`). */
+  modules?: { stops: string[]; doubts: string[] };
   /** The code does not generate: why. */
   generateError?: string;
   /** The part of the flow a run ran, as its view says it after the run. */
@@ -698,6 +700,7 @@ export interface RunPreflight {
 export function blockers(p: RunPreflight, s: AgentRunSettings, vaultReadable: boolean): string[] {
   const out: string[] = [];
   if (p.generateError) out.push(`The flow does not generate: ${p.generateError}`);
+  out.push(...(p.modules?.stops ?? []));
   if (p.partialError) out.push(`partial: ${p.partialError}`);
   out.push(...p.inputProblems);
   if (p.missing.length)
@@ -778,13 +781,14 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
     lines.push(
       `Warning: a check run skips scripts, so these steps fail reading their outputs: ${p.scriptReads.join(', ')}. Give the input a default.`,
     );
+  for (const m of p.modules?.doubts ?? []) lines.push(`Warning: ${m}`);
   const stop = blockers(p, s, vaultReadable);
   lines.push(
     stop.length
       ? `In the way:\n${stop.map((x) => `- ${x}`).join('\n')}`
       : // AFD-418: not "nothing" right under a warning.
         // AFD-486: nor over steps that may change hosts in the check.
-        `${p.scriptReads?.length ? 'Nothing else in the way (mind the warning above)' : p.unchecked.length ? 'Nothing found in the way (mind what is not known above; tell the user before running)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
+        `${p.scriptReads?.length || p.modules?.doubts.length ? 'Nothing else in the way (mind the warning above)' : p.unchecked.length ? 'Nothing found in the way (mind what is not known above; tell the user before running)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
   );
   lines.push(
     `Limits: a run stops after ${s.runMinutes} minutes, a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,
@@ -937,6 +941,20 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         '',
         'Outcome problems:',
         ...outcome.slice(0, 12).map(([h, why]) => `- ${h}: ${CUT(why, 300)}`),
+      );
+    if (s.others)
+      lines.push(
+        '',
+        'Tasks also went to machines that are no hosts of the run (in no count):',
+        ...Object.entries(s.others)
+          .slice(0, 12)
+          .map(
+            ([on, steps]) =>
+              `- ${on}${steps.length ? `: ${steps.map((id) => keyOf(model, id)).join(', ')}` : ''}`,
+          ),
+        ...(Object.keys(s.others).length > 12
+          ? [`- … ${Object.keys(s.others).length - 12} more`]
+          : []),
       );
     if (s.stoppedEarly) lines.push('The run stopped early: the outcome play never ran.');
     // AFD-459: each host once, by the end it reached; a rollback said as what the run knows.

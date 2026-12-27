@@ -3,7 +3,15 @@
 
 import { IMPORTED_FIELDS, type ReimportAdd, type ReimportUpdate } from '../import/reimport';
 import type { TextEdit } from '../yaml/edits';
-import { deleteKey, insertItem, type OpResult, removeItem, removeItems, setIn } from '../yaml/ops';
+import {
+  deleteKey,
+  deleteKeys,
+  insertItem,
+  type OpResult,
+  removeItem,
+  removeItems,
+  setIn,
+} from '../yaml/ops';
 import type { Path, YamlFile } from '../yaml/parse';
 import { Literal, type YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
@@ -29,7 +37,7 @@ import { mapStrings, renameExprRef, renameRef } from './jinja';
 import { BARE_KEYWORDS } from './keywords';
 import { existingLift, liftField, liftName } from './lift';
 import { sync } from './mergeText';
-import { CURRENT_FORMAT, FormatError, formatOf, migrate } from './migrate';
+import { CURRENT_FORMAT, FormatError, formatOf, migrate, newer, newerFormat } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
 import { reasonsRequired } from './policy';
@@ -760,7 +768,7 @@ function unplaceNodes(tx: YamlTransaction, ids: readonly Ulid[]): void {
   const gone = ids.filter((id) => id in layout);
   if (gone.length === 0) return;
   if (gone.length === Object.keys(layout).length) tx.apply((f) => deleteKey(f, [], 'layout'));
-  else tx.applyAll(gone.map((id) => (f: YamlFile) => deleteKey(f, ['layout'], id)));
+  else if (gone.length) tx.apply((f) => deleteKeys(f, ['layout'], gone));
 }
 
 interface NodeSpec {
@@ -1633,7 +1641,7 @@ function deleteNodesAtOnce(tx: YamlTransaction, ids: readonly Ulid[]): number {
   const layoutIds = [...gone].filter((x) => x in layout);
   if (layoutIds.length > 0 && layoutIds.length === Object.keys(layout).length)
     ops.push((f) => deleteKey(f, [], 'layout'));
-  else ops.push(...layoutIds.map((lid) => (f: YamlFile) => deleteKey(f, ['layout'], lid)));
+  else if (layoutIds.length) ops.push((f) => deleteKeys(f, ['layout'], layoutIds));
   tx.applyAll(ops);
   return top.length;
 }
@@ -1755,8 +1763,8 @@ function deleteNode(tx: YamlTransaction, id: Ulid): void {
   const layoutIds = [...gone].filter((x) => x in layout);
   if (layoutIds.length > 0 && layoutIds.length === Object.keys(layout).length) {
     ops.push((f) => deleteKey(f, [], 'layout'));
-  } else {
-    ops.push(...layoutIds.map((lid) => (f: YamlFile) => deleteKey(f, ['layout'], lid)));
+  } else if (layoutIds.length) {
+    ops.push((f) => deleteKeys(f, ['layout'], layoutIds));
   }
 
   ops.push(...removeIndexes(path.slice(0, -1), [path.at(-1) as number], level.nodes.length));
@@ -1831,6 +1839,21 @@ function implValue(impl: ImplBinding): YamlValue {
   return out;
 }
 
+/**
+ * AFD-508: with the same module or script, only what changed is written: the other parameters keep
+ * their comments and their way of writing (`mode: 0600` is not turned into 384).
+ */
+function writeImpl(
+  tx: YamlTransaction,
+  path: Path,
+  key: 'impl' | 'undo',
+  was: ImplBinding | null | undefined,
+  now: ImplBinding,
+): void {
+  if (was?.kind === now.kind && was.ref === now.ref) sync(tx, [...path, key], was, implValue(now));
+  else setField(tx, path, key, implValue(now), NODE_ORDER);
+}
+
 /** AFD-454: what reverses a step. The same rules as its binding; it takes no task keywords. */
 function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void {
   const { node, path } = nodeAt(state(tx), id);
@@ -1850,7 +1873,7 @@ function setUndo(tx: YamlTransaction, id: Ulid, undo: ImplBinding | null): void 
     if (problem) throw new CommandError('bad-ref', problem);
   }
   const { keywords: _none, ...binding } = undo;
-  setField(tx, path, 'undo', implValue({ ...binding, ref: undo.ref.trim() }), NODE_ORDER);
+  writeImpl(tx, path, 'undo', node.undo, { ...binding, ref: undo.ref.trim() });
 }
 
 function setBinding(
@@ -1894,11 +1917,8 @@ function setBinding(
     cmd.impl && cmd.impl.keywords === undefined && kept && cmd.impl.kind !== 'playbook'
       ? { ...cmd.impl, keywords: kept }
       : cmd.impl;
-  // AFD-508: with the same module or script, only what changed is written: the other parameters
-  // keep their comments and their way of writing (`mode: 0600` is not turned into 384).
-  if (impl && node.impl?.kind === impl.kind && node.impl.ref === impl.ref)
-    sync(tx, [...path, 'impl'], node.impl, implValue(impl));
-  else setField(tx, path, 'impl', impl ? implValue(impl) : null, NODE_ORDER);
+  if (impl) writeImpl(tx, path, 'impl', node.impl, impl);
+  else setField(tx, path, 'impl', null, NODE_ORDER);
   // Format 2: the status follows in planCommand, as for every writer (AFD-50). Format 1 keeps the
   // rule every writer had (AFD-31): bind → implemented, unbind → specified.
   if (formatOf(state(tx).doc) < 2) {
@@ -3674,6 +3694,10 @@ export function planCommand(
   parsed?: YamlFile,
 ): CommandResult {
   const tx = new YamlTransaction(text, parsed);
+  formatGuard(() => {
+    const version = newerFormat({ schema_version: tx.current.doc.get('schema_version') as 2 });
+    if (version) throw newer(version);
+  });
   const before = NO_DESIGN.has(cmd.kind) ? undefined : (tx.current.doc.toJS() as FlowDocument);
   let created: Ulid | undefined;
   let pasted: Ulid[] | undefined;

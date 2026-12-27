@@ -2,10 +2,14 @@
 // flow alone before it runs. One value, with one set of words, for the editor's launch dialog,
 // Check Flow, the AI tools and Ansible Flow Server's catalog, form, confirmation and API.
 //
-// The codes are those of the contract (`contract/impact.json`): `may-change` (steps that report
-// what would change), `runs-in-check` (steps with check_mode not true: they run for real even in
+// The codes are those of the contract (`contract/impact.json`): `may-change` (steps that change
+// devices in a real run; in a check a module reports what it would change where it supports check
+// mode, and is skipped where not), `runs-in-check` (steps with check_mode not true: they run for real even in
 // a check), `unknown` (code whose effect the flow cannot show: a playbook, a script, or the shell,
 // command, raw and script modules) and `approvals-skipped` (approvals a check passes by itself).
+// The flow does not show what is inside a role or an included task file: a task there set to run in
+// a check changes devices, and only a reading of its files (node/ai/checkModeScan, the server's own)
+// finds it. So `may-change` is no promise that a check of the step changes nothing.
 // No reading of a flow ever says it changes nothing: a step bound to nothing yet says so instead.
 import { type FlowModel, modelOf } from '../flow/model';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
@@ -32,7 +36,10 @@ export interface FlowImpact {
    * bound). `unknown`: no step plainly reaches them, but a playbook step names its own hosts.
    */
   contact: 'yes' | 'no' | 'unknown';
-  /** Module and role steps that report what they would change (in a real run: change it). */
+  /**
+   * Module and role steps not set to run in a check: they may change devices in a real run. In a
+   * check a module reports it; a role or an included file may hold tasks that run for real.
+   */
   mayChange: ImpactStep[];
   /** Steps whose `check_mode` is not true: they run for real even in a check. */
   runsInCheck: ImpactStep[];
@@ -48,10 +55,14 @@ export interface FlowImpact {
 const OPAQUE = new Set(['shell', 'command', 'raw', 'script']);
 const LOCAL = /^\s*(localhost|127\.0\.0\.1|::1)\s*$/;
 
+/** The run's own mode handed on, which is true in a check. Anything more is not judged. */
+const OWN_MODE = /^\s*\{\{-?\s*ansible_check_mode(\s*\|\s*bool)?\s*-?\}\}\s*$/;
+
 /** Whether a check_mode value lets a task run for real in a check (anything but true). */
 export function runsForReal(value: unknown): boolean {
   if (value === true) return false;
   if (typeof value === 'string' && /^\s*(true|yes|on)\s*$/i.test(value)) return false;
+  if (typeof value === 'string' && OWN_MODE.test(value)) return false;
   return true;
 }
 

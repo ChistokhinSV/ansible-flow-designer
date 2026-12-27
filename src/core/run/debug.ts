@@ -257,6 +257,7 @@ const MASK_WORDS: Record<string, string> = {
   credential: 'credential',
   external: 'external secret',
   name: 'secret-looking name',
+  url: 'password in a URL',
 };
 
 /** "masked: vault": a masked value says why, never its length. */

@@ -44,18 +44,18 @@ export class YamlTransaction {
    */
   applyAll(ops: readonly ((file: YamlFile) => OpResult)[]): this {
     if (ops.length === 0) return this;
-    const edits = ops.flatMap((op) => {
-      const result = op(this.file);
-      if (!result.ok) throw new YamlEditError(result.code, result.reason);
-      return result.edits;
-    });
     let text: string;
     try {
-      text = applyEdits(this.file.text, edits);
+      text = this.textAfter(ops);
     } catch (e) {
-      // AFD-160: two ops on one region are a command's bug; report it as an edit error, which
-      // callers turn into a message, not a plain Error.
-      throw new YamlEditError('overlap', (e as Error).message);
+      const { text: was, reads } = this.file;
+      if (!(e instanceof YamlEditError && e.code === 'overlap') || /(^|\n)$/.test(was)) throw e;
+      // AFD-514: without a last newline, removing the last lines takes the line break before them,
+      // which belongs to the line above; removing that one too made the two overlap. With the
+      // newline there every removal is whole lines of its own.
+      const { eol } = this.file.style;
+      text = this.textAfter(ops, parseYaml(was + eol, reads));
+      if (text.endsWith(eol)) text = text.slice(0, -eol.length);
     }
     const next = parseYaml(text, this.file.reads);
     // Never hand VS Code text that no longer parses.
@@ -64,6 +64,21 @@ export class YamlTransaction {
     }
     this.file = next;
     return this;
+  }
+
+  private textAfter(ops: readonly ((file: YamlFile) => OpResult)[], file = this.file): string {
+    const edits = ops.flatMap((op) => {
+      const result = op(file);
+      if (!result.ok) throw new YamlEditError(result.code, result.reason);
+      return result.edits;
+    });
+    try {
+      return applyEdits(file.text, edits);
+    } catch (e) {
+      // AFD-160: two ops on one region are a command's bug; report it as an edit error, which
+      // callers turn into a message, not a plain Error.
+      throw new YamlEditError('overlap', (e as Error).message);
+    }
   }
 
   get text(): string {

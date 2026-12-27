@@ -10,6 +10,8 @@ type Step = Omit<FlowNode, 'id' | 'type' | 'title' | 'key'> & {
   key: string;
   /** Steps of a subflow; each goes on to the next by ok_hosts. */
   steps?: Step[];
+  /** The hosts of a subflow leave it as failed, however its last step went. */
+  leavesAsFailed?: boolean;
   /** The step a failure goes on to, on the same level. */
   fails?: string;
 };
@@ -68,7 +70,7 @@ function flow(steps: Step[]): FlowDocument {
     const edges: FlowDocument['edges'] = [];
     const wire = (from: string, port: string, to: string) =>
       edges.push({ id: id(), from: { node: from, port }, to: { node: to, port: 'in' } });
-    for (const { steps: own, fails: _, ...rest } of list) {
+    for (const { steps: own, fails: _, leavesAsFailed, ...rest } of list) {
       const sub = own ? level(own, true) : undefined;
       nodes.push({
         id: id(),
@@ -83,7 +85,14 @@ function flow(steps: Step[]): FlowDocument {
                 edges: sub.edges,
                 boundary: {
                   in: sub.nodes[0]?.id,
-                  outputs: { ok_hosts: [{ node: sub.nodes.at(-1)?.id, port: 'ok_hosts' }] },
+                  outputs: leavesAsFailed
+                    ? {
+                        failed_hosts: ['ok_hosts', 'failed_hosts'].map((port) => ({
+                          node: sub.nodes.at(-1)?.id,
+                          port,
+                        })),
+                      }
+                    : { ok_hosts: [{ node: sub.nodes.at(-1)?.id, port: 'ok_hosts' }] },
                 },
               },
             }
@@ -656,6 +665,106 @@ export const EFFECT_CASES: EffectCase[] = [
     ]),
     hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
   },
+  // AFD-516. Recorded over real ssh, each address a machine of its own. The inventory of each is
+  // said beside it.
+  // fw-01 on ansible_connection=local; fw-02 192.0.2.12; fw-03 192.0.2.13
+  {
+    name: 'a change on the controller, one of the hosts, over ssh by an address of its own',
+    file: 'changes-controller-address',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          {
+            delegate_to: '127.0.1.1',
+            when: "inventory_hostname == 'fw-03'",
+          },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['verified'], 'fw-03': ['verified'] },
+  },
+  // fw-01 on ansible_connection=local; fw-02 127.0.1.1 over ssh; fw-03 192.0.2.13
+  {
+    name: 'the controller among the hosts twice, changed over ssh',
+    file: 'changes-controller-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  // fw-01 192.0.2.11; fw-02 edge.example.com, which is 192.0.2.11; fw-03 192.0.2.13
+  {
+    name: 'a device in the run by its address and by its name, changed by the name itself',
+    file: 'changes-dns-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
+  // fw-01 192.0.2.11; fw-02 blind-11, which only a ProxyCommand of ssh reaches; fw-03 192.0.2.13
+  {
+    name: 'a change by a name nobody can look up may be on any host',
+    file: 'changes-blind-itself',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: all('unknown'),
+  },
+  // the hosts by names only a ProxyCommand of ssh reaches
+  {
+    name: 'hosts nobody can look up, changed and then checked',
+    file: 'change-blind-checked',
+    doc: flow([change(), checks('change')]),
+    hosts: all('verified'),
+  },
+  // fw-01 192.0.2.11; fw-02 192.0.2.12; fw-03 192.0.2.13
+  {
+    name: 'a change on a host that an add_host moved to the address of another',
+    file: 'changes-moved-host',
+    doc: flow([
+      change(),
+      checks('change'),
+      change('move', {
+        impl: mod('add_host', { name: 'fw-02', ansible_host: '192.0.2.11' }),
+      }),
+      change('more', {
+        impl: mod(
+          'file',
+          { path: '/tmp/afd-y', state: 'touch' },
+          { when: "inventory_hostname == 'fw-02'" },
+        ),
+      }),
+    ]),
+    hosts: { 'fw-01': ['unknown'], 'fw-02': ['unknown'], 'fw-03': ['verified'] },
+  },
   {
     name: 'a change on a device under its second name, by that name itself',
     file: 'changes-alias-itself',
@@ -729,6 +838,40 @@ export const EFFECT_CASES: EffectCase[] = [
     file: 'rolling-rollback',
     doc: flow([{ key: 'batches', settings: { rolling: 2 }, steps: [breaks(), undo()] }]),
     hosts: all('unknown', 'not verified'),
+  },
+  // AFD-499: both ports of the rollback lead out by one port, so into one group.
+  {
+    name: 'a rollback that went well, whose hosts leave the rolling subflow as failed',
+    file: 'rolling-rollback-out',
+    doc: flow([
+      {
+        key: 'batches',
+        settings: { rolling: 1 },
+        steps: [breaks(), undo()],
+        leavesAsFailed: true,
+      },
+    ]),
+    hosts: all('unknown', 'not verified'),
+  },
+  {
+    name: 'a rollback that failed on one host, whose hosts leave the rolling subflow as failed',
+    file: 'rolling-rollback-failed-out',
+    doc: flow([
+      {
+        key: 'batches',
+        settings: { rolling: 1 },
+        steps: [
+          breaks(),
+          undo('undo', { impl: sh('exit {{ 1 if inventory_hostname == "fw-01" else 0 }}') }),
+        ],
+        leavesAsFailed: true,
+      },
+    ]),
+    hosts: {
+      'fw-01': ['unknown', 'failed'],
+      'fw-02': ['unknown', 'not verified'],
+      'fw-03': ['unknown', 'not verified'],
+    },
   },
   {
     name: 'a rolling subflow stopped in its first batch',

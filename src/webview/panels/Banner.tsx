@@ -3,7 +3,7 @@
 // fails, with the first fixes as buttons; Next walks the open ports. A flow written by hand without
 // IDs (AFD-19) shows Complete IDs here first: the canvas edits after it.
 import { useState } from 'react';
-import { CURRENT_FORMAT, formatOf, upgradeNotes } from '../../core/flow/migrate';
+import { CURRENT_FORMAT, formatOf, newerFormat, upgradeNotes } from '../../core/flow/migrate';
 import { modelOf } from '../../core/flow/model';
 import { portMenu } from '../../core/flow/portMenu';
 import { run } from '../actions';
@@ -41,6 +41,19 @@ export function Banner() {
           <strong>{past.hash.slice(0, 7)}</strong> by {past.author}, {past.date.slice(0, 10)}:{' '}
           {past.subject}. The flow as this commit left it, read-only; the Changes lens compares it
           with the version before.
+        </span>
+      </div>
+    );
+  // AFD-494: before the viewer's own words: what is shown may not be all the file says.
+  const newer = snapshot.doc && !snapshot.stale ? newerFormat(snapshot.doc) : undefined;
+  if (newer)
+    return (
+      <div className="afd-banner error" role="alert" data-newer-format={newer}>
+        <span className="codicon codicon-error" aria-hidden="true" />
+        <span>
+          <strong>Read-only:</strong> this flow uses format {newer}, and this Ansible Flow Designer
+          reads formats up to {CURRENT_FORMAT}. The canvas may miss parts of it, and no code is
+          generated from it. Update Ansible Flow Designer to work on it.
         </span>
       </div>
     );

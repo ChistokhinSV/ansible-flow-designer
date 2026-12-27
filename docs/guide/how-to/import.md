@@ -89,6 +89,9 @@ ready to run:
   format 2 flow, since its status follows the binding), to check;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step;
 - `strategy` and `order`: left out;
+- a play, block or task tagged `never`: its steps keep the tag. A flow run asks for no tags, so
+  Ansible skips such a step and nothing behind it runs. The import and the flow check name them:
+  take the tag off to run a step, or disable it to pass it by;
 - a role that runs cannot find (not in `roles/` at the top of the repository, nor on `roles_path`):
   move it to `roles/` at the top, or add its folder to `roles_path` in `ansible.cfg`.
 

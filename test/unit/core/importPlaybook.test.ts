@@ -362,3 +362,51 @@ describe('AFD-149: include_tasks with when', () => {
     expect(inner?.impl?.keywords?.when).toBeUndefined();
   });
 });
+
+describe('AFD-494: a play tagged never', () => {
+  it('the import and the flow check say that its steps, and what is behind them, do not run', async () => {
+    const r = await load(
+      memory({
+        'pb/play.yml': [
+          '- name: P',
+          '  hosts: all',
+          '  tasks:',
+          '    - name: Wipe',
+          '      ansible.builtin.ping:',
+          '      tags: [never, wipe]',
+          '    - name: After',
+          '      ansible.builtin.ping:',
+          '      tags: nightly',
+          '    - name: Files',
+          '      include_tasks: in.yml',
+          '      tags: never',
+          '',
+        ].join('\n'),
+        'pb/in.yml':
+          '- name: Inner\n  ansible.builtin.ping:\n- name: Inner 2\n  ansible.builtin.ping:\n',
+      }),
+      'pb/play.yml',
+    );
+    const { findings } = check(r);
+    expect(r.notes.filter((n) => n.startsWith('Tagged never'))).toEqual([
+      expect.stringContaining('runs: Wipe, Inner, Inner 2. Take'),
+    ]);
+    const said = findings.filter((f) => f.code === 'tag-never');
+    expect(said.map((f) => [f.severity, f.message.split(' has ')[0]])).toMatchInlineSnapshot(`
+      [
+        [
+          "warning",
+          ""Wipe"",
+        ],
+        [
+          "warning",
+          ""Inner"",
+        ],
+        [
+          "warning",
+          ""Inner 2"",
+        ],
+      ]
+    `);
+  });
+});

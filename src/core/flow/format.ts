@@ -10,6 +10,15 @@ export function formatOf(doc: Pick<FlowDocument, 'schema_version'> | undefined):
   return Number.isInteger(v) && v > 0 ? v : 1;
 }
 
+/**
+ * AFD-494: the file's format when it is newer than this designer reads. What it says may not be
+ * what is shown, and an edit could write something its own designer does not expect.
+ */
+export function newerFormat(doc: Pick<FlowDocument, 'schema_version'>): number | undefined {
+  const version = formatOf(doc);
+  return version > CURRENT_FORMAT ? version : undefined;
+}
+
 export class FormatError extends Error {
   constructor(
     readonly code: 'format-newer' | 'format-current' | 'needs-format',

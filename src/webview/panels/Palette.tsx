@@ -4,9 +4,10 @@
 // AFD-48: the palette folds to its icons, and the legend opens from a "?" button instead of
 // filling the column. AFD-72: the four node types a first flow needs, the rest folded; failure
 // patterns once the level has a step that can fail.
+
 import { useReactFlow } from '@xyflow/react';
 import { useEffect, useRef, useState } from 'react';
-import { formatOf } from '../../core/flow/format';
+import { formatOf, newerFormat } from '../../core/flow/format';
 import { PATTERNS, type PatternId } from '../../core/flow/patterns';
 import { isFailPort, portsFor } from '../../core/flow/ports';
 import type { AnnotationKind, NodeType } from '../../core/flow/types';
@@ -59,7 +60,10 @@ const NOTES: { kind: AnnotationKind; label: string; icon: string; hint: string }
 export function Palette() {
   const openQuickAdd = useUi((s) => s.openQuickAdd);
   // Run mode is read-only (AFD-18): the palette shows what exists but adds nothing.
-  const locked = useUi((s) => s.mode === 'run');
+  // So is a file of a newer format (AFD-494).
+  const locked = useUi(
+    (s) => s.mode === 'run' || (!!s.snapshot?.doc && !!newerFormat(s.snapshot.doc)),
+  );
   const v1 = useUi((s) => !!s.snapshot?.doc && formatOf(s.snapshot.doc) < 2);
   const collapsed = useUi((s) => s.paletteCollapsed);
   const view = useLevelView();

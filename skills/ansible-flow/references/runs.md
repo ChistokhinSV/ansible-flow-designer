@@ -2,7 +2,7 @@
 
 # Runs from the tools
 
-Only when the user asked to run or debug a flow. Runs are check mode only, in the user's Ansible environment: they connect to the hosts, and bound modules report what they would change.
+Only when the user asked to run or debug a flow. Runs are check mode only, in the user's Ansible environment: they connect to the hosts, and bound modules report what they would change, and a task set to run even in a check (check_mode: false), also one inside a role or an included file, changes hosts.
 
 1. `flow_run_check` (path, inputs, partial) says what a run would do and what is in the way. Nothing runs. Steps it cannot be known of (a role that is not in the repository, a task file chosen at run time) may change something in a check: tell the user before you launch.
 2. `flow_run_launch` runs it. `debug: true` pauses where a host fails a step (`failures: {failed, unreachable}`), before `points` (a step key, `sub/step` inside a subflow, or `{node, condition, hits, log}`) and, with `stop_on_entry`, before the first step. `partial: {node, only}` starts at a top-level step or runs it alone. It answers when the run pauses or ends, or after `wait_s` (default 30, at most 120).

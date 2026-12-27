@@ -13,6 +13,7 @@ import { isRunTool } from '../core/ai/runToolNames';
 import { TOOL_SPECS } from '../core/ai/specs';
 import { createIdFactory } from '../core/flow/ids';
 import { createSchemaValidator } from '../core/flow/schema';
+import { mcpStorage, sweepAtStart } from '../node/ai/agentCode';
 import { FsFlowIO, startRoots } from './fsIO';
 
 declare const __AFD_VERSION__: string;
@@ -203,16 +204,23 @@ server.setRequestHandler('tools/call', (request) => {
  * AFD-398: the client closed the connection (stdin ended): every live run is stopped, so no
  * container, ssh relay or paused run outlives the agent's session; then the probes.
  */
-let closed = false;
-const close = async () => {
-  if (closed) return;
-  closed = true;
+let closing: Promise<void> | undefined;
+const stopRuns = async () => {
   if (!runs) return;
   trace('close', { runs: runs.live() });
   await runs.stopAll().catch(() => undefined);
 };
+const close = () => {
+  closing ??= stopRuns();
+  return closing;
+};
 process.stdin.on('end', () => void close());
 process.stdin.on('close', () => void close());
+// AFD-494: asked to end (a client that stops its servers with a signal): the same, then the end.
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const)
+  process.on(signal, () => void close().finally(() => process.exit(0)));
+// What a server that was killed could not remove.
+sweepAtStart(mcpStorage(__dirname, process.env, tmpdir()));
 
 // AFD-195: protocol errors (a message that does not parse, a failed send) go to the trace.
 server.onerror = (e) => trace('error', { where: 'protocol', message: e.message });

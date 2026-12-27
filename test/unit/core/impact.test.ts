@@ -11,6 +11,7 @@ import {
   impactCodes,
   impactLines,
   impactOf,
+  runsForReal,
 } from '../../../src/core/run/impact';
 
 const dir = join(__dirname, '../../../contract');
@@ -87,4 +88,18 @@ describe('the impact of a flow (contract/impact.json)', () => {
     expect(impact.contact).toBe('unknown');
     expect(impact.unknown.map((s) => s.key)).toContain('book');
   });
+});
+
+it("AFS-510: a step that takes the run's own mode changes nothing in a check", () => {
+  for (const v of ['{{ ansible_check_mode }}', '{{ansible_check_mode|bool}}', true, 'yes'])
+    expect([v, runsForReal(v)]).toEqual([v, false]);
+  for (const v of [
+    '{{ not ansible_check_mode }}',
+    '{{ ansible_check_mode and dry }}',
+    '{{ ansible_check_mode }}{{ x }}',
+    '{{ dry }}',
+    false,
+    'no',
+  ])
+    expect([v, runsForReal(v)]).toEqual([v, true]);
 });

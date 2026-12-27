@@ -20,6 +20,7 @@ import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
 import { expandRange, isStatic, type SourceKind } from './origins';
+import { secretInLiteral, secretWord } from './secretWords';
 
 export interface InventoryFile {
   path: string;
@@ -107,7 +108,7 @@ function iniLines(text: string): IniLine[] {
 /**
  * A comment after a host and its variables. Only `#` starts one there: `;` is a comment at the
  * start of a line, and after a host Ansible reads it as a (broken) variable. With the space before
- * it; a `#` inside quotes is part of the value.
+ * it, if any; a `#` inside quotes or after a backslash is part of the value.
  */
 function hostComment(raw: string): string {
   let quote = '';
@@ -116,9 +117,9 @@ function hostComment(raw: string): string {
     if (quote) {
       if (c === '\\' && quote === '"') i++;
       else if (c === quote) quote = '';
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '#' && /\s/.test(raw[i - 1] ?? ''))
-      return raw.slice(raw.slice(0, i).trimEnd().length);
+    } else if (c === '\\') i++;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '#') return raw.slice(raw.slice(0, i).trimEnd().length);
   }
   return '';
 }
@@ -223,7 +224,7 @@ class IniWord {
 
 /** `key=value` words of a host line, quotes kept together. */
 function iniWords(rest: string): string[] {
-  return rest.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+  return rest.match(/(?:\\.|[^\s"'\\]+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
 }
 
 function iniHostsWritten(lines: IniLine[], host: string, group?: string): number[] {
@@ -1132,7 +1133,9 @@ function parsedFile(file: InventoryFile): ParsedFile {
  * literal this does not read is its text, with `raw`: the word as written, to carry it unchanged.
  */
 function iniRead(word: string, onHost: boolean): Pick<VarEntry, 'value' | 'raw'> {
-  const s = (onHost ? unquoted(word) : undefined) ?? word;
+  // Without quotes on a host's line, a backslash only keeps the next character (AFD-514).
+  const bare = onHost && !/["']/.test(word) ? word.replace(/\\(.)/g, '$1') : word;
+  const s = (onHost ? unquoted(word) : undefined) ?? bare;
   const text = unquoted(s);
   if (text !== undefined) return { value: text };
   if (s === 'True' || s === 'False') return { value: s === 'True' };
@@ -1294,25 +1297,26 @@ export function showValue(v: VarEntry): string {
 
 /**
  * AFD-394: names whose values are never shown outside the files (the product owner's list), to a
- * model or to a page of a server.
+ * model or to a page of a server. AFD-494: SNMP communities too, which are passwords by another
+ * name.
  */
-export const SECRET_NAME = /(password|passwd|secret|token|key)/i;
+export const SECRET_NAME =
+  /(password|passwd|secret|token|key|snmp\w*communit|communit(y|ies)_?string|(^|_)r[ow]_?communit)/i;
+
+/** AFD-494: a URL with a password in it (`https://user:password@host`); a template is none. */
+const URL_PASSWORD = /:\/\/[^\s/:@'"]*:(?![^\s/'"@]*\{\{)[^\s/'"]+@/;
 
 /** Whether a variable's name looks like a secret, by the product owner's list. */
-export const secretName = (name: string): boolean => SECRET_NAME.test(name);
+export const secretName = (name: string): boolean => SECRET_NAME.test(name) || secretWord(name);
 
 /** AFD-400: what a value reads when a secret is somewhere inside it. */
 export const NESTED_SECRET_MASK = '(hidden: a value in it looks like a secret)';
 
-// An INI value Ansible reads as a literal (`creds={'password': 'x'}`) is a string here.
-const SECRET_IN_LITERAL =
-  /^\s*[[{][\s\S]*?["']?[\w.-]*(password|passwd|secret|token|key)[\w.-]*["']?\s*:/i;
-
 /**
  * AFD-400: a value with the secrets inside it masked, and whether there were any: a key whose
  * name looks like a secret at any depth of a mapping or list (whatever its value: a block scalar,
- * a mapping), vault text (a nested `!vault` reads as its `$ANSIBLE_VAULT` text), and a dict or
- * list written as text with such a key (masked whole).
+ * a mapping), a URL with a password in it, vault text (a nested `!vault` reads as its
+ * `$ANSIBLE_VAULT` text), and a dict or list written as text with such a key (masked whole).
  */
 export function deepMaskedValue(value: unknown): { value: unknown; changed: boolean } {
   let changed = false;
@@ -1322,7 +1326,8 @@ export function deepMaskedValue(value: unknown): { value: unknown; changed: bool
         changed = true;
         return '(vaulted)';
       }
-      if (SECRET_IN_LITERAL.test(v)) {
+      // An INI value Ansible reads as a literal (`creds={'password': 'x'}`) is a string here.
+      if (secretInLiteral(v, secretName) || URL_PASSWORD.test(v)) {
         changed = true;
         return NESTED_SECRET_MASK;
       }

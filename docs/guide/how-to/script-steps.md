@@ -112,6 +112,11 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   object while the step has outputs (text, or two objects on separate lines), the host takes
   `failed_hosts` with the message "The script must print one JSON object" and the start of what
   it printed.
+- **A long value:** an output may be millions of characters. Do not put one into the command line of
+  a later `shell` or `command` step, or into the input of another script: Linux takes at most 128 KB
+  there ("Argument list too long"), and Ansible spends minutes reading so long a line before it
+  fails. Write it to a file with `ansible.builtin.copy` (`content:`), or give it to the command as
+  `stdin:`.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
 - **Print only the JSON** on standard output; write messages to standard error. Over SSH, a step with
   outputs or a timeout that runs on the targets asks for no terminal: a terminal mixes the two, and a

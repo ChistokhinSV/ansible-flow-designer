@@ -2,6 +2,7 @@
 // files (Ansible does not report it), so the Inventory view opens them at their line.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { editInventory, inlineVars } from '../../../src/core/inventory/edit';
 import {
   defaultInventory,
   expandRange,
@@ -234,6 +235,51 @@ describe('AFD-262: what Ansible refuses in an inventory file', () => {
       /name=value/,
     );
     expect(iniProblems('inventory.ini', INI)).toEqual([]);
+  });
+});
+
+describe('AFD-514: lines Ansible takes, and lines it does not', () => {
+  // Read by Python's shlex, as Ansible splits a host's line.
+  const refused = (line: string) => iniProblems('hosts', `[lab]\n${line}\n`).length > 0;
+  const taken = [
+    'h01 k=1#c d e',
+    'h01 k=x\\ y z=1',
+    "h01 k=it\\'s z=1",
+    'h01 "k=v w" z=3',
+    'h01 my-var=1',
+    'h01 k.x=1',
+    'h01 1k=1',
+    'h01 k="a"\'b c\'d z=1',
+    'h01#b c d',
+    '[a:c].example.com k=1',
+    '[2001:db8::1]:22 k=1',
+    '[edge]  # core',
+    '[edge]# core',
+  ];
+  const not = [
+    'h01 k = v',
+    'h01 k= v',
+    'h01 k="open',
+    "h01 k='open # x",
+    'h01 k=1 ;c',
+    'h01 k=1\\',
+    '[edge];c',
+    '[edge] x',
+    '[edge',
+    '[my group]',
+    '[::1]',
+  ];
+  it.each(taken)('taken: %s', (line) => expect(refused(line)).toBe(false));
+  it.each(not)('refused: %s', (line) => expect(refused(line)).toBe(true));
+
+  it('a changed variable on such a line keeps the line whole', () => {
+    const file = { path: 'hosts', kind: 'ini' as const, text: 'h01 k=x\\ y z=1#c\n' };
+    expect(inlineVars([file], { host: 'h01' }).map((v) => [v.key, v.value])).toEqual([
+      ['k', 'x y'],
+      ['z', 1],
+    ]);
+    const r = editInventory([file], { op: 'set_var', host: 'h01', key: 'k', value: 'n' });
+    expect(r).toMatchObject({ files: [{ text: 'h01 k=n z=1#c\n' }] });
   });
 });
 

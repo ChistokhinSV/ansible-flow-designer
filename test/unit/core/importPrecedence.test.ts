@@ -150,6 +150,31 @@ describe('playbooks of one workflow (AFD-490)', () => {
   });
 });
 
+describe('values a flow holds in another form (AFD-499)', () => {
+  it('a whole number too long for it and a date with a time are said', async () => {
+    const { notes } = await load(
+      `${HEAD}  vars:
+    serial: 90071992547409931
+    since: 2026-03-01 10:20:30
+    zone: 2026-03-01t10:20:30.5 +02:00
+    day: 2026-03-01
+    quoted: "2026-03-01 10:20:30"
+    port: 8443
+  tasks:
+${show('A', '{{ serial }} {{ since }} {{ zone }} {{ day }} {{ quoted }} {{ port }}')}`,
+    );
+    expect(notes).toContain('line 4: 90071992547409931 is kept as text (a number in Ansible)');
+    expect(notes).toContain('line 5: 2026-03-01 10:20:30 is kept as text (a date with a time');
+    expect(notes).toContain('line 6: 2026-03-01t10:20:30.5 +02:00 is kept as text');
+    expect(notes).not.toMatch(/line [789]:/);
+  });
+
+  it('a playbook with a byte order mark reads', async () => {
+    const { step } = await load(`\ufeff${HEAD}  tasks:\n${show('A')}`);
+    expect(step('A').impl?.ref).toBe('ansible.builtin.debug');
+  });
+});
+
 describe('with_items of an imported playbook (AFD-490)', () => {
   it('stays with_items wherever it may flatten a list', async () => {
     const loops = async (value: string) => {

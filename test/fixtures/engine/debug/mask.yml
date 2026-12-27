@@ -23,6 +23,7 @@
         via_both: "{{ login_secret }}"
         via_db_copy: "{{ db_password ~ '!' }}"
         via_snmp: "{{ snmp_community }}"
+        via_pin: "{{ device_pin }}"
         big_value: "{{ 'x' * 70000 }}"
         many: "{{ range(250) | list }}"
     - name: "[prep] secret command"

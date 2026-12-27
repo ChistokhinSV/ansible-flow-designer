@@ -3,16 +3,28 @@
 import type { CanvasTarget } from '../core/flow/canvasMenu';
 import { copyNodes } from '../core/flow/clipboard';
 import { canDisable } from '../core/flow/disabled';
+import { newerFormat } from '../core/flow/format';
 import { healPlan, healSummary } from '../core/flow/heal';
 import { modelOf, ROOT } from '../core/flow/model';
 import { mainOutputs } from '../core/flow/ports';
 import { sharedAround } from '../core/flow/refs';
 import type { Ulid } from '../core/flow/types';
+import type { Snapshot } from '../core/protocol';
 import { run } from './actions';
 import type { Ack } from './bus';
 import { copySelection } from './clipboard';
 import { useUi } from './store';
 import { levelView, unplacedPositions } from './viewModel';
+
+/** The file takes edits: it parses, no IDs are missing, and its format is one this designer reads. */
+export function takesEdits(snapshot: Snapshot | null | undefined): boolean {
+  return (
+    !!snapshot?.doc &&
+    !snapshot.stale &&
+    !snapshot.idGaps &&
+    newerFormat(snapshot.doc) === undefined
+  );
+}
 
 /** The selected nodes, one or a group. */
 export function selectedNodes(): Ulid[] {
@@ -36,8 +48,7 @@ export function canEdit(): boolean {
     // AFS-188: a past version is a viewer in Design mode; nothing is offered that is then refused.
     !viewer &&
     !!snapshot?.doc &&
-    !snapshot.stale &&
-    !snapshot.idGaps &&
+    takesEdits(snapshot) &&
     // AFD-60: a shared subflow is edited in its source flow.
     !sharedAround(snapshot.doc, level)
   );
@@ -52,8 +63,7 @@ export function useEditable(): boolean {
     (s) =>
       !s.viewer &&
       !!s.snapshot?.doc &&
-      !s.snapshot.stale &&
-      !s.snapshot.idGaps &&
+      takesEdits(s.snapshot) &&
       !sharedAround(s.snapshot.doc, s.level),
   );
 }

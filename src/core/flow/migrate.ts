@@ -14,7 +14,7 @@ import { contentStatus, hasStatus, lowest } from './status';
 import type { FlowDocument, FlowNode, NodeStatus, TestedRecord, Ulid } from './types';
 import { walkNodes } from './walk';
 
-export { CURRENT_FORMAT, FormatError, formatOf, requireFormat } from './format';
+export { CURRENT_FORMAT, FormatError, formatOf, newerFormat, requireFormat } from './format';
 
 export interface MigrationStep {
   /** The version this step reads; it leaves the file at `from + 1`. */
@@ -412,7 +412,7 @@ export function upgradeNotes(doc: FlowDocument, steps: readonly MigrationStep[] 
     .flatMap((s) => s.notes(doc));
 }
 
-function newer(version: number): FormatError {
+export function newer(version: number): FormatError {
   return new FormatError(
     'format-newer',
     `This flow uses format ${version}, newer than this Ansible Flow Designer reads (up to ${CURRENT_FORMAT}): update the extension`,

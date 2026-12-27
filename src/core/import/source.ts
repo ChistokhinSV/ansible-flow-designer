@@ -599,7 +599,7 @@ class Reader {
     }
     if (held && first && inexact)
       this.notes.push(
-        `${path}: ${inexact.slice(0, 5).join('; ')}${inexact.length > 5 ? `; and ${inexact.length - 5} more` : ''}. A flow has no such numbers or keys: where the exact form matters (a version such as 1.0), write it in quotes.`,
+        `${path}: ${inexact.slice(0, 5).join('; ')}${inexact.length > 5 ? `; and ${inexact.length - 5} more` : ''}. A flow has no such numbers, dates or keys: where the exact form matters (a version such as 1.0, a long number), write it in quotes.`,
       );
     return value;
   }
@@ -1041,6 +1041,8 @@ class Reader {
           'block',
         );
         inner = isMapping(args.apply) ? narrow(base, args.apply as PlainMap, 'block') : base;
+        // AFD-494: an include Ansible skips never runs its file, so its steps are skipped too.
+        if (asList(raw.tags).includes('never')) inner = narrow(inner, { tags: ['never'] }, 'block');
         if (raw.when !== undefined)
           form.when = (Array.isArray(raw.when) ? raw.when : [raw.when]).map((w) =>
             toValue(w as Plain),

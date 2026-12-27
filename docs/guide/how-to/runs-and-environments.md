@@ -316,7 +316,7 @@ and facts set while the run goes. Wherever a task prints one (a failure message,
 `stderr`, the terminal, a pause reason, the kept run and what the AI tools answer) it reads
 `********`, also base64-encoded, JSON-escaped or URL-quoted, and a multi-line value line by line.
 Values shorter than four characters, templates and switches (`vault_enabled: true`) are not
-replaced. A variable that is a secret under a harmless name (`snmp_community`) is not known as
+replaced. A variable that is a secret under a harmless name (`device_pin`) is not known as
 one: name it so it looks secret, or vault it. A flow input can be marked **Secret** instead, as
 above.
 
@@ -337,7 +337,11 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   read "stopped at the pause". Ansible's temporary files of the run on the
   machine that runs Ansible go with it: the run keeps them in a folder of its own, and the files
   of the task that was running (its arguments, a script step's inputs among them) are removed
-  too. On the hosts a stopped task ran on, Ansible's own cleanup does not run.
+  too. On the hosts a stopped task ran on, Ansible's own cleanup does not run, as when you interrupt
+  `ansible-playbook` yourself: the folder of that task (`~/.ansible/tmp/ansible-tmp-*`) stays there
+  with the task's arguments, secrets included, readable by the connecting user only. Remove it when
+  the arguments held a secret. With `pipelining = True` under `[ssh_connection]` in `ansible.cfg`,
+  most modules leave no such files.
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
@@ -348,7 +352,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
   When [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host), it
   names that end and says how many hosts were still going. A host whose parallel branches reached
   different ends counts at the failed one; one that failed in a branch is never counted at an end
-  that did not fail, and one stopped before a branch had ended counts as stopped.
+  that did not fail, and one stopped before a branch had ended counts as stopped. A stopped host
+  reads **stopped in** the step it had started and not finished (the step may have changed it), and
+  **stopped before** a step it had not started.
 - In **Run** mode, nodes show "3 hosts · 1 failed · 2.1 s", wires show how many hosts took them.
   Select a node or a wire to list the hosts and why they failed. For a local run, **Output** on a
   host's row shows what each task of that step printed for it: `msg`, `stdout` and `stderr` (up to

@@ -8,7 +8,7 @@ import type { AwxJobEvent } from '../../../src/core/awx/types';
 import { optionA } from '../../../src/core/engine/optionA';
 import { hostEffects } from '../../../src/core/run/effect';
 import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
-import { hostOutcomes } from '../../../src/core/run/outcome';
+import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
 import { EFFECT_CASES, type EffectCase } from '../../shared/effectCases';
 
 const eventsOf = (c: EffectCase) =>
@@ -63,6 +63,11 @@ describe('what a run proves of each host', () => {
           'changes-alias',
           'changes-alias-itself',
           'changes-dns-name',
+          'changes-controller-address',
+          'changes-controller-itself',
+          'changes-dns-itself',
+          'changes-blind-itself',
+          'changes-moved-host',
           'changes-unknown-name',
           'check-network-file',
           'check-pings-asserts',
@@ -120,6 +125,87 @@ describe('what a run proves of each host', () => {
     const steps = { ...s.work?.steps };
     delete steps[c.doc.nodes.find((n) => n.key === 'change')?.id as string];
     expect(wordsOf(c, { ...s, work: { told: true, steps } })['fw-01']).toEqual(['unknown']);
+  });
+
+  it('a rollback whose hosts leave its subflow as failed reads by how it went itself', () => {
+    // AFD-499: both ports of the rollback lead out by failed_hosts, so into one group. Two runs of it
+    // are recorded (rolling-rollback-out, rolling-rollback-failed-out); this has batches of two, and
+    // a host lost inside the rollback.
+    const c = structuredClone(named('rolling-rollback'));
+    const batches = c.doc.nodes.find((n) => n.key === 'batches');
+    const undo = batches?.subflow?.nodes?.find((n) => n.key === 'undo');
+    if (!batches?.subflow || !undo) throw new Error('the case has another shape');
+    batches.subflow.boundary = {
+      in: batches.subflow.boundary?.in,
+      outputs: {
+        failed_hosts: ['ok_hosts', 'failed_hosts'].map((port) => ({ node: undo.id, port })),
+      },
+    };
+    const well = eventsOf(c).replaceAll('flow_batches_ok_hosts', 'flow_batches_failed_hosts');
+    const words = { 'fw-01': ['unknown', 'not verified'], 'fw-02': ['unknown', 'not verified'] };
+    const s = summaryOf(c, well);
+    expect(wordsOf(c, s)).toMatchObject(words);
+    expect(s.exits?.[undo.id]).toEqual({ ok_hosts: ['fw-01', 'fw-02', 'fw-03'] });
+    expect(s.nodes[batches.id]).toEqual({ failed_hosts: ['fw-01', 'fw-02', 'fw-03'] });
+    // On fw-01 the rollback fails.
+    const bad = well.split('\n').map((line) => {
+      if (!line.includes('"host":"fw-01"') || !line.includes('"task":"[undo] ')) return line;
+      return line
+        .replace(
+          '"status":"ok","host":"fw-01","task":"[undo] undo"',
+          '"status":"failed","host":"fw-01","task":"[undo] undo"',
+        )
+        .replace('route ok_hosts, unreachable', 'route failed_hosts');
+    });
+    const failed = summaryOf(c, bad.join('\n'));
+    expect(wordsOf(c, failed)).toMatchObject({ ...words, 'fw-01': ['unknown', 'failed'] });
+    // Lost inside the rollback: the task that routes on is the same, and it did not go well.
+    const lost = well.replace(
+      '"status":"ok","host":"fw-01","task":"[undo] undo"',
+      '"status":"unreachable","host":"fw-01","task":"[undo] undo"',
+    );
+    expect(wordsOf(c, summaryOf(c, lost))['fw-01']).toEqual(['unknown', 'failed']);
+  });
+
+  it('a machine a task was delegated to is named beside the hosts of the run', () => {
+    // AFD-499
+    const step = (c: EffectCase, key: string) => c.doc.nodes.find((n) => n.key === key)?.id;
+    const others = (file: string) => summaryOf(named(file)).others;
+    const backup = summaryOf(named('backup-server'));
+    expect(backup.others).toEqual({
+      'backup.example.com': [step(named('backup-server'), 'more')],
+    });
+    expect(backup.hosts).toEqual(['fw-01', 'fw-02', 'fw-03']);
+    // The controller, and a host of the run by whatever name, are not strangers.
+    for (const file of ['only-report', 'changes-alias', 'changes-dns-name', 'change-checked'])
+      expect(others(file)).toBeUndefined();
+  });
+
+  it('a run cut off inside a step says its hosts were in it; one that had not begun it, before', () => {
+    // AFD-494
+    const c = named('change-cut');
+    const cut = summaryOf(c);
+    const more = c.doc.nodes.find((n) => n.key === 'more');
+    if (!more) throw new Error('the case has another shape');
+    const said = (s: RunSummary) =>
+      hostOutcomes(c.doc, s, { stopped: true, stoppedAt: more.id }).map(outcomeText);
+    expect(said(cut)).toEqual(cut.hosts.map(() => `stopped in ${more.title}`));
+    const without = eventsOf(c)
+      .split('\n')
+      .filter((l) => !(l.includes(more.id) && l.includes('"host":"fw-03"')));
+    expect(said(summaryOf(c, without.join('\n')))).toEqual([
+      `stopped in ${more.title}`,
+      `stopped in ${more.title}`,
+      `stopped before ${more.title}`,
+    ]);
+    // Without the running step's name (a finished summary), by the hosts' own work.
+    const { running: _r, ...finished } = cut;
+    expect(hostOutcomes(c.doc, finished, { stopped: true }).map(outcomeText)).toEqual(
+      cut.hosts.map(() => `stopped in ${more.title}`),
+    );
+    // A run kept before its hosts' work was recorded claims no more than it did.
+    const { work: _w, ...old } = cut;
+    expect(said(old)).toEqual(cut.hosts.map(() => `stopped before ${more.title}`));
   });
 
   it('a retried check counts by its last attempt', () => {
@@ -276,6 +362,10 @@ describe('the same runs in AWX', () => {
   const unsaid = [
     'changes-alias',
     'changes-alias-itself',
+    'changes-controller-itself',
+    'changes-dns-itself',
+    'changes-blind-itself',
+    'changes-moved-host',
     'controller-managed',
     'check-network-file',
   ];

@@ -173,6 +173,35 @@ describe('a role read as a flow (AFD-447)', () => {
 });
 
 describe('a role flow saved back (AFD-447)', () => {
+  it('files with a byte order mark open, and are saved as the others are (AFD-499)', () => {
+    // A list on the first line is what did not read.
+    const files = FILES.map((f) => ({ ...f, text: f.text.replace(/^(?:---\n)?(?:#.*\n)?/, '') }));
+    const edit = (given: RoleFile[]) => {
+      const { doc, map } = open(given);
+      byKey(doc, 'push-the-banner').title = 'Push the login banner';
+      doc.flow.inputs = {
+        ...doc.flow.inputs,
+        banner_text: { type: 'string', default: 'Lab use only' },
+      };
+      reorder(doc, [
+        'push-the-banner',
+        'set-the-ntp-servers',
+        'interfaces',
+        'users',
+        'save-config',
+      ]);
+      const saved = flowToRole(doc, map, given);
+      expect(saved.refused).toEqual([]);
+      return Object.fromEntries(saved.files.map((f) => [f.path, f.text]));
+    };
+    const marked = edit(files.map((f) => ({ ...f, text: `\ufeff${f.text}` })));
+    const plain = edit(files);
+    expect(Object.keys(plain)).toEqual(['tasks/main.yml', 'defaults/main.yml']);
+    expect(marked).toEqual(
+      Object.fromEntries(Object.entries(plain).map(([p, t]) => [p, `\ufeff${t}`])),
+    );
+  });
+
   it('patches what changed and keeps comments, key order and the rest', () => {
     const { doc, map } = open();
     byKey(doc, 'push-the-banner').title = 'Push the login banner';

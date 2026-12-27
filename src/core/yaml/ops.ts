@@ -2,6 +2,7 @@
 // text outside the edited lines (comments, quoting, blank lines) is never rewritten.
 import {
   isMap,
+  isPair,
   isScalar,
   isSeq,
   type Node,
@@ -29,8 +30,9 @@ import {
   literalLines,
   type QuoteHint,
   renderBlock,
-  renderFlow,
   renderInline,
+  renderNested,
+  renderNestedKey,
   type YamlValue,
 } from './render';
 
@@ -86,13 +88,98 @@ function linesAt(file: YamlFile, pos: number, lines: string[]): TextEdit {
   return { start: pos, end: pos, newText: atLineStart ? body + eol : eol + body };
 }
 
-function rerenderFlow(node: Node, value: YamlValue): OpResult {
+function rerenderFlow(file: YamlFile, node: Node, value: YamlValue): OpResult {
   const range = node.range;
   if (!range) return fail('invalid', 'node has no source range');
   // Written anew as plain data, the aliases and merge keys beside the changed value would be lost.
   if (hasRefs(node) || hasMerge(node))
     return fail('unsupported', 'edit touches YAML anchors or aliases');
-  return ok([{ start: range[0], end: range[1], newText: renderFlow(value) }]);
+  return ok([{ start: range[0], end: range[1], newText: nested(file, range[0], value) }]);
+}
+
+/** A value for inside a flow collection, to stand at `at`: a JSON one spreads if its line is its own. */
+function nested(file: YamlFile, at: number, value: YamlValue, hint?: QuoteHint): string {
+  const line = file.text.slice(lineStart(file.text, at), at);
+  const own = /^([ \t]*)(?:"(?:[^"\\]|\\.)*"\s*:\s*)?$/.exec(line);
+  const pad = own && file.text.includes('\n', at) ? own[1] : undefined;
+  return renderNested(value, file.style, pad, hint);
+}
+
+/** Where the items of a flow collection stand; undefined where only rendering it anew is safe. */
+interface FlowItems {
+  spans: [number, number][];
+  /** The comma and the space or line break between two of its items. */
+  sep: string;
+  /** The indentation of an item's own line, when each stands on one. */
+  pad?: string;
+}
+
+function flowItems(file: YamlFile, node: YAMLMap | YAMLSeq): FlowItems | undefined {
+  const { text, style } = file;
+  if (!node.range || !/^[[{]$/.test(text[node.range[0]] ?? '') || !node.items.length)
+    return undefined;
+  const spans: [number, number][] = [];
+  for (const item of node.items as unknown[]) {
+    const ends = (isPair(item) ? [item.key, item.value] : [item]) as (Node | null)[];
+    const from = ends[0]?.range?.[0];
+    if (from === undefined) return undefined;
+    spans.push([from, Math.max(...ends.map((n) => n?.range?.[1] ?? 0))]);
+  }
+  const first = spans[0] as [number, number];
+  const open = text.slice(node.range[0] + 1, first[0]);
+  // A tag, a `? key` or a comment stands between items: what belongs to which is not certain.
+  if (open.trim()) return undefined;
+  const gaps = spans.slice(1).map(([from], i) => text.slice(spans[i]?.[1], from));
+  if (gaps.some((g) => !/^\s*,\s*$/.test(g))) return undefined;
+  if (!/^\s*[,}\]]/.test(text.slice(spans.at(-1)?.[1], node.range[1]))) return undefined;
+  const sep =
+    gaps[0]?.trimStart() ?? (open.includes('\n') || style.json?.colon === ':' ? `,${open}` : ', ');
+  return { spans, sep, ...(sep.includes('\n') ? { pad: /[^\n]*$/.exec(sep)?.[0] ?? '' } : {}) };
+}
+
+/** Items taken out of a flow collection: the others keep every character (AFD-514). */
+function removeFlowItems(
+  file: YamlFile,
+  node: YAMLMap | YAMLSeq,
+  indexes: ReadonlySet<number>,
+): TextEdit[] | undefined {
+  const at = flowItems(file, node);
+  if (!at) return undefined;
+  const { spans } = at;
+  const kept = spans.flatMap((_, i) => (indexes.has(i) ? [] : [i]));
+  if (!kept.length) {
+    const [start, end] = node.range as [number, number, number];
+    return [{ start, end, newText: isSeq(node) ? '[]' : '{}' }];
+  }
+  const edits: TextEdit[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    if (!indexes.has(i)) continue;
+    let last = i;
+    while (indexes.has(last + 1)) last++;
+    const next = spans[last + 1];
+    const start = next ? spans[i]?.[0] : spans[i - 1]?.[1];
+    const end = next ? next[0] : spans[last]?.[1];
+    edits.push({ start: start ?? 0, end: end ?? 0, newText: '' });
+    i = last;
+  }
+  return edits;
+}
+
+/** An item put into a flow collection that has some, before the one at `index`, else last. */
+function addFlowItem(
+  file: YamlFile,
+  node: YAMLMap | YAMLSeq,
+  index: number,
+  value: YamlValue,
+  key = '',
+): TextEdit | undefined {
+  const at = flowItems(file, node);
+  if (!at) return undefined;
+  const item = key + renderNested(value, file.style, at.pad);
+  const next = at.spans[index];
+  if (next) return { start: next[0], end: next[0], newText: item + at.sep };
+  const end = at.spans.at(-1)?.[1] ?? 0;
+  return { start: end, end, newText: at.sep + item };
 }
 
 /** Replaces the value at an existing location (map value or sequence item). */
@@ -124,14 +211,14 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
     // Only the value's own text changes: the collection keeps its spacing, and edits of other
     // values in it (Complete IDs makes several in one batch) stay disjoint.
     if (old?.range && old.range[0] < old.range[1]) {
-      const newText = renderFlow(value, quoteHint(old));
+      const newText = nested(file, old.range[0], value, quoteHint(old));
       return ok([{ start: old.range[0], end: old.range[1], newText }]);
     }
     const js = parent.toJSON() as YamlValue;
     if (Array.isArray(js)) js[parent.items.indexOf(old as never)] = value;
     else if (loc.pair)
       (js as Record<string, YamlValue>)[String((loc.pair.key as Scalar).value)] = value;
-    return rerenderFlow(parent, js);
+    return rerenderFlow(file, parent, js);
   }
 
   const inline = renderInline(value, quoteHint(old));
@@ -223,29 +310,6 @@ export function setIn(
   return insertPair(file, parent, last, value, opts.before ?? []);
 }
 
-/**
- * Writes `pair` into the text of a flow map `{...}`: before the anchor key, else after the last
- * pair. Undefined where it cannot place it (a `? key` pair or a comment in the way, or a map
- * without braces inside a sequence); the caller re-renders the map instead.
- */
-function flowPairAt(
-  text: string,
-  map: YAMLMap,
-  anchorKey: Node | undefined,
-  pair: string,
-): TextEdit | undefined {
-  if (!map.range || text[map.range[0]] !== '{') return undefined;
-  if (anchorKey?.range) {
-    const at = anchorKey.range[0];
-    if (!/[{,]\s*$/.test(text.slice(map.range[0], at))) return undefined;
-    return { start: at, end: at, newText: `${pair}, ` };
-  }
-  const last = map.items.at(-1) as Pair<Node | null, Node | null> | undefined;
-  const end = Math.max(last?.key?.range?.[1] ?? 0, last?.value?.range?.[1] ?? 0);
-  if (!/^\s*[,}]/.test(text.slice(end, map.range[1]))) return undefined;
-  return { start: end, end, newText: `, ${pair}` };
-}
-
 function insertPair(
   file: YamlFile,
   loc: Located,
@@ -264,9 +328,13 @@ function insertPair(
   const anchorKey = anchor?.key as Node | undefined;
   if (map.flow) {
     if (map.items.length === 0) return replaceAt(file, loc, { [key]: value });
-    const edit = flowPairAt(file.text, map, anchorKey, `${renderFlow(key)}: ${renderFlow(value)}`);
+    const index = anchor ? map.items.indexOf(anchor) : map.items.length;
+    const edit = addFlowItem(file, map, index, value, renderNestedKey(key, file.style));
     if (edit) return ok([edit]);
-    return rerenderFlow(map, { ...(map.toJSON() as Record<string, YamlValue>), [key]: value });
+    return rerenderFlow(file, map, {
+      ...(map.toJSON() as Record<string, YamlValue>),
+      [key]: value,
+    });
   }
   const { text, style } = file;
   const first = map.items[0]?.key as Node | undefined;
@@ -296,7 +364,7 @@ function insertPair(
 function wholeLines(text: string, start: number, end: number): [number, number] {
   const s = lineStart(text, start);
   const e = lineEnd(text, end);
-  if (e === text.length && !text.endsWith('\n') && s > 0) {
+  if (e === text.length && !text.endsWith('\n') && text[s - 1] === '\n') {
     return [s - (text[s - 2] === '\r' ? 2 : 1), e];
   }
   return [s, e];
@@ -322,8 +390,9 @@ export function renameKey(file: YamlFile, mapPath: Path, key: string, next: stri
   if (loc.ancestors.some(hasAnchor) || hasAnchor(map) || hasRefs(pair.key)) {
     return fail('unsupported', 'edit touches YAML anchors or aliases');
   }
+  const quoted = !!file.style.json;
   // A slash is plain in YAML: scenario files name steps inside subflows `sub/step` (AFD-115).
-  const plain = /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(next);
+  const plain = !quoted && /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(next);
   return ok([{ start: range[0], end: range[1], newText: plain ? next : JSON.stringify(next) }]);
 }
 
@@ -340,9 +409,14 @@ export function deleteKey(file: YamlFile, mapPath: Path, key: string): OpResult 
     return fail('unsupported', 'edit touches YAML anchors or aliases');
   }
   if (map.flow) {
+    // Without its own key, the map could show the value a merge brings: refused below.
+    const edits = !hasMerge(map)
+      ? removeFlowItems(file, map, new Set([map.items.indexOf(pair)]))
+      : undefined;
+    if (edits) return ok(edits);
     const js = map.toJSON() as Record<string, YamlValue>;
     delete js[key];
-    return rerenderFlow(map, js);
+    return rerenderFlow(file, map, js);
   }
   const { text } = file;
   if (map.items.length === 1) {
@@ -364,6 +438,21 @@ export function deleteKey(file: YamlFile, mapPath: Path, key: string): OpResult 
   return ok([{ start, end, newText: '' }]);
 }
 
+/** Several keys of one map, as one op: in a flow map the removals of neighbours touch each other. */
+export function deleteKeys(file: YamlFile, mapPath: Path, keys: readonly string[]): OpResult {
+  const map = locate(file, mapPath)?.node;
+  const edits: TextEdit[] = [];
+  const indexes = new Set<number>();
+  for (const key of keys) {
+    const one = deleteKey(file, mapPath, key);
+    if (!one.ok) return one;
+    edits.push(...one.edits);
+    if (isMap(map)) indexes.add(map.items.indexOf(findPair(map, key) as Pair));
+  }
+  if (keys.length < 2 || !isMap(map) || !map.flow) return ok(edits);
+  return ok(removeFlowItems(file, map, indexes) ?? edits);
+}
+
 export function insertItem(
   file: YamlFile,
   seqPath: Path,
@@ -382,9 +471,11 @@ export function insertItem(
   const at = index === 'end' ? seq.items.length : Math.min(index, seq.items.length);
   if (seq.flow) {
     if (seq.items.length === 0) return replaceAt(file, loc, [value]);
+    const edit = addFlowItem(file, seq, at, value);
+    if (edit) return ok([edit]);
     const js = seq.toJSON() as YamlValue[];
     js.splice(at, 0, value);
-    return rerenderFlow(seq, js);
+    return rerenderFlow(file, seq, js);
   }
   const { text, style } = file;
   if (!seq.range) return fail('invalid', 'sequence has no source range');
@@ -411,9 +502,11 @@ export function removeItem(file: YamlFile, seqPath: Path, index: number): OpResu
     return fail('unsupported', 'edit touches YAML anchors or aliases');
   }
   if (seq.flow) {
+    const edits = removeFlowItems(file, seq, new Set([index]));
+    if (edits) return ok(edits);
     const js = seq.toJSON() as YamlValue[];
     js.splice(index, 1);
-    return rerenderFlow(seq, js);
+    return rerenderFlow(file, seq, js);
   }
   if (seq.items.length === 1) return replaceAt(file, loc, []);
   const { text } = file;
@@ -448,9 +541,11 @@ export function removeItems(file: YamlFile, seqPath: Path, indexes: readonly num
       if (!item?.range) return fail('not-found', `no item ${i}`);
       if (hasRefs(item)) return fail('unsupported', 'edit touches YAML anchors or aliases');
     }
+    const edits = removeFlowItems(file, seq, new Set(wanted));
+    if (edits) return ok(edits);
     const js = seq.toJSON() as YamlValue[];
     for (const i of wanted) js.splice(i, 1);
-    return rerenderFlow(seq, js);
+    return rerenderFlow(file, seq, js);
   }
   if (loc && isSeq(seq) && wanted.length === seq.items.length) return replaceAt(file, loc, []);
   // Block items are whole lines of their own: the removals do not touch each other.

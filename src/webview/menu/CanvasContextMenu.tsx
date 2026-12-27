@@ -8,6 +8,7 @@ import {
   type CanvasTarget,
   canvasMenu,
 } from '../../core/flow/canvasMenu';
+import { newerFormat } from '../../core/flow/format';
 import { errorNodes } from '../../core/flow/library';
 import { type FlowModel, modelOf } from '../../core/flow/model';
 import { scenarioMenu } from '../../core/scenario/authoring';
@@ -33,6 +34,7 @@ import {
   selectAll,
   selectFlow,
   startExtract,
+  takesEdits,
   upLevel,
 } from '../editActions';
 import { addNextNode, runPortItem } from '../portActions';
@@ -271,8 +273,9 @@ export function CanvasContextMenu() {
   const entries = canvasMenu(model, menu.target, {
     mode,
     level,
-    stale: snapshot.stale || !!snapshot.idGaps,
+    stale: !takesEdits(snapshot),
     ...(snapshot.idGaps ? { why: 'Complete IDs first (the banner above the canvas)' } : {}),
+    ...(newerFormat(snapshot.doc) ? { why: 'A newer designer made this flow: update it' } : {}),
     openPorts: snapshot.openPorts,
     // AFD-388: only VS Code opens a play beside the canvas; a web page has nowhere to peek.
     hasPlay: (id) => inVsCode() && !!snapshot.plays?.[id],

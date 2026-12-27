@@ -14,6 +14,7 @@ import {
 } from 'yaml';
 import {
   ansibleScalar,
+  INT,
   isMergeKey,
   isPlainScalar,
   readAsAnsible,
@@ -73,6 +74,10 @@ export const isTemplated = (s: string) => /{{|{%/.test(s);
 
 // ---- YAML ----------------------------------------------------------------------------------------
 
+/** PyYAML's pattern of a date with a time. */
+const DATE_TIME =
+  /^\d{4}-\d\d?-\d\d?(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d(?:\.\d*)?(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?$/;
+
 /** The line (1-based) where a mapping started, for notes and the outline. */
 export const LINE = Symbol('line');
 
@@ -96,23 +101,33 @@ export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIB
  */
 export function parseAnsible(text: string): { value: Plain; error?: string; inexact?: string[] } {
   const lineCounter = new LineCounter();
-  const doc = parseDocument(text, { lineCounter, customTags: [vault, unsafe], uniqueKeys: false });
+  const doc = parseDocument(text.replace(/^\ufeff/, ''), {
+    lineCounter,
+    customTags: [vault, unsafe],
+    uniqueKeys: false,
+  });
   if (!doc.errors.length) readMergeKeys(doc, text);
   if (doc.errors.length) return { value: null, error: doc.errors[0]?.message.split('\n')[0] };
   readAsAnsible(doc.contents, doc);
   const inexact: string[] = [];
   const at = (node: Node) => `line ${lineCounter.linePos(node.range?.[0] ?? 0).line}`;
+  const saw = (node: Node, what: string) => inexact.push(`${at(node)}: ${what}`);
   visit(doc, {
     Scalar: (key, node) => {
       if (!isPlainScalar(node)) return;
       const value = ansibleScalar(node.source);
       if (key === 'key') {
         if (value !== null && typeof value !== 'string')
-          inexact.push(
-            `${at(node)}: the key ${node.source} is text in the flow (${value} in Ansible)`,
-          );
+          saw(node, `the key ${node.source} is text in the flow (${value} in Ansible)`);
       } else if (typeof value === 'number' && Number.isInteger(value) && node.source.includes('.'))
-        inexact.push(`${at(node)}: ${node.source} is kept as ${value}`);
+        saw(node, `${node.source} is kept as ${value}`);
+      else if (typeof value === 'string' && INT.test(node.source))
+        saw(node, `${node.source} is kept as text (a number in Ansible)`);
+      else if (typeof value === 'string' && DATE_TIME.test(node.source))
+        saw(
+          node,
+          `${node.source} is kept as text (a date with a time in Ansible, written its own way)`,
+        );
     },
   });
   // AFD-129: each alias's anchor, found in one pass (Alias.resolve walks the whole document per
@@ -136,6 +151,7 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
       const range = (node as Node).range;
       if (range) out[LINE] = lineCounter.linePos(range[0]).line;
       const merged: PlainMap[] = [];
+      const own: [string, Plain][] = [];
       for (const pair of node.items) {
         // A key as written: `0600:` is not the key "600".
         const key = isPlainScalar(pair.key)
@@ -147,10 +163,11 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
         if (isMergeKey(pair.key)) {
           // The first of a list wins, and a later `<<` over an earlier one.
           merged.unshift(...((Array.isArray(value) ? value : [value]) as PlainMap[]));
-        } else set(out, key, value);
+        } else own.push([key, value]);
       }
-      for (const m of merged)
-        for (const [k, v] of Object.entries(m)) if (!Object.hasOwn(out, k)) set(out, k, v);
+      // Merged keys come first, as in Python (AFD-514): dict2items and to_json show the order.
+      for (const m of merged.reverse()) for (const [k, v] of Object.entries(m)) set(out, k, v);
+      for (const [k, v] of own) set(out, k, v);
       return out;
     }
     if (isSeq(node)) return node.items.map((i) => plain(i, depth + 1, aliased));

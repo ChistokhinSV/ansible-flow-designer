@@ -20,11 +20,19 @@ import {
   YAMLParseError,
 } from 'yaml';
 
+/**
+ * AFD-499: a byte order mark, as some Windows editors write one, stands before the text. The YAML
+ * library takes it for a column of the first line, and a list there no longer reads. A line break
+ * in its place keeps every offset.
+ */
+export const afterMark = (text: string): string =>
+  text.startsWith('\ufeff') ? `\n${text.slice(1)}` : text;
+
 /** PyYAML's own patterns (resolver.py). The `yaml` package's 1.1 schema differs: `y`, `1e3`. */
 const TRUE = /^(?:yes|Yes|YES|true|True|TRUE|on|On|ON)$/;
 const FALSE = /^(?:no|No|NO|false|False|FALSE|off|Off|OFF)$/;
 const NULL = /^(?:~|null|Null|NULL|)$/;
-const INT =
+export const INT =
   /^[-+]?(?:0b[01_]+|0[0-7_]+|0|[1-9][0-9_]*|0x[0-9a-fA-F_]+|[1-9][0-9_]*(?::[0-5]?[0-9])+)$/;
 const FLOAT =
   /^(?:[-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*)$/;
@@ -261,7 +269,7 @@ export const parseAnsibleValue = (text: string): unknown => parseAnsible(text).t
 
 /** The same as a document, for readers that also need the places in the text. */
 export function parseAnsible(text: string): Document {
-  const doc = parseDocument(text, { logLevel: 'error', uniqueKeys });
+  const doc = parseDocument(afterMark(text), { logLevel: 'error', uniqueKeys });
   if (!doc.errors[0]) readFile(doc, text);
   if (doc.errors[0]) throw doc.errors[0];
   return doc;

@@ -113,7 +113,7 @@ describe('inventory list', () => {
     const group = await inventoryTool(io, { group: 'lab' });
     expect(group.text).toContain('- ansible_user = netops');
     // `community` is not on the product owner's list: shown.
-    expect(group.text).toContain('- snmp_community = public');
+    expect(group.text).toContain('- snmp_community = (hidden: the name looks like a secret)');
     expect(shownToAgent({ key: 'api_token', value: 'x', file: 'f', line: 0 })).toMatch(/hidden/);
     expect(shownToAgent({ key: 'ssh_key_file', value: '~/.ssh/id', file: 'f', line: 0 })).toMatch(
       /hidden/,

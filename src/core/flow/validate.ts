@@ -17,6 +17,7 @@ import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
+import { nodeModuleProblem } from './moduleCheck';
 import {
   handlersNotifiedBy,
   notifiersOf,
@@ -641,6 +642,15 @@ function checkNodes(model: FlowModel, add: (f: Finding) => void): void {
         });
       }
     }
+    // AFD-494: such a step is a play Ansible skips whole, with the tasks that send its hosts on.
+    if (!hasInner && Array.isArray(node.settings?.tags) && node.settings.tags.includes('never'))
+      add({
+        code: 'tag-never',
+        severity: 'warning',
+        message: `${label(node)} has the tag "never": Ansible skips it, and its hosts go no further, so the steps behind it do not run and the run still ends without an error. Take the tag off, or disable the step to pass it by`,
+        path: [...path, 'settings', 'tags'],
+        node: node.id,
+      });
     if (node.type === 'approval') checkApprovalSplit(model, node, level, path, add);
     checkEnginePorts(node, path, hasInner, add);
   }
@@ -1292,6 +1302,16 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkSettings(node, path, add);
     checkPlaybookDir(node, path, add);
     checkScript(model, node, path, add);
+    const wrong = nodeModuleProblem(model, node.id);
+    if (wrong)
+      add({
+        code: wrong.code,
+        severity: wrong.severity,
+        message: `${label(node)}: ${wrong.problem}`,
+        path: [...path, 'impl', 'ref'],
+        node: node.id,
+        fix: wrong.fix,
+      });
     checkNotify(model, node, level, path, add);
     // AFD-273: who decides is a question only an approval asks.
     if (node.approval && node.type !== 'approval')
