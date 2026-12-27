@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  appendItems,
   applyEdits,
   deleteKey,
   diffEdits,
@@ -88,6 +89,17 @@ describe('setIn', () => {
     const text = yamlFixture('styles.yaml');
     expect(run(text, (f) => setIn(f, ['a', 'z'], 3))).toContain('a: {x: 1, y: 2, z: 3}\n');
     expect(run(text, (f) => insertItem(f, ['b'], 1, 'mid'))).toContain('b: [one, mid, two]\n');
+  });
+
+  it('appends several items as one op, whatever the list looks like (AFD-526)', () => {
+    const add = (text: string) => parse(run(text, (f) => appendItems(f, ['l'], ['x', 'y']))).l;
+    for (const text of ['l: []\nz: 1\n', 'l:\nz: 1\n', 'z: 1\n', 'l: [ ]']) {
+      expect(add(text)).toEqual(['x', 'y']);
+    }
+    for (const text of ['l: [a]\n', 'l:\n  - a\nz: 1\n', 'l: [\n  a, # why\n]\n']) {
+      expect(add(text)).toEqual(['a', 'x', 'y']);
+    }
+    expect(appendItems(parseYaml('k: &a []\nl: *a\n'), ['l'], ['x', 'y']).ok).toBe(false);
   });
 
   it('edits a flow map in place: its spacing stays, edits inside it stay disjoint', () => {
