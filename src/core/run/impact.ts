@@ -55,10 +55,14 @@ export interface FlowImpact {
 const OPAQUE = new Set(['shell', 'command', 'raw', 'script']);
 const LOCAL = /^\s*(localhost|127\.0\.0\.1|::1)\s*$/;
 
+/** The run's own mode handed on, which is true in a check. Anything more is not judged. */
+const OWN_MODE = /^\s*\{\{-?\s*ansible_check_mode(\s*\|\s*bool)?\s*-?\}\}\s*$/;
+
 /** Whether a check_mode value lets a task run for real in a check (anything but true). */
 export function runsForReal(value: unknown): boolean {
   if (value === true) return false;
   if (typeof value === 'string' && /^\s*(true|yes|on)\s*$/i.test(value)) return false;
+  if (typeof value === 'string' && OWN_MODE.test(value)) return false;
   return true;
 }
 

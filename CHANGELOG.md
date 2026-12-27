@@ -87,6 +87,7 @@ All notable changes to Ansible Flow Designer.
 - Several steps at the end of a file without a last newline can be deleted together.
 - Files that start with a byte order mark open as flows, roles and inventories.
 - INI inventory lines with quotes, backslashes or `#` are read as Ansible reads them.
+- A task with `check_mode: "{{ ansible_check_mode }}"` is no longer said to change devices in a check.
 - Very long digits typed over a number are kept.
 - An import keeps Ansible's order of merged keys, and says which long numbers and dates it keeps as text.
 - The folder an AI assistant's run keeps in the repository is removed after its server was killed.
