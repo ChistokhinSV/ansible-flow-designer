@@ -4,6 +4,8 @@ ntp_servers: [192.0.2.250, 192.0.2.251]
 # A secret-looking name, plain text.
 db_password: Db-Plain-7Hx2
 # A secret under a harmless name that no list knows: the one leak ADR-0040 accepts.
+device_pin: Fict-Pin-7Wd1
+# Known by its name since AFD-494.
 snmp_community: Snmp-Comm-5Rt4
 # A host variable whose rendering runs a command on the controller: never run by the debugger.
 lazy_pipe: "{{ lookup('pipe', 'touch /tmp/afd-side-effect-lazy && echo ran') }}"

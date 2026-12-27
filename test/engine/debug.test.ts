@@ -56,6 +56,7 @@ const EDGE_VARS = {
 // Secret values of the fixtures, each of which must never leave a run in any form.
 const SECRETS = [
   'Fict-Vault-9Kq2',
+  'Snmp-Comm-5Rt4',
   'Fict-Nested-4Lm8',
   'Fict-WholeFile-3Zp6',
   'Fict-Vault-Pass-0042',
@@ -615,7 +616,9 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     // A provider value that is also a credential's variable reads external (the server's case).
     expect(m('via_both')?.masked).toBe('external');
     // The one accepted leak: a plain secret under a harmless name no list knows.
-    expect(m('via_snmp')?.value).toBe('Snmp-Comm-5Rt4');
+    expect(m('via_pin')?.value).toBe('Fict-Pin-7Wd1');
+    // AFD-494: an SNMP community is known by its name.
+    expect(m('via_snmp')?.masked).toBe('name');
     expect(m('templated_ref')).toMatchObject({ type: 'template' });
     expect(m('reg_plain')?.type).toBe('dict');
     for (const e of host?.children ?? []) if (e.masked) expect(e.size).toBeUndefined();

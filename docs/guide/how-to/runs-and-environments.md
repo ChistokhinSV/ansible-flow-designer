@@ -316,7 +316,7 @@ and facts set while the run goes. Wherever a task prints one (a failure message,
 `stderr`, the terminal, a pause reason, the kept run and what the AI tools answer) it reads
 `********`, also base64-encoded, JSON-escaped or URL-quoted, and a multi-line value line by line.
 Values shorter than four characters, templates and switches (`vault_enabled: true`) are not
-replaced. A variable that is a secret under a harmless name (`snmp_community`) is not known as
+replaced. A variable that is a secret under a harmless name (`device_pin`) is not known as
 one: name it so it looks secret, or vault it. A flow input can be marked **Secret** instead, as
 above.
 
