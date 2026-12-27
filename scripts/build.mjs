@@ -103,6 +103,22 @@ const noD3 = {
   },
 };
 
+/**
+ * AFD-494: yaml looks up an environment variable (a debug print) for every token it reads. Node asks
+ * the system each time, which on Windows was a third to a half of parsing; an edit parses the flow
+ * again, so a batch of a thousand spent seconds there. The print is left out of the bundles.
+ * @type {import('esbuild').Plugin}
+ */
+const yamlWithoutDebug = {
+  name: 'yaml-without-debug',
+  setup(build) {
+    build.onLoad({ filter: /[\\/]yaml[\\/]dist[\\/]parse[\\/]parser\.js$/ }, (args) => ({
+      contents: readFileSync(args.path, 'utf8').replaceAll('node_process.env.LOG_TOKENS', 'false'),
+      loader: 'js',
+    }));
+  },
+};
+
 /** @type {import('esbuild').BuildOptions} */
 const hostOptions = {
   // The catalog index is built in a worker thread (node:sqlite is synchronous, M5).
@@ -121,7 +137,7 @@ const hostOptions = {
     'afd-ssh-run': 'src/node/ssh/sshRun.ts',
   },
   loader: { '.py': 'text' },
-  plugins: [elkApart, runsApart, noD3],
+  plugins: [elkApart, runsApart, noD3, yamlWithoutDebug],
   // jsonc-parser's default (UMD) build requires its parts at run time; the ESM build bundles.
   alias: { 'jsonc-parser': './node_modules/jsonc-parser/lib/esm/main.js' },
   outdir: 'dist',
