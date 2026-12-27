@@ -9,6 +9,7 @@ import { containsItself, flowData, SELF_ALIAS } from './document';
 import { buildModel } from './model';
 import {
   type Annotation,
+  type Contract,
   type Decision,
   type Edge,
   type FlowDocument,
@@ -29,6 +30,8 @@ export interface Clip {
   annotations: Annotation[];
   layout: Layout;
   decisions: Decision[];
+  /** AFD-524: flow inputs the nodes read, added to a flow that has none of that name. */
+  inputs?: Contract;
 }
 
 /**
@@ -94,6 +97,12 @@ const isNode = (v: unknown): v is FlowNode =>
   (NODE_TYPES as readonly string[]).includes((v as FlowNode).type) &&
   (typeof (v as FlowNode).key === 'string' || typeof (v as FlowNode).title === 'string');
 
+const isInputs = (v: unknown): v is Contract =>
+  !!v &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  Object.values(v).every((f) => !!f && typeof f === 'object' && typeof f.type === 'string');
+
 /** Clipboard text → nodes, or why it is not nodes. */
 export function parseClip(text: string): Clip | string {
   let data: unknown;
@@ -150,6 +159,7 @@ export function parseClip(text: string): Clip | string {
     annotations: filled.annotations ?? [],
     layout: filled.layout ?? {},
     decisions: filled.decisions ?? [],
+    ...(isInputs(obj.inputs) ? { inputs: obj.inputs } : {}),
   };
 }
 

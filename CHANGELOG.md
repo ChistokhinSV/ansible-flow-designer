@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Added
 
+- **Paste Ansible tasks:** copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, with its parameters and keywords, wired in order; a play becomes one subflow. A message says what needs a look: relative paths, variables nothing sets, handlers that were not copied. Vaulted values are not copied. See [Paste Ansible tasks](docs/guide/how-to/copy-paste.md#paste-ansible-tasks).
 - A run names the machines a task was delegated to that are not among its hosts, for AI assistants and for programs that use the packages.
 - **Verifies the change** in a step's Details marks a step that checks a device after a change. Ansible Flow Server then says "effect verified" for a device that passed it after every step that may have changed it; a real change nothing checked reads "effect unknown". The AI tools set it with `verifies_change`. See [Verify a change](docs/guide/how-to/ports-and-failure-patterns.md#verify-a-change).
 - The launch dialog and Check Flow say what a run of the flow may do, in the words Ansible Flow Server uses: what bound steps report they would change, which steps change devices even in a check, which steps nobody can tell the effect of from the flow (playbooks, scripts, shell and command tasks), and that a check passes approvals by itself. The AI tools' run check says the same.

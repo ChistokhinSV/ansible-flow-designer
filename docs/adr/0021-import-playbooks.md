@@ -190,3 +190,17 @@ Product-owner decision: "Merge, keep designer edits". An as-is playbook import w
   - a file of one task is that step on the level, titled by the include (its name, or the file and the plain values it passes).
 - **Include vars** stay only on the steps that read them (template, role and include steps keep all).
 - **Fingerprints:** these change the imported steps' fingerprints, so a re-import offers updates for flows imported before.
+
+## Amendment: tasks pasted on the canvas (AFD-524)
+
+Tasks, blocks and plays on the clipboard paste as nodes, through this import: the host turns the
+text into flow nodes (`src/core/import/pasteTasks.ts`), and the `pasteNodes` command adds them in
+one edit. The conversion stays outside the command because reading roles is asynchronous and
+commands are not; the canvas does not carry the importer. What differs from an import:
+
+- Nobody knows the folder the text came from, so relative paths and `playbook_dir` stay as written,
+  with a note, even when the repository has such a file.
+- A play is always a subflow, its vars are that subflow's inputs, and it runs on the hosts that
+  arrive: its `hosts` is a note.
+- A variable that is an input of the flow is wired to it. A vaulted value adds a flow input.
+- Other YAML is refused: a short module name nobody knows needs another sign of a task.

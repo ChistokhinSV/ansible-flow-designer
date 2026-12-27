@@ -36,6 +36,41 @@ One node, a list of nodes, or a `nodes:` mapping pastes too:
 - { type: task, title: Check NTP, intent: Compare the NTP servers with the standard }
 ```
 
+## Paste Ansible tasks
+
+Copy a part of a playbook, a role or a web page and press **Ctrl+V** on the canvas. The tasks become
+steps, mapped as [an import](import.md#how-playbooks-map) maps them:
+
+```yaml
+- name: Set the NTP servers
+  cisco.ios.ios_ntp_global:
+    config:
+      servers:
+        - server: 192.0.2.10
+  register: ntp_result
+```
+
+| Copied                             | Pasted                                                                                                                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One task                           | A step bound to the module, with its parameters, `register`, `when`, `loop` and other keywords                                                                    |
+| Several tasks                      | A step each, wired in order. To put them in a subflow, select them and extract it                                                                                 |
+| A `block` with `rescue` / `always` | A subflow with its failure path                                                                                                                                   |
+| A whole play                       | One subflow, with the play's `vars` as its inputs. It runs on the hosts that arrive at it, not on the play's `hosts`, and gathers facts first if the play does so |
+
+The selection does not have to be tidy: extra indentation, a missing first `-` or a first line cut
+in the middle is fine.
+
+A message says what needs a look:
+
+- **Relative paths** (`src`, `include_tasks`, `vars_files`, `playbook_dir`) stay as written: the
+  copied text does not say which folder they start from. Write them from the repository root, for
+  example `{{ afd_repo_root }}/templates/ntp.j2`.
+- **Variables** the tasks read but do not set: one that is a flow input is connected to it; the
+  others are listed.
+- **Vaulted values** are never copied. Each becomes a flow input to give when the flow runs.
+- **Handlers** that were not copied: the `notify` is left out.
+- **Roles** are found by name in the repository; a role that is not there is a draft step.
+
 ## Duplicate and cut
 
 **Ctrl+D** duplicates the selection next to it. **Ctrl+X** cuts it.
