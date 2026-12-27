@@ -90,7 +90,7 @@ function withFile(io: SourceIO, path: string, text: string): SourceIO {
 }
 
 /** A YAML file's text under a key of the virtual play, indented; empty when it holds nothing. */
-function nested(text: string | undefined, indent: string): string {
+export function nested(text: string | undefined, indent: string): string {
   if (!text) return '';
   const lines = text
     .replace(/^﻿/, '')
@@ -379,7 +379,7 @@ function levelOf(doc: FlowDocument): SubflowBody {
 }
 
 /** The start of the import's note on variables nothing sets (playbook.ts). */
-const UNKNOWN_NOTE = 'Read but not set in the playbook';
+export const UNKNOWN_NOTE = 'Read but not set in the playbook';
 
 /**
  * AFD-436: the expansion's notes as a host that knows the repository's variables says them. The

@@ -3592,6 +3592,14 @@ function pasteNodes(
   }
   append(['decisions'], decisions, ROOT_ORDER);
   tx.applyAll(ops);
+  // AFD-524: a flow input the nodes read; one the flow has already is the one they read.
+  for (const [name, field] of Object.entries(clip.inputs ?? {}))
+    if (!Object.hasOwn(state(tx).doc.flow.inputs ?? {}, name))
+      setContractField(
+        tx,
+        { kind: 'setContractField', target: 'flow', side: 'inputs', name, field },
+        [],
+      );
   // Nodes shown at auto positions are written too, or the level would be stacked below the paste.
   setPositions(tx, { ...cmd.freeze, ...positions });
   return nodes.map((n) => n.id);

@@ -219,6 +219,11 @@ export interface PlaybookForm {
 export interface ReadOptions {
   /** Short module name + the play's collections → FQCN (the catalog, when the host has one). */
   resolveModule?(name: string, collections: string[]): string | undefined;
+  /**
+   * AFD-524: the tasks came from the clipboard, so nothing says which folder their relative paths
+   * start from: no file is looked for next to them. Roles are still found by name.
+   */
+  pasted?: boolean;
 }
 
 export interface ReadResult {
@@ -519,7 +524,9 @@ export function moduleArgs(
 }
 
 /** The module key and its value: a lone non-keyword key, or action / local_action. */
-function moduleOf(raw: PlainMap): { module: string; value: unknown; local: boolean } | undefined {
+export function moduleOf(
+  raw: PlainMap,
+): { module: string; value: unknown; local: boolean } | undefined {
   for (const key of ['action', 'local_action'] as const) {
     const a = raw[key];
     if (a === undefined) continue;
@@ -604,6 +611,11 @@ class Reader {
     return value;
   }
 
+  /** Whether a file named relative to the source is there (never known for pasted tasks). */
+  private async beside(path: string): Promise<boolean> {
+    return !this.opts.pasted && (await exists(this.io, path));
+  }
+
   async playbook(path: string, stack: string[] = []): Promise<PlaybookForm | undefined> {
     const data = await this.readYaml(path, true);
     if (data === undefined) return undefined;
@@ -648,6 +660,10 @@ class Reader {
     };
     if (isTemplated(file)) {
       form.missing = 'its path is templated';
+      return form;
+    }
+    if (this.opts.pasted) {
+      form.missing = 'pasted text does not say which folder it is in';
       return form;
     }
     const path = join(dirname(from), file);
@@ -761,6 +777,7 @@ class Reader {
 
   /** The file an include_vars names, where Ansible looks: vars/ first, a role's folder too. */
   private async varsFileFor(file: string, dir: string): Promise<PlainMap | undefined> {
+    if (this.opts.pasted) return undefined;
     const inRole = /(^|\/)(tasks|handlers)$/.test(dir) ? [dirname(dir)] : [];
     for (const base of [...inRole, dir])
       for (const path of [join(base, 'vars', file), join(base, file)]) {
@@ -948,7 +965,7 @@ class Reader {
     const bases = [...new Set([...inRole, dir, playDir])];
     const candidates = bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
     for (const path of candidates)
-      if (await exists(this.io, path)) return [{ param: spec.param, written, path }];
+      if (await this.beside(path)) return [{ param: spec.param, written, path }];
     return [{ param: spec.param, written }];
   }
 
@@ -963,7 +980,7 @@ class Reader {
         continue;
       }
       const path = join(dir, file);
-      const data = (await exists(this.io, path)) ? await this.readYaml(path) : undefined;
+      const data = (await this.beside(path)) ? await this.readYaml(path) : undefined;
       if (isMapping(data))
         for (const name of Object.keys(data))
           this.sets.push({ name, kind: 'host', by: `vars file ${path}` });
@@ -1005,7 +1022,7 @@ class Reader {
     const candidates = [...new Set([join(dir, target), join(playDir, target)])];
     let path: string | undefined;
     for (const c of candidates)
-      if (await exists(this.io, c)) {
+      if (await this.beside(c)) {
         path = c;
         break;
       }

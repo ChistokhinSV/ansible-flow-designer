@@ -22,7 +22,8 @@ import { SCRIPT_READ_LIMIT } from '../core/flow/scriptFields';
 import { newFlowText } from '../core/flow/template';
 import type { FlowDocument, Position, Ulid } from '../core/flow/types';
 import { validateFlow } from '../core/flow/validate';
-import { indexInputs, type VarIndex } from '../core/inventory/varIndex';
+import { pasteSource } from '../core/import/pasteTasks';
+import { defsOf, indexInputs, type VarIndex } from '../core/inventory/varIndex';
 import type { LensFacts, LensId } from '../core/lens/types';
 import { messageProblem } from '../core/messageCheck';
 import type {
@@ -76,6 +77,7 @@ import { authorName } from './gitHead';
 import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
 import { webviewHtml } from './html';
+import { workspaceSource } from './import/common';
 import { logChannel } from './log';
 import { openRoleOfStep, roleFolderOf } from './role/roleDocs';
 import { checkLaunch, dropLaunch, planLaunch } from './run/launch';
@@ -989,7 +991,10 @@ export class FlowSession implements vscode.Disposable {
         void this.catalogRequest(panel, m.reqId, m.request);
         break;
       case 'command': {
-        const outcome = await this.runCommand(m.command);
+        const outcome =
+          m.command.kind === 'pasteNodes'
+            ? await this.paste(m.command)
+            : await this.runCommand(m.command);
         this.post(panel, { type: 'ack', reqId: m.reqId, ...outcome });
         break;
       }
@@ -1780,6 +1785,37 @@ export class FlowSession implements vscode.Disposable {
     const panel = [...this.panels].find((p) => p.active) ?? [...this.panels][0];
     const text = await vscode.env.clipboard.readText();
     if (panel) this.post(panel, { type: 'clipboard', action: 'paste', text });
+  }
+
+  /** A paste from the canvas: Ansible tasks are turned into flow nodes first (AFD-524). */
+  private async paste(
+    command: Extract<FlowCommand, { kind: 'pasteNodes' }>,
+  ): Promise<CommandOutcome> {
+    const folder = vscode.workspace.getWorkspaceFolder(this.uri);
+    const modules = folder && this.deps.catalog?.cached(folder)?.index;
+    const { doc } = await this.snapshot();
+    const vars = this.varIndex;
+    const source = await pasteSource(command.text, {
+      newId: this.deps.newId,
+      flowInputs: doc?.flow?.inputs ?? {},
+      ...(folder ? { io: workspaceSource(folder) } : {}),
+      ...(modules
+        ? { resolveModule: (name, collections) => modules.resolve(name, collections).fqcn }
+        : {}),
+      ...(vars
+        ? {
+            setBy: (name) =>
+              defsOf(vars, name).find((d) => d.rank > 0 && d.scope.kind !== 'role')?.file,
+          }
+        : {}),
+      layout: (level) => layoutLevel(level, layoutDirection()),
+    });
+    if (source.error !== undefined) return { ok: false, error: source.error };
+    const outcome = await this.runCommand({ ...command, text: source.text });
+    if (outcome.ok && source.notes.length)
+      // Several sentences to act on: a notification stays, a message over the canvas goes in 4 s.
+      void vscode.window.showInformationMessage(source.notes.join(' '));
+    return outcome;
   }
 
   /**

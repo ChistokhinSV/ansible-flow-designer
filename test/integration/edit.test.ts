@@ -137,6 +137,30 @@ describe('AFD-18 acceptance: one undo step per edit', () => {
     assert.equal(doc.getText(), before);
   });
 
+  it('Paste Nodes takes Ansible tasks from the clipboard as bound steps; one undo (AFD-524)', async () => {
+    const doc = await openDesigner(EDGE);
+    const before = doc.getText();
+    const kept = await vscode.env.clipboard.readText();
+    try {
+      await vscode.env.clipboard.writeText(
+        '- name: Read the clock\n  command: date\n  register: clock\n- debug: {var: clock}\n',
+      );
+      await vscode.commands.executeCommand('afd.edit.paste');
+      for (let i = 0; i < 100 && doc.getText() === before; i++)
+        await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      await vscode.env.clipboard.writeText(kept);
+    }
+    const nodes = (parse(doc.getText()) as FlowDocument).nodes;
+    assert.equal(
+      nodes.find((n) => n.key === 'read-the-clock')?.impl?.ref,
+      'ansible.builtin.command',
+    );
+    assert.equal(nodes.find((n) => n.key === 'debug')?.inputs?.clock?.from, 'read-the-clock.clock');
+    await vscode.commands.executeCommand('undo');
+    assert.equal(doc.getText(), before);
+  });
+
   it('Upgrade Flow Format: nothing written on open, one edit, one undo back to the same bytes (AFD-49)', async () => {
     const doc = await openDesigner(EDGE);
     const before = doc.getText();

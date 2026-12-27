@@ -30,7 +30,7 @@ import type {
 import { bareParams, MAGIC_VARS } from '../flow/validate';
 import { walkNodes } from '../flow/walk';
 import { shortName } from './builtins';
-import { fromRoot, localize } from './paths';
+import { fromRoot, localize, readsPlaybookDir } from './paths';
 import { basename, dirname } from './read';
 import { stepDesign } from './reimport';
 import type { ImportResult } from './result';
@@ -63,6 +63,12 @@ export interface PlaybookImportOptions {
   /** The other playbooks that become part of the same flow, and what this one is given in vars. */
   others?: readonly PlaybookForm[];
   given?: { names: readonly string[]; by: string };
+  /**
+   * AFD-524: tasks or plays from the clipboard, for a flow that exists. Paths stay as written, with
+   * `plays` each play is a subflow and runs on the hosts that arrive, and a variable that is one of
+   * `flowInputs` (the flow's own) is read from it.
+   */
+  pasted?: { flowInputs: Contract; plays: boolean };
 }
 
 /** A level being built: nodes, wires, and the ports the next step hangs off. */
@@ -160,6 +166,8 @@ class PlaybookImporter {
   private playDir = '';
   /** Tasks seen per file and name, for their re-import identity (AFD-61). */
   private readonly occurrences = new Map<string, number>();
+  /** AFD-524: what pasted steps name by a path relative to a folder nobody knows. */
+  private readonly relative: string[] = [];
 
   constructor(private readonly opts: PlaybookImportOptions) {}
 
@@ -177,7 +185,7 @@ class PlaybookImporter {
     const top = new Level(this.opts.newId, [], true);
     const start = top.start();
     top.cursor = [{ node: start.id, port: 'ok_hosts' }];
-    this.book(book, top, plays.length > 1);
+    this.book(book, top, plays.length > 1 || !!this.opts.pasted?.plays);
     const done: FlowNode = {
       id: this.opts.newId(),
       key: 'done',
@@ -210,6 +218,10 @@ class PlaybookImporter {
     if (this.unknownReads.size)
       this.notes.push(
         `Read but not set in the playbook (inventory, role defaults or extra vars): ${[...this.unknownReads].sort().join(', ')}. The banner shows them as unknown variables; those set at run time outside the flow (AWX or Kestra extra vars, a caller) go into flow.external_vars (update_flow).`,
+      );
+    if (this.relative.length)
+      this.notes.push(
+        `Kept as written: ${[...new Set(this.relative)].join(', ')}. Pasted text does not say which folder these start from, and the flow runs from another one: write them from the repository root ({{ afd_repo_root }}/...).`,
       );
     const never = [...walkNodes(top.nodes)].filter((n) => n.settings?.tags?.includes('never'));
     if (never.length)
@@ -468,7 +480,11 @@ class PlaybookImporter {
         this.subflow(level, entry.name || `Play ${book.plays.indexOf(entry) + 1}`, (inner) =>
           this.play(entry, inner),
         );
-        this.playTarget(entry, level);
+        if (!this.opts.pasted) this.playTarget(entry, level);
+        else if (entry.hosts !== 'all')
+          this.notes.push(
+            `Play "${entry.name}" was for ${entry.hosts}; here it runs on the hosts that arrive at ${level.nodes.at(-1)?.key}.`,
+          );
       } else {
         this.play(entry, level);
         if (entry.hosts !== this.hosts)
@@ -547,6 +563,16 @@ class PlaybookImporter {
       notified: new Map(),
     };
     for (const f of play.varsFiles) {
+      if (!f.path && this.opts.pasted) {
+        const node = this.module(level, {
+          title: `Load ${basename(f.file)}`,
+          intent: `Load the variables of ${f.file}`,
+          ref: 'ansible.builtin.include_vars',
+          params: { file: f.file },
+        });
+        if (!f.file.startsWith('/')) this.relative.push(`${f.file} (${node.key})`);
+        continue;
+      }
       if (!f.path) {
         this.notes.push(
           `Play "${play.name}": vars file ${f.file} was not found or is templated; not loaded.`,
@@ -652,15 +678,29 @@ class PlaybookImporter {
     const title = titled || cleanTitle(t.name) || shortName(t.module);
     const key = this.key(level, `${title}${suffix}`, 'step');
     const origin = this.origin(t.origin.path, t.name || t.module);
-    const notifies = t.notify.length > 0;
+    // AFD-524: a pasted task may notify a handler that was not copied with it.
+    const lost = this.opts.pasted
+      ? t.notify.filter((n) => !handlers.list.some((h) => h.topics.has(n)))
+      : [];
+    if (lost.length)
+      this.notes.push(
+        `${key}: notifies ${lost.join(', ')}, which was not copied: the notification is left out.`,
+      );
+    const notifies = t.notify.length > lost.length;
     const register = t.register ?? (notifies ? `${groupPart(key)}_result` : undefined);
+    if (this.opts.pasted) {
+      for (const f of t.files) this.relative.push(`${f.written} (${key})`);
+      if (readsPlaybookDir([t.params, t.keywords])) this.relative.push(`playbook_dir (${key})`);
+    }
     for (const f of t.files)
-      if (!f.path)
+      if (!f.path && !this.opts.pasted)
         this.notes.push(
           `${key}: ${f.written} (${f.param}) was not found next to ${t.origin.path}; kept as written.`,
         );
     // AFD-176: local files and playbook_dir as the generated play finds them.
-    const local = localize(t.params, t.keywords, t.files, this.playDir);
+    const local = this.opts.pasted
+      ? { params: t.params, keywords: t.keywords }
+      : localize(t.params, t.keywords, t.files, this.playDir);
     const params = local.params;
     let keywords = { ...local.keywords };
     if (when) {
@@ -875,7 +915,7 @@ class PlaybookImporter {
 
   private include(inc: IncludeForm, level: Level, handlers: Handlers, suffix: string): void {
     if (!inc.items) {
-      if (inc.path) {
+      if (inc.path || (this.opts.pasted && inc.file)) {
         this.includeStep(inc, level, suffix);
         return;
       }
@@ -919,8 +959,9 @@ class PlaybookImporter {
     const file = basename(inc.file).replace(/\.ya?ml$/, '');
     const title = cleanTitle(inc.name) || `Run ${file}`;
     const key = this.key(level, `${title}${suffix}`, 'step');
+    const pasted = !!this.opts.pasted;
     const keywords = this.scrub(
-      localize({}, inc.keywords, [], this.playDir).keywords,
+      pasted ? inc.keywords : localize({}, inc.keywords, [], this.playDir).keywords,
       'keywords',
     ) as Record<string, unknown>;
     const node: FlowNode = {
@@ -928,12 +969,12 @@ class PlaybookImporter {
       key,
       type: 'task',
       title,
-      intent: `Runs ${inc.file} as include_tasks (${inc.dynamic})`,
+      intent: `Runs ${inc.file} as include_tasks${pasted ? '' : ` (${inc.dynamic})`}`,
       status: 'implemented',
       impl: {
         kind: 'module',
         ref: 'ansible.builtin.include_tasks',
-        params: { file: fromRoot(inc.path ?? inc.file) },
+        params: { file: pasted ? inc.file : fromRoot(inc.path ?? inc.file) },
         ...(Object.keys(keywords).length ? { keywords } : {}),
       },
       ...(inc.tags.length ? { settings: { tags: [...new Set(inc.tags)] } } : {}),
@@ -941,6 +982,10 @@ class PlaybookImporter {
     };
     this.info(node, level);
     this.place(level, node);
+    if (pasted) {
+      if (!inc.file.startsWith('/')) this.relative.push(`${inc.file} (${key})`);
+      return;
+    }
     this.notes.push(
       `${key}: ${inc.file} runs as include_tasks because ${inc.dynamic}; its tasks are not steps of the flow.`,
     );
@@ -1140,6 +1185,13 @@ class PlaybookImporter {
         else if (given.has(name)) this.addInput(step.node, name, undefined, 'any');
         else if (name in this.inputs)
           this.addInput(step.node, name, `flow.${name}`, this.inputs[name]?.type ?? 'any');
+        else if (Object.hasOwn(this.opts.pasted?.flowInputs ?? {}, name))
+          this.addInput(
+            step.node,
+            name,
+            `flow.${name}`,
+            this.opts.pasted?.flowInputs[name]?.type ?? 'any',
+          );
         else this.unknownReads.add(name);
       }
       // The play's own value, for a host nothing gave another one.
@@ -1249,7 +1301,8 @@ class PlaybookImporter {
 }
 
 /** Steps that run a file the import does not look into. */
-const OPAQUE = /(^|\.)(win_)?(template|include_tasks|import_tasks|include_role|import_role)$/;
+export const OPAQUE =
+  /(^|\.)(win_)?(template|include_tasks|import_tasks|include_role|import_role)$/;
 
 /** Whether a play may read a variable: its name is somewhere in it, or it runs files not seen here. */
 function mentions(play: PlayForm, name: string, value: unknown): boolean {
