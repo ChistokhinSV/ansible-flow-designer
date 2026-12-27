@@ -128,9 +128,9 @@ describe('what a run proves of each host', () => {
   });
 
   it('a rollback whose hosts leave its subflow as failed reads by how it went itself', () => {
-    // AFD-499: both ports of the rollback lead out by failed_hosts, so into one group. From the
-    // recording of rolling-rollback, with the group its hosts leave by put in place: needs a
-    // recording of its own.
+    // AFD-499: both ports of the rollback lead out by failed_hosts, so into one group. Two runs of it
+    // are recorded (rolling-rollback-out, rolling-rollback-failed-out); this has batches of two, and
+    // a host lost inside the rollback.
     const c = structuredClone(named('rolling-rollback'));
     const batches = c.doc.nodes.find((n) => n.key === 'batches');
     const undo = batches?.subflow?.nodes?.find((n) => n.key === 'undo');
