@@ -211,6 +211,11 @@ class PlaybookImporter {
       this.notes.push(
         `Read but not set in the playbook (inventory, role defaults or extra vars): ${[...this.unknownReads].sort().join(', ')}. The banner shows them as unknown variables; those set at run time outside the flow (AWX or Kestra extra vars, a caller) go into flow.external_vars (update_flow).`,
       );
+    const never = [...walkNodes(top.nodes)].filter((n) => n.settings?.tags?.includes('never'));
+    if (never.length)
+      this.notes.push(
+        `Tagged never, so Ansible skips ${never.length === 1 ? 'this step' : 'these steps'} and nothing behind ${never.length === 1 ? 'it' : 'them'} runs: ${never.map((n) => n.title).join(', ')}. Take the tag off to run ${never.length === 1 ? 'it' : 'them'}, or disable ${never.length === 1 ? 'it' : 'them'} to pass ${never.length === 1 ? 'it' : 'them'} by.`,
+      );
     // What each step looks like as imported: a re-import tells the designer's edits by it.
     for (const n of walkNodes(top.nodes)) if (n.origin) n.origin.design = stepDesign(n);
     const doc = importedFlow(

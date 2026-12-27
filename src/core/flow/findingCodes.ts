@@ -283,6 +283,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates.',
     fix: 'Bind the script on a task, upgrade the flow format, name it by its path from the repository root (scripts/check.py), and pass values as inputs: the script reads them as JSON from AFD_INPUT.',
   },
+  'tag-never': {
+    meaning:
+      'A step has the tag never: Ansible skips it unless a run asks for the tag, which a flow run does not. Its hosts go no further, so nothing behind it runs, and the run still ends without an error.',
+    fix: 'Take never out of settings.tags to run the step, or disable the step (disabled: true) to pass it by.',
+  },
   'module-cannot-run': {
     meaning:
       'A module step names an action that cannot run as one: include_role and the removed include end the run before its first step, import_playbook fails on every host.',

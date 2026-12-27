@@ -642,6 +642,15 @@ function checkNodes(model: FlowModel, add: (f: Finding) => void): void {
         });
       }
     }
+    // AFD-494: such a step is a play Ansible skips whole, with the tasks that send its hosts on.
+    if (!hasInner && Array.isArray(node.settings?.tags) && node.settings.tags.includes('never'))
+      add({
+        code: 'tag-never',
+        severity: 'warning',
+        message: `${label(node)} has the tag "never": Ansible skips it, and its hosts go no further, so the steps behind it do not run and the run still ends without an error. Take the tag off, or disable the step to pass it by`,
+        path: [...path, 'settings', 'tags'],
+        node: node.id,
+      });
     if (node.type === 'approval') checkApprovalSplit(model, node, level, path, add);
     checkEnginePorts(node, path, hasInner, add);
   }

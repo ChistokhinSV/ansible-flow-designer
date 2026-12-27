@@ -1041,6 +1041,8 @@ class Reader {
           'block',
         );
         inner = isMapping(args.apply) ? narrow(base, args.apply as PlainMap, 'block') : base;
+        // AFD-494: an include Ansible skips never runs its file, so its steps are skipped too.
+        if (asList(raw.tags).includes('never')) inner = narrow(inner, { tags: ['never'] }, 'block');
         if (raw.when !== undefined)
           form.when = (Array.isArray(raw.when) ? raw.when : [raw.when]).map((w) =>
             toValue(w as Plain),
