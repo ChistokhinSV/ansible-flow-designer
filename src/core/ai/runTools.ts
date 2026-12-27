@@ -683,6 +683,8 @@ export interface RunPreflight {
   unchecked: string[];
   /** AFD-416: steps that read what a script step prints, which a check run leaves unset. */
   scriptReads?: string[];
+  /** AFD-494: steps whose module cannot run (`stops`) or that may not exist (`doubts`). */
+  modules?: { stops: string[]; doubts: string[] };
   /** The code does not generate: why. */
   generateError?: string;
   /** The part of the flow a run ran, as its view says it after the run. */
@@ -698,6 +700,7 @@ export interface RunPreflight {
 export function blockers(p: RunPreflight, s: AgentRunSettings, vaultReadable: boolean): string[] {
   const out: string[] = [];
   if (p.generateError) out.push(`The flow does not generate: ${p.generateError}`);
+  out.push(...(p.modules?.stops ?? []));
   if (p.partialError) out.push(`partial: ${p.partialError}`);
   out.push(...p.inputProblems);
   if (p.missing.length)
@@ -778,13 +781,14 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
     lines.push(
       `Warning: a check run skips scripts, so these steps fail reading their outputs: ${p.scriptReads.join(', ')}. Give the input a default.`,
     );
+  for (const m of p.modules?.doubts ?? []) lines.push(`Warning: ${m}`);
   const stop = blockers(p, s, vaultReadable);
   lines.push(
     stop.length
       ? `In the way:\n${stop.map((x) => `- ${x}`).join('\n')}`
       : // AFD-418: not "nothing" right under a warning.
         // AFD-486: nor over steps that may change hosts in the check.
-        `${p.scriptReads?.length ? 'Nothing else in the way (mind the warning above)' : p.unchecked.length ? 'Nothing found in the way (mind what is not known above; tell the user before running)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
+        `${p.scriptReads?.length || p.modules?.doubts.length ? 'Nothing else in the way (mind the warning above)' : p.unchecked.length ? 'Nothing found in the way (mind what is not known above; tell the user before running)' : 'Nothing in the way'}: flow_run_launch runs it in check mode (debug: true to pause and look at variables).`,
   );
   lines.push(
     `Limits: a run stops after ${s.runMinutes} minutes, a pause nobody answers after ${RUN_LIMITS.pauseS / 60}.`,

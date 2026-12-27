@@ -283,6 +283,16 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates.',
     fix: 'Bind the script on a task, upgrade the flow format, name it by its path from the repository root (scripts/check.py), and pass values as inputs: the script reads them as JSON from AFD_INPUT.',
   },
+  'module-cannot-run': {
+    meaning:
+      'A module step names an action that cannot run as one: include_role and the removed include end the run before its first step, import_playbook fails on every host.',
+    fix: 'Bind the role (kind role) or the playbook (kind playbook) itself; for a task file use ansible.builtin.include_tasks.',
+  },
+  'module-unknown': {
+    meaning:
+      "The step's module is not one of Ansible's own, though its name says so (ansible.builtin.shel), or it is a letter away from one. Where the environment has no such module, the run ends before its first step.",
+    fix: 'Correct the name, or write the full name with its collection (community.docker.docker_container).',
+  },
   'binding-playbook-dir': {
     meaning:
       "A binding reads playbook_dir. Generated plays run from the flow's generated/ folder, so paths next to the source playbook are not found there.",

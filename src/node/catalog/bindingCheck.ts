@@ -2,6 +2,7 @@
 // bound module. Runs only with a loaded index; the pure checks live in core/flow/validate.
 import { documentedOptions, takesFreeKeys } from '../../core/catalog/freeKeys';
 import { buildModel } from '../../core/flow/model';
+import { moduleProblem } from '../../core/flow/moduleCheck';
 import type { FlowDocument } from '../../core/flow/types';
 import type { Finding } from '../../core/flow/validate';
 import type { CatalogIndex } from './catalogIndex';
@@ -23,7 +24,8 @@ export function checkBindings(
     if (!r.found) {
       if (r.removed)
         add('binding-removed', 'error', `${who}: ${impl.ref} was removed: ${r.removed}`);
-      else
+      // AFD-494: validateFlow says it of a name that is wrong everywhere, with what to write.
+      else if (!moduleProblem(impl))
         add(
           'binding-not-in-ee',
           'warning',

@@ -17,6 +17,7 @@ import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
+import { nodeModuleProblem } from './moduleCheck';
 import {
   handlersNotifiedBy,
   notifiersOf,
@@ -1292,6 +1293,16 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkSettings(node, path, add);
     checkPlaybookDir(node, path, add);
     checkScript(model, node, path, add);
+    const wrong = nodeModuleProblem(model, node.id);
+    if (wrong)
+      add({
+        code: wrong.code,
+        severity: wrong.severity,
+        message: `${label(node)}: ${wrong.problem}`,
+        path: [...path, 'impl', 'ref'],
+        node: node.id,
+        fix: wrong.fix,
+      });
     checkNotify(model, node, level, path, add);
     // AFD-273: who decides is a question only an approval asks.
     if (node.approval && node.type !== 'approval')
