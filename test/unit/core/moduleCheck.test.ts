@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { blockers, checkText } from '../../../src/core/ai/runTools';
+import { moduleProblem } from '../../../src/core/flow/moduleCheck';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { BUILTIN_MODULES } from '../../../src/core/import/builtins';
@@ -47,8 +48,11 @@ describe('the module of a step', () => {
   it('says nothing of modules that run, or that only a catalog can know', () => {
     for (const m of BUILTIN_MODULES)
       if (!['include_role', 'import_playbook'].includes(m)) {
-        expect([m, said(`ansible.builtin.${m}`)]).toEqual([m, []]);
-        expect([m, said(m)]).toEqual([m, []]);
+        expect([m, moduleProblem({ kind: 'module', ref: `ansible.builtin.${m}` })]).toEqual([
+          m,
+          undefined,
+        ]);
+        expect([m, moduleProblem({ kind: 'module', ref: m })]).toEqual([m, undefined]);
       }
     for (const ref of [
       'ansible.builtin.yum',
