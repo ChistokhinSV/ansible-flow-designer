@@ -809,6 +809,19 @@ export async function runTool(io: FlowIO, name: string, input: unknown): Promise
   };
 }
 
+/**
+ * AFD-494: a URL as a path (`file:///repo/a.flow.yaml`, `vscode-vfs://…`) made a folder named
+ * `file:` in the repository. A drive (`C:/…`) is one letter.
+ */
+function urlPath(args: Record<string, unknown>): string | undefined {
+  for (const name of ['path', 'flow', 'out']) {
+    const given = args[name];
+    if (typeof given === 'string' && /^\s*[a-z][a-z0-9+.-]+:[\\/]/i.test(given))
+      return `${name} is a URL (${given.trim()}): nothing was read or written. Give a file path, relative to the repository (flows/upgrade/upgrade.flow.yaml) or absolute`;
+  }
+  return undefined;
+}
+
 async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolResult> {
   let args = (input && typeof input === 'object' ? input : {}) as Record<string, never>;
   // AFD-209: source_outline calls the flow it will write `flow` (its `path` is the playbook); an
@@ -816,6 +829,8 @@ async function runOne(io: FlowIO, name: string, input: unknown): Promise<ToolRes
   const named = args as Record<string, unknown>;
   if (name !== 'source_outline' && named.path === undefined && typeof named.flow === 'string')
     args = { ...named, path: named.flow } as unknown as Record<string, never>;
+  const url = urlPath(named);
+  if (url) return fail(url);
   // AFD-398: the run tools read the flow themselves and answer with their own words.
   if (isRunTool(name)) return io.runs ? io.runs.call(name, args) : fail(NOT_HERE);
   // AFD-416, AFD-418: a mistyped argument (expected for expect, layuot for layout) is refused by
