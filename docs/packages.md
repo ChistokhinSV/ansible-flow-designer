@@ -781,7 +781,7 @@ import { impactCodes, impactLines, impactOf } from '@ansible-flow/core/run/impac
 const impact = impactOf(doc);
 impactCodes(impact, 'check'); // ['may-change', 'runs-in-check', 'approvals-skipped']
 impactLines(impact, 'check');
-// ['It reports what would change',
+// ['It reports what would change, where a step supports it',
 //  'These steps change devices even in a check: Save the running config',
 //  'No approval wait in a check: its approvals pass by themselves']
 ```

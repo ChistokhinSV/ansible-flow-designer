@@ -224,7 +224,7 @@ describe('AFD-398: before a run', () => {
       checkText(
         preflight({
           impact: [
-            'It reports what would change',
+            'It reports what would change, where a step supports it',
             'These steps change devices even in a check: Save',
           ],
         }),
@@ -232,7 +232,7 @@ describe('AFD-398: before a run', () => {
         false,
       ),
     ).toContain(
-      'What it may change: It reports what would change. These steps change devices even in a check: Save.',
+      'What it may change: It reports what would change, where a step supports it. These steps change devices even in a check: Save.',
     );
   });
 

@@ -164,7 +164,7 @@ export function impactLines(impact: FlowImpact, mode: 'check' | 'real'): string[
       ? 'No step is bound to code yet: a run prints TODO for each step'
       : real
         ? 'It may change the devices'
-        : 'It reports what would change',
+        : 'It reports what would change, where a step supports it',
   ];
   if (!real && impact.runsInCheck.length)
     lines.push(`These steps change devices even in a check: ${titles(impact.runsInCheck)}`);

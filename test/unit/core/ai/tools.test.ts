@@ -10,7 +10,7 @@ import {
   runTool,
   type ToolResult,
 } from '../../../../src/core/ai/handlers';
-import { checkOps, OP_SPECS } from '../../../../src/core/ai/specs';
+import { checkOps, MAX_OPS, OP_SPECS, TOOL_SPECS } from '../../../../src/core/ai/specs';
 import { optionA } from '../../../../src/core/engine/optionA';
 import { flowLayoutProblems } from '../../../../src/core/export/layoutCheck';
 import { scenesOf } from '../../../../src/core/export/scene';
@@ -101,6 +101,22 @@ describe('AI tools', () => {
     expect(named.isError).toBeUndefined();
     expect(named.text).toContain('backup-config.ok_hosts -> push-baseline');
     expect((await call(io, 'flow_validate', { flow: EDGE })).text).toContain('open-fail-port');
+  });
+
+  it('AFD-521: a call with more ops than one call takes writes nothing and says how to split it', async () => {
+    const io = memoryIO();
+    const before = io.files.get(EDGE);
+    const ops = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ op: 'add_node', type: 'task', title: `Step ${i}` }));
+    const r = await call(io, 'flow_edit', { path: EDGE, ops: ops(MAX_OPS + 1) });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/101 ops; one call takes at most 100\. Split them/);
+    expect(r.text).toContain('Nothing was written');
+    expect(io.files.get(EDGE)).toBe(before);
+    expect(checkOps(ops(MAX_OPS))).toEqual([]);
+    // The assistant reads the same number before it calls.
+    const edit = TOOL_SPECS.find((t) => t.name === 'flow_edit');
+    expect(JSON.stringify(edit?.inputSchema)).toContain(`at most ${MAX_OPS} in one call`);
   });
 
   it('AFD-454: an undo set by the ops is what Rollback builds its step from; a step without one gets a note', async () => {

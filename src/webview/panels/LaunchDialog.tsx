@@ -204,7 +204,7 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
             ? `${real ? 'Not check mode' : 'Check mode'}. ${impactLines(impactOf(flowDoc), real ? 'real' : 'check').join('. ')}.`
             : real
               ? 'Not check mode: bound steps change the devices.'
-              : 'Check mode: bound steps report what they would change; steps set to run even in a check change hosts.'}{' '}
+              : 'Check mode: bound steps report what they would change, where they support it; steps set to run even in a check change hosts.'}{' '}
         </p>
         <p className="muted afd-launch-where">
           Runs in: <span data-launch-environment>{plan.environment}</span>{' '}
