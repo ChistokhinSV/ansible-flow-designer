@@ -102,3 +102,36 @@ describe('host patterns (R1T8-1)', () => {
     expect(parseInput('host_list', 'web:!h2')).toEqual({ value: ['web:!h2'] });
   });
 });
+
+describe('group names (R1T8-12)', () => {
+  const keys = (a: string, b: string) => {
+    const doc = flow(
+      {
+        [a]: {
+          impl: module,
+          settings: { inventory_target: 'ctl', timeout: '9s' },
+          ports: ['timeout'],
+        },
+        [b]: { impl: module, settings: { timeout: '9s' }, ports: ['timeout'] },
+      } as never,
+      [`start.ok_hosts>${a}`, `${a}.ok_hosts>${b}`, `${b}.ok_hosts>done`],
+    );
+    return { doc, ...build(doc) };
+  };
+
+  it('two steps never fill one group', () => {
+    const { doc, files } = keys('x', 'x-target');
+    const text = files[0]?.text ?? '';
+    // `x` marks its target's timeouts in the name `x-target` gave its own timeout port.
+    expect(text).not.toMatch(/\bflow_x_target_timeout\b/);
+    const own = new Set(
+      text.match(/flow_x_target_[0-9a-f]{6}_timeout|flow_x_[0-9a-f]{6}_target_timeout/g),
+    );
+    expect(own.size).toBe(2);
+    expect(optionA.generate(doc, { source: 'edge.flow.yaml' }).files[0]?.text).toBe(text);
+  });
+
+  it('other names stay as they are', () => {
+    expect(keys('x', 'y').files[0]?.text).not.toMatch(/flow_[xy]_[0-9a-f]{6}_/);
+  });
+});

@@ -17,6 +17,7 @@ import {
   registerName,
 } from '../flow/dataNames';
 import { portAccepted } from '../flow/decisions';
+import { enclosing } from '../flow/dataRefs';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr } from '../flow/jinja';
@@ -135,6 +136,8 @@ class Generator {
   private rollingSub?: Ulid;
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
+  /** R1T8-12: group names two steps would share: each then takes a name of its own. */
+  private readonly clashes: Set<string>;
 
   constructor(
     private readonly doc: FlowDocument,
@@ -144,6 +147,7 @@ class Generator {
     this.model = buildModel(doc);
     this.overrides = effectiveTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
+    this.clashes = this.sharedNames();
   }
 
   /** A play's hosts: without those of a run an end stopped (AFD-460). */
@@ -506,7 +510,40 @@ class Generator {
   }
 
   private group(path: string[], key: string, port: string): string {
-    return `flow_${[...path, key].map(groupPart).join('__')}_${groupPart(port)}`;
+    const step = `flow_${[...path, key].map(groupPart).join('__')}`;
+    const name = `${step}_${groupPart(port)}`;
+    // The port stays last: the debugger reads it there.
+    return this.clashes?.has(name)
+      ? `${step}_${checksum([...path, key].join('/')).slice(-6)}_${groupPart(port)}`
+      : name;
+  }
+
+  /**
+   * R1T8-12: `-` and `_` are one character in a group name, so step `x` (its `target_timeout`) and
+   * step `x-target` (its `timeout`) would fill one group, and each host of it take both ways.
+   */
+  private sharedNames(): Set<string> {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const { node, level } of this.model.nodes.values()) {
+      const path = enclosing(this.model, level)
+        .reverse()
+        .map((n) => n.key);
+      const settings = node.settings ?? {};
+      const parts = new Set(portsFor(node).flatMap((p) => (p.direction === 'out' ? p.name : [])));
+      if (this.overrides.has(node.id))
+        for (const p of ['arriving', 'target_done', 'target_failed', 'target_timeout'])
+          parts.add(p);
+      if (node.type === 'approval') parts.add('waiting');
+      if (node.type === 'decision') parts.add('condition_error');
+      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable');
+      if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
+      for (const part of parts) {
+        const name = this.group(path, node.key, part);
+        (seen.has(name) ? twice : seen).add(name);
+      }
+    }
+    return twice;
   }
 
   /**
