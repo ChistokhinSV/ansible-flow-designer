@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import { dirname, relative, resolve } from 'node:path';
 import type { MergeSide } from '../core/flow/merge';
+import { lostComments, lostWords } from '../core/flow/mergeComments';
 import { writeMergedFlow } from '../core/flow/mergeText';
 import type { MergeView } from '../core/protocol';
 import {
@@ -27,6 +28,8 @@ export interface WaitingMerge {
   gitDir: string;
   file: string;
   state: MergeState;
+  /** The choices before the last one: a file that still says those takes the new merge whole. */
+  before?: MergeState['choices'];
 }
 
 /** The merge waiting for the flow at `fsPath`, if git left one. */
@@ -58,10 +61,15 @@ export function mergeView(w: WaitingMerge, current: string): { view: MergeView; 
     broken: merged.broken,
   };
   // Written over the file as it is now (its comments and formatting stay); the merge decides the
-  // content, so a choice can be changed back.
+  // content, so a choice can be changed back. A file nobody edited since takes the merge as it is,
+  // with the comments of the side chosen.
   let text: string | undefined;
   try {
-    text = writeMergedFlow(current, merged.merge.doc);
+    const last = w.before && mergeFlowTexts(base, ours, theirs, w.before);
+    text =
+      last?.kind === 'merged' && last.text === current
+        ? merged.text
+        : writeMergedFlow(current, merged.merge.doc);
   } catch {
     text = undefined;
   }
@@ -69,9 +77,14 @@ export function mergeView(w: WaitingMerge, current: string): { view: MergeView; 
 }
 
 export function choose(w: WaitingMerge, id: string, side: MergeSide): void {
+  w.before = w.state.choices;
   w.state = { ...w.state, choices: { ...w.state.choices, [id]: side } };
   writeMergeState(w.gitDir, w.state);
 }
+
+/** Comments of either side that `text`, the merge as it is finished, does not have. */
+export const missingComments = (w: WaitingMerge, text: string): string[] =>
+  lostComments(w.state.base, w.state.ours, w.state.theirs, text).map(lostWords);
 
 /** The merge is done: its state goes, and git takes the file as merged. */
 export async function finish(w: WaitingMerge): Promise<void> {

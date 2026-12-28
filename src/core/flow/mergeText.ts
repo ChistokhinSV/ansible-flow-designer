@@ -25,6 +25,12 @@ function sorted(v: unknown): unknown {
   return isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sorted(x)])) : v;
 }
 
+/** Whether a flow's text says exactly `doc`, whatever the order of its lists of steps and wires. */
+export function saysSame(text: string, doc: FlowDocument): boolean {
+  const { doc: read, errors } = parseYaml(text);
+  return !errors.length && same(sorted(read.toJS()), sorted(doc));
+}
+
 /**
  * `text` (ours) rewritten to say `doc`. `known`: earlier texts of the flow; one that says exactly
  * `doc` is the answer as it was written. Undo takes back the edit then, and not only what it said

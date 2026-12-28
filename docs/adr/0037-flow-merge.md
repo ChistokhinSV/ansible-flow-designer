@@ -24,6 +24,15 @@
 - **Written over ours's text** with byte-preserving edits (`core/flow/mergeText.ts`): steps, wires
   and notes matched by ID in their lists, anything else replaced where it differs. Comments,
   quoting and order stay.
+- **Comments and formatting of both sides** (`core/flow/mergeComments.ts`): the merged flow is
+  written over each of the three texts. They then say one flow and differ only in how it is written,
+  so their lines are merged as text; the result is taken only if it still says that flow. Where both
+  wrote on the same lines ours stay, with theirs's comments put to them. Comments without a place
+  (their step is gone) are listed. A file only one side touched is taken byte for byte.
+- **A copy of a shared subflow is one thing** (`core/flow/mergeCopies.ts`): the same version on both
+  sides is one copy, two versions are one conflict. Update derives the copy's inner IDs from the
+  copy's ID and the source's, so both sides get the same steps; copies made before have IDs of their
+  own, and the merge matches their steps by key.
 - **A git merge driver** (`dist/afd-merge.js`, `src/cli/merge.ts`), put into a repository by Set
   Up Flow Merging (with `.gitattributes` and this clone's `git config`; git settings are per
   clone). On a conflict it writes the flow with ours at each conflict, no text markers, keeps the
