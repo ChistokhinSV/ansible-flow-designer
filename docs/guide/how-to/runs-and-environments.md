@@ -219,7 +219,7 @@ The view and the inventory's files stay together:
   backups there (`inventory_ignore_extensions` in `ansible.cfg` changes which).
 - **Names** are those Ansible gives: `sw-01:2222` and `"sw-01"` in a file are the host `sw-01`, and
   the port shows as its `ansible_port`. A rename keeps the port. A name YAML reads as a number, a
-  date or yes and no (`10:`) is an error in Problems: Ansible refuses the file until it stands in
+  date or yes and no (`10:`) is listed as a problem: Ansible refuses the file until it stands in
   quotes (`"10":`).
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
