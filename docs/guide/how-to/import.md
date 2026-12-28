@@ -193,20 +193,20 @@ top-down at every level; its description shows where it came from.
 
 ### How workflows map
 
-| AWX                                                                   | Flow                                                                                                        |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| job template node                                                     | a subflow of its playbook's steps when the playbook is here; else a step bound to the playbook, a **draft** |
-| node limit, tags, extra data, machine credential, EE, become, timeout | settings of the node; extra data and become reach each step of an imported playbook                         |
-| nested workflow                                                       | a subflow                                                                                                   |
-| approval                                                              | an approval, with its timeout                                                                               |
-| project or inventory sync                                             | a draft task                                                                                                |
-| `success` / `failure` edge                                            | `ok_hosts` / `failed_hosts`                                                                                 |
-| `always` edge                                                         | both `ok_hosts` and `failed_hosts` (AWX counts it as a failure handler)                                     |
-| `failure` or `always` edge of a job that stays a whole playbook       | the same wire, with an error in Problems and a note: Ansible cannot send hosts on that failed in a playbook |
-| several children                                                      | a parallel node; several roots start in parallel                                                            |
-| convergence "all"                                                     | a join; AWX runs the node only when all its parents ran, see below                                          |
-| a failure with no AWX path                                            | an open fail port: the banner shows what AWX would fail on                                                  |
-| survey questions, extra vars                                          | flow inputs; passwords, `$encrypted$` values and secret-looking names by name only                          |
+| AWX                                                                   | Flow                                                                                                         |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| job template node                                                     | a subflow of its playbook's steps when the playbook is here; else a step bound to the playbook, a **draft**  |
+| node limit, tags, extra data, machine credential, EE, become, timeout | settings of the node; extra data and become reach each step of an imported playbook                          |
+| nested workflow                                                       | a subflow                                                                                                    |
+| approval                                                              | an approval, with its timeout                                                                                |
+| project or inventory sync                                             | a draft task                                                                                                 |
+| `success` / `failure` edge                                            | `ok_hosts` / `failed_hosts`                                                                                  |
+| `always` edge                                                         | both `ok_hosts` and `failed_hosts` (AWX counts it as a failure handler)                                      |
+| `failure` or `always` edge of a job that stays a whole playbook       | the same wire, with a warning in Problems and a note: Ansible cannot send hosts on that failed in a playbook |
+| several children                                                      | a parallel node; several roots start in parallel                                                             |
+| convergence "all"                                                     | a join; AWX runs the node only when all its parents ran, see below                                           |
+| a failure with no AWX path                                            | an open fail port: the banner shows what AWX would fail on                                                   |
+| survey questions, extra vars                                          | flow inputs; passwords, `$encrypted$` values and secret-looking names by name only                           |
 
 **Convergence "all"** in AWX means every parent ran and took an edge to the node; a parent that did
 not run keeps the node from running. A join here asks for the branches a host took. Where the two

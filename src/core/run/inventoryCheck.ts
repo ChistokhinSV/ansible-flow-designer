@@ -6,7 +6,8 @@
 export const WANTED_FILE = 'wanted.json';
 
 export interface InventorySaid {
-  unread: { file: string; reason: string }[];
+  /** `folder`: the file is one of an inventory folder, so it can be taken out of the inventory. */
+  unread: { file: string; reason: string; folder?: boolean }[];
   missing: string[];
 }
 
@@ -27,11 +28,15 @@ export function inventorySaid(events: string): InventorySaid {
   return out;
 }
 
+/** R3T7-2: the way out for a file that is no inventory and lies in an inventory folder. */
+const WAY_OUT =
+  'If it lists no hosts, move it out of the inventory folder, or give it an ending Ansible skips, such as .bak';
+
 /** Why a run whose inventory was not read to its end does not start. */
 export function unreadWords(unread: InventorySaid['unread']): string {
   const [first] = unread;
   const more = unread.length > 1 ? ` (${unread.length - 1} more could not be read)` : '';
-  return `Ansible could not read the inventory ${first?.file} to its end, so hosts may be missing from it${more}: ${first?.reason}`;
+  return `Ansible could not read the inventory ${first?.file} to its end, so hosts may be missing from it${more}: ${first?.folder ? `${first.reason.replace(/[.\s]+$/, '')}. ${WAY_OUT}` : first?.reason}`;
 }
 
 /** "Not in the inventory, so nothing ran there: fw-09, sw-edge-07". */

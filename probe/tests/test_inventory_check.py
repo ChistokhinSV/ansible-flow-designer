@@ -73,7 +73,11 @@ def run(image: str, files: dict[str, str], wanted: list[str] | None = None):
 def test_a_file_cut_short_starts_nothing(image: str) -> None:
     rc, ran, said, output = run(image, {"inv/hosts.yml": TYPO, "inv/more.ini": "sw-edge-09\n"})
     assert (rc, ran) == (4, 0)
-    assert said["unread"] == [{"file": "inv/hosts.yml", "reason": RANGE}]
+    assert said["unread"] == [{"file": "inv/hosts.yml", "reason": RANGE, "folder": True}]
+    assert "give it an ending Ansible skips, such as .bak" in output
+    # The way out the message names is one.
+    rc, ran, said, _ = run(image, {"inv/hosts.yml.bak": TYPO, "inv/more.ini": "sw-edge-09\n"})
+    assert (rc, ran, said) == (0, 1, {})
     assert "Not started: Ansible could not read the inventory inv/hosts.yml to its end" in output
 
 

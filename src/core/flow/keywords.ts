@@ -112,10 +112,47 @@ const ROLE_PART = /^(tasks|vars|defaults|handlers)_from$/;
  */
 export function bindingPlace(key: string, part = 'impl'): string | undefined {
   if (SETTINGS.includes(key)) return `settings.${key}`;
-  if (ROLE_PART.test(key))
-    return `a module binding of ansible.builtin.include_role with params name and ${key}`;
+  if (ROLE_PART.test(key)) return `${part}.params.${key}, beside the role's variables`;
   const place = strayPlace(key);
   return part === 'undo' ? place?.replace(/\bimpl\b/g, part) : place;
+}
+
+/**
+ * R3T7-2: keywords a step does without and still does its work, or fails where everybody sees it.
+ * Flows that hold one ran before anybody looked for them, so it is a warning.
+ */
+const DOES_WITHOUT: ReadonlySet<string> = new Set([
+  'name',
+  'tags',
+  'register',
+  'timeout',
+  'retries',
+  'delay',
+  'become',
+  'become_user',
+  'become_method',
+  'become_flags',
+  'become_exe',
+  'changed_when',
+  'ignore_errors',
+  'ignore_unreachable',
+  'debugger',
+  'async',
+  'poll',
+  'collections',
+  'execution_environment',
+]);
+
+/**
+ * Whether a keyword in a place nothing reads makes the step run otherwise than written, unseen: on
+ * other hosts, on all at once, for real in a check, with a secret in the output, or as a success.
+ */
+export function lostKeyword(key: string, value: unknown): boolean {
+  // A step tagged never was meant to wait until it is asked for.
+  if (key === 'tags') return [value].flat().includes('never');
+  // diff: false can keep a secret out of the output.
+  if (key === 'diff') return value !== true;
+  return !DOES_WITHOUT.has(key);
 }
 
 /**

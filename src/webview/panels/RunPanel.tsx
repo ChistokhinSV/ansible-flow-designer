@@ -230,7 +230,7 @@ function statusOf(
     ? ` · ${failedWords(failed, run.summary ? unreachableFailed(run.summary) : 0)}`
     : '';
   const label = run.awx ? `${run.awx.status} · exit ${run.rc}${hosts}` : `exit ${run.rc}${hosts}`;
-  return { label, tone: ok ? 'ok' : 'warn', ...lacks };
+  return { label, tone: ok ? 'ok' : 'warn', ...lacks, ...(run.error ? { why: run.error } : {}) };
 }
 
 function OpenRun({ run }: { run: RunView }) {

@@ -110,7 +110,7 @@ def syntax_check(
     }
 
 
-def _unread(inv: Any, loader: Any) -> list[dict[str, str]]:
+def _unread(inv: Any, loader: Any) -> list[dict[str, Any]]:
     """The inventory files a run would refuse, not read to their end: the same check as the run's
     own (callback_plugins/afd_inventory.py). A vaulted file is left to the run: its password is
     asked for then."""
@@ -127,7 +127,11 @@ def _unread(inv: Any, loader: Any) -> list[dict[str, str]]:
         spec.loader.exec_module(check)
         said = list(getattr(Display(), "_warns", None) or [])
         found = [
-            {"file": check._shown(p), "reason": check.reason_of(p, said)}
+            {
+                "file": check._shown(p),
+                "reason": check.reason_of(p, said),
+                **({"folder": True} if check.in_folder(p, inv) else {}),
+            }
             for p in check.unread_sources(inv, loader)
         ]
     except Exception:  # noqa: BLE001 - the run checks again: only the word before it is missing

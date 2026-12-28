@@ -1561,7 +1561,7 @@ function updateNode(
         'no-binding',
         'Task keywords need a module or role binding: bind the node first',
       );
-    const keywords = patch.keywords && Object.keys(patch.keywords).length ? patch.keywords : null;
+    const keywords = keptKeywords(patch.keywords);
     if (keywords) tx.apply((f) => setIn(f, [...path, 'impl', 'keywords'], keywords as YamlValue));
     else if (impl.keywords) tx.apply((f) => deleteKey(f, [...path, 'impl'], 'keywords'));
   }
@@ -1857,14 +1857,22 @@ function setPortEnabled(
   else tx.apply((f) => removeItem(f, [...path, 'ports'], index));
 }
 
+/** R3T7-6: a keyword set to null is one taken off, not one with the value null. */
+function keptKeywords(
+  keywords: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | undefined {
+  const kept = Object.entries(keywords ?? {}).filter(([, v]) => v !== null && v !== undefined);
+  return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
 /** The binding as stored: fields in data-model order, empty params and register left out. */
 function implValue(impl: ImplBinding): YamlValue {
   const out: Record<string, YamlValue> = { kind: impl.kind, ref: impl.ref };
   if (impl.collection_version) out.collection_version = impl.collection_version;
   if (impl.params && Object.keys(impl.params).length > 0) out.params = impl.params as YamlValue;
   if (impl.register) out.register = impl.register;
-  if (impl.keywords && Object.keys(impl.keywords).length > 0)
-    out.keywords = impl.keywords as YamlValue;
+  const keywords = keptKeywords(impl.keywords);
+  if (keywords) out.keywords = keywords as YamlValue;
   return out;
 }
 

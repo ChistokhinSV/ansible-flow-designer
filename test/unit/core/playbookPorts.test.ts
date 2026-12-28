@@ -2,6 +2,7 @@
 // never ran, while validation, the simulator and the Ansible check of scenarios all said it would.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { engineFor } from '../../../src/core/engine/engines';
 import { completeIds } from '../../../src/core/flow/completeIds';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
@@ -56,11 +57,16 @@ const idOf = (doc: FlowDocument, key: string) =>
   [...buildModel(doc).nodes.values()].find((n) => n.node.key === key)?.node.id as string;
 
 describe('the ports of a playbook step', () => {
-  it('a recovery behind failed_hosts, unreachable, timeout or always is an error', () => {
+  it('R3T7-2: a recovery behind failed_hosts, unreachable, timeout or always is a warning', () => {
     const doc = flow(`${change()}\n${recover}`, WIRED);
-    expect(found(doc)).toEqual(['error failed_hosts']);
+    expect(found(doc)).toEqual(['warning failed_hosts']);
     const finding = validateFlow(doc).findings.find((f) => f.code === 'playbook-port-unroutable');
-    expect(finding?.message).toContain('Recover');
+    expect(finding?.message).toMatch(/"Recover" never runs by this wire: the run stops there/);
+    // Nightly jobs ran with it: nothing refuses the flow, and its code is made.
+    expect(validateFlow(doc).findings.filter((f) => f.severity === 'error')).toEqual([]);
+    const made = engineFor(doc).generate(doc, { source: 'change.flow.yaml' });
+    expect(made.ok).toBe(true);
+    expect(made.files[0]?.text).toContain('playbooks/change.yml');
     for (const port of ['unreachable', 'timeout', 'always'])
       expect(
         found(
@@ -70,7 +76,7 @@ describe('the ports of a playbook step', () => {
             'recover.ok_hosts -> rolled',
           ]),
         ),
-      ).toEqual([`error ${port}`]);
+      ).toEqual([`warning ${port}`]);
     // Never built for any step: its own problem says so.
     expect(
       found(
@@ -111,7 +117,7 @@ describe('the ports of a playbook step', () => {
       `${sub}\n${recover}`,
       WIRED.map((w) => w.replace('change', 'stage')),
     );
-    expect(found(doc)).toEqual(['error failed_hosts']);
+    expect(found(doc)).toEqual(['warning failed_hosts']);
   });
 
   it('says nothing for a module, a role, or a playbook on an inventory_target', () => {

@@ -215,9 +215,9 @@ describe('workflow job nodes with a playbook in the repository', () => {
       playbooks: await playbooks(PRECHECKS),
     });
     const { findings, ok, text } = check(r.doc);
-    // R2T7-2: the jobs that stay whole playbooks lead nowhere when they fail.
+    // R2T7-2: the jobs that stay whole playbooks lead nowhere when they fail (a warning).
     const errors = findings.filter((f) => f.severity === 'error');
-    expect([...new Set(errors.map((f) => f.code))]).toEqual(['playbook-port-unroutable']);
+    expect(errors).toEqual([]);
     expect(ok).toBe(true);
     expect(text).not.toContain('vault_password: x');
     const sub = node(r.doc, job.identifier);

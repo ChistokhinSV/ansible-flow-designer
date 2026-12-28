@@ -453,6 +453,25 @@ describe('a run whose inventory lacks hosts', () => {
       'Not started: Ansible could not read the inventory hosts.yml to its end, so hosts may be missing from it: host range must be begin:end',
     );
     expect(done.summary).toBeUndefined();
+    // One of a folder that is no inventory at all: the way out is named.
+    const paper = [{ file: 'inv/contacts.yml', reason: 'found a tab.', folder: true }];
+    const papers = writesEvents(said({ unread: paper }), 4);
+    const stopped = await runFlow(request(), { report: () => undefined, execute: papers.execute });
+    expect(stopped.error).toMatch(
+      /: found a tab\. If it lists no hosts, move it out of the inventory folder, or give it an ending Ansible skips, such as \.bak$/,
+    );
+  });
+
+  it('R3T7-6: says that nothing ran, and names the vault password when one was given', async () => {
+    const start = `${JSON.stringify({ event: 'run', ts: 1 })}\n`;
+    const none = async (more: Partial<RunFlowRequest>, rc = 4) =>
+      runFlow(request(more), { report: () => undefined, execute: writesEvents(start, rc).execute });
+    const wrong = await none({ vaultPassword: 'not-this-one' });
+    expect(wrong.error).toMatch(/^Nothing ran: Ansible stopped before the first step \(exit 4\)/);
+    expect(wrong.error).toContain('vault password');
+    expect((await none({})).error).toMatch(/^Nothing ran/);
+    expect((await none({})).error).not.toContain('vault');
+    expect((await none({}, 0)).error).toBeUndefined();
   });
 
   it('did not go well when a host it was started for is not there, though Ansible ends with 0', async () => {

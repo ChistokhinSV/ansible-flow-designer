@@ -107,8 +107,10 @@ describe('AWX workflow → flow', () => {
   it('is a valid flow: schema, no errors, and the text round-trips', () => {
     expect(schema(doc)).toEqual([]);
     const errors = validateFlow(doc).findings.filter((f) => f.severity === 'error');
-    // R2T7-2: its jobs are whole playbooks here, whose failed hosts cannot reach a recovery.
-    expect([...new Set(errors.map((f) => f.code))]).toEqual(['playbook-port-unroutable']);
+    // R2T7-2: its jobs are whole playbooks here, whose failed hosts cannot reach a recovery:
+    // said, not refused (R3T7-2).
+    expect(errors).toEqual([]);
+    expect(validateFlow(doc).findings.map((f) => f.code)).toContain('playbook-port-unroutable');
     expect(result.notes.join('\n')).toMatch(
       /"backup" · failed_hosts leads to "rollback", which AWX runs after a failure\. Here .* never runs/,
     );

@@ -22,7 +22,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'binding-field-ignored': {
     meaning:
-      'impl (or undo, or subflow) holds a field nothing reads, such as when or become beside params: the step runs without it.',
+      'impl (or undo, or subflow) holds a field nothing reads, such as when or become beside params: the step runs without it. An error where it then runs otherwise than written, unseen (when, loop, delegate_to, run_once, check_mode, no_log, until, a field that belongs in params); a warning for the others (become, tags, timeout).',
     fix: 'Move it where the message says: task keywords go in impl.keywords, become and tags in settings.',
   },
   'contract-field-ignored': {
@@ -31,7 +31,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'setting-ignored': {
     meaning:
-      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (delegate_to, run_once, when; an error, because the step would run otherwise than written), or a name settings does not have.',
+      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (an error where the step would run otherwise than written, unseen, such as delegate_to, run_once or when; a warning for the others), or a name settings does not have.',
     fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it.',
   },
   'keyword-ignored': {
@@ -91,7 +91,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'playbook-port-unroutable': {
     meaning:
-      'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs.',
+      'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs: the run stops there for that host, and fails. A warning, also in the launch check: the hosts that finish go on.',
     fix: 'Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps.',
   },
   'open-fail-port': {
@@ -248,7 +248,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'from-unresolved': {
     meaning: 'A from: names nothing this node can read.',
-    fix: 'Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow.',
+    fix: "Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow. A step's own result is impl.register.<field> in its outputs (from: impl.register.stdout), not the register's name.",
   },
   'register-collision': {
     meaning:
@@ -449,7 +449,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'join-never-passes': {
     meaning:
-      'An "all" join waits for a branch no host can come by, for example the failed_hosts of a playbook step (its failed hosts stop inside the playbook): the steps behind the join never run.',
+      'An "all" join waits for a branch no host can come by, for example the failed_hosts of a playbook step (its failed hosts stop inside the playbook): the steps behind the join never run. A warning where only failed hosts come to the join.',
     fix: 'Remove the wire that cannot deliver hosts, or set join_mode: any.',
   },
   'join-holds-hosts': {

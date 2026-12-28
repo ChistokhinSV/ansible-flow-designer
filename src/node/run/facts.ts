@@ -23,7 +23,7 @@ interface InventoryFacts {
   hosts: string[];
   unknown: string[];
   /** Inventory files Ansible could not read to their end: the run would not start. */
-  unread?: { file: string; reason: string }[];
+  unread?: { file: string; reason: string; folder?: boolean }[];
   /** Devices of the list whose name Ansible reads as an exclusion or an intersection. */
   misread?: string[];
   prod_groups: string[];

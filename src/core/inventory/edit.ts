@@ -262,6 +262,25 @@ function inName(key: string, host: string, words: readonly string[], file: strin
     : undefined;
 }
 
+/**
+ * R3T7-6: the comments after a group's last line that are the next group's (or the file's): those
+ * after a blank line, and with none those right above the next title. By line.
+ */
+function nextComments(lines: IniLine[], group: string): Set<number> {
+  const out = new Set<number>();
+  for (let end = lines.length; end > 0; end--) {
+    if (lines[end - 1]?.group !== group || lines[end]?.group === group) continue;
+    let from = end;
+    while (from > 0 && !lines[from - 1]?.name && !lines[from - 1]?.header) from--;
+    const tail = lines.slice(from, end);
+    const blank = tail.findIndex((l) => !l.raw.trim());
+    const first = blank >= 0 ? blank + 1 : lines[end] ? 0 : tail.length;
+    if (tail.slice(first).some((l) => l.raw.trim()))
+      for (let i = from + first; i < end; i++) out.add(i);
+  }
+  return out;
+}
+
 function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
   let lines = iniLines(file.text);
   const hostNames = (group?: string) =>
@@ -334,8 +353,11 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
     case 'remove_group': {
       if (!lines.some((l) => l.header && l.group === op.group))
         return { error: `The group ${op.group} is not written in ${file.path}` };
+      const next = nextComments(lines, op.group);
       lines = lines.filter(
-        (l) => l.group !== op.group && !(l.section === 'children' && l.name === op.group),
+        (l, i) =>
+          next.has(i) ||
+          (l.group !== op.group && !(l.section === 'children' && l.name === op.group)),
       );
       break;
     }
