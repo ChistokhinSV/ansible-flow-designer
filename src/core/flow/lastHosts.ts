@@ -42,15 +42,14 @@ export function othersWait(model: FlowModel, id: Ulid): boolean {
   const into = parent
     ? [parent.subflow?.boundary?.in]
     : level.nodes.filter((n) => n?.type === 'start').map((n) => n.id);
-  const past = [
-    ...walk(
-      into.filter((n): n is Ulid => !!n),
-      false,
-      id,
-    ),
-  ].filter(step);
+  const enter = into.filter((n): n is Ulid => !!n);
+  const past = [...walk(enter, false, id)].filter(step);
   const before = walk([id], true);
-  if (past.some((n) => !before.has(n))) return true;
+  // An approval also when it leads here, unless it is the only way: in a run that asks, its hosts
+  // still wait there when this step runs for those that came another way.
+  const waits = (n: Ulid) =>
+    model.nodes.get(n)?.node.type === 'approval' && walk(enter, false, n).has(id);
+  if (past.some((n) => !before.has(n) || waits(n))) return true;
   if (!parent) return false;
   // Hosts that left the subflow before this step, and a step of the level around it.
   const outer = model.nodes.get(parent.id);

@@ -213,6 +213,27 @@ describe('role and task file steps', () => {
     expect(held('[upgrade] upgrade: hosts its code ended')).toEqual(held('[upgrade] upgrade'));
   });
 
+  it('hosts at an approval that leads to the step wait too (R2T1-2)', () => {
+    const gated = (wire: string) =>
+      flow({ precheck: module, approve: { type: 'approval' }, change: role }, [
+        'start.ok_hosts>precheck',
+        'precheck.ok_hosts>approve',
+        wire,
+        'approve.approved>change',
+        'approve.rejected>failed',
+        'change.ok_hosts>done',
+        'change.failed_hosts>failed',
+      ]);
+    const beside = build(gated('precheck.failed_hosts>change'));
+    const plays = beside.plays.filter((p) => p.name === '[change] change');
+    expect(plays.length).toBeGreaterThan(1);
+    for (const p of plays) expect(p.hosts).toContain('localhost');
+    // Behind the approval only, nobody waits there any more.
+    const line = build(gated('precheck.failed_hosts>failed'));
+    for (const p of line.plays.filter((p) => p.name === '[change] change'))
+      expect(p.hosts).not.toContain('localhost');
+  });
+
   it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
     const ends = (doc: FlowDocument) =>
       validateFlow(doc).findings.filter((f) => f.code === 'step-can-end-run');
