@@ -219,8 +219,8 @@ describe('mappings', () => {
       'p.yml',
     );
     expect(node(check(r).doc, 'ping').settings).toEqual({ serial: 2, max_fail_percentage: 0 });
-    expect(r.notes).toContain(
-      'Play "P": serial and max_fail_percentage now apply to each of its steps, not to the play as a whole (any_errors_fatal became max_fail_percentage 0).',
+    expect(r.notes.join()).toContain(
+      'Play "P": serial and max_fail_percentage now apply to each of its steps, not to the play as a whole (any_errors_fatal became max_fail_percentage 0). The playbook took one batch of hosts through all its steps before the next',
     );
   });
 

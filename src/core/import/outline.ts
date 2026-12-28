@@ -204,6 +204,7 @@ function itemLines(items: Item[], ctx: Ctx, indent: string): void {
           ),
           item.tags.length ? `tags ${item.tags.join(',')}` : '',
           item.become ? 'become' : '',
+          item.dropped.length ? `no flow form: ${item.dropped.join(', ')}` : '',
         ].filter(Boolean);
         ctx.lines.push(`${indent}${parts.join(' · ')}`);
         ctx.lines.push(`${indent}   impl: ${compact(roleBinding(item), n, ctx.full)}`);
@@ -232,6 +233,7 @@ function playLines(p: PlayForm, ctx: Ctx, indent: string): void {
     `gather_facts ${p.gatherFacts}`,
     p.become ? 'become' : '',
     p.serial !== undefined ? `serial ${p.serial}` : '',
+    p.batches ? `serial ${p.batches} (a batch goes through all tasks before the next)` : '',
     p.anyErrorsFatal ? 'any_errors_fatal' : '',
     p.maxFailPercentage !== undefined ? `max_fail_percentage ${p.maxFailPercentage}` : '',
     p.collections.length ? `collections ${p.collections.join(',')}` : '',

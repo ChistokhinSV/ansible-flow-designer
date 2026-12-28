@@ -8,6 +8,7 @@ import { templated } from '../flow/jinja';
 import { isAllowedKeyword } from '../flow/keywords';
 import { LOCAL_FILES } from '../flow/localFiles';
 import { builtinFqcn, shortName } from './builtins';
+import { fromRoot } from './paths';
 import {
   type AnsibleConfig,
   basename,
@@ -67,6 +68,8 @@ export interface LocalFile {
   written: string;
   /** Repository path, when found. */
   path?: string;
+  /** Only a run knows where it is: the path begins with a template. */
+  templated?: boolean;
 }
 
 export interface VarsFile {
@@ -106,8 +109,11 @@ export interface IncludeForm {
   tags: string[];
   /** AFD-527: of the play, the block or its `apply`: the tasks of a file not read in run with it. */
   become?: boolean;
+  timeout?: number | string;
   /** What of it has no place in a step that runs the file. */
   dropped?: string[];
+  /** Local files its loop looks for (`with_fileglob`, ...). */
+  files?: LocalFile[];
   /** AFD-187: the include's own vars (they also reach every task read in). */
   vars?: Record<string, unknown>;
   /**
@@ -141,6 +147,8 @@ export interface RoleForm {
   keywords: Record<string, unknown>;
   tags: string[];
   become?: boolean;
+  timeout?: number | string;
+  files?: LocalFile[];
   split?: RoleStep[];
   /** Variables the role registers or sets (read statically), so later steps can read them. */
   outputs: string[];
@@ -184,7 +192,13 @@ export interface PlayForm {
   gatherFacts: boolean;
   gatherParams: Record<string, unknown>;
   become?: boolean;
+  /** What the play hands to every task: the step that gathers its facts runs with it too. */
+  keywords: Record<string, unknown>;
+  timeout?: number | string;
+  ignoreUnreachable?: boolean;
   serial?: string | number;
+  /** `serial` as a list of more than one batch size, as text (`1, 100%`): a flow has no such thing. */
+  batches?: string;
   maxFailPercentage?: number;
   anyErrorsFatal?: boolean;
   collections: string[];
@@ -203,6 +217,8 @@ export interface PlayForm {
   unread: string[];
   /** Variables of the vars/ of roles under `roles:` and import_role: every task of the play sees them. */
   roleVars: Record<string, unknown>;
+  /** Roles Ansible runs once in the play though it is told to more than once. */
+  repeated: string[];
   origin: Origin;
 }
 
@@ -301,6 +317,9 @@ interface Scope {
   tags: string[];
   become?: boolean;
   ignoreUnreachable?: boolean;
+  timeout?: number | string;
+  /** Handlers a block or a static import notifies for the tasks in it that name none. */
+  notify?: string[];
   /** Keywords that have no place, inherited. */
   dropped: string[];
 }
@@ -330,6 +349,15 @@ const INHERITED = new Set([
   'vars',
 ]);
 
+/** Names as Ansible takes them: a comma in a text is a part of the name. */
+const names = (v: unknown): string[] =>
+  v === undefined || v === null
+    ? []
+    : [v]
+        .flat()
+        .map((x) => String(x).trim())
+        .filter(Boolean);
+
 const asList = (v: unknown): string[] =>
   v === undefined || v === null
     ? []
@@ -338,11 +366,13 @@ const asList = (v: unknown): string[] =>
 const asBool = (v: unknown): boolean | undefined =>
   typeof v === 'boolean'
     ? v
-    : typeof v === 'string' && /^(yes|true|on|1)$/i.test(v)
-      ? true
-      : typeof v === 'string' && /^(no|false|off|0)$/i.test(v)
-        ? false
-        : undefined;
+    : v === 1 || v === 0
+      ? v === 1
+      : typeof v === 'string' && /^(yes|true|on|1)$/i.test(v)
+        ? true
+        : typeof v === 'string' && /^(no|false|off|0)$/i.test(v)
+          ? false
+          : undefined;
 
 const asInt = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v)
@@ -357,6 +387,26 @@ const asInt = (v: unknown): number | undefined =>
  */
 const asIntOrTemplate = (v: unknown): number | string | undefined =>
   asInt(v) ?? (templated(v) ? v.trim() : undefined);
+
+/** A share of hosts: `25`, `33.3` or `30%`. */
+const asPercent = (v: unknown): number | undefined => {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(String(v ?? ''));
+  return m ? Number(m[1]) : undefined;
+};
+
+/** Keywords that are there and that the flow cannot read: a template where it has a fixed value. */
+const unreadable = (raw: PlainMap): string[] => [
+  ...['become', 'ignore_unreachable'].flatMap((k) =>
+    raw[k] !== undefined && raw[k] !== null && asBool(raw[k]) === undefined
+      ? [`a templated ${k}`]
+      : [],
+  ),
+  ...(raw.timeout !== undefined &&
+  raw.timeout !== null &&
+  asIntOrTemplate(raw.timeout) === undefined
+    ? ['timeout']
+    : []),
+];
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
 const last = (name: string) => name.split('.').pop();
@@ -411,13 +461,21 @@ function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
     if (raw[k] !== undefined && !(own === 'play' && k === 'vars'))
       keywords[k] = toValue(raw[k] as Plain);
   const dropped = [...parent.dropped];
-  if (own === 'block' && raw.any_errors_fatal !== undefined) dropped.push('any_errors_fatal');
+  if (own === 'block') {
+    if (raw.any_errors_fatal !== undefined) dropped.push('any_errors_fatal');
+    if (raw.collections !== undefined) dropped.push('collections');
+    dropped.push(...unreadable(raw));
+  }
+  // `user` is Ansible's old name of the play's remote_user.
+  if (own === 'play' && raw.user !== undefined) keywords.remote_user ??= toValue(raw.user);
   return {
     keywords: overKeywords(parent.keywords, keywords),
     when: own === 'block' && raw.when !== undefined ? [...parent.when, raw.when] : parent.when,
     tags: [...parent.tags, ...asList(raw.tags)],
     become: asBool(raw.become) ?? parent.become,
     ignoreUnreachable: asBool(raw.ignore_unreachable) ?? parent.ignoreUnreachable,
+    timeout: asIntOrTemplate(raw.timeout) ?? parent.timeout,
+    notify: own === 'block' && raw.notify !== undefined ? names(raw.notify) : parent.notify,
     dropped,
   };
 }
@@ -466,6 +524,8 @@ function taskKeywords(
     else if (isAllowedKeyword(k)) own[k] = toValue(v);
     else dropped.push(k);
   }
+  if (raw.collections !== undefined) dropped.push('collections');
+  dropped.push(...unreadable(raw));
   const keywords = overKeywords(scope.keywords, own);
   const when = [...scope.when, ...(raw.when !== undefined ? [raw.when] : [])]
     .flatMap((w) => (Array.isArray(w) ? w : [w]))
@@ -650,7 +710,36 @@ export function moduleOf(
 
 /** A lookup that reads a local file by a relative path (`lookup('file', 'files/a.txt')`). */
 const LOOKUP =
-  /\b(?:lookup|query|q)\(\s*\\?["'](?:ansible\.builtin\.)?(?:file|template|unvault|fileglob)\\?["']\s*,\s*\\?["']([^"'\\{}/][^"'\\{}]*)/g;
+  /\b(?:lookup|query|q)\(\s*\\?["'](?:ansible\.builtin\.|community\.general\.)?(?:file|template|unvault|fileglob|first_found|password|filetree)\\?["']\s*,\s*\\?["']([^"'\\{}/][^"'\\{}]*)/g;
+/** The same for `ini` and `csvfile`, which name the file inside their text. */
+const LOOKUP_IN =
+  /\b(?:lookup|query|q)\(\s*\\?["'](?:ansible\.builtin\.)?(?:ini|csvfile)\\?["']\s*,[^)]*?\bfile\s*=\s*\\?["']?([^"'\\{}/\s][^"'\\{}\s,)]*)/g;
+/** Loops over local files, and the folder Ansible looks in besides the path as written. */
+const FILE_LOOPS: Record<string, string> = {
+  with_fileglob: 'files',
+  with_first_found: 'files',
+  with_file: 'files',
+  with_unvault: 'files',
+  with_filetree: 'files',
+  with_template: 'templates',
+};
+/** A path that begins with a variable that names a folder: absolute, or written from one. */
+const FROM_FOLDER = /^\s*\{\{-?\s*(\w*(dir|path|root|home))\b/;
+const templateAt = (path: string) => path.search(/\{[{%]/);
+/** `*`, `?` and `[a-z]` as a file name glob has them. */
+const globbed = (glob: string, name: string) =>
+  new RegExp(
+    `^${glob.replaceAll(/\[!?[^\][\\]+\]|[*?]|[^\w]/g, (m) =>
+      m === '*' ? '.*' : m === '?' ? '.' : m.length > 1 ? m.replace('[!', '[^') : `\\${m}`,
+    )}$`,
+  ).test(name);
+
+/** An entry of `roles:`, and what Ansible tells two of the same name apart by. */
+const roleEntry = (entry: Plain): { name: string; params: string } => {
+  if (!isMapping(entry)) return { name: String(entry ?? ''), params: '{}' };
+  const { role, name, ...rest } = entry;
+  return { name: String(role ?? name ?? ''), params: JSON.stringify(rest) };
+};
 
 const INCLUDES = new Set(['include_tasks', 'import_tasks', 'include']);
 
@@ -668,6 +757,10 @@ interface RoleInfo {
   vars: Record<string, unknown>;
   sets: SetVar[];
   unread: string[];
+  /** The roles its meta depends on; undefined entries cannot be told. */
+  needs?: { name: string; params: string }[];
+  /** `allow_duplicates` in its meta: it runs as often as it is named. */
+  often?: boolean;
 }
 
 class Reader {
@@ -759,6 +852,9 @@ class Reader {
     const keywords: Record<string, unknown> = {};
     if (raw.vars !== undefined) keywords.vars = toValue(raw.vars);
     if (raw.when !== undefined) keywords.when = toValue(raw.when);
+    for (const [k, v] of Object.entries(raw))
+      if (!/^(name|vars|when|(ansible\.builtin\.)?import_playbook)$/.test(k))
+        keywords[k] = toValue(v as Plain);
     const form: ImportPlaybookForm = {
       kind: 'import_playbook',
       name: typeof raw.name === 'string' ? raw.name : basename(file).replace(/\.ya?ml$/, ''),
@@ -792,7 +888,23 @@ class Reader {
     const scope = narrow(EMPTY_SCOPE, raw, 'play');
     const { vars, environment, module_defaults } = raw;
     this.lookups([vars, environment, module_defaults], `${place(origin)}: the play`);
-    const dropped = ['strategy', 'order', 'force_handlers'].filter((k) => raw[k] !== undefined);
+    const dropped = [
+      ...['strategy', 'order', 'force_handlers', 'fact_path', 'validate_argspec'].filter(
+        (k) => raw[k] !== undefined,
+      ),
+      ...(raw.any_errors_fatal !== undefined && asBool(raw.any_errors_fatal) === undefined
+        ? ['a templated any_errors_fatal']
+        : []),
+      ...(raw.max_fail_percentage !== undefined && asPercent(raw.max_fail_percentage) === undefined
+        ? ['a templated max_fail_percentage']
+        : []),
+      ...(raw.gather_facts !== undefined && asBool(raw.gather_facts) === undefined
+        ? ['a templated gather_facts']
+        : []),
+      ...unreadable(raw),
+    ];
+    const batches = Array.isArray(raw.serial) ? raw.serial.map((x) => String(x)) : undefined;
+    const serial = batches ? (raw.serial as Plain[])[0] : raw.serial;
     const gather = asBool(raw.gather_facts);
     const gatherParams: Record<string, unknown> = {};
     if (raw.gather_subset !== undefined) gatherParams.gather_subset = toValue(raw.gather_subset);
@@ -810,9 +922,15 @@ class Reader {
       gatherFacts: gather ?? this.config?.gathering !== 'explicit',
       gatherParams,
       become: scope.become,
-      serial:
-        typeof raw.serial === 'number' || typeof raw.serial === 'string' ? raw.serial : undefined,
-      maxFailPercentage: asInt(raw.max_fail_percentage),
+      keywords: scope.keywords,
+      timeout: scope.timeout,
+      ignoreUnreachable: scope.ignoreUnreachable,
+      ...(batches && batches.length > 1
+        ? { batches: batches.join(', ') }
+        : {
+            serial: typeof serial === 'number' || typeof serial === 'string' ? serial : undefined,
+          }),
+      maxFailPercentage: asPercent(raw.max_fail_percentage),
       anyErrorsFatal: asBool(raw.any_errors_fatal),
       collections: this.collections,
       vars: isMapping(raw.vars) ? (toValue(raw.vars) as Record<string, unknown>) : {},
@@ -832,6 +950,7 @@ class Reader {
       sets: [],
       unread: [],
       roleVars: {},
+      repeated: await this.repeated(raw.roles, dir),
       origin,
     };
     form.sets = this.sets;
@@ -840,9 +959,33 @@ class Reader {
     return form;
   }
 
+  /**
+   * Roles named twice alike under `roles:`, there or as a dependency: Ansible runs each once. The
+   * role step runs the dependencies of its own role, so in a flow every one of them runs again.
+   */
+  private async repeated(value: Plain | undefined, dir: string): Promise<string[]> {
+    const times = new Map<string, { name: string; n: number }>();
+    const often = new Set<string>();
+    const visit = async (name: string, params: string, above: string[]): Promise<void> => {
+      if (above.includes(name) || above.length > 8) return;
+      const id = `${name} ${params}`;
+      const seen = times.get(id);
+      times.set(id, { name, n: (seen?.n ?? 0) + 1 });
+      const info = await this.roleInfo(name, dir);
+      if (info.often) often.add(name);
+      for (const d of info.needs ?? []) await visit(d.name, d.params, [...above, name]);
+    };
+    for (const entry of Array.isArray(value) ? value : []) {
+      const { name, params } = roleEntry(entry);
+      if (name) await visit(name, params, []);
+    }
+    return [...times.values()].filter((t) => t.n > 1 && !often.has(t.name)).map((t) => t.name);
+  }
+
   /** A lookup with a relative path starts from another folder in the flow, and its file is missing. */
   private lookups(value: unknown, where: string): void {
-    const found = [...JSON.stringify(value ?? null).matchAll(LOOKUP)].map((m) => m[1]);
+    const text = JSON.stringify(value ?? null);
+    const found = [LOOKUP, LOOKUP_IN].flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
     if (found.length)
       this.notes.push(
         `${where} reads ${[...new Set(found)].join(', ')} in a lookup. The path starts from the folder of the source there, and the flow runs from another one: write the lookup in the step that needs it, as lookup('file', afd_repo_root ~ '/<path in the repository>').`,
@@ -987,6 +1130,7 @@ class Reader {
     const short = shortName(found.module);
     const { keywords, dropped } = taskKeywords(scope, raw);
     if (found.local) keywords.delegate_to = 'localhost';
+    const loopFiles = await this.loopFiles(keywords, short, dir, playDir);
     const tags = [...scope.tags, ...asList(raw.tags)];
     if (INCLUDES.has(short))
       return this.include(
@@ -1001,6 +1145,7 @@ class Reader {
         scope,
         depth,
         short === 'import_tasks',
+        loopFiles,
       );
     if (ROLE_INCLUDES.has(short)) {
       const args = moduleArgs(found.module, found.value, raw.args);
@@ -1021,6 +1166,7 @@ class Reader {
       if (short === 'include_role' && asBool(args.public))
         this.unread.push(`include_role with public in ${place(origin)}`);
       role.name = name || role.name;
+      if (loopFiles.length) role.files = loopFiles;
       return role;
     }
     if (short === 'meta') {
@@ -1037,6 +1183,8 @@ class Reader {
     const fqcn =
       builtinFqcn(found.module) ?? this.opts.resolveModule?.(found.module, this.collections);
     const become = asBool(raw.become) ?? scope.become;
+    const timeout = asIntOrTemplate(raw.timeout) ?? scope.timeout;
+    const until = [raw.until ?? []].flat();
     return {
       kind: 'task',
       name,
@@ -1045,16 +1193,23 @@ class Reader {
       params,
       keywords,
       ...(typeof raw.register === 'string' && raw.register ? { register: raw.register } : {}),
-      notify: asList(raw.notify),
-      listen: asList(raw.listen),
+      notify: raw.notify === undefined ? (scope.notify ?? []) : names(raw.notify),
+      listen: names(raw.listen),
       tags,
       ...(become !== undefined ? { become } : {}),
-      ...(asIntOrTemplate(raw.timeout) ? { timeout: asIntOrTemplate(raw.timeout) } : {}),
+      ...(timeout ? { timeout } : {}),
       ...(asIntOrTemplate(raw.retries) !== undefined
         ? { retries: asIntOrTemplate(raw.retries) }
         : {}),
       ...(asIntOrTemplate(raw.delay) !== undefined ? { delay: asIntOrTemplate(raw.delay) } : {}),
-      ...(typeof raw.until === 'string' ? { until: raw.until } : {}),
+      ...(until.length
+        ? {
+            until:
+              until.length === 1
+                ? String(until[0])
+                : until.map((u) => `(${String(u)})`).join(' and '),
+          }
+        : {}),
       ...((asBool(raw.ignore_unreachable) ?? scope.ignoreUnreachable)
         ? { ignoreUnreachable: true }
         : {}),
@@ -1064,9 +1219,8 @@ class Reader {
           ? ['retries']
           : []),
         ...(raw.delay !== undefined && asIntOrTemplate(raw.delay) === undefined ? ['delay'] : []),
-        ...(raw.timeout !== undefined && !asIntOrTemplate(raw.timeout) ? ['timeout'] : []),
       ],
-      files: await this.localFiles(found.module, params, dir, playDir),
+      files: [...(await this.localFiles(found.module, params, dir, playDir)), ...loopFiles],
       origin,
     };
   }
@@ -1079,6 +1233,19 @@ class Reader {
     playDir: string,
   ): Promise<LocalFile[]> {
     const short = shortName(module).replace(/^ansible\.windows\./, '');
+    if (short === 'include_vars' && typeof params.dir === 'string') {
+      // From the task file's folder; in a role from the role's, then its vars/.
+      const written = params.dir;
+      if (written.startsWith('/') || FROM_FOLDER.test(written)) return [];
+      if (templateAt(written) >= 0) return [{ param: 'dir', written, templated: true }];
+      const role = dirname(dir);
+      const inRole = /(^|\/)(tasks|handlers)$/.test(dir)
+        ? [join(role, written), join(role, 'vars', written)]
+        : [];
+      for (const path of [...inRole, join(dir, written)])
+        if (await this.folder(path)) return [{ param: 'dir', written, path }];
+      return [{ param: 'dir', written }];
+    }
     const spec = LOCAL_FILES[short];
     if (!spec || asBool(params.remote_src)) return [];
     let written = params[spec.param];
@@ -1093,6 +1260,97 @@ class Reader {
     for (const path of candidates)
       if (await this.beside(path)) return [{ param: spec.param, written, path }];
     return [{ param: spec.param, written }];
+  }
+
+  /** Whether a folder named relative to the source is there. */
+  private async folder(path: string): Promise<boolean> {
+    return !this.opts.pasted && (await this.io.list(path)).length > 0;
+  }
+
+  /**
+   * A loop over local files (`with_fileglob`, `with_first_found`, `with_file`) starts from the
+   * folder of the source: the paths found are written from the repository root, in place. What was
+   * not found is returned, to be said: a glob that finds nothing is no failure, only a step that
+   * does nothing.
+   */
+  private async loopFiles(
+    keywords: Record<string, unknown>,
+    module: string,
+    dir: string,
+    playDir: string,
+  ): Promise<LocalFile[]> {
+    const param = Object.keys(FILE_LOOPS).find((k) => keywords[k] !== undefined);
+    if (!param) return [];
+    const inRole = /(^|\/)(tasks|handlers)$/.test(dir) ? [dirname(dir)] : [];
+    const bases = [...new Set([...inRole, dir, playDir])];
+    const missing: LocalFile[] = [];
+    const first = param === 'with_first_found';
+    const sub = first
+      ? `${['template', 'var'].find((k) => module.includes(k)) ?? 'file'}s`
+      : (FILE_LOOPS[param] as string);
+    /** Where a relative path may be, in the order Ansible looks: the ones there now. */
+    const places = async (path: string): Promise<string[]> => {
+      const out: string[] = [];
+      for (const place of bases.flatMap((b) => [join(b, sub, path), join(b, path)])) {
+        const at = templateAt(place);
+        const folder = dirname(at < 0 ? place : `${place.slice(0, at)}x`);
+        const there =
+          at >= 0 || (param === 'with_fileglob' && path.includes('/'))
+            ? await this.folder(folder)
+            : param === 'with_fileglob'
+              ? (await this.io.list(folder)).some((e) => !e.dir && globbed(basename(place), e.name))
+              : param === 'with_filetree'
+                ? await this.folder(place)
+                : await this.beside(place);
+        if (there && !this.opts.pasted) out.push(place);
+      }
+      return out;
+    };
+    const own = (path: string) => path.startsWith('/') || FROM_FOLDER.test(path);
+
+    const one = async (value: unknown): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all(value.map(one));
+      if (typeof value !== 'string' || !value || own(value)) return value;
+      const at = templateAt(value);
+      const found = at === 0 ? [] : await places(value);
+      if (found[0] && (at < 0 || found.length === 1)) return fromRoot(found[0]);
+      missing.push({ param, written: value, ...(at < 0 ? {} : { templated: true }) });
+      return value;
+    };
+
+    // Every file in every folder it may be in, in Ansible's order; one that is not there is normal.
+    const term = async (value: unknown): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all(value.map(term));
+      const map = isMapping(value) ? value : undefined;
+      if (!map && typeof value !== 'string') return value;
+      const split = (v: unknown, by: RegExp) =>
+        [v ?? []]
+          .flat()
+          .map(String)
+          .flatMap((x) => (templateAt(x) < 0 ? x.split(by) : [x]))
+          .filter(Boolean);
+      const files = split(map ? map.files : value, /[,;]/);
+      const paths = map ? split(map.paths, /[,:;]/) : [];
+      const search = paths.length
+        ? paths.flatMap((p) => files.map((f) => (f.startsWith('/') ? f : join(p, f))))
+        : files;
+      if (!search.some((path) => !own(path))) return value;
+      const out: string[] = [];
+      let any = false;
+      for (const path of search) {
+        const found = own(path) || /^\{\{[^}]*\}\}$/.test(path) ? [] : await places(path);
+        any ||= found.length > 0;
+        out.push(...found.map(fromRoot));
+        // A value that turns out to be a whole path is used as it is.
+        if (!found.length || path.startsWith('{')) out.push(path);
+      }
+      if (any) return map ? { ...map, paths: undefined, files: out } : out;
+      const written = search.find((path) => !own(path)) as string;
+      missing.push({ param, written, ...(templateAt(written) < 0 ? {} : { templated: true }) });
+      return value;
+    };
+    keywords[param] = JSON.parse(JSON.stringify(await (first ? term : one)(keywords[param])));
+    return missing;
   }
 
   private async varsFiles(value: Plain | undefined, dir: string): Promise<VarsFile[]> {
@@ -1143,13 +1401,25 @@ class Reader {
     depth: number,
     /** import_tasks: static; include_tasks (and the old include): dynamic (AFD-149). */
     isStatic = false,
+    files: LocalFile[] = [],
   ): Promise<IncludeForm> {
     const args = moduleArgs('include_tasks', value, raw.args);
     const target = String(args.file ?? args._raw_params ?? '').trim();
     // AFD-527: what the play, the blocks and `apply` hand to the tasks of a file not read in.
     const apply = !isStatic && isMapping(args.apply) ? (args.apply as PlainMap) : undefined;
-    const handed = narrow({ ...EMPTY_SCOPE, become: scope.become }, apply ?? {}, 'block');
-    const become = isStatic ? (asBool(raw.become) ?? scope.become) : handed.become;
+    const { when: _w, tags: _t, vars: _v, ...own } = raw;
+    const handed = narrow(
+      { ...scope, keywords: {}, when: [], tags: [] },
+      isStatic ? own : (apply ?? {}),
+      'block',
+    );
+    const left = [
+      ...(handed.when.length ? ["apply's when"] : []),
+      ...(handed.notify?.length ? ['notify'] : []),
+      ...(handed.ignoreUnreachable ? ['ignore_unreachable'] : []),
+      ...handed.dropped,
+    ];
+    const { become } = handed;
     const form: IncludeForm = {
       kind: 'include',
       name,
@@ -1157,7 +1427,9 @@ class Reader {
       keywords: overKeywords(keywords, handed.keywords),
       tags,
       ...(become !== undefined ? { become } : {}),
-      ...(handed.when.length ? { dropped: ["apply's when"] } : {}),
+      ...(handed.timeout ? { timeout: handed.timeout } : {}),
+      ...(left.length ? { dropped: left } : {}),
+      ...(files.length ? { files } : {}),
       origin,
     };
     if (isMapping(raw.vars)) form.vars = toValue(raw.vars) as Record<string, unknown>;
@@ -1206,6 +1478,9 @@ class Reader {
           'block',
         );
         inner = isMapping(args.apply) ? narrow(base, args.apply as PlainMap, 'block') : base;
+        // One host runs the include, so only that one runs the file.
+        if (keywords.run_once !== undefined)
+          inner.keywords = { ...inner.keywords, run_once: keywords.run_once };
         // AFD-494: an include Ansible skips never runs its file, so its steps are skipped too.
         if (asList(raw.tags).includes('never')) inner = narrow(inner, { tags: ['never'] }, 'block');
         if (raw.when !== undefined)
@@ -1288,6 +1563,14 @@ class Reader {
     if (exported) Object.assign(this.roleVars, info.vars);
     const tags = [...scope.tags, ...asList(raw.tags)];
     const become = asBool(raw.become) ?? scope.become;
+    const timeout = asIntOrTemplate(raw.timeout) ?? scope.timeout;
+    const left = [
+      ...dropped,
+      ...((raw.notify === undefined ? scope.notify : names(raw.notify))?.length ? ['notify'] : []),
+      ...((asBool(raw.ignore_unreachable) ?? scope.ignoreUnreachable)
+        ? ['ignore_unreachable']
+        : []),
+    ];
     return {
       kind: 'role',
       name: name.includes('/') ? basename(name) : name,
@@ -1298,9 +1581,10 @@ class Reader {
       keywords,
       tags,
       ...(become !== undefined ? { become } : {}),
+      ...(timeout ? { timeout } : {}),
       ...(info.split && !params.tasks_from ? { split: info.split } : {}),
       outputs: info.outputs,
-      dropped,
+      dropped: left,
       origin,
     };
   }
@@ -1390,11 +1674,16 @@ class Reader {
     const vars = await this.roleMainVars(dir);
     const sets: SetVar[] = [];
     const unread: string[] = vars ? [] : [`the vars of role ${role}`];
+    let needs: RoleInfo['needs'];
+    let often = false;
     for (const meta of ['meta/main.yml', 'meta/main.yaml']) {
       const text = await this.io.read(join(dir, meta));
       const value = text === undefined ? undefined : parseAnsible(text).value;
-      if (isMapping(value) && Array.isArray(value.dependencies) && value.dependencies.length)
+      if (isMapping(value) && asBool(value.allow_duplicates)) often = true;
+      if (isMapping(value) && Array.isArray(value.dependencies) && value.dependencies.length) {
         unread.push(`the roles ${role} depends on`);
+        needs = value.dependencies.map(roleEntry).filter((d) => d.name);
+      }
     }
     const outputs = new Set<string>();
     const seen = new Set<string>();
@@ -1486,6 +1775,8 @@ class Reader {
     }
     return {
       ...(split ? { split } : {}),
+      ...(needs ? { needs } : {}),
+      ...(often ? { often } : {}),
       outputs: given,
       vars: vars ?? {},
       sets,
