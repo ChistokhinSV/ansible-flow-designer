@@ -7,7 +7,7 @@ import { resolveFrom, upstreamNodes } from './dataRefs';
 import { disabledBy } from './disabled';
 import { setFactNames } from './facts';
 import { flowOutputExpr } from './flowOutputs';
-import { singleRef } from './jinja';
+import { singleRef, tags } from './jinja';
 import { runsHiddenTasks } from './lastHosts';
 import { type FlowModel, ROOT } from './model';
 import { flowInputSecret } from './secretInput';
@@ -64,7 +64,8 @@ const BARE = /^(condition|until|when|that|failed_when|changed_when|var|loop|with
 function expressions(value: unknown, bare = false): string[] {
   if (typeof value === 'string') {
     if (!/\{[{%]/.test(value)) return bare ? [value] : [];
-    return value.match(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g) ?? [value];
+    const found = tags(value).map((t) => value.slice(t.start, t.end));
+    return found.length ? found : [value];
   }
   if (Array.isArray(value)) return value.flatMap((v) => expressions(v, bare));
   if (value && typeof value === 'object')
@@ -173,7 +174,7 @@ export const overlaps = (a: readonly unknown[], b: readonly unknown[]): boolean 
 /** The variables an expression puts into its text as they are: `key {{ snmp_key }} ro`. */
 function plainRefs(value: unknown): string[] {
   if (typeof value !== 'string') return [];
-  return (value.match(/\{\{[\s\S]*?\}\}/g) ?? []).flatMap((t) => singleRef(t) ?? []);
+  return tags(value).flatMap((t) => singleRef(value.slice(t.start, t.end)) ?? []);
 }
 
 export interface SecretCarried {

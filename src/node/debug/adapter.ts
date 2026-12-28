@@ -15,6 +15,7 @@
 import { basename } from 'node:path';
 import { keyPath } from '../../core/ai/refs';
 import { pausableNode } from '../../core/flow/canvasMenu';
+import { bareExpr } from '../../core/flow/jinja';
 import { buildModel, type FlowModel, ROOT } from '../../core/flow/model';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
@@ -723,9 +724,7 @@ export class FlowDebugAdapter {
     const host = frame?.host ?? this.hostsOf(pause)[0];
     if (!host) return this.refuse(req, 'No host waits at this pause');
     // `{{ x }}` as typed in a flow is the expression x.
-    const expr = String(a.expression ?? '')
-      .trim()
-      .replace(/^\{\{\s*([\s\S]*?)\s*\}\}$/, '$1');
+    const expr = bareExpr(String(a.expression ?? ''));
     if (!expr) return this.refuse(req, 'Type a Jinja expression, as in a when: (no {{ }})');
     const answer = await this.ask('eval', { host, expr });
     if (answer.error || answer.timeout) {

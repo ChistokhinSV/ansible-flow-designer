@@ -18,6 +18,7 @@ import { scriptFields, withFieldArgument } from '../../src/core/flow/scriptField
 import type { FlowDocument } from '../../src/core/flow/types';
 import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
 import { launchVars } from '../../src/core/run/launchVars';
+import { CONDITIONS, VALUES } from '../shared/conditionCases';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -113,6 +114,42 @@ const HELLO = 'samples/hello.flow.yaml';
 const ANNOTATED = 'test/fixtures/flows/annotated.flow.yaml';
 /** Every YAML line break, in a note that tries to end its comment and become code. */
 const BREAKS = [0x0d, 0x0a, 0x85, 0x2028, 0x2029].map((c) => String.fromCharCode(c));
+/** R3T1-1: each condition as a step's `when:` and as a decision, one after the other. */
+const conditionsFlow = () => {
+  const id = createIdFactory();
+  const node = (key: string, type: string, more: Record<string, unknown>) => ({
+    id: id(),
+    key,
+    type,
+    title: key,
+    status: 'implemented',
+    ...more,
+  });
+  const module = (ref: string, params: unknown, keywords?: unknown) => ({
+    impl: { kind: 'module', ref: `ansible.builtin.${ref}`, params, keywords },
+  });
+  const nodes = [
+    node('start', 'start', {}),
+    node('values', 'task', module('set_fact', VALUES)),
+    ...CONDITIONS.flatMap(([condition], i) => [
+      node(`when-${i}`, 'task', module('debug', { msg: 'holds' }, { when: condition })),
+      node(`ask-${i}`, 'decision', { condition }),
+    ]),
+    node('done', 'end', { outcome: 'success' }),
+  ];
+  const edges = nodes.slice(1).flatMap((n, i) => {
+    const from = nodes[i] as (typeof nodes)[number];
+    const ports = from.type === 'decision' ? ['true', 'false'] : ['ok_hosts'];
+    return ports.map((port) => ({
+      id: id(),
+      from: { node: from.id, port },
+      to: { node: n.id, port: 'in' },
+    }));
+  });
+  const inputs = { devices: { type: 'host_list', required: true, targets: true } };
+  const flow = { id: id(), key: 'conditions', name: 'Conditions', version: 1, inputs };
+  return JSON.stringify({ schema_version: 2, flow, nodes, edges });
+};
 const injected = (text: string) => {
   const precheck = (parse(text) as FlowDocument).nodes.find((n) => n.key === 'precheck')?.id;
   return planCommand(
@@ -1360,6 +1397,26 @@ const SCENARIOS: Scenario[] = [
       expect(run.events.filter((e) => e.event === 'inputs')).toEqual([]);
       expect(run.events.find((e) => e.event === 'start')?.record_inputs).toBe(false);
       expect(JSON.stringify(run.events)).not.toContain('afd_inputs');
+    },
+  },
+  {
+    name: 'a decision answers as the same text does as a when: (R3T1-1)',
+    flow: HELLO,
+    transform: conditionsFlow,
+    vars: { devices: ['h01'] },
+    rc: 0,
+    also: (run) => {
+      const got = CONDITIONS.map(([condition], i) => {
+        const step = run.events.find(
+          (e) => e.event === 'result' && e.task === `[when-${i}] when-${i}`,
+        );
+        const ports = run.ports.get('h01');
+        const asked = ['true', 'false'].filter((p) => ports?.has(`ask-${i}.${p}`)).join();
+        return [condition, `when ${step?.status === 'ok'}`, `decision ${asked}`];
+      });
+      expect(got).toEqual(
+        CONDITIONS.map(([c, holds]) => [c, `when ${holds}`, `decision ${holds}`]),
+      );
     },
   },
   ...[EDGE, OS, PORTS, LEVELS, DATA, TARGET].map((flow) => ({

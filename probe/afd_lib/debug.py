@@ -301,7 +301,7 @@ class Gate:
         target = self.hosts[host]
 
         def work() -> object:
-            value = self._templar_for(target).evaluate_expression(render.trusted(expr))
+            value = render.evaluated(self._templar_for(target), expr)
             return self._result(value)
 
         out = self._child(work, float(timeout or render.TIME_LIMIT))
@@ -331,7 +331,7 @@ class Gate:
                         rows.append(masked[(h, e)])
                         continue
                     try:
-                        value = templar.evaluate_expression(render.trusted(e))
+                        value = render.evaluated(templar, e)
                         rows.append({"host": h, "expr": e, **self._result(value)})
                     except Exception as ex:  # noqa: BLE001
                         rows.append({"host": h, "expr": e, "error": self.said(ex)})

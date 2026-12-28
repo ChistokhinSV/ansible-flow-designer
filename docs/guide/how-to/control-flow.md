@@ -23,7 +23,11 @@ condition: fw_version == target_version
   `maintenance | bool`. (`when:` accepts no text at all.)
 - Write it as a `when:` is written. A condition wrapped whole in `{{ }}` works too, but braces
   inside it (`{{ fw_version }} == target_version`) are an error (`condition-braces`): the
-  generated code puts the condition inside a Jinja expression of its own.
+  generated code puts the condition inside a Jinja expression of its own. Braces inside a quoted
+  text (`'}}' in line`) are fine.
+- A backslash in quotes means what it means in a `when:`: `out.split('\n')` splits at line breaks,
+  and a regex can be written `'^\d+'` or `'^\\d+'`. In a condition wrapped in `{{ }}` Ansible keeps
+  backslashes as they are written, so `'\n'` is a backslash and an n there.
 
 ## Parallel and join
 
