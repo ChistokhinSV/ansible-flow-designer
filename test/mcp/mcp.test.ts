@@ -161,6 +161,27 @@ describe('MCP server', () => {
     rmSync(join(repo, 'flows/slow'), { recursive: true });
   });
 
+  it('R2T7-9: a new flow has a place of its own; a path that is not there is said', async () => {
+    const at = async (path: string) => {
+      const r = await call('flow_new', { path, name: 'X' });
+      expect(r.isError, path).toBe(true);
+      return r.text;
+    };
+    expect(await at('.git/hooks/x.flow.yaml')).toContain('cannot be in .git/');
+    expect(await at('flows/a/generated/x.flow.yaml')).toContain('cannot be in generated/');
+    expect(await at('flows/\n/x.flow.yaml')).toContain('line break');
+    expect(await at(`flows/${'l'.repeat(300)}.flow.yaml`)).toContain('too long');
+    for (const path of ['/etc/passwd', '../elsewhere', 'no-such-folder']) {
+      const r = await call('source_outline', { path });
+      expect(r).toMatchObject({
+        isError: true,
+        text: expect.stringContaining('not found in the workspace'),
+      });
+    }
+    for (const path of ['.', './netops', '/netops'])
+      expect((await call('source_outline', { path })).isError, path).toBe(false);
+  });
+
   it('R2T7-6: two flows with one key say that they write one generated file', async () => {
     const make = (at: string) =>
       call('flow_new', { path: `flows/pair/${at}.flow.yaml`, name: 'Pair', key: 'pair' });
