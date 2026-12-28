@@ -151,6 +151,12 @@ const run = await runFlow(
 - Secret inputs (names that look secret) and the vault password reach the process in its
   environment only. `vars.json` holds the other inputs and is removed when the run ends; the kept
   events have the secret values taken out.
+- Values a host knows as secrets and hands to the run another way (a variable of the container, a
+  value its flow looks up) go in a JSON file, a list or an object by name, whose path in the run is
+  `AFD_EXTERNAL_SECRETS_FILE`. The events, the output and the debugger lose them as they lose a
+  secret input: as written, as JSON writes them, URL-quoted and in base64, also inside a longer
+  one. An event's results, hosts and steps stay as they are, also when such a value is an ordinary
+  word.
 - `inputs` reach Ansible as data: a string is marked unsafe (`{"__ansible_unsafe": "..."}`), so `{{ }}`
   in it is never rendered. Two are left as they are: a string equal to the flow input's own default,
   which the flow's author wrote, and the words true and false. A map input with the key
