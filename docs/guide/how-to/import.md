@@ -92,6 +92,9 @@ ready to run:
 - `meta` tasks other than `flush_handlers`, `noop` and the end ones: a draft step;
 - a module with an unknown short name: a step bound as the playbook writes it (implemented in a
   format 2 flow, since its status follows the binding), to check;
+- play `any_errors_fatal` around a block with a rescue: when one host fails, all hosts take the rescue
+  and the always steps, as in the playbook. A `max_fail_percentage` is not set on the steps of such a
+  block: Ansible does not count a failure that a rescue takes, so only the failed hosts roll back;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step. The playbook
   takes a batch of hosts through all steps before the next and stops when a batch fails; in the flow
   a step that fails no longer keeps the steps before it from the other hosts. A `serial` with

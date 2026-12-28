@@ -276,8 +276,15 @@ it in the output and in `ansible_play_hosts_all`. With a `--limit` that leaves `
 batches, and for a playbook step this is not possible: the run fails there, the hosts it never got
 to are shown as stopped, and Problems says so beforehand (`step-can-end-run`).
 
-**Max failures** (`max_fail_percentage`) stops the run when more hosts fail at the step than it allows.
-Nothing runs after that, also not a rollback on the step's `failed_hosts`: that port is taken only
-while the failures stay within the limit. Problems says so (`fail-limit-skips-steps`).
+**Max failures** (`max_fail_percentage`) says how many hosts may fail before the step has failed for
+all. Past it, what comes next depends on the step's wires, or those of a subflow around it:
+
+- A fail port or `always` leads to a step, such as a rollback: every host of the step takes
+  `failed_hosts`, also the ones that did not fail, so all are rolled back. With `serial`, the batches
+  not yet started do not do the work and take the same way.
+- It leads to no step: the run stops there for every host.
+
+Where the way of the failed hosts comes back to the main way, the run goes on after it. Problems says
+so (`fail-limit-goes-on`); end that way where too many failures must stop the run.
 
 See also: [control flow](control-flow.md), [problem codes](../reference/problems.md).

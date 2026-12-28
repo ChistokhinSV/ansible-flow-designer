@@ -467,10 +467,10 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step with an inventory_target or run_once can be reached both before an approval is decided and after it. A run that waits for the decision does its work once in each part.',
     fix: 'Give each side a step of its own, bring all hosts through the approval, or accept it with a reason when a second run does no harm.',
   },
-  'fail-limit-skips-steps': {
+  'fail-limit-goes-on': {
     meaning:
-      'A step has max_fail_percentage and steps wired to a fail port. When more hosts fail than it allows, the run stops at the step for every host, and those steps, a rollback included, do not run.',
-    fix: 'Take max_fail_percentage off where failed hosts must be rolled back, or accept it with a reason.',
+      'A step has max_fail_percentage, and its failed_hosts comes back to a step its ok_hosts leads to. When more hosts fail than it allows, every host of the step takes failed_hosts, and by it goes on there: the run does not stop.',
+    fix: 'End the failure way before that step where too many failures must stop the run, or accept it with a reason.',
   },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',

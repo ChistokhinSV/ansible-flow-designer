@@ -224,6 +224,33 @@ describe('mappings', () => {
     );
   });
 
+  it('any_errors_fatal sends every host into the rescue, a share of failed hosts does not (R3T5-1)', async () => {
+    const window = (keyword: string) => `
+- name: Change window
+  hosts: all
+  gather_facts: false
+  ${keyword}
+  tasks:
+    - name: Change
+      block:
+        - name: Apply
+          command: apply
+      rescue:
+        - name: Roll back
+          command: undo
+    - name: Report
+      command: report
+`;
+    const all = await load(memory({ 'p.yml': window('any_errors_fatal: true') }), 'p.yml');
+    expect(node(check(all).doc, 'apply').settings).toEqual({ max_fail_percentage: 0 });
+    expect(all.notes.join()).toContain('all hosts take the rescue, as in the playbook');
+    const share = await load(memory({ 'p.yml': window('max_fail_percentage: 10') }), 'p.yml');
+    expect(node(check(share).doc, 'apply').settings).toBeUndefined();
+    for (const key of ['roll-back', 'report'])
+      expect(node(share.doc, key).settings).toEqual({ max_fail_percentage: 10 });
+    expect(share.notes.join()).toContain('Ansible does not count a failure that is rescued');
+  });
+
   it('turns what has no flow equivalent into drafts with notes', async () => {
     const r = await load(
       memory({

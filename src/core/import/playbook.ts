@@ -169,6 +169,8 @@ class PlaybookImporter {
   private readonly scoped = new Set<string>();
   private playVars: Record<string, unknown> = {};
   private readonly steps = new Map<Ulid, StepInfo>();
+  /** The steps in a block that has a rescue: a failure there is handled, for Ansible none at all. */
+  private readonly rescued = new Set<Ulid>();
   private seq = 0;
   private targets = 'devices';
   private hosts?: string;
@@ -656,9 +658,28 @@ class PlaybookImporter {
     else if (play.maxFailPercentage !== undefined)
       settings.max_fail_percentage = play.maxFailPercentage;
     if (Object.keys(settings).length) {
-      for (const s of own) s.node.settings = { ...settings, ...s.node.settings };
+      // R3T5-1: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
+      // Ansible does not count a failure that a rescue takes, so only the failed hosts roll back.
+      const { max_fail_percentage: limit, ...rest } = settings;
+      const uncounted =
+        limit === undefined || play.anyErrorsFatal
+          ? []
+          : own.filter((s) => this.rescued.has(s.node.id));
+      for (const s of own) {
+        const set = { ...(uncounted.includes(s) ? rest : settings), ...s.node.settings };
+        if (Object.keys(set).length) s.node.settings = set;
+      }
+      const handled = own.some((s) => this.rescued.has(s.node.id));
       this.notes.push(
-        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
+        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.${
+          play.anyErrorsFatal && handled
+            ? ' When one host fails in a block with a rescue, all hosts take the rescue, as in the playbook. Later plays of the playbook leave out the hosts that had not failed; in the flow all of them go on.'
+            : ''
+        }${
+          uncounted.length
+            ? ' The steps of a block with a rescue got no max_fail_percentage: Ansible does not count a failure that is rescued, and only the failed hosts take the rescue.'
+            : ''
+        }${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );
     }
     if (play.batches)
@@ -959,6 +980,7 @@ class PlaybookImporter {
     const ok: PortRef[] = [{ node: sub.id, port: 'ok_hosts' }];
     let failed: PortRef[] = [{ node: sub.id, port: 'failed_hosts' }];
     if (b.rescue.length) {
+      for (const n of walkNodes([sub])) this.rescued.add(n.id);
       level.cursor = failed;
       const first = level.nodes.length;
       this.aside(handlers, () => this.items(b.rescue, level, handlers, suffix));

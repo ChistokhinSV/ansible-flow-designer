@@ -366,32 +366,108 @@ describe('role and task file steps', () => {
   });
 });
 
-describe('a limit on failures (R2T2-9)', () => {
-  const said = (settings: object, wires?: string[]) =>
-    validateFlow(
-      flow(
-        { change: { impl: module, settings } as never, rollback: module },
-        wires ?? [
-          'start.ok_hosts>change',
-          'change.ok_hosts>done',
-          'change.failed_hosts>rollback',
-          'rollback.ok_hosts>failed',
-          'rollback.failed_hosts>failed',
-        ],
-      ),
-    ).findings.filter((f) => f.code === 'fail-limit-skips-steps');
+describe('a limit on failures whose failure is handled (R3T5-1)', () => {
+  const limited = (settings: object, more: object = {}, wires?: string[]) =>
+    flow(
+      { change: { impl: module, settings, ...more } as never, rollback: module },
+      wires ?? [
+        'start.ok_hosts>change',
+        'change.ok_hosts>done',
+        'change.failed_hosts>rollback',
+        'rollback.ok_hosts>failed',
+        'rollback.failed_hosts>failed',
+      ],
+    );
+  const stop = '[change] max_fail_percentage 0 exceeded';
 
-  it('Problems says that past it the rollback does not run', () => {
-    const [f] = said({ max_fail_percentage: 20 });
+  it('past it every host takes the failure way, in a play that counts first', () => {
+    const { play, routes } = build(limited({ max_fail_percentage: 0 }));
+    const work = play('[change] change');
+    // The run does not end at the step, and nobody has gone on as ok before the count.
+    expect(names(work.tasks)).not.toContain(stop);
+    expect(JSON.stringify(work.tasks[0]?.block)).toContain('flow_change_passed');
+    expect(JSON.stringify(work)).not.toContain('flow_change_ok_hosts');
+    expect(routes.flow_change_passed).toBeUndefined();
+    const [decide] = play('[change] change: route').tasks;
+    expect(names(decide?.block)).toEqual([stop, '[change] route ok_hosts']);
+    expect(names(decide?.rescue)).toEqual([
+      '[change] route failed_hosts',
+      '[change] keep the failure',
+    ]);
+    for (const t of [...(decide?.block ?? []), ...(work.tasks[0]?.block?.slice(1) ?? [])])
+      expect(isGenerated(t.name as string), t.name).toBe(true);
+  });
+
+  it('batches behind too many failures do not start the work', () => {
+    const { play } = build(
+      limited({ max_fail_percentage: 0, serial: 2 }, { ports: ['always', 'unchanged'] }, [
+        'start.ok_hosts>change',
+        'change.ok_hosts>done',
+        'change.unchanged>done',
+        'change.always>rollback',
+        'rollback.ok_hosts>done',
+      ]),
+    );
+    const [hold, work] = play('[change] change').tasks;
+    expect(hold).toMatchObject({ 'ansible.builtin.group_by': { key: 'flow_change_held_back' } });
+    expect(work?.when).toBe(
+      "inventory_hostname not in groups['flow_change_held_back'] | default([])",
+    );
+    const [decide] = play('[change] change: route').tasks;
+    expect(decide?.when).toContain('flow_change_held_back');
+    expect(decide?.block?.[0]?.when).toContain('or inventory_hostname in groups');
+    expect(names(decide?.rescue)).toContain('[change] route always');
+  });
+
+  it('the run still stops at the step where its failure leads to no step', () => {
+    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
+    const { plays, play } = build(limited({ max_fail_percentage: 0 }, {}, ends));
+    expect(names(play('[change] change').tasks)).toContain(stop);
+    expect(plays.map((p) => p.name)).not.toContain('[change] change: route');
+  });
+
+  it('follows the failure out of the subflows around the step', () => {
+    const inner = {
+      ...{ id: id(30), key: 'apply', type: 'task', title: 'apply', impl: module },
+      settings: { max_fail_percentage: 0 },
+    };
+    const d = flow({ window: { type: 'subflow' }, rollback: module }, [
+      'start.ok_hosts>window',
+      'window.ok_hosts>done',
+      'window.failed_hosts>rollback',
+      'rollback.ok_hosts>done',
+    ]);
+    (d.nodes.find((n) => n.key === 'window') as FlowNode).subflow = {
+      nodes: [inner],
+      edges: [],
+      boundary: { in: id(30), outputs: { ok_hosts: [{ node: id(30), port: 'ok_hosts' }] } },
+    } as never;
+    expect(JSON.stringify(build(d).play('[apply] apply: route'))).toContain(
+      'flow_window_failed_hosts',
+    );
+  });
+
+  const said = (doc: FlowDocument) =>
+    validateFlow(doc).findings.filter((f) => f.code === 'fail-limit-goes-on');
+  const back = [
+    'start.ok_hosts>change',
+    'change.ok_hosts>rollback',
+    'change.failed_hosts>rollback',
+    'rollback.ok_hosts>done',
+  ];
+
+  it('Problems says where the failure way comes back, so that the limit stops nothing', () => {
+    const [f] = said(limited({ max_fail_percentage: 20 }, {}, back));
     expect(f).toMatchObject({ severity: 'warning' });
     expect(f?.message).toContain('rollback');
-    // No limit, one that is never passed, a target of its own (its hosts take the port), and
-    // nothing wired but an end.
-    expect(said({})).toEqual([]);
-    expect(said({ max_fail_percentage: 100 })).toEqual([]);
-    expect(said({ max_fail_percentage: 20, inventory_target: 'desk' })).toEqual([]);
-    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
-    expect(said({ max_fail_percentage: 20 }, ends)).toEqual([]);
+    expect(said(limited({ max_fail_percentage: 20 }))).toEqual([]);
+    expect(said(limited({}, {}, back))).toEqual([]);
+    expect(said(limited({ max_fail_percentage: 100 }, {}, back))).toEqual([]);
+    // On a target of its own; and as the playbook it came from does.
+    const desk = { max_fail_percentage: 20, inventory_target: 'desk' };
+    expect(said(limited(desk, {}, back))).toEqual([]);
+    const origin = { file: 'site.yml', task: 'Change' };
+    expect(said(limited({ max_fail_percentage: 0 }, { origin }, back))).toEqual([]);
   });
 });
 

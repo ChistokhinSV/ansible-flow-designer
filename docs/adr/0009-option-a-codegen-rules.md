@@ -46,7 +46,7 @@ The M3 spike (`docs/spikes/m3-option-a.md`, ansible-core 2.19/2.20/2.21) found t
 - `cancelled`: model only (ADR-0003).
 
 **Other node types and settings.**
-- `max_fail_percentage` (D-08) becomes a threshold task after the block. When the node's fail groups exceed the share of the play's hosts, it fails every host of the play, which stops the whole flow (s09). The play keyword is not used: it never sees rescued hosts.
+- `max_fail_percentage` (D-08) becomes a threshold task after the block. When the node's fail groups exceed the share of the play's hosts, it fails every host of the play, which stops the whole flow (s09). The play keyword is not used: it never sees rescued hosts. Where the step's failure leads to a step, see the amendment on handled limits.
 - `serial` and `become` become play keywords.
 - `retries` applies to module bindings (`until: <register> is succeeded`).
 - A decision routes with its `condition`; without one it is a TODO that sends every host to `true`.
@@ -179,3 +179,19 @@ An agent converted eight playbooks and found three ways the generated code ran w
 - **Failure facts:** each step is its own play, so the step its `failed_hosts` lead to had no `ansible_failed_result`. Every rescue now ends with a `set_fact` of `afd_failed_result`, `afd_failed_task` and `afd_failed_node` (`ignore_errors`, after the routing, so it never changes where a host goes). An inventory-target step copies them from the target to the arriving hosts.
 - **`include_tasks` bindings:** ansible-core refuses keywords outside its include list on `include_tasks`. Such a step keeps `when`, `loop`, `loop_control`, `vars`, `ignore_errors`, `no_log`, `run_once` and `debugger` on the include, and puts the node's tag, its timeout and the other keywords under `apply`. It has no `ignore_unreachable`, retries or until.
 - **Input defaults:** a node input's `default` now reaches the code: `x: "{{ <source> | default(<value>) }}"`, or the value itself when the input has no `from`. Before, it only silenced the checker.
+
+## Amendment: a limit on failures that is handled (R3T5-1, 2026-12-28)
+
+`max_fail_percentage` ended the run at the step, so a rollback wired to it never ran, also for an
+imported `any_errors_fatal` around a block with a rescue, where Ansible rolls every host back.
+
+- **When:** one of the step's `failed_hosts`, `timeout`, `unreachable`, `rejected` or `always` leads to
+  a node that is no end, by its wires or through the ports of the subflows around it
+  (`src/core/flow/failLimit.ts`). Elsewhere the code stays as it was, and the run stops.
+- **How:** the hosts the step did not fail go to a group `passed` (`passed_same` for unchanged ones). A
+  second play, `[key] Title: route`, counts and sends them on: past the limit a real `fail`, rescued
+  into `failed_hosts` with the failure facts, else their own port. It is a play of its own so that
+  all batches are counted, and so that a retry of the failed hosts at a pause counts.
+- **Batches:** a batch that starts past the limit is `held_back`: it does not do the work, and takes
+  the failure way, since earlier steps may have changed its hosts. Ansible starts later batches.
+- **Not covered:** hosts lost as unreachable inside a role are not counted, as before.

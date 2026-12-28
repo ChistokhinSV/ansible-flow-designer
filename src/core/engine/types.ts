@@ -142,8 +142,11 @@ export type PlanStep =
       kind: 'task';
       /** The stub's message, `TODO: intent`, recorded on a failed host. */
       todo: string;
-      /** max_fail_percentage: the limit, against the hosts this step fails (AFD-144). */
-      maxFail?: { limit: number };
+      /**
+       * max_fail_percentage: the limit, against the hosts this step fails (AFD-144). `handled`: past
+       * it every host takes the step's failure route; without it the run stops there.
+       */
+      maxFail?: { limit: number; handled?: true };
       /** R2T7-2: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
       playbook?: true;
       once?: RunOnce;

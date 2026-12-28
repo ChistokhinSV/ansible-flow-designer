@@ -12,6 +12,7 @@ import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
 import { durationSeconds } from './duration';
 import { factSetter, factSource, setFactNames } from './facts';
+import { comesBack, limitIsHandled } from './failLimit';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
@@ -323,29 +324,24 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 }
 
 /**
- * R2T2-9: past max_fail_percentage Ansible ends the run at the step, so nothing wired to its fail
- * ports runs, a rollback above all. On a target of its own the arriving hosts do take the port.
+ * R3T5-1: past max_fail_percentage a run stops at the step only where its failure leads nowhere.
+ * Where it is handled every host takes that way, so by a way that comes back the change goes on for
+ * hosts the limit was to stop. An any_errors_fatal of a playbook does the same there.
  */
 function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, level, path } of model.nodes.values()) {
     const limit = node.settings?.max_fail_percentage;
-    if (typeof limit !== 'number' || limit >= 100 || disabledBy(model, node.id)) continue;
-    if (node.type !== 'task' || node.impl?.kind === 'playbook') continue;
+    if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
+      continue;
+    if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
     if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
       continue;
-    const wire = model.levels
-      .get(level)
-      ?.edges.find(
-        (e) =>
-          e?.from?.node === node.id &&
-          isFailPort(e.from.port) &&
-          !['end', undefined].includes(model.nodes.get(e.to?.node)?.node.type),
-      );
-    if (!wire) continue;
+    const back = comesBack(model, node.id);
+    if (!back) continue;
     add({
-      code: 'fail-limit-skips-steps',
+      code: 'fail-limit-goes-on',
       severity: 'warning',
-      message: `When more than ${limit}% of the hosts fail at ${label(node)}, the run stops there for every host: ${label(model.nodes.get(wire.to.node)?.node)}, wired to its ${wire.from.port}, does not run. Take max_fail_percentage off where failed hosts must be rolled back, or accept this with a reason`,
+      message: `When more than ${limit}% of the hosts fail at ${label(node)}, every host of it takes failed_hosts, and by it comes to ${label(back)}, where the run goes on as after a success. End that way before ${label(back)} where too many failures must stop the run, or accept this with a reason`,
       path: [...path, 'settings', 'max_fail_percentage'],
       node: node.id,
     });

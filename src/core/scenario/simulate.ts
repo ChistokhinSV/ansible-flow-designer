@@ -199,10 +199,15 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         const unreachable = forcedHere(step, 'unreachable', hosts);
         const unchanged = forcedHere(step, 'unchanged', hosts);
         // AFD-144: what max_fail_percentage counts: the hosts this step fails, unreachable included.
-        let failedHere = 0;
+        const failedHere = hosts.filter(
+          (h) => failing.has(h) || (p.unreachable && unreachable.has(h)),
+        ).length;
+        const { limit = 100, handled = false } = step.maxFail ?? {};
+        const over = failedHere * 100 > limit * named.length;
+        // R3T5-1: past the limit the hosts it did not fail take the failure route too.
+        const all = `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`;
         for (const h of hosts) {
           if (failing.has(h)) {
-            failedHere++;
             problem(step.attribute, h, {
               task: `[${keyOf(step)}] TODO`,
               status: 'failed',
@@ -210,24 +215,26 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             });
             add(p.timeout && timedOut.has(h) ? p.timeout : p.failed_hosts, h);
           } else if (p.unreachable && unreachable.has(h)) {
-            failedHere++;
             add(p.unreachable, h);
+          } else if (over && handled) {
+            problem(step.attribute, h, {
+              task: all,
+              status: 'failed',
+              msg: `${failedHere} of ${named.length} hosts failed at [${keyOf(step)}], more than max_fail_percentage ${limit} allows: every host of the step goes on as failed`,
+            });
+            add(p.failed_hosts, h);
           } else if (p.unchanged && unchanged.has(h)) add(p.unchanged, h);
           else add(p.ok_hosts, h);
           if (p.always) add(p.always, h);
         }
-        if (step.maxFail) {
-          const { limit } = step.maxFail;
-          const count = failedHere;
-          if (count * 100 > limit * named.length) {
-            abort(
-              step,
-              hosts,
-              `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`,
-              () => `Flow stopped at [${keyOf(step)}]: ${count} of ${named.length} hosts failed`,
-            );
-            aborted = true;
-          }
+        if (over && !handled) {
+          abort(
+            step,
+            hosts,
+            all,
+            () => `Flow stopped at [${keyOf(step)}]: ${failedHere} of ${named.length} hosts failed`,
+          );
+          aborted = true;
         }
         break;
       }

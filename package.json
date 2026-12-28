@@ -1982,7 +1982,7 @@
                         "properties": {
                           "max_fail_percentage": {
                             "type": "number",
-                            "description": "Fail the whole node when more than this share of hosts fail."
+                            "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
                           },
                           "serial": {
                             "type": [
@@ -2690,7 +2690,7 @@
                               "number",
                               "null"
                             ],
-                            "description": "Fail the whole node when more than this share of hosts fail."
+                            "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
                           },
                           "serial": {
                             "type": [
