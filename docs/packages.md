@@ -204,6 +204,10 @@ const run = await runSegments(request, code.segments ?? [], {
   inputs; `segmentsSummary([events...], code.routes)` is the run as one.
 - Flows whose approvals cannot be split (`awx-segments`: inside a subflow, or two waiting at once)
   have no `code.segments`.
+- `held` on a segment with a gate: the steps that run after the decision for the hosts that wait,
+  because another branch brings them there too. Generated code without `held` (packages before it)
+  ran such steps too early, twice or not at all: refuse a flow with an approval beside another
+  branch there.
 
 ### Scenario tests
 
@@ -330,6 +334,58 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
 - **Open the socket first or queue:** the designer posts `ready` as soon as it is mounted.
 - The bundle carries its own copy of the core's code. Messages are plain data, so that copy never
   meets the one a server runs.
+
+### The snapshot a host sends
+
+A `snapshot` is the flow as the file has it now, with what the designer cannot work out by itself.
+Send one after `ready`, and one each time the text changes:
+
+```ts
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import { openFailPorts } from '@ansible-flow/core/flow/openPorts';
+import { createSchemaValidator } from '@ansible-flow/core/flow/schema';
+import { validateFlow } from '@ansible-flow/core/flow/validate';
+import type { Snapshot } from '@ansible-flow/core/protocol';
+import { shownPositions } from '@ansible-flow/node/autoLayout';
+
+const schema = createSchemaValidator();
+
+async function snapshotOf(text: string, docVersion: number, last?: Snapshot): Promise<Snapshot> {
+  const { doc, errors } = parseFlow(text);
+  if (!doc)
+    return {
+      // The last flow that could be read stays on the canvas; null when there was none.
+      ...(last ?? { doc: null, findings: [], openPorts: [], autoPositions: {} }),
+      docVersion,
+      stale: true,
+      parseError: errors[0]?.message,
+      file: 'os-upgrade.flow.yaml',
+    };
+  const { findings, model } = validateFlow(doc, schema(doc));
+  const { stored, auto } = await shownPositions(model);
+  const idGaps = findings.filter((f) => f.code === 'missing-id' || f.code === 'unknown-key').length;
+  return {
+    docVersion,
+    doc: { ...model.doc, layout: stored },
+    stale: false,
+    findings,
+    openPorts: openFailPorts(model),
+    autoPositions: auto,
+    ...(idGaps > 0 ? { idGaps } : {}),
+  };
+}
+
+send({ type: 'snapshot', snapshot: await snapshotOf(text, version) });
+```
+
+- `docVersion` goes up with every change of the text. A snapshot with a lower number than the one
+  shown is ignored, so a slow answer cannot bring back an older flow.
+- `stale: true`: the text cannot be read. The designer shows `parseError` and edits nothing; the
+  host refuses commands until the text can be read again.
+- `autoPositions` places the steps that `doc.layout` does not. It is never written to the file.
+- `idGaps`: the file was written by hand and lacks IDs. `model.doc` has them filled in for showing;
+  the designer offers Complete IDs before the first edit.
+- `plays` (optional): each step's generated code, by node ID, for its Code tab.
 
 ### A viewer: show and run, change nothing
 
@@ -591,6 +647,7 @@ can be imported and is internal: it changes without notice.
 | `flow/types`                                             | `FlowDocument`, `FlowNode`, `ImplBinding`, `Ulid` and the other file types                      |
 | `flow/model`                                             | `modelOf`, `buildModel`, `FlowModel`                                                            |
 | `flow/schema`                                            | `createSchemaValidator`                                                                         |
+| `flow/openPorts`                                         | `openFailPorts`, `OpenPort`                                                                     |
 | `flow/validate`                                          | `validateFlow`, `Finding`                                                                       |
 | `flow/collections`                                       | `flowCollections`, `mergeRequirements`, `requirementsYaml`: the collections a flow's steps need |
 | `flow/commands`, `yaml/edits`                            | `FlowCommand`, `planCommand`; `applyEdits`, `TextEdit`                                          |

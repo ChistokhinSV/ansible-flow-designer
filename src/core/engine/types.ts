@@ -69,6 +69,12 @@ export interface SegmentFile {
   gate?: Ulid;
   entry?: { approval: Ulid; outcome: 'approved' | 'rejected' };
   parent?: string;
+  /**
+   * With `gate`: the top-level steps that run after the decision for the hosts that wait, because
+   * another branch brings them there too (a join after a parallel). Always there, also when empty:
+   * code without it comes from a version that ran such steps too early, twice or not at all.
+   */
+  held?: Ulid[];
   /** Runs the outcome only, when no host reached a gate. */
   finish?: boolean;
 }

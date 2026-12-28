@@ -7,9 +7,43 @@
 import { planCommand } from '../flow/commands';
 import { disabledIds } from '../flow/disabled';
 import { flowData } from '../flow/document';
+import { healPlan } from '../flow/heal';
 import { buildModel } from '../flow/model';
-import type { FlowDocument } from '../flow/types';
+import type { Edge, FlowDocument, PortRef, Ulid } from '../flow/types';
 import { stringifyAnsible } from '../yaml/ansible';
+
+/**
+ * A subflow whose hosts went from its disabled entry straight out: nothing inside it runs for them
+ * (a failure handler of the disabled step stays behind), so it is one step that says so and
+ * passes them on by ok_hosts. Where they left by another port, its wire is the one they take.
+ */
+function passThrough(doc: FlowDocument, subflow: Ulid, port: string): void {
+  const model = buildModel(doc);
+  const entry = model.nodes.get(subflow);
+  if (!entry?.node.subflow) return;
+  delete entry.node.subflow;
+  entry.node.type = 'task';
+  entry.node.status = 'implemented';
+  entry.node.impl = {
+    kind: 'module',
+    ref: 'ansible.builtin.debug',
+    params: { msg: 'Nothing to run here: the step it starts with is disabled' },
+  };
+  if (port === 'ok_hosts') return;
+  const level = model.levels.get(entry.level);
+  const taken = (from: PortRef | undefined) => from?.node === subflow && from.port === 'ok_hosts';
+  const swap = (from: PortRef | undefined) => {
+    if (from?.node === subflow && from.port === port) from.port = 'ok_hosts';
+  };
+  const edges = level?.edges as Edge[];
+  edges.splice(0, edges.length, ...edges.filter((e) => !taken(e?.from)));
+  for (const e of edges) swap(e?.from);
+  const outputs = model.nodes.get(level?.parent ?? '')?.node.subflow?.boundary?.outputs ?? {};
+  for (const [name, refs] of Object.entries(outputs)) {
+    outputs[name] = (refs ?? []).filter((r) => !taken(r));
+    outputs[name].forEach(swap);
+  }
+}
 
 const seen = new WeakMap<FlowDocument, FlowDocument>();
 
@@ -31,6 +65,7 @@ export function withoutDisabled(doc: FlowDocument): FlowDocument {
         },
       );
       out = flowData(made.text) as FlowDocument;
+      for (const p of healPlan(buildModel(doc), ids).passes) passThrough(out, p.subflow, p.port);
     }
   } catch {
     // A flow that cannot be edited (no IDs yet, a broken level) generates as it is; its problems
