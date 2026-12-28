@@ -55,6 +55,34 @@ function node(doc: FlowDocument, key: string): FlowNode {
   throw new Error(`no node ${key}`);
 }
 
+it('a pause that becomes an approval names what the steps after it no longer have (R3T1-3)', async () => {
+  const text = (pause: string) => `
+- hosts: all
+  gather_facts: true
+  tasks:
+    - name: Split
+      ansible.builtin.group_by:
+        key: "os_{{ ansible_facts['distribution'] | lower }}"
+${pause}
+    - name: Install
+      ansible.builtin.debug:
+        msg: "install {{ ansible_facts['distribution'] | default('GENERIC') }}"
+    - name: Reload
+      ansible.builtin.debug:
+        msg: reload
+      when: inventory_hostname in groups['os_alpine'] | default([])
+`;
+  const notes = async (pause: string) =>
+    (await load(memory({ 'site.yml': text(pause) }), 'site.yml')).notes.filter((n) =>
+      n.includes('from before an approval'),
+    );
+  const asked = "    - name: Go\n      ansible.builtin.pause:\n        prompt: 'Go on?'";
+  expect(await notes(asked)).toEqual([
+    expect.stringMatching(/^install, reload: read ansible_facts, os_alpine from before/),
+  ]);
+  expect(await notes('')).toEqual([]);
+});
+
 describe('the netops repository (site.yml)', () => {
   it('matches the golden import (fixed ids), validates without errors and generates', async () => {
     let i = 0;

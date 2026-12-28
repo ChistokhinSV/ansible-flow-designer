@@ -8,7 +8,7 @@ import { validateFlow } from '../../../src/core/flow/validate';
 import { problemFix } from '../../../src/core/view/nodeProblems';
 
 const id = (n: number) => `01JCA${String(n).padStart(21, '0')}`;
-const LOST = /^(value|facts)-lost-at-approval$/;
+const LOST = /^(value|facts|groups)-lost-at-approval$/;
 const task = (key: string, ref: string, more: Partial<FlowNode> = {}, params = {}): FlowNode =>
   ({
     key,
@@ -133,6 +133,33 @@ describe('a value read by its bare name after an approval', () => {
     expect(said(flow(facts, gate, use))).toEqual([['facts', 'use', 'ansible_facts', 'warning']]);
     expect(said(flow(facts, gate, { ...facts, key: 'more' }, use))).toEqual([]);
     expect(said(flow(facts, gate, show('host', '{{ ansible_host }}')))).toEqual([]);
+  });
+
+  it('groups made on the way are gone too, however they are named (R3T1-3)', () => {
+    const by = task('split', 'group_by', {}, { key: "os_{{ ansible_facts['os_family'] }}" });
+    const add = task('add', 'add_host', {}, { name: 'fw-09', groups: 'fresh, more' });
+    const when = (text: string) =>
+      show('use', 'x', { impl: { keywords: { when: text } } as never });
+    const on = (target: string) => show('use', 'x', { settings: { inventory_target: target } });
+    const lost = (name: string) => [['groups', 'use', name, 'warning']];
+    const alpine = when("inventory_hostname in groups['os_alpine'] | default([])");
+    expect(said(flow(by, gate, alpine))).toEqual(lost('os_alpine'));
+    expect(said(flow(by, gate, when("'os_alpine' in group_names")))).toEqual(lost('os_alpine'));
+    expect(said(flow(by, gate, on('all:&os_alpine')))).toEqual(lost('os_alpine'));
+    expect(said(flow(add, gate, on('more')))).toEqual(lost('more'));
+    expect(said(flow(add, gate, show('use', '{{ groups.fresh | length }}')))).toEqual(
+      lost('fresh'),
+    );
+    expect(said(flow(add, gate, show('use', "{{ hostvars['fw-09'].x }}")))).toEqual(lost('fw-09'));
+    // The inventory's own groups, no approval between, and the group made again after it.
+    expect(said(flow(by, gate, when("'edge' in group_names")))).toEqual([]);
+    expect(said(flow(by, gate, on('edge')))).toEqual([]);
+    expect(said(flow(by, alpine, gate))).toEqual([]);
+    expect(said(flow(by, gate, { ...by, key: 'again' }, on('os_alpine')))).toEqual([]);
+    // A name only a run knows whole may be the inventory's; behind the approval it may be this one.
+    const any = task('any', 'group_by', {}, { key: '{{ role }}' });
+    expect(said(flow(any, gate, on('web')))).toEqual([]);
+    expect(said(flow(by, gate, any, on('os_alpine')))).toEqual([]);
   });
 
   it('inside a subflow on either side', () => {

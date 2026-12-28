@@ -512,6 +512,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
     fix: 'Add a step that gathers the facts again after the approval.',
   },
+  'groups-lost-at-approval': {
+    meaning:
+      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars or as its inventory_target), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+    fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
+  },
   'approval-carries-secret': {
     meaning:
       'A step before an approval puts a secret input in an output that a step after the approval reads: a secret is not kept while a run waits, so the run stops before the approval.',

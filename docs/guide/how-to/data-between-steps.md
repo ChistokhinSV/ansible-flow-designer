@@ -112,6 +112,10 @@ flow:
 - A value read by its bare name (a registered result, a `set_fact` value) and gathered facts are not
   carried. Problems names a step that reads one after the approval: declare the value as an output
   and an input (**Add as input**), or gather the facts again after the approval.
+- Groups made by `group_by` and hosts and groups added by `add_host` are not there after the approval
+  either: the run goes on with the inventory as it is. Problems names a step that uses one
+  (`groups['x']`, `group_names`, a target). Put the step that makes it after the approval, or decide
+  on an output.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 

@@ -339,7 +339,7 @@ const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
  * the value: a run that waits there goes on without it. Says so in place of "not an input".
  */
 function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding) => void): void {
-  const { lost, facts } = readsLostAtApproval(model);
+  const { lost, facts, groups } = readsLostAtApproval(model);
   for (const f of findings) {
     const reader = f.node ? model.nodes.get(f.node)?.node : undefined;
     const at =
@@ -362,6 +362,16 @@ function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding)
         path,
         node: node.id,
         subject: at.name,
+      });
+    const made = groups(node);
+    if (made)
+      add({
+        code: 'groups-lost-at-approval',
+        severity: 'warning',
+        message: `${label(node)} uses "${made.name}", which ${label(made.maker)} adds to the inventory before ${label(made.gate)}: a run that waits there goes on without it, so no host is in that group. Make the group again after ${label(made.gate)}, or decide on an output`,
+        path,
+        node: node.id,
+        subject: made.name,
       });
   }
 }

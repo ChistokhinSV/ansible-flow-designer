@@ -22,13 +22,14 @@ import type {
   BoundaryExit,
   Contract,
   ContractType,
+  FlowDocument,
   FlowNode,
   ImplBinding,
   NodeSettings,
   PortRef,
   Ulid,
 } from '../flow/types';
-import { bareParams, MAGIC_VARS } from '../flow/validate';
+import { bareParams, MAGIC_VARS, validateFlow } from '../flow/validate';
 import { walkNodes } from '../flow/walk';
 import { patternTerms } from '../scenario/hostPattern';
 import { shortName } from './builtins';
@@ -278,12 +279,28 @@ class PlaybookImporter {
       },
       top,
     );
+    this.lostAtApprovals(doc);
     return {
       doc,
       notes: this.notes,
       counts: this.counts(top.nodes),
       ...(this.unknownReads.size ? { unknown: [...this.unknownReads].sort() } : {}),
     };
+  }
+
+  /** R3T1-3: a pause goes on in the same run, an approval in a new one: what is gone after it. */
+  private lostAtApprovals(doc: FlowDocument): void {
+    if (![...walkNodes(doc.nodes)].some((n) => n.type === 'approval')) return;
+    const { model, findings } = validateFlow(doc);
+    const lost = findings.filter((f) => /^(value|facts|groups)-lost-at-approval$/.test(f.code));
+    if (!lost.length) return;
+    const steps = [
+      ...new Set(lost.map((f) => (f.node && model.nodes.get(f.node)?.node.key) || '')),
+    ];
+    const names = [...new Set(lost.map((f) => f.subject))];
+    this.notes.push(
+      `${steps.join(', ')}: ${steps.length === 1 ? 'reads' : 'read'} ${names.join(', ')} from before an approval. After a pause the playbook still had ${names.length === 1 ? 'it' : 'them'}; a run that waits at an approval goes on without registered results, gathered facts and groups made on the way. Problems says for each step what to do.`,
+    );
   }
 
   // ---- variables ---------------------------------------------------------------------------------
