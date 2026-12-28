@@ -9,6 +9,7 @@
 //   (its other parent cannot have run) is left out, so the flow never runs a step AWX would not;
 // - a failure no edge handles stays open: AWX fails the workflow there too.
 // Values that are encrypted or look secret are imported by name only.
+import { patternWords } from '../engine/targets';
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { type IdFactory, slugify } from '../flow/ids';
@@ -152,7 +153,10 @@ class Importer {
           ? {
               default: /^[\w.-]+([,:][\w.-]+)*$/.test(src.limit)
                 ? src.limit.split(/[,:]/)
-                : [src.limit],
+                : // "web db" is two names to AWX; kept as one item it would be one device.
+                  !src.limit.includes(',') && /\s/.test(src.limit)
+                  ? patternWords(src.limit)
+                  : [src.limit],
             }
           : {}),
       },

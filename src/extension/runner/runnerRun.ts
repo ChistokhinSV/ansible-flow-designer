@@ -686,7 +686,9 @@ export async function launchOnServer(
   if (!inputs) return fail(CANCELLED, 'cancelled');
   if (targetsOf(doc, inputs).length === 0)
     return fail('No target hosts: the targets input is empty');
-  const asText = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, inputText(v)]));
+  const asText = Object.fromEntries(
+    Object.entries(inputs).map(([k, v]) => [k, inputText(v, doc.flow.inputs?.[k]?.type)]),
+  );
 
   // What the server would run; its problems are the server's words, by input.
   let mode = options.mode ?? config.mode;

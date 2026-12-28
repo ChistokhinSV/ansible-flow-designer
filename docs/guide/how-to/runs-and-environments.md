@@ -118,14 +118,22 @@ host is a setting of its own. By hand:
   it is for. In the flow panel, each input has its description and a **Default** (read by its
   type: text, a whole number, true or false, a list with commas). A new input starts as required;
   giving it a default makes it optional, since the default then fills it;
-- host lists take hosts or groups, comma-separated; the inventory's groups are buttons under the
+- host lists take hosts or groups, comma-separated. A device whose name has a blank in it is
+  written as a JSON list, `["core 01"]`, and runs as that one device: `core 01` as plain text is
+  refused, since it could be one device or two names. The inventory's groups are buttons under the
   field, each with its number of hosts ("lab · 4") and their names in the tooltip; past a dozen
   groups, **N more** shows the rest. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
   dialog says what the field reads as ("2 items: …"). Dicts take `key: value` lines or JSON;
+- a field that starts with a value and is emptied gives the run an empty value (an empty text, list
+  or dict), not the inventory's value of that name. A field that starts empty and stays empty is not
+  given; an emptied number or true/false takes the input's default;
 - the hosts the targets match in the inventory, counted again as you change them, even before
   the other inputs are filled in;
 - **Run as Skeleton**, which generates the code and runs `ansible-playbook --check` in your
   environment. Escape or Cancel closes the dialog.
+
+A playbook step whose playbook has a `vars_prompt` without a default needs a flow input of that name:
+nobody can answer the prompt in a run, so without a value the run does not start and says which one.
 
 From the Command Palette (**Ansible Flow: Run as Skeleton**), or with no designer open, the run
 asks for each input in an input box instead. When some step changes hosts in a check run too, or it

@@ -154,7 +154,7 @@ describe('segment playbooks', () => {
       '[approval-segments] Outcome',
     ]);
     expect(approved[1]?.hosts).toBe(
-      "{{ groups['flow_gate_waiting'] | default([]) | join(',') or 'afd_no_hosts' }}",
+      "{{ 'flow_gate_waiting' if groups['flow_gate_waiting'] | default([]) else 'afd_no_hosts' }}",
     );
     expect(approved[1]?.tasks?.[0]?.['ansible.builtin.group_by']).toEqual({
       key: 'flow_gate_approved',

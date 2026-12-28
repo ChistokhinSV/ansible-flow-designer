@@ -21,6 +21,8 @@ interface InventoryFacts {
   count: number;
   hosts: string[];
   unknown: string[];
+  /** Devices of the list whose name Ansible reads as an exclusion or an intersection. */
+  misread?: string[];
   prod_groups: string[];
   prod_hosts: string[];
   vault: boolean;
@@ -67,7 +69,7 @@ export async function launchFacts(
   try {
     found = await probe.client.call<InventoryFacts>(
       'inventory',
-      { inventory, targets },
+      { inventory, targets, names: true },
       TIMEOUTS.probeInventory,
     );
   } catch (e) {
@@ -76,6 +78,12 @@ export async function launchFacts(
       error: `The Ansible environment (${probe.label}) did not answer: ${(e as Error).message}`,
     };
   }
+  const misread = found.misread?.[0];
+  if (misread !== undefined)
+    return {
+      ok: false,
+      error: `The inventory has a device named ${misread}, and Ansible reads the ${misread[0]} before a name as a rule about other devices: rename the device to run on it`,
+    };
   if (found.count === 0)
     return { ok: false, error: `None of the targets (${targets.join(', ')}) is in the inventory` };
   const uses = await targetFacts(doc, inputs, (pattern) =>

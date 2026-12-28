@@ -127,8 +127,9 @@ changed in AWX, or written by hand, is replaced only after asking (product-owner
 survey is then enabled.
 
 A survey answers a host list as text, so the generated start play reads the targets input as
-`{{ devices if devices is string else devices | join(',') }}`: a list from the run inputs and
-comma-separated text both work. AWX checks launch variables against the survey's types, so Launch in
+`{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}`: a list from the run inputs and
+comma-separated text both work. The comma after a lone device keeps Ansible from cutting its name at
+blanks or colons, which would run the play on a group of that name. AWX checks launch variables against the survey's types, so Launch in
 AWX sends a host list as that text too (`launchVars`); a step that reads the host list then gets
 text in AWX runs.
 

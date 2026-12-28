@@ -12,11 +12,11 @@ export const inputsKey = (flowId: string) => `afd.inputs.${flowId}`;
 export function parseInput(type: string | undefined, text: string): unknown {
   const t = text.trim();
   switch (type) {
-    case 'host_list':
-      return t
-        .split(/[,\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+    case 'host_list': {
+      const read = readInput(type, t);
+      // The prompt refused what does not read; a pattern of the inventory panel is one item.
+      return 'error' in read ? [t] : read.value;
+    }
     case 'integer':
       return Number(t);
     case 'boolean':
@@ -64,10 +64,14 @@ export async function collectInputs(
     const text = await vscode.window.showInputBox({
       title: `Run ${doc.flow.name}: input "${name}"`,
       prompt: inputPrompt(field?.type, secret, check, field?.description),
-      value: inputText(start),
+      value: inputText(start, field?.type),
       password: secret,
       ignoreFocusOut: true,
-      validateInput: (v) => (v.trim() ? undefined : 'Required'),
+      validateInput: (v) => {
+        if (!v.trim()) return 'Required';
+        const read = field?.type === 'host_list' ? readInput('host_list', v) : undefined;
+        return read && 'error' in read ? `Expected ${read.error}` : undefined;
+      },
     });
     if (text === undefined) return undefined;
     // AFD-498: left as it was, it is the value it was, not what its text reads as.

@@ -113,17 +113,28 @@ def inventory(
     root: str,
     inventory: str | None = None,
     targets: list[str] | None = None,
+    names: bool = False,
 ) -> dict[str, Any]:
-    """Hosts the flow's targets resolve to, their groups, and what looks like production."""
+    """Hosts the flow's targets resolve to, their groups, and what looks like production.
+
+    `names`: the targets are the items of a run's host list, read as the generated start play
+    reads them; else each is a pattern as it stands in a play's `hosts:`.
+    """
     from ansible import constants as C
     from ansible.inventory.manager import InventoryManager
     from ansible.parsing.dataloader import DataLoader
 
     sources = [inventory] if inventory else C.DEFAULT_HOST_LIST
     inv = InventoryManager(loader=DataLoader(), sources=sources)
-    names = [str(t) for t in (targets or []) if str(t).strip()]
-    hosts = inv.get_hosts(",".join(names)) if names else []
-    unknown = [n for n in names if not inv.get_hosts(n)]
+    given = [str(t) for t in (targets or []) if str(t).strip()]
+
+    def whole(name: str) -> bool:
+        # A comma after it keeps Ansible from cutting "core 01" or "sw:abc" into words.
+        return names and (len(given) > 1 or name in inv.hosts or " " in name.strip())
+
+    pattern = ",".join(given) + ("," if len(given) == 1 and whole(given[0]) else "")
+    hosts = inv.get_hosts(pattern) if given else []
+    unknown = [n for n in given if not inv.get_hosts(n + "," if whole(n) else n)]
     groups: dict[str, int] = {}
     for host in hosts:
         for group in host.get_groups():
@@ -135,12 +146,14 @@ def inventory(
         "count": len(hosts),
         "hosts": [h.name for h in hosts[:50]],
         "unknown": unknown,
+        # Devices whose name Ansible would read as "all but" (!) or "only those in" (&).
+        "misread": [n for n in given if names and n[0] in "!&" and n in inv.hosts],
         "groups": dict(sorted(groups.items())),
         "prod_groups": sorted(g for g in groups if PROD.search(g)),
         "prod_hosts": sorted(h.name for h in hosts if PROD.search(h.name))[:50],
         # AFD-402: with hosts matched, only their variables decide: a vaulted password of a host
         # the run does not target must not make the run ask for the vault password.
-        "vault": _vault_present(root, source_list, hosts if names else None),
+        "vault": _vault_present(root, source_list, hosts if given else None),
     }
 
 

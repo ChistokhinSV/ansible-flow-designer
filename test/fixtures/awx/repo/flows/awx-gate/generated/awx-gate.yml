@@ -2,10 +2,10 @@
 # Do not edit by hand: change the flow and save it. Option A engine (ADR-0009).
 # Unbound nodes run TODO messages: run with --check until every node is bound.
 # Local runs pass approvals [gate] automatically; choose another outcome with -e '{"afd_approvals": {"gate": "rejected"}}'.
-# Checksum: 02fb64bc8c3f4c
+# Checksum: 14a545bc5754ca
 
 - name: "[probe] Probe reachability"
-  hosts: "{{ devices if devices is string else devices | join(',') }}"
+  hosts: "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}"
   gather_facts: false
   tags: [node_01JCRCN0000000000000000002]
   vars:
