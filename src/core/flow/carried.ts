@@ -266,7 +266,8 @@ export function readsLostAtApproval(model: FlowModel): {
   const carried = new Set<string>();
   for (const { node, level } of model.nodes.values())
     for (const field of Object.values(node.inputs ?? {})) {
-      const from = field?.from?.trim();
+      // A file written by hand may hold anything here.
+      const from = typeof field?.from === 'string' ? field.from.trim() : undefined;
       const src = from ? place(model, node, level, from) : undefined;
       if (src?.host) carried.add(src.name);
     }
