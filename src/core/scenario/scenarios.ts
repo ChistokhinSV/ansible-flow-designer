@@ -8,6 +8,7 @@ import { engineFor } from '../engine/engines';
 import type { GenerateResult } from '../engine/types';
 import { checksum, sha256 } from '../engine/util';
 import { flowFileKey } from '../flow/ids';
+import { runsPlaybook } from '../flow/joins';
 import { modelOf } from '../flow/model';
 import { portsFor } from '../flow/ports';
 import { canonical } from '../flow/semantic';
@@ -246,7 +247,7 @@ export function checkScenarios(doc: FlowDocument, file: ScenarioFile): ScenarioP
           `${where} is neither an end node nor a step's output port (<step>.<port>)`,
         );
       // AFD-114: a host on a wired port goes on, so it never stops there.
-      else if (wired(doc, step.id, port))
+      else if (wired(doc, step.id, port) && !(runsPlaybook(step) && port === 'failed_hosts'))
         add(
           at('expect', host),
           `${where} is wired: a host goes on from there; expect the end it reaches`,
@@ -373,6 +374,11 @@ export function hostEnds(doc: FlowDocument, s: RunSummary): Record<string, strin
       if (wired || port === 'always') continue;
       for (const h of hosts) out[h] ??= `${paths.get(id) ?? entry.node.key}.${port}`;
     }
+  }
+  // R2T7-2: a host that failed inside a playbook step stopped there, whatever its wire says.
+  for (const f of s.failures) {
+    const at = f.node ? model.nodes.get(f.node)?.node : undefined;
+    if (at && runsPlaybook(at)) out[f.host] ??= `${paths.get(at.id) ?? at.key}.failed_hosts`;
   }
   for (const h of s.hosts) out[h] ??= s.stoppedAll ? STOPPED : DROPPED;
   return out;

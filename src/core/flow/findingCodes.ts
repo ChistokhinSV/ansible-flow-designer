@@ -79,10 +79,15 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning: 'A role binding gives no signal for this port (e.g. unchanged).',
     fix: 'Bind a module instead, or do not use the port.',
   },
+  'playbook-port-unroutable': {
+    meaning:
+      'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs.',
+    fix: 'Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps.',
+  },
   'open-fail-port': {
     meaning:
       'A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run.',
-    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason.',
+    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason. On a playbook step only leave_open: its failed hosts cannot be routed.',
   },
   'decision-no-reason': {
     meaning: 'A port is left open on purpose without a reason.',

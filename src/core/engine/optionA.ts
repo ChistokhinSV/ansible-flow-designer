@@ -21,7 +21,7 @@ import { portAccepted } from '../flow/decisions';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr, conditionMayBeText } from '../flow/jinja';
-import { FlowPaths } from '../flow/joins';
+import { FlowPaths, runsPlaybook } from '../flow/joins';
 import { isIncludeTasks, othersWait, runsHiddenTasks } from '../flow/lastHosts';
 import { localFileOf } from '../flow/localFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
@@ -1354,25 +1354,30 @@ class Generator {
               ]
             : []),
           ...this.recordInputs(node),
-          {
-            block: [body, ...extra, ...this.captures(node), finished],
-            rescue: [
-              {
-                name: `[${node.key}] target failed`,
-                'ansible.builtin.group_by': {
-                  key: timeoutPort
-                    ? `{{ '${timedOut}' if ${timedTest} else '${failedOnTarget}' }}`
-                    : failedOnTarget,
+          // R2T7-2: the stub of a playbook step fails as the playbook does: nothing rescues it.
+          ...(runsPlaybook(node)
+            ? [body, ...extra, ...this.captures(node), finished]
+            : [
+                {
+                  block: [body, ...extra, ...this.captures(node), finished],
+                  rescue: [
+                    {
+                      name: `[${node.key}] target failed`,
+                      'ansible.builtin.group_by': {
+                        key: timeoutPort
+                          ? `{{ '${timedOut}' if ${timedTest} else '${failedOnTarget}' }}`
+                          : failedOnTarget,
+                      },
+                    },
+                    failureRecord(
+                      node,
+                      [...ctx.path, node.key].join('/'),
+                      kind !== 'todo' && sharesRunOnceFailure(impl) ? reg : undefined,
+                    ),
+                    ...(hidden ? [goOn(node, [...ctx.path, node.key].join('/'), keep)] : []),
+                  ],
                 },
-              },
-              failureRecord(
-                node,
-                [...ctx.path, node.key].join('/'),
-                kind !== 'todo' && sharesRunOnceFailure(impl) ? reg : undefined,
-              ),
-              ...(hidden ? [goOn(node, [...ctx.path, node.key].join('/'), keep)] : []),
-            ],
-          },
+              ]),
         ],
       });
     }
@@ -1458,6 +1463,7 @@ class Generator {
         pattern: target,
         todo: `TODO: ${oneLine(node.intent || node.title)}`,
         ...(typeof limit === 'number' ? { maxFail: limit } : {}),
+        ...(runsPlaybook(node) ? { playbook: true as const } : {}),
         ...(runsOnce(impl) ? { once: { failure: sharesRunOnceFailure(impl) } } : {}),
       });
     return plays;
@@ -1537,7 +1543,8 @@ class Generator {
           kind: 'task',
           todo: `TODO: ${oneLine(node.intent || node.title)}`,
           // AFD-144: the hosts this step fails, as the generated code counts them.
-          ...(typeof limit === 'number' ? { maxFail: { limit } } : {}),
+          ...(typeof limit === 'number' && !runsPlaybook(node) ? { maxFail: { limit } } : {}),
+          ...(runsPlaybook(node) ? { playbook: true as const } : {}),
           ...(runsOnce(impl) ? { once: { failure: sharesRunOnceFailure(impl) } } : {}),
         });
       }
@@ -1776,6 +1783,7 @@ class Generator {
       if (facts) extra.push(facts);
       this.todo = true;
       const failing = ['failed', ...(enabled.has('timeout') ? ['timeout'] : [])];
+      if (runsPlaybook(node) && enabled.has('unreachable')) failing.push('unreachable');
       body = {
         name: `[${node.key}] TODO`,
         'ansible.builtin.debug': {
@@ -1845,6 +1853,9 @@ class Generator {
             },
           ]
         : [];
+    // R2T7-2: the stub of a playbook step fails as the playbook does: no rescue, only ok_hosts.
+    if (runsPlaybook(node))
+      return [body, ...extra, ...this.captures(node), route(node, 'ok_hosts', on('ok_hosts'))];
     const block: OutMap = {
       block: [body, ...extra, ...this.captures(node), okRoute, ...countUnreachable],
       rescue,

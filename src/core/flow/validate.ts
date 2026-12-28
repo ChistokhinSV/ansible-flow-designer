@@ -13,7 +13,7 @@ import { factSetter, factSource, setFactNames } from './facts';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
-import { joinProblems } from './joins';
+import { deadPlaybookPorts, joinProblems, portCarries, runsPlaybook } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
 import { endsTheRun } from './lastHosts';
 import { formatOf } from './migrate';
@@ -162,11 +162,13 @@ export function validateFlow(
   checkUndoMissing(model, add);
   checkJoins(model, add);
   checkRunEnd(model, add);
+  checkPlaybookPorts(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
   checkFlowOutputs(model, add);
 
+  const carries = portCarries(model);
   for (const open of openFailPorts(model)) {
     const entry = model.nodes.get(open.node);
     // AFD-211: a step that ignores its errors fails only where Ansible will not ignore them (an
@@ -178,7 +180,10 @@ export function validateFlow(
       // AFD-72: what happens to the hosts, and the two ways out, in plain words.
       message: quiet
         ? `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go; the step ignores errors (ignore_errors or failed_when: false), so only an undefined variable or a module that cannot run fails its hosts`
-        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
+        : runsPlaybook(entry?.node) && !carries(entry?.node as FlowNode, open.port)
+          ? // R2T7-2: wiring it would change nothing.
+            `Open fail port: ${label(entry?.node)} · ${open.port} of a playbook step: a host that fails inside the playbook stops there and fails the run, and no wire can send it on. Accept… to keep it, or bind a role or modules to handle the failure`
+          : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
       path: entry?.path ?? [],
       node: open.node,
       port: open.port,
@@ -234,6 +239,27 @@ export function validateFlow(
       )
     : findings;
   return { model, findings: kept };
+}
+
+/** R2T7-2: a playbook step's hosts leave by ok_hosts only, so what other wires lead to never runs. */
+function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, port, behind } of deadPlaybookPorts(model)) {
+    const why =
+      port === 'unchanged'
+        ? 'Ansible does not say which hosts a playbook changed, so every host that finishes leaves by ok_hosts'
+        : port === 'timeout'
+          ? 'Ansible has no timeout for a whole playbook'
+          : 'a host that fails inside it stops there, and only hosts that finish go on, by ok_hosts';
+    add({
+      code: 'playbook-port-unroutable',
+      // A recovery that never runs is worse than none: the flow promises it.
+      severity: behind && port !== 'unchanged' ? 'error' : 'warning',
+      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
+      path: model.nodes.get(node.id)?.path ?? [],
+      node: node.id,
+      port,
+    });
+  }
 }
 
 /**

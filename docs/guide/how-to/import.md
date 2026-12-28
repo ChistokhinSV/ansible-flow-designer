@@ -192,6 +192,7 @@ top-down at every level; its description shows where it came from.
 | project or inventory sync                                             | a draft task                                                                                                |
 | `success` / `failure` edge                                            | `ok_hosts` / `failed_hosts`                                                                                 |
 | `always` edge                                                         | both `ok_hosts` and `failed_hosts` (AWX counts it as a failure handler)                                     |
+| `failure` or `always` edge of a job that stays a whole playbook       | the same wire, with an error in Problems and a note: Ansible cannot send hosts on that failed in a playbook |
 | several children                                                      | a parallel node; several roots start in parallel                                                            |
 | convergence "all"                                                     | a join; AWX runs the node only when all its parents ran, see below                                          |
 | a failure with no AWX path                                            | an open fail port: the banner shows what AWX would fail on                                                  |

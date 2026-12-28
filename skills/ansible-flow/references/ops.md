@@ -462,7 +462,8 @@ Lay out a level again with the auto-layout and store every position (positions o
 | port-multiple-edges | An output port has more than one wire. | One wire per output: fan out with a parallel node. |
 | port-not-supported | The port is enabled on a node type that does not support it. | disable_port, or change the node type. |
 | port-role-unroutable | A role binding gives no signal for this port (e.g. unchanged). | Bind a module instead, or do not use the port. |
-| open-fail-port | A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run. | Wire it to a handler (apply_pattern), or leave_open with a reason. |
+| playbook-port-unroutable | A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs. | Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps. |
+| open-fail-port | A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run. | Wire it to a handler (apply_pattern), or leave_open with a reason. On a playbook step only leave_open: its failed hosts cannot be routed. |
 | decision-no-reason | A port is left open on purpose without a reason. | Give a reason (leave_open again with reason). |
 | decision-not-fail | Only fail ports can be left open on purpose. | reopen it; wire the port instead. |
 | decision-on-connected | A port marked open on purpose is wired. | reopen it (the wire decides). |
