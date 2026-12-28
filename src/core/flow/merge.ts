@@ -58,6 +58,8 @@ interface FlatNode {
   /** Present for a subflow: its boundary, and which keys its body had (kept as they were). */
   body?: { boundary?: SubflowBody['boundary']; keys: string[] };
   position?: Position;
+  /** The position is kept in the subflow's own `layout`, not in the flow's (which holds any level). */
+  inner?: boolean;
 }
 interface FlatEdge {
   level: string;
@@ -94,6 +96,8 @@ function flatten(doc: FlowDocument): Flat {
     for (const node of nodes ?? []) {
       if (!node?.id) continue;
       const { subflow, ...own } = node;
+      const inner = level !== ROOT && !!layout?.[node.id];
+      const position = inner ? layout[node.id] : doc.layout?.[node.id];
       flat.nodes.set(node.id, {
         level,
         own,
@@ -105,7 +109,8 @@ function flatten(doc: FlowDocument): Flat {
               },
             }
           : {}),
-        ...(layout?.[node.id] ? { position: layout[node.id] } : {}),
+        ...(position ? { position } : {}),
+        ...(inner ? { inner } : {}),
       });
       if (subflow)
         visit(node.id, subflow.nodes, subflow.edges, subflow.annotations, subflow.layout);
@@ -287,6 +292,10 @@ export function mergeFlows(
   const titleOf = (id: Ulid) =>
     (ours.nodes.get(id) ?? theirs.nodes.get(id) ?? base.nodes.get(id))?.own.title ?? id;
 
+  // Which sections a body has is how it is written, not a change of its own.
+  const sameBody = (a: FlatNode, b: FlatNode) =>
+    !a.body === !b.body && same(a.body?.boundary, b.body?.boundary);
+
   // What a side did to a step, its wires, or anything inside it: a removal by the other side then
   // loses work and is a conflict.
   const touched = (side: Flat, id: Ulid, seen = new Set<Ulid>()): boolean => {
@@ -295,7 +304,7 @@ export function mergeFlows(
     const now = side.nodes.get(id);
     const was = base.nodes.get(id);
     if (!now) return false;
-    if (!was || !same(now.own, was.own) || now.level !== was.level || !same(now.body, was.body))
+    if (!was || !same(now.own, was.own) || now.level !== was.level || !sameBody(now, was))
       return true;
     for (const [eid, e] of side.edges)
       if ((e.edge.from.node === id || e.edge.to.node === id) && !same(e, base.edges.get(eid)))
@@ -308,9 +317,22 @@ export function mergeFlows(
   };
 
   // Steps.
-  const order = (key: 'nodes' | 'edges' | 'annotations') => [
-    ...new Set([...ours[key].keys(), ...theirs[key].keys(), ...base[key].keys()]),
-  ];
+  // Ours's order; what only theirs has goes beside the one it follows there.
+  const order = (key: 'nodes' | 'edges' | 'annotations') => {
+    const out = [...ours[key].keys()];
+    const last = new Map<string, Ulid>();
+    for (const [id, item] of theirs[key]) {
+      const before = last.get(item.level);
+      last.set(item.level, id);
+      if (ours[key].has(id)) continue;
+      if (before !== undefined) out.splice(out.indexOf(before) + 1, 0, id);
+      else {
+        const at = out.findIndex((x) => theirs[key].get(x)?.level === item.level);
+        out.splice(at < 0 ? out.length : at, 0, id);
+      }
+    }
+    return [...new Set([...out, ...base[key].keys()])];
+  };
   const nodes = new Map<Ulid, FlatNode>();
   for (const id of order('nodes')) {
     const b = base.nodes.get(id);
@@ -368,9 +390,13 @@ export function mergeFlows(
         { id: `node:${id}:boundary`, label, field: 'boundary', owner },
         2,
       ) as SubflowBody['boundary'];
+      // An empty section stays as a three-way change of the key itself, as on the top level: an
+      // Undo wrote `edges: []` into a subflow that had none, and the Undo before it was refused.
+      const has = (n: FlatNode | undefined, key: string) => !!n?.body?.keys.includes(key);
+      const keys = new Set([...(o.body?.keys ?? []), ...(t.body?.keys ?? [])]);
       body = {
         ...(boundary ? { boundary } : {}),
-        keys: [...new Set([...(o.body?.keys ?? []), ...(t.body?.keys ?? [])])],
+        keys: [...keys].filter((k) => (has(o, k) === has(b, k) ? has(t, k) : has(o, k))),
       };
     }
     const position = quiet(b?.position, o.position, t.position);
@@ -379,6 +405,7 @@ export function mergeFlows(
       own,
       ...(body ? { body } : {}),
       ...(position ? { position } : {}),
+      ...(o.inner || t.inner ? { inner: true } : {}),
     });
   }
   // A step whose subflow is gone goes with it.
@@ -553,6 +580,7 @@ export function mergeFlows(
   ];
 
   // Put it back together, level by level, in ours's order with theirs's new parts after.
+  const placed: Record<string, Position> = {};
   const level = (id: string) => {
     const levelNodes: FlowNode[] = [];
     const layout: Record<string, Position> = {};
@@ -562,7 +590,8 @@ export function mergeFlows(
       if (n.body) {
         const inner = level(nid);
         const keys = new Set(n.body.keys);
-        const body: SubflowBody = { nodes: inner.nodes, edges: inner.edges };
+        const body: SubflowBody = { nodes: inner.nodes };
+        if (inner.edges.length || keys.has('edges')) body.edges = inner.edges;
         if (inner.annotations.length || keys.has('annotations'))
           body.annotations = inner.annotations;
         if (Object.keys(inner.layout).length || keys.has('layout')) body.layout = inner.layout;
@@ -570,7 +599,7 @@ export function mergeFlows(
         node.subflow = body;
       }
       levelNodes.push(node);
-      if (n.position) layout[nid] = n.position;
+      if (n.position) (n.inner && id !== ROOT ? layout : placed)[nid] = n.position;
     }
     return {
       nodes: levelNodes,
@@ -594,7 +623,7 @@ export function mergeFlows(
     nodes: top.nodes,
     edges: top.edges,
     ...(top.annotations.length || keys.has('annotations') ? { annotations: top.annotations } : {}),
-    ...(Object.keys(top.layout).length || keys.has('layout') ? { layout: top.layout } : {}),
+    ...(Object.keys(placed).length || keys.has('layout') ? { layout: placed } : {}),
     ...(decisions.length || keys.has('decisions') ? { decisions } : {}),
   };
   return { doc, conflicts: m.conflicts };

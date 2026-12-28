@@ -82,6 +82,13 @@ export const STOP_GROUP = 'afd_stop_all';
 const STOPPED = `groups['${STOP_GROUP}'] | default([]) | length > 0`;
 const GOING = `groups['${STOP_GROUP}'] | default([]) | length == 0`;
 
+/**
+ * The run's hosts in the order the flow was given them. A routing group holds its hosts in the
+ * order the forks answered group_by, and a play runs its hosts in the order of its pattern: a
+ * run_once task or a serial batch then began with another host by chance.
+ */
+export const ORDER_GROUP = 'afd_order';
+
 interface LevelCtx {
   level: Level;
   /** Keys of the enclosing subflow nodes, outermost first. */
@@ -135,6 +142,8 @@ class Generator {
   private rollingSub?: Ulid;
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
+  /** Steps whose work depends on which host comes first; empty: the code keeps no order. */
+  private readonly ordered: ReadonlySet<Ulid>;
 
   constructor(
     private readonly doc: FlowDocument,
@@ -144,11 +153,84 @@ class Generator {
     this.model = buildModel(doc);
     this.overrides = effectiveTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
+    this.ordered = opts.stubAll ? new Set() : this.orderedSteps();
   }
 
-  /** A play's hosts: without those of a run an end stopped (AFD-460). */
-  private pattern(hosts: string): Out {
-    return this.stops ? flow([hosts, `!${STOP_GROUP}`]) : hosts;
+  /** The steps that need the order, but those the start leads to: they run on its own pattern. */
+  private orderedSteps(): Set<Ulid> {
+    const first = new Set<Ulid>();
+    const root = this.model.levels.get(ROOT);
+    const start = root?.nodes.find((n) => n?.type === 'start')?.id;
+    for (const e of root?.edges ?? []) {
+      if (!start || e?.from?.node !== start) continue;
+      for (let at: Ulid | undefined = e.to?.node; at && !first.has(at); ) {
+        first.add(at);
+        at = this.model.nodes.get(at)?.node.subflow?.boundary?.in;
+      }
+    }
+    const out = new Set<Ulid>();
+    for (const { node } of this.model.nodes.values())
+      if (hostOrderMatters(node) && !first.has(node.id) && !this.overrides.has(node.id))
+        out.add(node.id);
+    return out;
+  }
+
+  /**
+   * A play's hosts: without those of a run an end stopped (AFD-460), and for a step that needs it
+   * in the run's order. The groups stay in the pattern beside the order, and the last term keeps
+   * only their hosts, so the play has the same hosts whatever ORDER_GROUP holds.
+   */
+  private pattern(hosts: string, node?: Ulid): Out {
+    const terms = this.orderedTerms(hosts, node) ?? [hosts];
+    if (this.stops) terms.push(`!${STOP_GROUP}`);
+    return terms.length > 1 ? flow(terms) : hosts;
+  }
+
+  private orderedTerms(hosts: string, node?: Ulid): string[] | undefined {
+    if (this.ordered.size === 0) return undefined;
+    // The order play empties `ungrouped`, which may be what the start names.
+    if (hosts.startsWith('{{')) return [ORDER_GROUP, hosts];
+    if (!node || !this.ordered.has(node)) return undefined;
+    const groups = hosts.split(':').filter(Boolean);
+    return [
+      ORDER_GROUP,
+      ...groups,
+      groups.length === 1 ? `&${groups[0]}` : `&~^(${groups.join('|')})$`,
+    ];
+  }
+
+  /** Keeps the order of the hosts the run was given, before anything routes them. */
+  private orderPlay(): Chunk[] {
+    const start = this.startPattern();
+    if (this.ordered.size === 0 || !start) return [];
+    return [
+      {
+        lines: writeBlock(
+          [
+            {
+              name: `[${this.doc.flow.key}] Order of the hosts`,
+              hosts: start,
+              gather_facts: false,
+              tags: flow([`flow_${this.doc.flow.id}`, 'always']),
+              tasks: [
+                {
+                  name: 'keep the order of the hosts for steps that run once or in batches',
+                  'ansible.builtin.add_host': { name: '{{ item }}', groups: ORDER_GROUP },
+                  loop: '{{ ansible_play_hosts_all }}',
+                  loop_control: { label: '{{ item }}' },
+                  changed_when: false,
+                  // Nothing of the first host may stop the run here: without the order the
+                  // plays still have the same hosts.
+                  ignore_errors: true,
+                  vars: { ansible_connection: 'local' },
+                },
+              ],
+            },
+          ],
+          0,
+        ),
+      },
+    ];
   }
 
   /**
@@ -245,6 +327,7 @@ class Generator {
     if (!root || !start) return this.result(false);
     const ctx: LevelCtx = { level: root, path: [], file: `${this.doc.flow.key}.yml`, entry: start };
     if (!this.level(ctx)) return this.result(false);
+    this.files[0]?.chunks.unshift(...this.orderPlay());
     const outcome = this.outcomePlay();
     if (outcome) this.files[0]?.chunks.push({ lines: outcome });
     return this.result(true);
@@ -291,7 +374,7 @@ class Generator {
   }
 
   private prelude(ctx: LevelCtx, seg: Segment): Chunk[] {
-    if (!seg.entry && !seg.finish) return [];
+    if (!seg.entry && !seg.finish) return this.orderPlay();
     const tag = flow([`flow_${this.doc.flow.id}`]);
     const out: Chunk[] = [
       {
@@ -400,7 +483,7 @@ class Generator {
       .join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
-      hosts: start,
+      hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: [
@@ -438,7 +521,13 @@ class Generator {
   private carry(gateId: Ulid): OutMap {
     const gate = this.model.nodes.get(gateId)?.node as FlowNode;
     const waiting = this.group([], gate.key, 'waiting');
-    const groups = [...new Set([...this.outcome.flatMap((e) => e.groups), waiting])];
+    const groups = [
+      ...new Set([
+        ...this.outcome.flatMap((e) => e.groups),
+        waiting,
+        ...(this.ordered.size ? [ORDER_GROUP] : []),
+      ]),
+    ];
     const nobody = `groups['${waiting}'] | default([]) | length == 0`;
     // AFD-460: a stopped run asks nobody, also when hosts wait at the gate: it only finishes.
     const empty = this.stops ? `(${nobody}) or (${STOPPED})` : nobody;
@@ -649,7 +738,7 @@ class Generator {
       const play = this.play(ctx, node, hosts, edges);
       file.chunks.push({
         node: node.id,
-        lines: writeBlock([{ ...play, hosts: this.pattern(play.hosts as string) }], 0),
+        lines: writeBlock([{ ...play, hosts: this.pattern(play.hosts as string, node.id) }], 0),
       });
       this.stopAfter(file.chunks, ctx, node, edges);
     }
@@ -782,7 +871,7 @@ class Generator {
             [
               {
                 name: `[${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: rolling, ${batch} at a time`,
-                hosts: this.pattern(ctx.entry),
+                hosts: this.pattern(ctx.entry, sub.id),
                 gather_facts: false,
                 serial: batch,
                 tags: flow([`node_${sub.id}`]),
@@ -1195,7 +1284,8 @@ class Generator {
           {
             import_playbook: `${root}/${ref}`,
             vars: {
-              afd_hosts: pattern,
+              // The order play empties `ungrouped`, which may be what the start names.
+              afd_hosts: this.ordered.size && pattern.startsWith('{{') ? ORDER_GROUP : pattern,
               ...((node.impl?.params ?? {}) as OutMap),
               ...inputVars(this.model, ctx.level.id, node),
             },
@@ -1758,7 +1848,7 @@ class Generator {
     const value = `{{ { inventory_hostname: (${values}) } }}`;
     const play: OutMap = {
       name: `[${this.doc.flow.key}] Outputs`,
-      hosts: start,
+      hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: [
@@ -1960,6 +2050,21 @@ const FAILURE_FACTS = ['afd_failed_result', 'afd_failed_task', 'afd_failed_node'
 /** AFD-460: an end that stops the run for every host: only a failed end can. */
 export const stopsRun = (node: FlowNode | undefined): boolean =>
   node?.type === 'end' && node.outcome === 'failed' && node.stops_run === true;
+
+/**
+ * Whether which host comes first changes what a step does: it runs once, in batches, or reads the
+ * play's list of hosts. A role, a task file or a playbook that does so inside is not seen here: its
+ * flow keeps the code it has.
+ */
+function hostOrderMatters(node: FlowNode): boolean {
+  if (node.settings?.rolling !== undefined || node.settings?.serial !== undefined) return true;
+  const impl = node.impl;
+  if (!impl?.ref) return false;
+  if (runsOnce(impl)) return true;
+  return /\b(ansible_play_(hosts|hosts_all|batch)|play_hosts)\b/.test(
+    JSON.stringify([impl.params ?? null, impl.keywords ?? null, node.inputs ?? null]),
+  );
+}
 
 /** The conditions that are set, joined with `and`; undefined when none is. */
 function allOf(...tests: (string | undefined)[]): string | undefined {
