@@ -316,6 +316,8 @@ interface UiState {
    */
   launch: LaunchPlan | null;
   launchNotice?: string;
+  /** How many times the host answered with the dialog's hosts. */
+  launchAnswers: number;
   /** AFD-84: the flow's last scenario results, the one shown on the canvas, and the run it hides. */
   scenarios: ScenarioResult[] | null;
   /** AFD-115: the live check of the flow's scenarios (simulated), with the last Ansible verdicts. */
@@ -582,6 +584,7 @@ export const useUi = create<UiState>((set, get) => ({
   pastRuns: [],
   pastRunsKnown: false,
   launch: null,
+  launchAnswers: 0,
   scenarios: null,
   scenarioCheck: null,
   scenarioUndo: 0,
@@ -923,6 +926,7 @@ export const useUi = create<UiState>((set, get) => ({
     // AFD-379: the hosts now known may hold vaulted values: the Vault password field follows.
     // AFD-406: both ways: targets with no vaulted values take the field (and its check) away.
     set({
+      launchAnswers: get().launchAnswers + 1,
       launch: {
         ...plan,
         facts,
