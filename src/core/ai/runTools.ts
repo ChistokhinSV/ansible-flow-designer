@@ -435,6 +435,10 @@ export function agentInputs(
         const r = parseInput(field.type, v);
         if ('error' in r) problems.push(`${name}: expected ${r.error}`);
         else inputs[name] = r.value;
+      } else if (field?.type === 'host_list' && Array.isArray(v)) {
+        const r = parseInput('host_list', JSON.stringify(v));
+        if ('error' in r) problems.push(`${name}: expected ${r.error}`);
+        else inputs[name] = r.value;
       } else inputs[name] = v;
       continue;
     }

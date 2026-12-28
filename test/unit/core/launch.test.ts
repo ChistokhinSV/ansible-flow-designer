@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import {
   checkInputs,
+  hostNames,
   inventoryLine,
   type LaunchFacts,
   launchFields,
@@ -105,7 +106,7 @@ describe('parseInput', () => {
   });
 
   it('host lists, dicts, numbers and booleans read as their type or say what they expect', () => {
-    expect(parseInput('host_list', 'lab, lab-sw-01 core')).toEqual({
+    expect(parseInput('host_list', 'lab, lab-sw-01\ncore,')).toEqual({
       value: ['lab', 'lab-sw-01', 'core'],
     });
     expect(parseInput('dict', 'vlan: 10\nname: users')).toEqual({
@@ -123,10 +124,25 @@ describe('parseInput', () => {
     expect(parseInput('host_list', ' ["sw-edge-01", "sw-edge-02", 7] ')).toEqual({
       value: ['sw-edge-01', 'sw-edge-02', '7'],
     });
-    for (const text of ['["sw-edge-01",', '[["a"]]', '["a b"]', '[""]', '[{}]'])
+    for (const text of ['["sw-edge-01",', '[["a"]]', '["a, b"]', '[""]', '[{}]'])
       expect(parseInput('host_list', text)).toEqual({
         error: 'a JSON list of names, or names separated by commas',
       });
+  });
+
+  it('a device whose name has a blank is one name, never two (R1T2-1)', () => {
+    expect(parseInput('host_list', '["core 01"]')).toEqual({ value: ['core 01'] });
+    // Typed as text it may be one device or two names: refused, with how to say it.
+    expect(parseInput('host_list', 'db, core 01')).toEqual({
+      error: 'names separated by commas (one name with a blank in it: ["core 01"])',
+    });
+    // What was remembered or picked comes back as it was.
+    const fields = launchFields(doc, { devices: ['core 01'] }, false);
+    const devices = fields.filter((f) => f.name === 'devices');
+    expect(devices[0]?.text).toBe('["core 01"]');
+    expect(readFields(devices, {})).toEqual({ inputs: { devices: ['core 01'] } });
+    expect(hostNames('["core 01"]')).toEqual(['core 01']);
+    expect(hostNames('db, core 01')).toEqual(['db', 'core 01']);
   });
 });
 

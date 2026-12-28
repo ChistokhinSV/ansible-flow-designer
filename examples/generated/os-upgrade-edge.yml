@@ -2,10 +2,10 @@
 # Do not edit by hand: change the flow and save it. Option A engine (ADR-0009).
 # Unbound nodes run TODO messages: run with --check until every node is bound.
 # Local runs pass approvals [change-approval] automatically; choose another outcome with -e '{"afd_approvals": {"change-approval": "rejected"}}'.
-# Checksum: 05ec7eee44dfca
+# Checksum: 1f514e09204e3f
 
 - name: "[pre-checks] Pre-checks"
-  hosts: "{{ devices if devices is string else devices | join(',') }}"
+  hosts: "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}"
   gather_facts: false
   tags: [node_01JBW6VZSKDENC8SP3804GVA35]
   vars:

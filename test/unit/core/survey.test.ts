@@ -14,6 +14,8 @@ const withInputs = (inputs: FlowDocument['flow']['inputs']): FlowDocument => ({
 
 describe('AWX survey from the flow inputs (AFD-59)', () => {
   it('a launch sends a host list as text, as the survey takes it', () => {
+    // One device whose name has a blank: the comma keeps Ansible from running group core.
+    expect(launchVars(doc, { devices: ['core 01'] })).toEqual({ devices: 'core 01,' });
     expect(launchVars(doc, { devices: ['sw-01', 'sw-02'], site: 'lab' })).toEqual({
       devices: 'sw-01,sw-02',
       site: 'lab',

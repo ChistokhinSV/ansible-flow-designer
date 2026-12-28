@@ -31,11 +31,17 @@ export interface LaunchField {
 }
 
 /** An input's value as text in a field (the reverse of `parseInput`). */
-export function inputText(value: unknown): string {
+export function inputText(value: unknown, type?: string): string {
   if (Array.isArray(value)) {
-    // Items that commas would cut or change are shown as the JSON list they are.
+    // Items that commas would cut or change are shown as the JSON list they are; so is a host
+    // whose name has a blank, which typed as text is refused.
     const plain = value.every(
-      (v) => typeof v === 'string' && v !== '' && v === v.trim() && !v.includes(','),
+      (v) =>
+        typeof v === 'string' &&
+        v !== '' &&
+        v === v.trim() &&
+        !v.includes(',') &&
+        !(type === 'host_list' && /\s/.test(v)),
     );
     return !value.length || (plain && !value[0].startsWith('['))
       ? value.join(', ')
@@ -74,7 +80,7 @@ export function launchFields(
       type: field?.type,
       required: !!field?.required || field?.type === 'host_list',
       secret,
-      text: inputText(value),
+      text: inputText(value, field?.type),
       ...(value === undefined || field?.type === 'host_list' || !keptAsText(field?.type, value)
         ? {}
         : { value }),
@@ -83,6 +89,23 @@ export function launchFields(
     });
   }
   return out.sort((a, b) => Number(b.required) - Number(a.required));
+}
+
+/** The names of a host list's text: between commas or on their own lines, or those of a JSON list. */
+export function hostNames(text: string): string[] {
+  const t = text.trim();
+  if (t.startsWith('[')) {
+    try {
+      const v: unknown = JSON.parse(t);
+      if (Array.isArray(v)) return v.map((n) => String(n).trim()).filter(Boolean);
+    } catch {
+      // Not a list yet: as typed so far.
+    }
+  }
+  return t
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 /**
@@ -110,16 +133,19 @@ export function parseInput(
               typeof n === 'string' ? n.trim() : typeof n === 'number' ? String(n) : '',
             )
           : [];
-        return Array.isArray(v) && names.every((n) => n && !/[\s,]/.test(n))
+        // A device named "core 01" is one name here: nothing cuts it.
+        return Array.isArray(v) && names.every((n) => n && !/[,\n]/.test(n))
           ? { value: names }
           : { error: 'a JSON list of names, or names separated by commas' };
       }
-      return {
-        value: t
-          .split(/[,\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      };
+      const names = hostNames(t);
+      // "core 01" is one device or two names: read as two, it ran on the group core.
+      const two = names.find((n) => /\s/.test(n));
+      return two === undefined
+        ? { value: names }
+        : {
+            error: `names separated by commas (one name with a blank in it: ${JSON.stringify([two])})`,
+          };
     }
     case 'integer':
       return /^-?[0-9]+$/.test(t) ? { value: Number(t) } : { error: 'a whole number' };

@@ -353,7 +353,8 @@ class Generator {
             {
               // The route suffix maps AWX events back to the approval node.
               name: `[${gate.key}] ${jinjaLiteral(oneLine(gate.title))}: route`,
-              hosts: `{{ groups['${waiting}'] | default([]) | join(',') or 'afd_no_hosts' }}`,
+              // The group by its name: its hosts joined would be read as patterns again.
+              hosts: `{{ '${waiting}' if groups['${waiting}'] | default([]) else 'afd_no_hosts' }}`,
               gather_facts: false,
               tags: flow([`node_${gate.id}`]),
               vars: { flow_node_id: gate.id },
@@ -423,7 +424,8 @@ class Generator {
     const mine = '(afd_carried | default({}))[inventory_hostname] | default({})';
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: restore step outputs`,
-      hosts: "{{ (afd_carried | default({})) | list | join(',') or 'afd_no_hosts' }}",
+      hosts:
+        "{{ (afd_carried | default({})) | list | join(',') ~ ',' if afd_carried | default({}) else 'afd_no_hosts' }}",
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: names.map((n) => ({
@@ -492,7 +494,10 @@ class Generator {
     // A list from the run inputs, or the comma-separated text an AWX survey answers (AFD-59).
     const name = chosen[0];
     this.startInput = name;
-    return `{{ ${name} if ${name} is string else ${name} | join(',') }}`;
+    // A lone device goes with a comma after it: Ansible cuts a text without one at its blanks and
+    // colons, and "core 01" then ran on the group core.
+    const whole = `${name}[0] | string in groups['all'] or ' ' in ${name}[0] | string | trim`;
+    return `{{ ${name} if ${name} is string else ${name} | join(',') ~ (',' if ${name} | length == 1 and (${whole}) else '') }}`;
   }
 
   /** What takes the ports of the level's steps, once per level. */

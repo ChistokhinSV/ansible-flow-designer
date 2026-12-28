@@ -32,6 +32,29 @@ export function targetUses(model: FlowModel): { target: string; nodes: string[] 
   return [...uses].map(([target, nodes]) => ({ target, nodes }));
 }
 
+/**
+ * A pattern as the words Ansible reads in it (its split_host_pattern): items between commas, else,
+ * when it is not one address, words between blanks and colons.
+ */
+export function patternWords(pattern: string): string[] {
+  const text = pattern.trim();
+  if (text.includes(','))
+    return text
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+  if (!/\s/.test(text) && (text.match(/:/g)?.length ?? 0) > 1 && /^[0-9a-f:.]+$/i.test(text))
+    return [text];
+  return text.match(/(?:[^\s:[\]]|\[[^\]]*\])+/g) ?? [];
+}
+
+/**
+ * Names as one host pattern. Ansible splits a text without a comma at its blanks, so a lone
+ * "core 01" would run on the group core: the comma after it keeps it whole.
+ */
+export const namesPattern = (names: readonly string[]): string =>
+  names.join(',') + (names.length === 1 && /\s/.test(names[0]?.trim() ?? '') ? ',' : '');
+
 /** `{{ name }}` and `{{ name | join(',') }}` filled in from the run inputs. */
 export function resolvePattern(
   target: string,
