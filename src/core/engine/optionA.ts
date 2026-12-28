@@ -9,6 +9,7 @@ import {
   portKey,
   unreachableBubbles,
 } from '../flow/bubbling';
+import { DisabledStepError, withoutDisabled } from '../flow/bypass';
 import {
   capturedOutputs,
   captureTaskName,
@@ -46,7 +47,6 @@ import {
   sourceExpr,
   stubFacts,
 } from './binding';
-import { withoutDisabled } from './bypass';
 import { recordInputsTask } from './recordInputs';
 import { effectiveTargets } from './targets';
 import type {
@@ -2538,8 +2538,21 @@ function choose(
 export const optionA: Engine = {
   id: 'option-a',
   generate: (asWritten, options) => {
-    // AFD-242: disabled nodes are not generated; the path closes over them (engine/bypass).
-    const doc = withoutDisabled(asWritten);
+    // AFD-242: disabled nodes are not generated; the path closes over them (flow/bypass).
+    let doc: FlowDocument;
+    try {
+      doc = withoutDisabled(asWritten);
+    } catch (e) {
+      if (!(e instanceof DisabledStepError)) throw e;
+      const finding: Finding = {
+        code: 'disabled-not-removed',
+        severity: 'error',
+        message: e.message,
+        path: [],
+        node: e.node.id,
+      };
+      return { ok: false, files: [], findings: [finding], routes: {}, plays: {} };
+    }
     const plan = planSegments(buildModel(doc));
     const holds = new Map<Ulid, string[]>();
     for (const seg of plan?.problems.length ? [] : (plan?.segments ?? []))

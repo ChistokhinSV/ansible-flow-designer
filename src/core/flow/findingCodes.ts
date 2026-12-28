@@ -223,6 +223,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A disabled node the hosts cannot pass through: it does not go on to one next step (no main output is wired, or a decision or parallel has several), so the hosts that reach it stop there.',
     fix: 'Wire exactly one of its main outputs, or enable the node; to take a branching step out, delete it and wire the path by hand.',
   },
+  'disabled-not-removed': {
+    meaning:
+      'A disabled node cannot be taken out of the flow, for the reason the message gives. No code is generated, since the node would run.',
+    fix: 'Fix what the message names, enable the node, or delete it.',
+  },
   'disabled-not-allowed': {
     meaning: 'disabled: true on a start or an end node, which are the ends of the path.',
     fix: 'Remove disabled from the node.',

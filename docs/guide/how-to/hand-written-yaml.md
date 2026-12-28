@@ -66,6 +66,10 @@ The mapping's own keys win over merged ones. The generated code holds the merged
 the canvas leave the anchor as it is: a merged value can be set anew for the step, and taken away
 only in the text. A `"<<"` in quotes is an ordinary key.
 
+A disabled step stays out of the generated code also when it shares data with another step. Where a
+disabled step cannot be taken out (it has no ID of its own, for example) no code is generated, and
+Problems says why.
+
 ### Notes, sections and text
 
 Format 2 flows can carry words that explain them and never run: `annotations:` next to `nodes:`

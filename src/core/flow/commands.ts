@@ -1042,6 +1042,9 @@ function setDisabled(tx: YamlTransaction, ids: readonly Ulid[], disabled: boolea
       throw new CommandError('bad-type', `A ${node.type} node cannot be disabled`);
     if ((node.disabled === true) === disabled) continue;
     setField(tx, path, 'disabled', disabled ? true : null, NODE_ORDER);
+    // A merge key (<<) can still bring it in: the step's own value wins over that.
+    if (!disabled && nodeAt(state(tx), id).node.disabled === true)
+      setField(tx, path, 'disabled', false, NODE_ORDER);
   }
 }
 

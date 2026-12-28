@@ -3,6 +3,7 @@
 import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
+import { DisabledStepError, withoutDisabled } from './bypass';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
@@ -186,6 +187,18 @@ export function validateFlow(
   }
 
   checkDisabled(model, add);
+  try {
+    withoutDisabled(checked);
+  } catch (e) {
+    if (!(e instanceof DisabledStepError)) throw e;
+    add({
+      code: 'disabled-not-removed',
+      severity: 'error',
+      message: e.message,
+      path: [...(model.nodes.get(e.node.id)?.path ?? []), 'disabled'],
+      node: e.node.id,
+    });
+  }
   // AFD-242: a disabled node does nothing, so warnings about what it would do (its binding, its
   // open fail ports, its inputs) say nothing useful: only errors and what disabling itself causes.
   const about = new Set(['disabled-ends-path', 'reads-disabled', 'disabled-not-allowed']);

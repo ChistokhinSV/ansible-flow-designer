@@ -381,6 +381,8 @@ export async function setupTemplate(
     }
     // Top-level approvals: an AWX workflow of segment playbooks (AFD-11, ADR-0016).
     const plan = engineFor(doc).generate(doc, { source: document.uri.path.split('/').pop() ?? '' });
+    if (!plan.ok)
+      return { ok: false, error: plan.findings[0]?.message ?? 'Code generation failed' };
     const blocked = plan.findings.filter((f) => f.code === 'codegen-segments');
     if (blocked.length > 0)
       return {
