@@ -3,6 +3,7 @@
 import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
+import { DisabledStepError, withoutDisabled } from './bypass';
 import { secretsCarried } from './carried';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
@@ -16,7 +17,7 @@ import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
 import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
-import { endsTheRun } from './lastHosts';
+import { endsTheRun, runsHiddenTasks } from './lastHosts';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import { nodeModuleProblem } from './moduleCheck';
@@ -35,7 +36,7 @@ import { isAsShared } from './refs';
 import { rollingObstacles } from './rolling';
 import type { SchemaIssue } from './schema';
 import { scriptCheck } from './script';
-import { planSegments } from './segments';
+import { oncePerPart, planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
 import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
 import { comparesWholeResult } from './until';
@@ -164,6 +165,7 @@ export function validateFlow(
   checkJoins(model, add);
   checkRunEnd(model, add);
   checkSecretsCarried(model, add);
+  checkFailLimit(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -188,6 +190,18 @@ export function validateFlow(
   }
 
   checkDisabled(model, add);
+  try {
+    withoutDisabled(checked);
+  } catch (e) {
+    if (!(e instanceof DisabledStepError)) throw e;
+    add({
+      code: 'disabled-not-removed',
+      severity: 'error',
+      message: e.message,
+      path: [...(model.nodes.get(e.node.id)?.path ?? []), 'disabled'],
+      node: e.node.id,
+    });
+  }
   // AFD-242: a disabled node does nothing, so warnings about what it would do (its binding, its
   // open fail ports, its inputs) say nothing useful: only errors and what disabling itself causes.
   const about = new Set(['disabled-ends-path', 'reads-disabled', 'disabled-not-allowed']);
@@ -271,6 +285,36 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
       path: model.nodes.get(node.id)?.path ?? [],
       node: node.id,
       subject: output,
+    });
+  }
+}
+
+/**
+ * R2T2-9: past max_fail_percentage Ansible ends the run at the step, so nothing wired to its fail
+ * ports runs, a rollback above all. On a target of its own the arriving hosts do take the port.
+ */
+function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, level, path } of model.nodes.values()) {
+    const limit = node.settings?.max_fail_percentage;
+    if (typeof limit !== 'number' || limit >= 100 || disabledBy(model, node.id)) continue;
+    if (node.type !== 'task' || node.impl?.kind === 'playbook') continue;
+    if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
+      continue;
+    const wire = model.levels
+      .get(level)
+      ?.edges.find(
+        (e) =>
+          e?.from?.node === node.id &&
+          isFailPort(e.from.port) &&
+          !['end', undefined].includes(model.nodes.get(e.to?.node)?.node.type),
+      );
+    if (!wire) continue;
+    add({
+      code: 'fail-limit-skips-steps',
+      severity: 'warning',
+      message: `When more than ${limit}% of the hosts fail at ${label(node)}, the run stops there for every host: ${label(model.nodes.get(wire.to.node)?.node)}, wired to its ${wire.from.port}, does not run. Take max_fail_percentage off where failed hosts must be rolled back, or accept this with a reason`,
+      path: [...path, 'settings', 'max_fail_percentage'],
+      node: node.id,
     });
   }
 }
@@ -703,7 +747,8 @@ function checkEnginePorts(
 ): void {
   if (node.type !== 'task' && node.type !== 'subflow') return;
   const enabled = new Set(portsFor(node).map((p) => p.name));
-  if (node.impl?.kind === 'role' && !hasInner) {
+  if (runsHiddenTasks(node.impl) && !hasInner) {
+    const what = node.impl?.kind === 'role' ? 'role' : 'task file';
     for (const port of ['unreachable', 'unchanged']) {
       if (!enabled.has(port)) continue;
       add({
@@ -711,8 +756,8 @@ function checkEnginePorts(
         severity: 'warning',
         message:
           port === 'unreachable'
-            ? `${label(node)} runs a role: hosts that become unreachable inside it drop out of the run and cannot take "unreachable". Put the connecting step in its own module node or a subflow`
-            : `${label(node)} runs a role: Ansible gives no per-host "changed" for a role, so "unchanged" never fires`,
+            ? `${label(node)} runs a ${what}: hosts that become unreachable inside it drop out of the run and cannot take "unreachable". Put the connecting step in its own module node or a subflow`
+            : `${label(node)} runs a ${what}: Ansible gives no per-host "changed" for a ${what}, so "unchanged" never fires`,
         path: [...path, 'ports'],
         node: node.id,
         port,
@@ -1373,6 +1418,15 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
       path: p.node ? (model.nodes.get(p.node)?.path ?? []) : ['nodes'],
       node: p.node,
     });
+  for (const { node, gate, by } of oncePerPart(model, plan))
+    if (!disabledBy(model, node.id) && !disabledBy(model, gate.id))
+      add({
+        code: 'once-per-part',
+        severity: 'warning',
+        message: `${label(node)} can run twice: ${by} does its work once for the hosts that arrive together, and some hosts come to it before ${label(gate)} is decided and some after. Give each side a step of its own, or accept this with a reason when a second run does no harm`,
+        path: model.nodes.get(node.id)?.path ?? [],
+        node: node.id,
+      });
   if (v2 && runtime)
     add({
       code: 'runtime-kind',
@@ -2070,7 +2124,7 @@ function checkNotify(
       add({
         code: 'notify-no-change',
         severity: 'warning',
-        message: `${label(node)} notifies handlers but cannot say it changed something: only a step bound to a module reports a change`,
+        message: `${label(node)} notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file or a playbook`,
         path: [...path, 'notify'],
         node: node.id,
       });

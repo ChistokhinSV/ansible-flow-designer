@@ -87,6 +87,45 @@ describe('hostOutcomes', () => {
     changed: { [ID.apply]: ['sw-edge-01'], [ID.rollback]: ['sw-edge-04'] },
   });
 
+  it('a step whose own target has no host in the run says so for the hosts it sent on (R2T2-1)', () => {
+    const at = { node: ID.apply, host: 'sw-edge-01', action: 'ansible.builtin.debug' };
+    const msg = 'inventory_target core has no host left in this run';
+    const events = [
+      { event: 'play', name: '[apply] Apply config: route', node: ID.apply },
+      {
+        ...at,
+        event: 'result',
+        status: 'ok',
+        task: '[apply] target matched no host',
+        out: { msg },
+      },
+      {
+        ...at,
+        event: 'result',
+        status: 'ok',
+        task: '[apply] route',
+        group: 'flow_apply_failed_hosts',
+      },
+      { event: 'play', name: '[edge-change] Outcome' },
+      {
+        event: 'result',
+        host: 'sw-edge-01',
+        status: 'failed',
+        task: '[failed] Failed',
+        msg: 'end',
+      },
+    ];
+    const routes: Record<string, Route> = {
+      flow_apply_failed_hosts: { node: ID.apply, port: 'failed_hosts' },
+    };
+    const s = summarizeRun(events.map((e) => JSON.stringify(e)).join('\n'), routes);
+    expect(hostOutcomes(doc, s)[0]).toMatchObject({
+      ok: false,
+      step: { key: 'apply' },
+      error: msg,
+    });
+  });
+
   it('a word per host, where it went wrong, the first error masked', () => {
     const out = hostOutcomes(doc, summary, { secrets: ['s3cr3t'], hosts: ['sw-edge-03'] });
     const step = { id: ID.apply, key: 'apply', title: 'Apply config' };

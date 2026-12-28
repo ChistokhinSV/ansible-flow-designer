@@ -240,7 +240,11 @@ describe('step outputs across an approval (AFD-420)', () => {
     };
     expect(stats.aggregate).toBe(true);
     expect(stats.data.afd_carried).toContain('inventory_hostname');
-    expect(stats.data.afd_carried).toContain('(afd_check__window) | default(none)');
+    // A null is carried as null; only a value the host never got is left out (R2T1-7).
+    expect(stats.data.afd_carried).toContain(
+      "{'afd_check__window': afd_check__window} if afd_check__window is defined else {}",
+    );
+    expect(stats.data.afd_carried).not.toContain("'none'");
   });
 
   it('the segment after restores it as a fact of each host before its steps run', () => {
@@ -307,6 +311,37 @@ describe('an approval beside another branch', () => {
         };
       }),
     }) as unknown as FlowDocument;
+  it('says of a step that works once that it does so on both sides (R2T1-6)', () => {
+    const sides = (ticket: object, wires: string[] = []) => {
+      const doc = flow(
+        [
+          node('split', 'decision', { condition: 'big' }),
+          node('approve', 'approval'),
+          node('ticket', 'task', ticket),
+        ],
+        [
+          'start ok_hosts split',
+          'split true approve',
+          ...(wires.length ? wires : ['split false ticket']),
+          'approve approved ticket',
+          'approve rejected failed',
+          'ticket ok_hosts done',
+          'ticket failed_hosts failed',
+        ],
+      );
+      return validateFlow(doc).findings.filter((f) => f.code === 'once-per-part');
+    };
+    const impl = { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } };
+    const [said] = sides({ impl, settings: { inventory_target: 'desk' } });
+    expect(said).toMatchObject({ severity: 'warning', node: id('ticket') });
+    expect(said?.message).toContain('inventory_target');
+    expect(sides({ impl: { ...impl, keywords: { run_once: true } } })).toHaveLength(1);
+    // Work per host is done once per host; and all through the approval is one part.
+    expect(sides({ impl })).toEqual([]);
+    const all = sides({ impl, settings: { inventory_target: 'desk' } }, ['split false approve']);
+    expect(all).toEqual([]);
+  });
+
   const joined = (mode: string, upgrade: FlowNode = node('upgrade')) =>
     flow(
       [
@@ -419,7 +454,7 @@ describe('an approval beside another branch', () => {
     );
     const { plays } = built(doc);
     expect(JSON.stringify(plays('start'))).toContain(
-      "{'changed': true} if (change_result | default({})) is changed",
+      "{'change_result': {'changed': true}} if change_result | default({}) is changed else {}",
     );
     expect(JSON.stringify(plays('approve-approved'))).toContain('restore change_result');
   });

@@ -9,6 +9,7 @@ import {
   portKey,
   unreachableBubbles,
 } from '../flow/bubbling';
+import { DisabledStepError, withoutDisabled } from '../flow/bypass';
 import {
   capturedOutputs,
   captureTaskName,
@@ -46,7 +47,6 @@ import {
   sourceExpr,
   stubFacts,
 } from './binding';
-import { withoutDisabled } from './bypass';
 import { recordInputsTask } from './recordInputs';
 import { effectiveTargets } from './targets';
 import type {
@@ -578,13 +578,13 @@ class Generator {
   private carryValues(start: string): OutMap | undefined {
     const vars = this.carriedVars();
     const changes = this.carriedChanges();
-    const names = [...vars, ...changes];
-    if (!names.length) return undefined;
-    // One expression, as for the flow's outputs: the host's name is a key inside it.
-    const values = `dict(${JSON.stringify(names)} | zip([${[
-      ...vars.map((n) => `(${n}) | default(none)`),
-      ...changes.map((n) => `{'changed': true} if (${n} | default({})) is changed else none`),
-    ].join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
+    if (!vars.length && !changes.length) return undefined;
+    // One expression, as for the flow's outputs: the host's name is a key inside it. Only what a
+    // host never got is left out: a null is a value, and is null after the approval too (R2T1-7).
+    const values = `{} | combine(${[
+      ...vars.map((n) => `{'${n}': ${n}} if ${n} is defined else {}`),
+      ...changes.map((n) => `{'${n}': {'changed': true}} if ${n} | default({}) is changed else {}`),
+    ].join(', ')})`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
       hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
@@ -732,11 +732,18 @@ class Generator {
       const settings = node.settings ?? {};
       const parts = new Set(portsFor(node).flatMap((p) => (p.direction === 'out' ? p.name : [])));
       if (this.overrides.has(node.id))
-        for (const p of ['arriving', 'target_done', 'target_failed', 'target_timeout'])
+        for (const p of [
+          'arriving',
+          'target_here',
+          'target_done',
+          'target_failed',
+          'target_timeout',
+        ])
           parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
-      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended');
+      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
+      if (settings.rolling !== undefined) parts.add('through').add('unreached');
       if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
       for (const part of parts) {
         const name = this.group(path, node.key, part);
@@ -946,7 +953,10 @@ class Generator {
     const next = edges.find((e) => e.from.node === node.id && e.from.port === 'ok_hosts');
     const last = next ? this.model.nodes.get(next.to.node)?.node.type === 'end' : !ctx.parent;
     const { always, ...ports } = this.routedPorts(node);
-    const taken = [...new Set(Object.values(ports))].map((g) => `groups['${g}'] | default([])`);
+    const took = this.tookGroup(ctx, node);
+    const taken = (took ? [took] : [...new Set(Object.values(ports))]).map(
+      (g) => `groups['${g}'] | default([])`,
+    );
     // Not in ansible_play_hosts: an unreachable host (`goOnLate` lets it into the play again).
     const when = allOf(
       arrived,
@@ -957,17 +967,63 @@ class Generator {
     if (!last) {
       group = this.group(ctx.path, node.key, 'ended');
       this.routes[group] = { node: node.id, port: 'ended' };
+      // R2T1-9: by its own tag the step can be left out, and its hosts then took no port either.
+      const skipped = node.settings?.tags?.length ? ', or --skip-tags left the step out' : '';
       this.outcome.push({
         order: this.order,
         groups: [group],
         name: `[${node.key}] ended by its own code`,
-        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch), so no later step ran for it`,
+        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${skipped}, so no later step ran for it`,
       });
     }
     return [
       ...(always ? [{ ...route(node, 'always', always), when }] : []),
       { ...route(node, last ? 'ok_hosts' : 'ended', group), when },
     ];
+  }
+
+  /**
+   * R2T1-3: the group that says a host came through a role or task file step, where the groups of
+   * its ports cannot: a port that leaves the subflow fills the subflow's group, and a host on two
+   * branches at once (a parallel, an `always` port) may be in it by the other one.
+   */
+  private tookGroup(ctx: LevelCtx, node: FlowNode): string | undefined {
+    if (!ctx.parent || !this.hidden(node)) return undefined;
+    const leaves = Object.entries(this.routedPorts(node)).some(
+      ([port, group]) => port !== 'always' && group !== this.group(ctx.path, node.key, port),
+    );
+    const twoWays = [...this.model.nodes.values()].some(
+      ({ node: n }) =>
+        n.type === 'parallel' || (n.id !== node.id && portsFor(n).some((p) => p.name === 'always')),
+    );
+    return leaves && twoWays ? this.group(ctx.path, node.key, 'took') : undefined;
+  }
+
+  /**
+   * R2T1-8: `meta: end_play` in a role ends a rolling play for every host: the batches to come
+   * never start, and a host of this batch that was elsewhere in the subflow goes no further. Who
+   * is not at the play's last task, and was not at the step that ended it, stops by name too.
+   */
+  private unreached(ctx: LevelCtx, sub: FlowNode, blocks: Out[], ended: Out[]): Out[] {
+    const up = ctx.path.slice(0, -1);
+    const through = this.group(up, sub.key, 'through');
+    const group = this.group(up, sub.key, 'unreached');
+    const by = { 'ansible.builtin.group_by': { key: through } };
+    blocks.push({ name: `[${sub.key}] keep that the host came through`, ...by });
+    this.routes[group] = { node: sub.id, port: 'unreached' };
+    this.outcome.push({
+      order: this.order,
+      groups: [group],
+      name: `[${sub.key}] stopped before its end`,
+      msg: `Stopped in [${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: the code of a step in it ended the play for others too (meta end_play or end_batch), so the steps left there did not run for this host`,
+    });
+    const known = ended.map((t) => (t as Record<string, OutMap>)['ansible.builtin.group_by']?.key);
+    const taken = [through, ...new Set(known)].map((g) => `groups['${g}'] | default([])`);
+    const when = allOf(
+      'inventory_hostname in ansible_play_hosts',
+      `inventory_hostname not in (${taken.join(' + ')})`,
+    );
+    return [{ ...route(sub, 'unreached', group), when }];
   }
 
   /** The play behind a step (or a rolling subflow) for the hosts its code ended. */
@@ -1139,6 +1195,7 @@ class Generator {
       }
     }
     this.rollingSub = undefined;
+    if (ended.some((t) => t.length)) ended.push(this.unreached(ctx, sub, blocks, ended.flat()));
     const left = this.endedPlay(ctx, sub, [ctx.entry], false, ended);
     this.files.push({
       ctx,
@@ -1214,6 +1271,7 @@ class Generator {
     const own = (part: string) => this.group(ctx.path, node.key, part);
     const arrived = own('arriving');
     const done = own('target_done');
+    const here = own('target_here');
     const timedOut = own('target_timeout');
     const failedOnTarget = own('target_failed');
     const enabled = new Set(portsFor(node).map((p) => p.name));
@@ -1239,6 +1297,19 @@ class Generator {
       'ansible.builtin.meta': 'end_play',
       when: 'afd_arriving | length == 0',
     };
+    // R2T2-1: the target's hosts this run has, as Ansible counts them: without those a limit leaves
+    // out, and with those lost before this step, for which the work was not done.
+    const inRun: Out[] = [
+      {
+        name: `[${node.key}] target hosts of this run`,
+        'ansible.builtin.set_fact': {
+          afd_target_hosts:
+            "{{ query('ansible.builtin.inventory_hostnames', afd_target_pattern) | intersect(ansible_play_hosts_all) }}",
+        },
+        vars: { afd_target_pattern: target },
+      },
+      { name: `[${node.key}] target is here`, 'ansible.builtin.group_by': { key: here } },
+    ];
     const plays: Out[] = [
       {
         name: `${title}: arriving hosts`,
@@ -1278,6 +1349,7 @@ class Generator {
           vars: { flow_node_id: node.id, afd_arriving: arriving },
           tasks: [
             guard,
+            ...inRun,
             ...this.captures(node),
             { name: `[${node.key}] target done`, 'ansible.builtin.group_by': { key: done } },
           ],
@@ -1353,6 +1425,7 @@ class Generator {
                 },
               ]
             : []),
+          ...inRun,
           ...this.recordInputs(node),
           {
             block: [body, ...extra, ...this.captures(node), finished],
@@ -1399,7 +1472,7 @@ class Generator {
       {
         name: `[${node.key}] target matched no host`,
         'ansible.builtin.debug': {
-          msg: 'inventory_target {{ afd_target_pattern }} matched no host: every arriving host takes failed_hosts',
+          msg: "inventory_target {{ afd_target_pattern }} {{ 'has no host left in this run (a limit leaves them out, or they were lost)' if query('ansible.builtin.inventory_hostnames', afd_target_pattern) else 'matched no host' }}: every arriving host takes failed_hosts",
         },
         when: 'afd_target | length == 0',
         run_once: true,
@@ -1445,7 +1518,7 @@ class Generator {
       vars: {
         flow_node_id: node.id,
         afd_target_pattern: target,
-        afd_target: "{{ query('ansible.builtin.inventory_hostnames', afd_target_pattern) }}",
+        afd_target: `{{ hostvars[groups['${here}'] | first].afd_target_hosts if groups['${here}'] | default([]) else [] }}`,
         afd_target_done: `{{ groups['${done}'] | default([]) }}`,
         afd_target_failed: '{{ afd_target | difference(afd_target_done) }}',
       },
@@ -1793,7 +1866,8 @@ class Generator {
         ? on('unreachable')
         : this.unreachableNotEnabled(ctx, node);
       okChoices.push({ test: `(${reg}.unreachable | default(false))`, group, port: 'unreachable' });
-      if (enabled.has('unchanged'))
+      // R2T1-5: the result of an include is never "changed", whatever its tasks did.
+      if (enabled.has('unchanged') && !hidden)
         okChoices.push({ test: `not ${reg}.changed`, group: on('unchanged'), port: 'unchanged' });
     } else if (sim) {
       for (const port of ['unreachable', 'unchanged'])
@@ -1849,7 +1923,19 @@ class Generator {
       block: [body, ...extra, ...this.captures(node), okRoute, ...countUnreachable],
       rescue,
     };
-    if (enabled.has('always')) block.always = [route(node, 'always', on('always'))];
+    const took = this.tookGroup(ctx, node);
+    const always: Out[] = [
+      ...(enabled.has('always') ? [route(node, 'always', on('always'))] : []),
+      ...(took
+        ? [
+            {
+              name: `[${node.key}] keep that the host came through`,
+              'ansible.builtin.group_by': { key: took },
+            },
+          ]
+        : []),
+    ];
+    if (always.length) block.always = always;
     const tasks: Out[] = [...this.recordInputs(node), block];
 
     if (typeof limit === 'number' && failedHere) {
@@ -2505,8 +2591,21 @@ function choose(
 export const optionA: Engine = {
   id: 'option-a',
   generate: (asWritten, options) => {
-    // AFD-242: disabled nodes are not generated; the path closes over them (engine/bypass).
-    const doc = withoutDisabled(asWritten);
+    // AFD-242: disabled nodes are not generated; the path closes over them (flow/bypass).
+    let doc: FlowDocument;
+    try {
+      doc = withoutDisabled(asWritten);
+    } catch (e) {
+      if (!(e instanceof DisabledStepError)) throw e;
+      const finding: Finding = {
+        code: 'disabled-not-removed',
+        severity: 'error',
+        message: e.message,
+        path: [],
+        node: e.node.id,
+      };
+      return { ok: false, files: [], findings: [finding], routes: {}, plays: {} };
+    }
     const plan = planSegments(buildModel(doc));
     const holds = new Map<Ulid, string[]>();
     for (const seg of plan?.problems.length ? [] : (plan?.segments ?? []))

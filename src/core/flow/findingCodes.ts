@@ -76,7 +76,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     fix: 'disable_port, or change the node type.',
   },
   'port-role-unroutable': {
-    meaning: 'A role binding gives no signal for this port (e.g. unchanged).',
+    meaning:
+      'A role or a task file (include_tasks) gives no signal for this port (e.g. unchanged).',
     fix: 'Bind a module instead, or do not use the port.',
   },
   'open-fail-port': {
@@ -222,6 +223,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A disabled node the hosts cannot pass through: it does not go on to one next step (no main output is wired, or a decision or parallel has several), so the hosts that reach it stop there.',
     fix: 'Wire exactly one of its main outputs, or enable the node; to take a branching step out, delete it and wire the path by hand.',
   },
+  'disabled-not-removed': {
+    meaning:
+      'A disabled node cannot be taken out of the flow, for the reason the message gives. No code is generated, since the node would run.',
+    fix: 'Fix what the message names, enable the node, or delete it.',
+  },
   'disabled-not-allowed': {
     meaning: 'disabled: true on a start or an end node, which are the ends of the path.',
     fix: 'Remove disabled from the node.',
@@ -265,7 +271,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'notify-no-change': {
     meaning:
-      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change.',
+      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file (include_tasks) or a playbook.',
     fix: 'Notify from the module step that makes the change, or bind this step to a module.',
   },
   'notify-unknown': {
@@ -436,6 +442,16 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included.',
     fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
+  },
+  'once-per-part': {
+    meaning:
+      'A step with an inventory_target or run_once can be reached both before an approval is decided and after it. A run that waits for the decision does its work once in each part.',
+    fix: 'Give each side a step of its own, bring all hosts through the approval, or accept it with a reason when a second run does no harm.',
+  },
+  'fail-limit-skips-steps': {
+    meaning:
+      'A step has max_fail_percentage and steps wired to a fail port. When more hosts fail than it allows, the run stops at the step for every host, and those steps, a rollback included, do not run.',
+    fix: 'Take max_fail_percentage off where failed hosts must be rolled back, or accept it with a reason.',
   },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',

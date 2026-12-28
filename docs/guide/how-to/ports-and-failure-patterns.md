@@ -276,4 +276,8 @@ it in the output and in `ansible_play_hosts_all`. With a `--limit` that leaves `
 batches, and for a playbook step this is not possible: the run fails there, the hosts it never got
 to are shown as stopped, and Problems says so beforehand (`step-can-end-run`).
 
+**Max failures** (`max_fail_percentage`) stops the run when more hosts fail at the step than it allows.
+Nothing runs after that, also not a rollback on the step's `failed_hosts`: that port is taken only
+while the failures stay within the limit. Problems says so (`fail-limit-skips-steps`).
+
 See also: [control flow](control-flow.md), [problem codes](../reference/problems.md).

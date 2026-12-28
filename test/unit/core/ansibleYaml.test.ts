@@ -2,9 +2,9 @@
 // everything written for Ansible reads the same there. The table is what PyYAML 6 gives.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { withoutDisabled } from '../../../src/core/engine/bypass';
 import { optionA } from '../../../src/core/engine/optionA';
 import { writeBlock } from '../../../src/core/engine/yamlWriter';
+import { withoutDisabled } from '../../../src/core/flow/bypass';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { textOfValue, valueOfText } from '../../../src/core/flow/valueText';

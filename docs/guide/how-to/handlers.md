@@ -49,12 +49,12 @@ topics, commas between; **Notifies** takes keys and topics alike.
 
 ## What the designer checks
 
-| Problem              | Means                                                                        |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `notify-unknown`     | a name in Notifies is no handler's key and no topic a handler listens to     |
-| `notify-no-change`   | the notifying step cannot report a change: only a step bound to a module can |
-| `handler-not-after`  | the handler is not after the notifying step on the hosts' way                |
-| `handler-unnotified` | nothing notifies the handler: it never runs                                  |
+| Problem              | Means                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `notify-unknown`     | a name in Notifies is no handler's key and no topic a handler listens to                                            |
+| `notify-no-change`   | the notifying step cannot report a change: only a step bound to a module can, not a role, a task file or a playbook |
+| `handler-not-after`  | the handler is not after the notifying step on the hosts' way                                                       |
+| `handler-unnotified` | nothing notifies the handler: it never runs                                                                         |
 
 ## Import
 

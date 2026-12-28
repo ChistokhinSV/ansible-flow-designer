@@ -71,7 +71,7 @@ describe('flow outputs', () => {
     expect(codes(before).filter((c) => c.startsWith('flow-output'))).toEqual([]);
     const code = optionA.generate(doc(before), { source: 'approval-segments.flow.yaml' });
     expect(code.files.find((f) => f.name.endsWith('seg_start.yml'))?.text).toContain(
-      '(afd_check__window) | default(none)',
+      "{'afd_check__window': afd_check__window}",
     );
   });
 

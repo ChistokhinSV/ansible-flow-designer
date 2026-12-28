@@ -306,15 +306,20 @@ const REFUSED: ScalarTag = {
   stringify: ({ value }) => JSON.stringify(value),
 };
 
-/** `stringify` of the YAML library, quoting what Ansible would not read as the same text. */
+/**
+ * `stringify` of the YAML library, quoting what Ansible would not read as the same text.
+ * `aliases: false` writes out what the value holds more than once, where the library would write
+ * an anchor and aliases.
+ */
 export function stringifyAnsible(
   value: unknown,
-  options: { lineWidth?: number; flow?: boolean } = {},
+  options: { lineWidth?: number; flow?: boolean; aliases?: boolean } = {},
 ): string {
   return stringify(value, {
     compat: 'yaml-1.1',
     customTags: (tags) => [EXPONENT, REFUSED, ...tags],
     lineWidth: options.lineWidth ?? 0,
+    aliasDuplicateObjects: options.aliases ?? true,
     ...(options.flow ? { collectionStyle: 'flow', flowCollectionPadding: false } : {}),
   });
 }

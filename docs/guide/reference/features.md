@@ -131,7 +131,7 @@ Everything Ansible Flow Designer does, in one list. New here? Start with [Tutori
   - **Approvals:** a flow with top-level approvals runs in AWX as a workflow.
     - _Set Up AWX Template_ creates a job template per segment playbook (`generated/<key>.seg_<segment>.yml`, written on save) and the workflow `AFD · <flow key>`: the segments, an approval node at each gate (timeout from `settings.timeout`), and a finish path for when nobody reaches a gate.
     - Approving continues with the hosts waiting at the gate. Denying or a timeout sends them to `rejected`.
-    - Hosts are failed only in the last segment, and a node on both sides of a gate runs once per host.
+    - Hosts are failed only in the last segment, and a node on both sides of a gate runs once per host. One with an `inventory_target` or `run_once` does its work once in each part (`once-per-part`).
     - In Run mode the approval node shows waiting, approved, denied or timed out, with a link to decide it in AWX.
     - Approvals inside subflows, or two waiting at once, run only locally and as skeletons (auto-approved); the validator says why.
   - **Local runs** approve by themselves; the extra var `afd_approvals` takes another outcome per approval, by key path: `-e '{"afd_approvals": {"change-approval": "rejected"}}'`. A value the approval has no port for stops the run with an error. The generated playbook's header names the approvals.
@@ -178,10 +178,10 @@ Everything Ansible Flow Designer does, in one list. New here? Start with [Tutori
   - A failure with no AWX path stays open, so the banner shows what AWX would fail on.
   - Survey questions and extra vars become flow inputs. Passwords, `$encrypted$` values and secret-looking names are imported by name only.
 - **Run on another target (`inventory_target`):** a task (or a subflow, whose inner steps inherit it) with `settings.inventory_target` runs its work once on that pattern instead of on the hosts that arrive. For example, drain traffic on `edge_switches,core_spines`, or update the load balancers in `{{ lb_group }}`.
-  - The arriving hosts leave together: `ok_hosts` when the target finished, `failed_hosts` when a target host failed. `max_fail_percentage` tolerates that share of the target. A pattern that matches no host also fails them.
+  - The arriving hosts leave together: `ok_hosts` when the target finished, `failed_hosts` when a target host failed. `max_fail_percentage` tolerates that share of the target. Only the target's hosts that the run includes count, so a limit does not fail the step. A pattern that matches no host, or none left in the run, also fails them.
   - The work gets `afd_arriving` (the arriving hosts) and reads upstream outputs from the first of them; its outputs come back from the first target host that finished.
   - Real-run and AWX confirmations name every target and its host count.
-- **Engine limits the validator reports:** `unreachable` and `unchanged` on role nodes (Ansible gives no per-host signal for a role), and a `timeout` port without `settings.timeout`.
+- **Engine limits the validator reports:** `unreachable` and `unchanged` on role and task file nodes (Ansible gives no per-host signal for them), and a `timeout` port without `settings.timeout`.
 
 ## Using it
 

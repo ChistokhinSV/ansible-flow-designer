@@ -247,6 +247,9 @@ export function hostOutcomes(
   /** R1T8-11: the step whose own code ended the host (`meta: end_host`). */
   const endedIn = (host: string): Ulid | undefined =>
     Object.entries(s.nodes).find(([, ports]) => ports.ended?.includes(host))?.[0];
+  /** R2T1-8: the rolling subflow whose play a step's code ended before the host was through. */
+  const unreachedIn = (host: string): Ulid | undefined =>
+    Object.entries(s.nodes).find(([, ports]) => ports.unreached?.includes(host))?.[0];
   /** The approval that did not let the host on (rejected or timed out), if one did. */
   const notLetOn = (host: string): Ulid | undefined =>
     Object.entries(s.nodes).find(
@@ -323,13 +326,31 @@ export function hostOutcomes(
   /** The step whose target failed, for a host that left it by a fail port with nothing done to it. */
   const byTarget = (host: string) => {
     const at = targets.find(([node]) => left(node, host, isFailPort));
-    if (!at) return undefined;
+    if (!at) {
+      const none = Object.entries(s.targetEmpty ?? {}).find(([n]) => left(n, host, isFailPort));
+      return none && { node: none[0], msg: none[1] };
+    }
     const [node, failed] = at;
     const why = failed.map((h) => s.problems?.[node]?.[h]?.msg).find(Boolean);
     return { node, msg: `It failed on ${failed.join(', ')}${why ? `: ${why}` : ''}` };
   };
   for (const host of Object.keys(s.outcome)) {
     const ended = endedIn(host);
+    const before = ended ? undefined : unreachedIn(host);
+    const step = stepOf(before);
+    if (before && step && !unrouted(host)) {
+      const error = words(s.outcome[host]);
+      out.set(host, {
+        name: host,
+        outcome: 'stopped',
+        ok: false,
+        step,
+        stoppedWhere: work.of(before, host)?.ran ? 'in' : 'before',
+        putBack: false,
+        ...(error ? { error } : {}),
+      });
+      continue;
+    }
     const p = ended ? undefined : (unrouted(host) ?? first(host));
     if (ended) wrong(host, undefined, { node: ended, msg: s.outcome[host] });
     else wrong(host, p, p ? {} : (byTarget(host) ?? { node: notLetOn(host) }));

@@ -71,7 +71,8 @@ export function partialFlow(doc: FlowDocument, run: PartialRun): PartialFlow | {
   const cmds: FlowCommand[] = [];
   // The steps left out go first: the wire that is then made from Start cannot close a loop.
   if (skipped.length > 0) cmds.push({ kind: 'deleteNodes', ids: skipped.map((n) => n.id) });
-  let text = stringifyAnsible(doc);
+  // Aliases written out, as in flow/bypass: an edit of a shared part is refused.
+  let text = stringifyAnsible(doc, { aliases: false });
   try {
     for (const c of cmds) text = planCommand(text, c, noIds).text;
     // Start now leads to the chosen step, and nowhere else.

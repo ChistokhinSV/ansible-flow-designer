@@ -213,6 +213,118 @@ describe('role and task file steps', () => {
     expect(held('[upgrade] upgrade: hosts its code ended')).toEqual(held('[upgrade] upgrade'));
   });
 
+  it('hosts at an approval that leads to the step wait too (R2T1-2)', () => {
+    const gated = (wire: string) =>
+      flow({ precheck: module, approve: { type: 'approval' }, change: role }, [
+        'start.ok_hosts>precheck',
+        'precheck.ok_hosts>approve',
+        wire,
+        'approve.approved>change',
+        'approve.rejected>failed',
+        'change.ok_hosts>done',
+        'change.failed_hosts>failed',
+      ]);
+    const beside = build(gated('precheck.failed_hosts>change'));
+    const plays = beside.plays.filter((p) => p.name === '[change] change');
+    expect(plays.length).toBeGreaterThan(1);
+    for (const p of plays) expect(p.hosts).toContain('localhost');
+    // Behind the approval only, nobody waits there any more.
+    const line = build(gated('precheck.failed_hosts>failed'));
+    for (const p of line.plays.filter((p) => p.name === '[change] change'))
+      expect(p.hosts).not.toContain('localhost');
+  });
+
+  it('a host its role ended is known in a subflow another branch has left (R2T1-3)', () => {
+    const inner = (first: string) => {
+      const doc = flow(
+        {
+          split: { type: first } as Partial<FlowNode>,
+          a: module,
+          b: { impl: role, ports: ['always'] } as unknown as Partial<FlowNode>,
+          unlock: module,
+          work: {
+            type: 'subflow',
+            subflow: { nodes: [], edges: [], boundary: { outputs: {} } },
+          } as unknown as Partial<FlowNode>,
+          verify: module,
+        },
+        [
+          'start.ok_hosts>work',
+          'work.ok_hosts>verify',
+          'work.failed_hosts>failed',
+          'verify.ok_hosts>done',
+          'verify.failed_hosts>failed',
+          ...(first === 'parallel'
+            ? ['split.branch_1>a', 'split.branch_2>b']
+            : ['split.ok_hosts>a', 'a.ok_hosts>b']),
+          'b.always>unlock',
+        ],
+      );
+      const inside = ['split', 'a', 'b', 'unlock'];
+      const ids = new Set(doc.nodes.filter((n) => inside.includes(n.key)).map((n) => n.id));
+      const of = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
+      const work = doc.nodes.find((n) => n.key === 'work') as FlowNode;
+      const ok = (key: string) => ({ node: of(key), port: 'ok_hosts' });
+      work.subflow = {
+        nodes: doc.nodes.filter((n) => ids.has(n.id)),
+        edges: doc.edges.filter((e) => ids.has(e.from.node)),
+        boundary: {
+          in: of('split'),
+          outputs: {
+            ok_hosts: [...(first === 'parallel' ? [ok('a')] : []), ok('b'), ok('unlock')],
+          },
+        },
+      };
+      doc.nodes = doc.nodes.filter((n) => !ids.has(n.id));
+      doc.edges = doc.edges.filter((e) => !ids.has(e.from.node));
+      return build(doc);
+    };
+    const both = inner('parallel');
+    const [block] = both.play('[b] b').tasks.filter((t) => t.block);
+    expect((block as unknown as { always: Task[] }).always.at(-1)).toEqual({
+      name: '[b] keep that the host came through',
+      'ansible.builtin.group_by': { key: 'flow_work__b_took' },
+    });
+    for (const t of both.play('[b] b: hosts its code ended').tasks.slice(-2))
+      expect(t.when).toContain("inventory_hostname not in (groups['flow_work__b_took'] ");
+    // One way only: the group of its port says it, and the code stays as it was.
+    expect(
+      inner('task')
+        .files.map((f) => f.text)
+        .join(''),
+    ).not.toContain('_took');
+  });
+
+  it('a task file never says "unchanged": its hosts go on, and Problems says so (R2T1-5)', () => {
+    const says = { ports: ['unchanged'], notify: ['restart'] };
+    const steps = (impl: unknown) =>
+      flow(
+        {
+          conf: { impl, ...says } as Partial<FlowNode>,
+          restart: { impl: module, notified: {} } as unknown as Partial<FlowNode>,
+        },
+        [
+          'start.ok_hosts>conf',
+          'conf.ok_hosts>restart',
+          'conf.unchanged>done',
+          'conf.failed_hosts>failed',
+          'restart.ok_hosts>done',
+          'restart.failed_hosts>failed',
+        ],
+      );
+    const said = (impl: unknown) =>
+      validateFlow(steps(impl))
+        .findings.map((f) => f.code)
+        .filter((c) => c === 'port-role-unroutable' || c === 'notify-no-change');
+    const text = (impl: unknown) => build(steps(impl)).files[0]?.text ?? '';
+    for (const impl of [role, files]) {
+      expect(text(impl)).not.toContain('not conf_result.changed');
+      expect(said(impl)).toEqual(['port-role-unroutable', 'notify-no-change']);
+    }
+    expect(text(module)).toContain('not conf_result.changed');
+    expect(said(module)).toEqual([]);
+  });
+
   it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
     const ends = (doc: FlowDocument) =>
       validateFlow(doc).findings.filter((f) => f.code === 'step-can-end-run');
@@ -242,10 +354,44 @@ describe('role and task file steps', () => {
     );
     expect(routes.flow_change_ended).toMatchObject({ port: 'ended' });
     expect(names(play('[edge] Outcome').tasks)).toContain('[change] ended by its own code');
+    // R2T1-9: a tagged step may have been skipped by its tag; the message does not only blame it.
+    const said = (d: FlowDocument) => JSON.stringify(build(d).play('[edge] Outcome').tasks);
+    expect(said(doc)).not.toContain('--skip-tags');
+    (doc.nodes.find((n) => n.key === 'change') as FlowNode).settings = { tags: ['chg'] };
+    expect(said(doc)).toContain('or --skip-tags left the step out');
     const last = build(changed(role)).play('[verify] verify: hosts its code ended');
     expect(last.tasks.at(-1)).toMatchObject({
       'ansible.builtin.group_by': { key: 'flow_verify_ok_hosts' },
     });
+  });
+});
+
+describe('a limit on failures (R2T2-9)', () => {
+  const said = (settings: object, wires?: string[]) =>
+    validateFlow(
+      flow(
+        { change: { impl: module, settings } as never, rollback: module },
+        wires ?? [
+          'start.ok_hosts>change',
+          'change.ok_hosts>done',
+          'change.failed_hosts>rollback',
+          'rollback.ok_hosts>failed',
+          'rollback.failed_hosts>failed',
+        ],
+      ),
+    ).findings.filter((f) => f.code === 'fail-limit-skips-steps');
+
+  it('Problems says that past it the rollback does not run', () => {
+    const [f] = said({ max_fail_percentage: 20 });
+    expect(f).toMatchObject({ severity: 'warning' });
+    expect(f?.message).toContain('rollback');
+    // No limit, one that is never passed, a target of its own (its hosts take the port), and
+    // nothing wired but an end.
+    expect(said({})).toEqual([]);
+    expect(said({ max_fail_percentage: 100 })).toEqual([]);
+    expect(said({ max_fail_percentage: 20, inventory_target: 'desk' })).toEqual([]);
+    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
+    expect(said({ max_fail_percentage: 20 }, ends)).toEqual([]);
   });
 });
 
@@ -282,6 +428,62 @@ describe('what a run says of such hosts', () => {
     const h1 = hostOutcomes(doc, s).find((h) => h.name === 'h1');
     expect(h1 && outcomeText(h1)).toBe('stopped before rollback');
     expect(h1?.ok).toBe(false);
+  });
+
+  it('hosts a rolling play never came to, because a role ended it, are stopped (R2T1-8)', () => {
+    const roll = (impl: typeof role | typeof module) => {
+      const inner = { id: id(30), key: 'upgrade', type: 'task', title: 'upgrade', impl };
+      const d = flow({ roll: { type: 'subflow', settings: { rolling: 1 } }, verify: module }, [
+        'start.ok_hosts>roll',
+        'roll.ok_hosts>verify',
+        'verify.ok_hosts>done',
+      ]);
+      const sub = d.nodes.find((n) => n.key === 'roll') as FlowNode;
+      sub.subflow = {
+        nodes: [inner],
+        edges: [],
+        boundary: { in: id(30), out: { ok_hosts: { node: id(30), port: 'ok_hosts' } } },
+      } as never;
+      return d;
+    };
+    const d = roll(role);
+    const made = build(d);
+    const rolling = made.play('[roll] roll: rolling, 1 at a time');
+    const mark = rolling.tasks.at(-1) as Task;
+    expect(mark['ansible.builtin.group_by']).toEqual({ key: 'flow_roll_through' });
+    expect(mark.when).toBeUndefined();
+    expect(isGenerated(mark.name as string)).toBe(true);
+    const last = made.play('[roll] roll: hosts its code ended').tasks.at(-1);
+    expect(last?.['ansible.builtin.group_by']).toEqual({ key: 'flow_roll_unreached' });
+    expect(last?.when).toContain("groups['flow_roll_through']");
+    // Steps bound to modules cannot end the play: nothing to ask.
+    expect(names(build(roll(module)).plays.flatMap((p) => p.tasks ?? [])).join()).not.toMatch(
+      /through/,
+    );
+
+    const at = d.nodes.find((n) => n.key === 'roll')?.id as string;
+    const put = (host: string, node: string, port: string, group: string) => ({
+      ...{ event: 'result', status: 'ok', host, node, group, task: `[roll] route ${port}` },
+      action: 'ansible.builtin.group_by',
+    });
+    const fail = { event: 'result', status: 'failed', task: '[roll] stopped before its end' };
+    const s = summarizeRun(
+      log([
+        { event: 'play', name: '[roll] roll: rolling, 1 at a time', node: at },
+        put('h1', id(30), 'ended', 'flow_roll__upgrade_ended'),
+        put('h2', at, 'unreached', 'flow_roll_unreached'),
+        { event: 'play', name: '[edge] Outcome', node: null },
+        { ...fail, host: 'h1', msg: 'Stopped at upgrade' },
+        { ...fail, host: 'h2', msg: 'Stopped in roll' },
+        { event: 'stats' },
+      ]),
+      made.routes,
+    );
+    const said = hostOutcomes(d, s).map((h) => [h.name, outcomeText(h), h.ok]);
+    expect(said).toEqual([
+      ['h1', 'failed at roll', false],
+      ['h2', 'stopped before roll', false],
+    ]);
   });
 
   it('the localhost that only keeps a play going is no host of the run', () => {
