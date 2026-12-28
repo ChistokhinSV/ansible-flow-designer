@@ -684,7 +684,13 @@ export class RunnerClient {
   /** AFD-446: Step, Continue, Pause, Retry or Stop, new pause points or failure filters. */
   step = (
     id: string,
-    body: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
+    body: {
+      command?: StepCommand;
+      /** The pause the command answers (feature `step-pause`). */
+      pause?: string;
+      points?: PointSpec[];
+      failures?: FailureFilters;
+    },
   ) => this.request<RunnerRun>('POST', `${API}/runs/${enc(id)}/step`, body);
   /** AFD-446: a question about the pause a debug run waits at (variables, evaluate, watch). */
   inspect = (id: string, op: InspectOp, args: InspectArgs = {}) =>

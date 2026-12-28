@@ -106,6 +106,8 @@ interface Entry {
   done: Promise<RunView>;
   output: string;
   stoppedBecause?: string;
+  /** The pause the agent was last told of: what its next command answers. */
+  told?: string;
   /** Stop was sent: the driver's pause is stale until the run ends. */
   stopping?: boolean;
   /** The agent asked for the stop (AFD-405): the end reads "stopped". */
@@ -401,6 +403,7 @@ export class AgentRuns implements RunTools {
 
   private statusOf(entry: Entry, outputTail = 0): string {
     const paused = entry.live && !entry.stopping ? entry.driver?.paused() : undefined;
+    entry.told = paused?.id;
     return statusText(entry.view, {
       run: entry.id,
       path: entry.path,
@@ -461,7 +464,7 @@ export class AgentRuns implements RunTools {
         text: `The run is not paused: ${args.command} answers a pause. flow_run_step with pause pauses it before the next step.\n${this.statusOf(entry)}`,
         isError: true,
       };
-    const why = await entry.driver.send(args.command);
+    const why = await entry.driver.send(args.command, args.pause ?? entry.told ?? '');
     if (why) return { text: `${why}\n${this.statusOf(entry)}`, isError: true };
     await this.wait(entry, args.waitS, paused?.id);
     return { text: this.statusOf(entry) };

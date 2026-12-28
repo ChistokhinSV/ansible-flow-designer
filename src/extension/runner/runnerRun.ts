@@ -325,7 +325,11 @@ async function followDebug(f: {
     debug.report(last);
     deps.report(last);
   };
-  const driver = remoteStepDriver(client, run.id, stepOf);
+  const features = await client.meta().then(
+    (m) => m.features,
+    () => undefined,
+  );
+  const driver = remoteStepDriver(client, run.id, stepOf, features?.includes('step-pause'));
   const stopping = runStarted(document.uri, async () => {
     if (driver.paused() && !(await driver.send('stop'))) return;
     await client.cancel(run.id);

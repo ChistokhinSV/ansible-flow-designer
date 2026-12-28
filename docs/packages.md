@@ -366,6 +366,8 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
   changes. A viewer may send it.
 - The host may send `revealNode` (`node`): the canvas opens the level that holds it, selects it and
   scrolls it into view.
+- `stepRun` carries `pause`, the id of the pause on the canvas (`step.paused.id`), when the run waits
+  at one: a host should refuse Step, Continue and Retry when the run waits at another pause by then.
 - The host may send `highlightHost` (`host`, or null to clear): in Run mode the canvas marks the
   steps that host went through and the step it is paused at (a subflow holding them is marked on
   its parent's level), and dims the rest.

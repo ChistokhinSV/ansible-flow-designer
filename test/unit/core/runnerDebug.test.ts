@@ -113,9 +113,31 @@ describe('AFD-446: a run on the server as it happens', () => {
 
 describe('AFD-446: the driver of a debug run on the server', () => {
   let step: RunStep | undefined;
-  const driver = () => remoteStepDriver(client(), 'r1', () => step);
+  const driver = (names = false) => remoteStepDriver(client(), 'r1', () => step, names);
+  const waits = (id: string) => {
+    step = { every: false, points: [], pauses: 1, paused: { ...paused, id } as RunStep['paused'] };
+  };
+
+  it('R1T7-1: names the pause it answers where the server takes it, and answers no other', async () => {
+    waits('k-1');
+    // A server before that refuses a field it does not know: the pause is compared here only.
+    expect(await driver().send('continue', 'k-1')).toBeUndefined();
+    expect(await driver(true).send('continue', 'k-1')).toBeUndefined();
+    expect(await driver(true).send('stop', 'k-1')).toBeUndefined();
+    waits('k-2');
+    for (const names of [false, true])
+      expect(await driver(names).send('retry', 'k-1')).toMatch(/^Nothing was sent: the run waits/);
+    step = { every: false, points: [], pauses: 2 };
+    expect(await driver().send('step')).toMatch(/^The run is not paused/);
+    expect(asked.filter((a) => a.method === 'POST').map((a) => a.body)).toEqual([
+      { command: 'continue' },
+      { command: 'continue', pause: 'k-1' },
+      { command: 'stop' },
+    ]);
+  });
 
   it('sends commands, points and failure filters to the run', async () => {
+    waits('k-1');
     const d = driver();
     expect(await d.send('step')).toBeUndefined();
     expect(await d.setPoints(['N1', { node: 'N2', condition: 'x > 1' }])).toBeUndefined();
@@ -132,6 +154,7 @@ describe('AFD-446: the driver of a debug run on the server', () => {
       status: 403,
       body: { error: 'forbidden', message: 'Only who launched a debug run drives it' },
     });
+    waits('k-1');
     expect(await driver().send('continue')).toBe('Only who launched a debug run drives it');
   });
 

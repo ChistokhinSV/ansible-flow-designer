@@ -880,6 +880,11 @@ const RUN_TOOL_SPECS: ToolSpec[] = [
       properties: {
         run: RUN_ID,
         command: { enum: ['step', 'continue', 'pause', 'stop', 'retry'] },
+        pause: {
+          type: 'string',
+          description:
+            'The pause step, continue or retry answers (Pause in the status; default: the one last told). Refused at another one: look at it first.',
+        },
         wait_s: WAIT,
       },
       required: ['command'],

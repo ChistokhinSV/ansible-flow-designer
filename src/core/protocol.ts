@@ -649,7 +649,8 @@ export type WebviewMessage =
    * AFD-346: Step, Continue, Pause or Stop for the step-by-step run going. ADR-0040: Retry at a
    * failure pause of a debug run (the host answers a refusal with its words).
    */
-  | { type: 'stepRun'; command: StepCommand }
+  /** `pause`: the pause on the canvas (`step.paused.id`) that Step, Continue or Retry answers. */
+  | { type: 'stepRun'; command: StepCommand; pause?: string }
   /**
    * AFD-381: the node selected on the canvas (null: none, or not one node), sent where the host has
    * its own toolbar (config.hostToolbar).

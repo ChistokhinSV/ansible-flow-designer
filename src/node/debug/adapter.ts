@@ -431,7 +431,8 @@ export class FlowDebugAdapter {
 
   private async command(req: Request, command: StepCommand, body: Json = {}): Promise<void> {
     if (!this.driver) return this.refuse(req, 'The run has not started yet');
-    const error = await this.driver.send(command);
+    // The pause VS Code was told of: the run may wait at a later one by now.
+    const error = await this.driver.send(command, this.stoppedAt ?? '');
     if (error) {
       this.output(error, 'important');
       return this.refuse(req, error);

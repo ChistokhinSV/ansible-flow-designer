@@ -189,7 +189,8 @@ registers.
    pause included), the first errors.
 4. At a pause, `flow_run_inspect` reads a host's variables by scope (step inputs, host variables,
    flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
-   `flow_run_step` sends step, continue, retry or stop. Stop answers when the run has ended
+   `flow_run_step` sends step, continue, retry or stop. The first three answer the pause the
+   assistant was last told of (or the one it names as `pause`) and are refused at another. Stop answers when the run has ended
    (within `wait_s`); a run still ending then reads "stopping", and one that has ended reads
    "stopped". `flow_run_status` with `output_tail` shows the end of Ansible's output. After a
    stop it still lists the step a host failed at a failure pause, and the step the run was
