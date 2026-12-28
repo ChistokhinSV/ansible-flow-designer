@@ -1,0 +1,136 @@
+# What a playbook may hold that an import must not change: the text of commands, handlers that
+# notify handlers, inherited environment and module_defaults, blocks in blocks without a name.
+- name: Faithful
+  hosts: edge
+  gather_facts: false
+  vars:
+    dir: "{{ out_dir }}/{{ inventory_hostname }}"
+    log: "{{ out_dir }}/{{ inventory_hostname }}/log"
+    motd: !unsafe "Welcome {{ user }} {% raw %} {# all #}"
+    formats: !unsafe [one, "{{ two }}"]
+  vars_files:
+    - [vars/none.yml, vars/found.yml]
+  environment: {A: play-a, B: play-b}
+  module_defaults:
+    copy: {mode: "0600"}
+    file: {mode: "0700"}
+  handlers:
+    - name: Reload
+      shell: echo reloaded >> {{ log }}
+    - name: Validate
+      shell: echo validated >> {{ log }}
+      notify: [Restart, Reload]
+    - name: Restart
+      shell: echo restarted >> {{ log }}
+    - name: From blocks
+      shell: echo from blocks >> {{ log }}
+  pre_tasks:
+    - name: Folder
+      file: path={{ dir }} state=directory
+    - name: Write the config
+      shell: echo config >> {{ log }}
+      notify: Validate
+  tasks:
+    - name: A comment first
+      shell: |
+        # drain first
+        echo drained >> {{ log }}
+    - name: Options of the shell
+      shell: |
+        set -e
+        echo one >> {{ log }}
+        echo two >> {{ log }}
+    - name: A variable before the command
+      shell: TAG=blue sh -c 'echo "tag is $TAG"' >> {{ log }}
+    - name: Assignments in the text
+      shell: echo a=1 >> {{ log }} && echo "b = 2   c=3" >> {{ log }}
+    - name: Lines with an indent
+      shell: |
+        for i in 1 2; do
+            if [ "$i" = 2 ]; then
+                echo "i=$i" >> {{ log }}
+            fi
+        done
+    - name: A text with a document in it
+      shell: |
+        cat <<'END' >> {{ log }}
+        [main]
+          key = "value"
+
+        x=1
+        END
+    - name: Lines that go on
+      shell: |
+        echo first \
+          second \
+          third >> {{ log }}
+    - name: Options in the text
+      shell: pwd >> {{ log }} chdir=/tmp creates={{ dir }}/none
+    - name: The options win over args
+      shell: pwd >> {{ log }} chdir=/usr
+      args: {chdir: /tmp, executable: /bin/sh}
+    - name: Standard input
+      shell: cat >> {{ log }} stdin="line one\nline two"
+    - name: The old way
+      action: shell echo 'old   way' k=v >> {{ log }}
+    - name: The old way as a map
+      action:
+        module: shell echo in the module >> {{ log }}
+        args: {chdir: /tmp}
+    - name: Here
+      local_action: shell X=1; echo "x is $X" >> {{ log }}
+    - name: A raw text
+      raw: |
+        # raw
+        Y=2; echo "y is $Y" >> {{ log }}
+    - name: A script with a space in its name
+      script: "'my script.sh' a=1 'two words' {{ log }}"
+    - name: Texts that are no templates
+      copy:
+        content: "{{ motd }}\n{{ formats | join(' ') }}\n{{ first_found }}\n"
+        dest: "{{ dir }}/motd"
+    - name: A command that is no template
+      shell: !unsafe "echo '{{ .State }}' >> \"$OUT\"/log"
+      environment: {OUT: "{{ dir }}"}
+    - name: Another variable
+      shell: echo "$A $B $C" >> {{ log }}
+      environment: {B: task-b, C: task-c}
+    - name: Inner defaults
+      module_defaults:
+        ansible.builtin.file: {mode: "0750"}
+      block:
+        - name: A private file
+          copy: {content: x, dest: "{{ dir }}/private"}
+        - name: A folder
+          file: {path: "{{ dir }}/folder", state: directory}
+    - name: Their modes
+      shell: stat -c '%a' {{ dir }}/private {{ dir }}/folder >> {{ log }}
+    - name: First block
+      block:
+        - name: Write
+          shell: echo write 1 >> {{ log }}
+          notify: From blocks
+        - name: Fails
+          command: "false"
+      rescue:
+        - name: Rescued
+          shell: echo rescued >> {{ log }}
+    - name: Write
+      command: "true"
+      changed_when: false
+    - block:
+        - block:
+            - name: Fails here
+              shell: echo tried >> {{ log }}; exit 1
+              when: inventory_hostname != 'sw-edge-02'
+          always:
+            - name: Inner always
+              shell: echo inner >> {{ log }}
+      rescue:
+        - name: Recovered
+          shell: echo recovered >> {{ log }}
+      always:
+        - name: Outer always
+          shell: echo outer >> {{ log }}
+    - name: After
+      shell: echo after >> {{ log }}

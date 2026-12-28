@@ -60,7 +60,9 @@ export function localize(
     if (!f.path) continue;
     const local = fromRoot(f.path);
     out[f.param] =
-      f.param === 'cmd' && typeof out.cmd === 'string' ? out.cmd.replace(f.written, local) : local;
+      f.param === 'cmd' && typeof out.cmd === 'string'
+        ? out.cmd.replace(f.written, () => local)
+        : local;
   }
   return {
     params: mapStrings(out, (s) => rootTemplate(s, playDir)) as Record<string, unknown>,

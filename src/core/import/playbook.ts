@@ -13,7 +13,7 @@
 // name only.
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
-import { groupPart } from '../flow/dataNames';
+import { groupPart, registerName, registersResult } from '../flow/dataNames';
 import { type IdFactory, slugify } from '../flow/ids';
 import { exprRefs, mapStrings, parseRefs, refsIn, templated } from '../flow/jinja';
 import { keywordReads } from '../flow/keywords';
@@ -47,6 +47,7 @@ import type {
   SetVar,
   TaskForm,
 } from './source';
+import { mergeKeywords } from './source';
 
 export interface PlaybookImportOptions {
   key: string;
@@ -107,7 +108,7 @@ interface Handlers {
 interface Notifier {
   node: FlowNode;
   level: Level;
-  register?: string;
+  register: string;
 }
 
 const typeOf = (v: unknown): ContractType =>
@@ -166,6 +167,11 @@ class PlaybookImporter {
   private playDir = '';
   /** Tasks seen per file and name, for their re-import identity (AFD-61). */
   private readonly occurrences = new Map<string, number>();
+  /** Registers and marks of the steps so far, and the registers that handlers read. */
+  private readonly names = new Set<string>();
+  private readonly changes = new Set<string>();
+  /** The last step that registered each name. */
+  private readonly registered = new Map<string, FlowNode>();
   /** AFD-524: what pasted steps name by a path relative to a folder nobody knows. */
   private readonly relative: string[] = [];
 
@@ -385,6 +391,14 @@ class PlaybookImporter {
     return value;
   }
 
+  /** A variable name nothing else of this import has: steps of two levels may have the same key. */
+  private own(name: string): string {
+    let free = name;
+    for (let i = 2; this.names.has(free); i++) free = `${name}_${i}`;
+    this.names.add(free);
+    return free;
+  }
+
   // ---- levels ------------------------------------------------------------------------------------
 
   private info(node: FlowNode, level: Level): StepInfo {
@@ -407,6 +421,10 @@ class PlaybookImporter {
   private place(level: Level, node: FlowNode, extraPorts: string[] = []): void {
     level.nodes.push(node);
     if (!this.steps.has(node.id)) this.info(node, level);
+    if (registersResult(node.impl)) {
+      this.names.add(registerName(node));
+      this.registered.set(registerName(node), node);
+    }
     if (level.cursor.length) for (const from of level.cursor) level.wire(from, node.id);
     else if (!level.top && !level.entry) level.entry = node.id;
     if (node.type === 'end') {
@@ -565,7 +583,7 @@ class PlaybookImporter {
       notified: new Map(),
     };
     for (const f of play.varsFiles) {
-      if (!f.path && this.opts.pasted) {
+      if (!f.path && !f.several && this.opts.pasted) {
         const node = this.module(level, {
           title: `Load ${basename(f.file)}`,
           intent: `Load the variables of ${f.file}`,
@@ -688,7 +706,11 @@ class PlaybookImporter {
         `${key}: notifies ${lost.join(', ')}, which was not copied: the notification is left out.`,
       );
     const notifies = t.notify.length > lost.length;
-    const register = t.register ?? (notifies ? `${groupPart(key)}_result` : undefined);
+    // A handler reads the change from the register, which no step of another level may take.
+    const auto = `${groupPart(key)}_result`;
+    const register =
+      t.register ?? (notifies || this.changes.has(auto) ? this.own(auto) : undefined);
+    if (register && notifies) this.changes.add(register);
     if (this.opts.pasted) {
       for (const f of t.files) this.relative.push(`${f.written} (${key})`);
       if (readsPlaybookDir([t.params, t.keywords])) this.relative.push(`playbook_dir (${key})`);
@@ -755,11 +777,11 @@ class PlaybookImporter {
       for (const k of Object.keys(t.params)) if (k !== 'cacheable') info.produces.set(k, 'fact');
     this.place(level, node, t.ignoreUnreachable ? ['unreachable'] : []);
     // Notifications: the handlers this step notifies until the next flush (AFD-292).
-    for (const topic of t.notify)
+    for (const topic of register ? t.notify : [])
       handlers.list.forEach((h, i) => {
         if (!h.topics.has(topic)) return;
         const set = handlers.notified.get(i) ?? new Set<Notifier>();
-        set.add({ node, level, ...(register ? { register } : {}) });
+        set.add({ node, level, register: register as string });
         handlers.notified.set(i, set);
       });
   }
@@ -808,25 +830,32 @@ class PlaybookImporter {
     handlers.list.forEach((h, i) => {
       const by = [...(handlers.notified.get(i) ?? [])];
       if (!by.length) return;
+      // A handler may notify others: one defined later runs in this flush, one before it (still
+      // notified then) in the next, as in Ansible.
+      handlers.notified.delete(i);
+      const registered = new Map(this.registered);
       // Notify links are within one level. A handler notified from another level (a task in a
       // block, which is a subflow) runs on the notifying steps' registers instead, as before.
       const linked = by.every((n) => n.level === level);
       const when = linked
         ? undefined
-        : by
-            .filter((n) => n.register)
-            .map((n) => `(${n.register} | default({})) is changed`)
-            .join(' or ') || undefined;
+        : by.map((n) => `(${n.register} | default({})) is changed`).join(' or ');
       const before = level.nodes.length;
-      this.task(h.form, level, { list: [], notified: new Map() }, '', when);
-      if (!linked) return;
+      this.task(h.form, level, handlers, '', when);
       const handler = level.nodes.slice(before).find((n) => n.type === 'task');
       if (!handler) return;
+      for (const n of by) {
+        const later = registered.get(n.register);
+        if (later && later !== n.node)
+          this.notes.push(
+            `${handler.key}: does not see a change of ${n.node.key}, which notifies it: ${later.key} registers ${n.register} again before the handler runs. Give ${n.node.key} a register of its own (Binding).`,
+          );
+      }
+      if (!linked) return;
       const listen = h.form.listen.filter(Boolean);
       handler.notified = listen.length ? { listen } : {};
       for (const { node } of by) node.notify = [...new Set([...(node.notify ?? []), handler.key])];
     });
-    handlers.notified.clear();
   }
 
   private block(b: BlockForm, level: Level, handlers: Handlers, suffix: string): void {
@@ -858,7 +887,12 @@ class PlaybookImporter {
     }
     // AFD-178: one always chain. Hosts on the failure path are marked first, run the same steps,
     // and fail after them; a copy of the chain registered every variable twice.
-    const flag = `afd_failed_${groupPart(sub.key)}`;
+    // The mark stays with the host, so each block has its own: an outer block may recover a host the
+    // inner one marked. Steps that join a flow cannot see its marks: a part of an id tells theirs.
+    const joins = this.opts.pasted || this.opts.allInputs;
+    const flag = this.own(
+      `afd_failed_${groupPart(sub.key)}${joins ? `_${sub.id.slice(-6).toLowerCase()}` : ''}`,
+    );
     let marker: FlowNode | undefined;
     if (failed.length) {
       level.cursor = failed;
@@ -1086,7 +1120,7 @@ class PlaybookImporter {
               title: step.name,
               intent: `${r.ref}: tasks/${step.tasksFrom}`,
               status,
-              impl: binding({ tasks_from: step.tasksFrom }, { ...keywords, ...step.keywords }),
+              impl: binding({ tasks_from: step.tasksFrom }, mergeKeywords(keywords, step.keywords)),
               ...(step.tags.length ? { settings: { tags: step.tags } } : {}),
             };
             const info = this.info(node, inner);

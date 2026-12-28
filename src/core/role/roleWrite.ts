@@ -5,7 +5,7 @@
 import { isMap, isScalar, isSeq, type Node, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
 import { canonical } from '../flow/semantic';
 import type { FlowNode } from '../flow/types';
-import { moduleArgs } from '../import/source';
+import { moduleArgs, splitArgs } from '../import/source';
 import {
   applyEdits,
   column,
@@ -259,6 +259,7 @@ function patchParams(p: Patch, at: Path, ref: string, was: Json, now: Json, oldR
       line !== undefined &&
       !more.length &&
       typeof next === 'string' &&
+      !!splitArgs(next) &&
       same(moduleArgs(ref, next, undefined), { [line]: next });
     if (line !== undefined && reads) {
       if (!same(was[line], next)) p.set(module, next);

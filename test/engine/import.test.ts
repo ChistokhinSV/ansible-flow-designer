@@ -212,3 +212,61 @@ describe.each(IMAGES)('the sample playbooks of Tutorial 5 on %s', (image) => {
     expect(Object.keys(tree(join(dir, 'check')))).toEqual([]);
   });
 });
+
+// The parts of a playbook an import once changed: free-form texts, handlers of handlers, inherited
+// environment and module_defaults, nested blocks without a name.
+describe.each(IMAGES)('a playbook whose texts must stay as they are on %s', (image) => {
+  let dir = '';
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'afd-faithful-'));
+    const repo = join(dir, 'repo');
+    cpSync(join(__dirname, '../fixtures/import/faithful'), repo, { recursive: true });
+    const read = await readPlaybook(fsSource(repo), 'site.yml');
+    if (!read.playbook) throw new Error(read.notes.join('\n'));
+    const result = importPlaybook(read.playbook, {
+      key: 'site',
+      newId: createIdFactory(),
+      generatedDir: 'flows/site/generated',
+    });
+    const text = flowText(result.doc);
+    mkdirSync(join(repo, 'flows/site/generated'), { recursive: true });
+    const gen = optionA.generate(parse(text) as FlowDocument, { source: 'site.flow.yaml' });
+    if (!gen.ok) throw new Error(JSON.stringify(gen.findings));
+    for (const f of gen.files) writeFileSync(join(repo, 'flows/site/generated', f.name), f.text);
+    // A run gives the inputs their defaults, as the launcher does.
+    const given = Object.entries(result.doc.flow.inputs ?? {}).map(([k, f]) => [k, f.default]);
+    writeFileSync(
+      join(dir, 'flow-vars.json'),
+      JSON.stringify({ ...Object.fromEntries(given), out_dir: '/work/flow' }),
+    );
+    writeFileSync(
+      join(dir, 'run.sh'),
+      [
+        '#!/bin/sh',
+        'cd /work/repo',
+        'export ANSIBLE_CONFIG=/work/repo/ansible.cfg ANSIBLE_LOCALHOST_WARNING=False',
+        'ansible-playbook site.yml -e out_dir=/work/orig > /work/orig.txt 2>&1; echo $? > /work/orig.rc',
+        'ansible-playbook flows/site/generated/site.yml -e @/work/flow-vars.json > /work/flow.txt 2>&1; echo $? > /work/flow.rc',
+        "sed -i 's#/work/flow#/work/orig#g' /work/flow/*/log",
+      ].join('\n'),
+    );
+    execFileSync('docker', ['run', '--rm', '-v', `${dir}:/work`, image, 'sh', '/work/run.sh'], {
+      stdio: 'pipe',
+      timeout: 600_000,
+    });
+  }, 660_000);
+
+  afterAll(() => {
+    if (dir && !process.env.AFD_KEEP) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes the same on every host, and ends the same', () => {
+    const files = tree(join(dir, 'orig'));
+    expect(Object.keys(files)).toHaveLength(9);
+    expect(files['sw-edge-01/log']).toContain('validated\nrestarted\n');
+    expect(tree(join(dir, 'flow'))).toEqual(files);
+    expect(readFileSync(join(dir, 'flow.rc'), 'utf8')).toBe('0\n');
+    expect(readFileSync(join(dir, 'orig.rc'), 'utf8')).toBe('0\n');
+  });
+});

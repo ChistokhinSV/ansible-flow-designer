@@ -71,6 +71,11 @@ Where the flow cannot rank two values as the playbook does, the notes say so:
 `with_items` stays as it is unless its items are a plain list without lists or templates in it,
 which becomes a `loop`: `with_items` takes a list inside the list apart, `loop` does not.
 
+The text of `shell`, `command`, `script` and `raw` stays as it is written, with its lines, comments
+and quotes; `chdir`, `creates` and the other options in it become parameters, as Ansible takes them
+out. `environment` and `module_defaults` of the play, the blocks and the task add up. An `!unsafe`
+text is written so that its braces stay text: `{{ '{{' }} name }}`.
+
 Values are read as Ansible reads them: `0600`, `no` and `12:30:00` are a number, false and a number
 ([more](hand-written-yaml.md#values-as-ansible-reads-them)).
 
@@ -89,6 +94,12 @@ ready to run:
   format 2 flow, since its status follows the binding), to check;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step;
 - `strategy` and `order`: left out;
+- a `lookup` of a file by a relative path: noted. Write it in the step that needs it, as
+  `lookup('file', afd_repo_root ~ '/files/a.txt')`;
+- a task whose text has a quote or a template that is not closed: Ansible does not run such a
+  playbook. The step has the text as written, to check;
+- a step that notifies a handler and whose `register` a later step uses again: the handler does not
+  see its change. Give the step a register of its own;
 - a play, block or task tagged `never`: its steps keep the tag. A flow run asks for no tags, so
   Ansible skips such a step and nothing behind it runs. The import and the flow check name them:
   take the tag off to run a step, or disable it to pass it by;

@@ -259,11 +259,11 @@ describe('includes and imports', () => {
 });
 
 describe('secrets, files and roles', () => {
-  it('drops vault ciphertext and skips files encrypted as a whole', async () => {
+  it('drops vault ciphertext, keeps !unsafe text as text and skips files encrypted as a whole', async () => {
     const { value } = parseAnsible(
       'a: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  6162\nb: !unsafe "{{ x }}"\n',
     );
-    expect(toValue(value)).toEqual({ a: VAULT, b: '{{ x }}' });
+    expect(toValue(value)).toEqual({ a: VAULT, b: "{{ '{{' }} x }}" });
     const r = await readPlaybook(
       memory({ 'p.yml': '$ANSIBLE_VAULT;1.1;AES256\n616263\n' }),
       'p.yml',
