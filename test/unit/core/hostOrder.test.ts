@@ -63,7 +63,8 @@ function flowOf(change: Partial<FlowNode>): FlowDocument {
 }
 const plays = (doc: FlowDocument) =>
   parse(optionA.generate(doc, { source: 'x' }).files[0]?.text ?? '') as Play[];
-const START = "{{ devices if devices is string else devices | join(',') }}";
+const START =
+  "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}";
 const ORDERED = ['afd_order', 'flow_check_ok_hosts', '&flow_check_ok_hosts'];
 const change = (all: Play[]) => all.find((p) => p.name?.startsWith('[change]'));
 
