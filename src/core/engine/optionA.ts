@@ -19,7 +19,7 @@ import {
 import { portAccepted } from '../flow/decisions';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
-import { conditionExpr } from '../flow/jinja';
+import { conditionExpr, conditionMayBeText } from '../flow/jinja';
 import { FlowPaths } from '../flow/joins';
 import { localFileOf } from '../flow/localFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
@@ -1668,14 +1668,29 @@ class Generator {
       name: `[${node.key}] condition error`,
       msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: the condition could not be evaluated`,
     });
+    const expr = conditionExpr(condition);
+    const choices = [{ test: `not (${expr})`, group: no, port: 'false' }];
+    if (conditionMayBeText(condition)) {
+      // The text of an INI inventory or a string input is true in Jinja whatever it says: a host
+      // whose value reads as a no must not take true, nor does `when:` accept it.
+      const text = this.group(ctx.path, node.key, 'condition_text');
+      this.routes[text] = { node: node.id, port: 'condition_error' };
+      const said = jinjaLiteral(oneLine(/\s/.test(expr) ? `(${expr})` : expr));
+      this.outcome.push({
+        order: this.order,
+        groups: [text],
+        name: `[${node.key}] the condition gave a text`,
+        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: the condition gave the text of a no ("false", "no", "off", "n", "f" or "0"), not false. An INI inventory and a string input give text: write the condition as ${said} | bool`,
+      });
+      choices.unshift({
+        test: `(${expr}) is string and (${expr}) | trim | lower in ${NO_WORDS}`,
+        group: text,
+        port: 'condition_error',
+      });
+    }
     return [
       {
-        block: [
-          choose(node, [{ test: `not (${conditionExpr(condition)})`, group: no, port: 'false' }], {
-            group: yes,
-            port: 'true',
-          }),
-        ],
+        block: [choose(node, choices, { group: yes, port: 'true' })],
         rescue: [
           {
             name: `[${node.key}] condition could not be evaluated`,
@@ -2087,6 +2102,9 @@ function simOn(ports: string[], once: boolean): string {
 function simIn(port: string): string {
   return `inventory_hostname in afd_sim.${port} | default([])`;
 }
+
+/** What the `bool` filter reads as false. */
+const NO_WORDS = "['false', 'no', 'off', 'n', 'f', '0']";
 
 interface Choice {
   test: string;
