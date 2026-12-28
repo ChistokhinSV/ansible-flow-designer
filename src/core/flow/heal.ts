@@ -24,6 +24,8 @@ export interface HealPlan {
   exits: { edge: Ulid; subflow: Ulid; port: string; from: PortRef; reason?: string }[];
   /** Subflows whose entry step leaves: the step it went on to is the entry now. */
   entries: { subflow: Ulid; node: Ulid }[];
+  /** Subflows whose hosts went from the leaving entry straight out: the port they leave by. */
+  passes: { subflow: Ulid; port: string }[];
 }
 
 type Onward =
@@ -35,7 +37,7 @@ export function healPlan(
   ids: readonly Ulid[],
   goneEdges: readonly Ulid[] = [],
 ): HealPlan {
-  const plan: HealPlan = { wires: [], exits: [], entries: [] };
+  const plan: HealPlan = { wires: [], exits: [], entries: [], passes: [] };
   const leaving = new Set(ids.filter((id) => model.nodes.has(id)));
   const cut = new Set(goneEdges);
   const levels = new Set([...leaving].map((id) => model.nodes.get(id)?.level as string));
@@ -75,6 +77,7 @@ export function healPlan(
     if (parent && entry && leaving.has(entry)) {
       const next = resolve(entry);
       if (next?.kind === 'wire') plan.entries.push({ subflow: parent.id, node: next.to.node });
+      else if (next?.kind === 'exit') plan.passes.push({ subflow: parent.id, port: next.port });
     }
   }
   return plan;

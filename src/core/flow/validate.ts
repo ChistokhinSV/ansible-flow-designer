@@ -114,7 +114,8 @@ function checkDisabled(model: FlowModel, add: (f: Finding) => void): void {
     const entryStep = parent?.subflow?.boundary?.in === id;
     if (into.length === 0 && !entryStep) continue;
     const plan = healPlan(model, [id]);
-    const through = plan.wires.length + plan.exits.length + plan.entries.length;
+    const through =
+      plan.wires.length + plan.exits.length + plan.entries.length + plan.passes.length;
     if (through > 0) continue;
     add({
       code: 'disabled-ends-path',

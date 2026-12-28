@@ -113,6 +113,8 @@ interface SegmentRun {
   /** Routing groups carried past its gate, and those the segment before carried (branchGroups). */
   carry: string[];
   restore: string[];
+  /** Subflows without a level file, as the whole flow's build found them. */
+  bare: ReadonlySet<Ulid>;
   outcome: OutcomeEntry[];
 }
 
@@ -137,6 +139,8 @@ class Generator {
   /** The rolling subflow whose play the steps are blocks of (AFD-55): events land on it. */
   private rollingSub?: Ulid;
   /** The routing groups each top-level step reads, with those of the steps inside it. */
+  /** Subflows whose hosts reach no step in them: their level would be an empty playbook. */
+  readonly bare = new Set<Ulid>();
   private readonly reads = new Map<Ulid, Set<string>>();
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
@@ -771,20 +775,38 @@ class Generator {
     if (!level) return true;
     const path = [...ctx.path, node.key];
     const file = `${this.doc.flow.key}.${path.join('.')}.yml`;
-    chunks.push({
+    const chunk: Chunk = {
       node: node.id,
       lines: [
         commentLine(`[${node.key}] ${oneLine(node.title)}: subflow level, see ${file}`),
         ...writeBlock([{ import_playbook: file, tags: flow([`node_${node.id}`]) }], 0),
       ],
-    });
+    };
+    chunks.push(chunk);
+    const nothing = [
+      commentLine(`[${node.key}] ${oneLine(node.title)}: hosts reach no step in it and stop here`),
+    ];
     // Ports of the subflow node itself: wired ones feed this level, open ones reach the outcome.
     for (const p of portsFor(node)) if (p.direction === 'out') this.target(ctx, node, p.name);
     // A segment imports the level file the whole-flow build writes.
-    if (this.segment) return true;
+    if (this.segment) {
+      if (this.segment.bare.has(node.id)) chunk.lines = nothing;
+      return true;
+    }
     const inner: LevelCtx = { level, path, file, entry: hosts.join(':'), parent: { node, ctx } };
     const rolling = node.settings?.rolling;
-    if (rolling === undefined) return this.level(inner);
+    if (rolling === undefined) {
+      const at = this.files.length;
+      const ok = this.level(inner);
+      // Ansible refuses a playbook without plays, and with it everything else of the flow.
+      const plays = this.files[at]?.chunks.some((c) => c.lines.some((l) => l && l[0] !== '#'));
+      if (ok && !plays) {
+        this.files.splice(at, 1);
+        this.bare.add(node.id);
+        chunk.lines = nothing;
+      }
+      return ok;
+    }
     const obstacles = rollingObstacles(this.model, node).map((o) => `${o.node.title}: ${o.why}`);
     for (const n of level.nodes)
       if (n && this.overrides.has(n.id) && !obstacles.some((o) => o.startsWith(`${n.title}:`)))
@@ -2169,6 +2191,7 @@ export const optionA: Engine = {
         outcome,
         carry: whole.branchGroups(seg),
         restore: whole.branchGroups(from),
+        bare: whole.bare,
       }).segmentRun();
       const file = r.files[0];
       if (!r.ok || !file) return { ...result, findings: [...result.findings, ...r.findings] };

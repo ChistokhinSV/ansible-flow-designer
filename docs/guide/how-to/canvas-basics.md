@@ -172,6 +172,7 @@ takes it back. In a format 1 flow the Lifecycle and Status ▸ in the menu set a
   it back on. Everything inside a disabled subflow is disabled with it.
   - The hosts pass through only when the step goes on to one next step. A decision with both
     branches wired, or a step whose output is open, stops them, and a warning says so.
+    Out of a subflow they pass too, when the disabled step was its entry and led straight out.
   - A step that reads an output of a disabled step gets a warning: that value is not made.
   - Find lists the disabled steps with `has:disabled`. Start and end nodes cannot be disabled.
 - **Detach from Path** (a step's or a selection's menu) takes steps out of their path and keeps
