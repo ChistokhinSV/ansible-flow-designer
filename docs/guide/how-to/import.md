@@ -90,6 +90,10 @@ ready to run:
   paths in the file as `{{ afd_repo_root | default(playbook_dir) }}/…`, which works from the
   playbook and from the flow;
 - `meta` tasks other than `flush_handlers`, `noop` and the end ones: a draft step;
+- a key Ansible does not know (`whne`, `sudo`), or one a block cannot have (`loop`): Ansible refuses
+  such a file. The note names the key and where it is, and the step, or each step of the block, is
+  switched off, since without the key it may run where it should not. Correct the file and import
+  again. For a key of a play (`seriel`) there is only the note;
 - a module with an unknown short name: a step bound as the playbook writes it (implemented in a
   format 2 flow, since its status follows the binding), to check;
 - play `any_errors_fatal` around a block with a rescue: when one host fails, all hosts take the rescue

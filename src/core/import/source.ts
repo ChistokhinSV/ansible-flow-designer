@@ -57,6 +57,8 @@ export interface TaskForm {
   ignoreUnreachable?: boolean;
   /** Keywords with no place in a flow. */
   dropped: string[];
+  /** It, its block or its include has a key Ansible refuses: it is switched off (R3T5-5). */
+  strange?: true;
   /** Local files the task reads (template src, ...): where Ansible finds them, or missing. */
   files: LocalFile[];
   origin: Origin;
@@ -110,6 +112,7 @@ export interface IncludeForm {
   /** AFD-527: of the play, the block or its `apply`: the tasks of a file not read in run with it. */
   become?: boolean;
   timeout?: number | string;
+  strange?: true;
   /** What of it has no place in a step that runs the file. */
   dropped?: string[];
   /** Local files its loop looks for (`with_fileglob`, ...). */
@@ -152,6 +155,7 @@ export interface RoleForm {
   split?: RoleStep[];
   /** Variables the role registers or sets (read statically), so later steps can read them. */
   outputs: string[];
+  strange?: true;
   dropped: string[];
   origin: Origin;
 }
@@ -322,6 +326,8 @@ interface Scope {
   notify?: string[];
   /** Keywords that have no place, inherited. */
   dropped: string[];
+  /** Something above has a key Ansible refuses (R3T5-5). */
+  strange?: true;
 }
 
 const EMPTY_SCOPE: Scope = { keywords: {}, when: [], tags: [], dropped: [] };
@@ -347,6 +353,22 @@ const INHERITED = new Set([
   'module_defaults',
   'debugger',
   'vars',
+]);
+
+/** What a block may have besides the above and its lists; a loop or a register it may not. */
+const BLOCK_KEYS = new Set([
+  ...INHERITED,
+  ...['name', 'block', 'rescue', 'always', 'when', 'tags', 'become', 'notify', 'timeout'],
+  ...['ignore_unreachable', 'any_errors_fatal', 'collections'],
+]);
+
+/** Every key of a play (Ansible's Play attributes; `user` is the old name of remote_user). */
+const PLAY_KEYS = new Set([
+  ...[...INHERITED].filter((k) => k !== 'delegate_to' && k !== 'delegate_facts'),
+  ...['name', 'hosts', 'user', 'tags', 'become', 'timeout', 'ignore_unreachable', 'collections'],
+  ...['any_errors_fatal', 'max_fail_percentage', 'serial', 'strategy', 'order', 'force_handlers'],
+  ...['gather_facts', 'gather_subset', 'gather_timeout', 'fact_path', 'validate_argspec'],
+  ...['vars_files', 'vars_prompt', 'roles', 'pre_tasks', 'tasks', 'post_tasks', 'handlers'],
 ]);
 
 /** Names as Ansible takes them: a comma in a text is a part of the name. */
@@ -477,6 +499,7 @@ function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
     timeout: asIntOrTemplate(raw.timeout) ?? parent.timeout,
     notify: own === 'block' && raw.notify !== undefined ? names(raw.notify) : parent.notify,
     dropped,
+    ...(parent.strange ? { strange: true } : {}),
   };
 }
 
@@ -704,8 +727,10 @@ export function moduleOf(
     }
   }
   const keys = Object.keys(raw).filter((k) => !isTaskKey(k));
-  if (!keys[0]) return undefined;
-  return { module: keys[0], value: raw[keys[0]], local: false };
+  // A misspelt keyword may stand before the module.
+  const module = keys.find((k) => k.includes('.') || builtinFqcn(k)) ?? keys[0];
+  if (!module) return undefined;
+  return { module, value: raw[module], local: false };
 }
 
 /** A lookup that reads a local file by a relative path (`lookup('file', 'files/a.txt')`). */
@@ -886,6 +911,9 @@ class Reader {
     this.unread = [];
     this.roleVars = {};
     const scope = narrow(EMPTY_SCOPE, raw, 'play');
+    const refused = Object.keys(raw).filter((k) => !PLAY_KEYS.has(k));
+    if (refused.length)
+      this.refused(refused, `${place(origin)}: the play`, 'its steps run without what it says');
     const { vars, environment, module_defaults } = raw;
     this.lookups([vars, environment, module_defaults], `${place(origin)}: the play`);
     const dropped = [
@@ -1072,6 +1100,15 @@ class Reader {
     return out;
   }
 
+  /** R3T5-5: Ansible does not run a file with such a key; to go on without it is a guess. */
+  private refused(keys: string[], where: string, so: string): void {
+    const one = keys.length === 1;
+    const old = keys.some((k) => /^(sudo|su)(_user)?$/.test(k)) ? ' (sudo and su are become)' : '';
+    this.notes.push(
+      `${where} has ${keys.join(', ')}, ${one ? 'a key' : 'keys'} Ansible does not know there${old}: it refuses such a file. Left out here, so ${so}: correct the file and ${this.opts.pasted ? 'paste' : 'import'} again, or check what it means${so.includes('off') ? ' and switch on' : ''}.`,
+    );
+  }
+
   async items(
     list: Plain[],
     scope: Scope,
@@ -1091,7 +1128,7 @@ class Reader {
 
   private async item(
     raw: PlainMap,
-    scope: Scope,
+    above: Scope,
     dir: string,
     playDir: string,
     file: string,
@@ -1099,6 +1136,17 @@ class Reader {
   ): Promise<Item | undefined> {
     const origin = { path: file, line: lineOf(raw) };
     const name = typeof raw.name === 'string' ? raw.name : '';
+    const found = moduleOf(raw);
+    const refused = Object.keys(raw).filter((k) =>
+      Array.isArray(raw.block) ? !BLOCK_KEYS.has(k) : !isTaskKey(k) && k !== found?.module,
+    );
+    const scope: Scope = refused.length ? { ...above, strange: true } : above;
+    if (refused.length)
+      this.refused(
+        refused,
+        `${place(origin)}: ${name || (raw.block ? 'a block' : 'a task')}`,
+        raw.block ? 'its steps are switched off' : 'it is switched off',
+      );
     this.varsOf(raw, origin);
     const { block: _b, rescue: _r, always: _a, ...rest } = raw;
     this.lookups(rest, `${place(origin)}: ${name || 'a task'}`);
@@ -1122,7 +1170,6 @@ class Reader {
         origin,
       };
     }
-    const found = moduleOf(raw);
     if (!found) {
       this.notes.push(`${file}:${origin.line ?? '?'}: a task without a module was skipped.`);
       return undefined;
@@ -1220,6 +1267,7 @@ class Reader {
           : []),
         ...(raw.delay !== undefined && asIntOrTemplate(raw.delay) === undefined ? ['delay'] : []),
       ],
+      ...(scope.strange ? { strange: true } : {}),
       files: [...(await this.localFiles(found.module, params, dir, playDir)), ...loopFiles],
       origin,
     };
@@ -1429,6 +1477,7 @@ class Reader {
       ...(become !== undefined ? { become } : {}),
       ...(handed.timeout ? { timeout: handed.timeout } : {}),
       ...(left.length ? { dropped: left } : {}),
+      ...(scope.strange ? { strange: true } : {}),
       ...(files.length ? { files } : {}),
       origin,
     };
@@ -1585,6 +1634,7 @@ class Reader {
       ...(info.split && !params.tasks_from ? { split: info.split } : {}),
       outputs: info.outputs,
       dropped: left,
+      ...(scope.strange ? { strange: true } : {}),
       origin,
     };
   }

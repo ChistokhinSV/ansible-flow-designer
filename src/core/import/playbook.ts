@@ -847,6 +847,7 @@ class PlaybookImporter {
           : { intent: `Runs ${ref}` }),
       status: t.fqcn ? 'implemented' : 'draft',
       impl,
+      ...(t.strange ? { disabled: true } : {}),
       ...(Object.keys(settings).length ? { settings } : {}),
       ...(t.ignoreUnreachable ? { ports: ['unreachable'] } : {}),
       origin,
@@ -1130,6 +1131,7 @@ class PlaybookImporter {
       title,
       intent: `Runs ${inc.file} as include_tasks${pasted ? '' : ` (${inc.dynamic})`}`,
       status: 'implemented',
+      ...(inc.strange ? { disabled: true } : {}),
       impl: {
         kind: 'module',
         ref: 'ansible.builtin.include_tasks',
@@ -1248,6 +1250,7 @@ class PlaybookImporter {
               title: step.name,
               intent: `${r.ref}: tasks/${step.tasksFrom}`,
               status,
+              ...(r.strange ? { disabled: true } : {}),
               impl: binding({ tasks_from: step.tasksFrom }, mergeKeywords(keywords, step.keywords)),
             };
             const own = withTimeout(step.tags.length ? { tags: step.tags } : {}, r.timeout);
@@ -1274,6 +1277,7 @@ class PlaybookImporter {
       title: r.name,
       intent: `Runs role ${r.ref}`,
       status,
+      ...(r.strange ? { disabled: true } : {}),
       impl: binding({}, keywords),
       ...(Object.keys(settings).length ? { settings } : {}),
     };
@@ -1518,7 +1522,8 @@ function allReads(node: FlowNode): string[] {
  */
 function readsOf(node: FlowNode): string[] {
   const impl = node.impl;
-  if (!impl) return [];
+  // A decision reads its values as a step does (R3T5-7).
+  if (!impl) return node.condition ? exprRefs(node.condition) : [];
   const kw = keywordReads(impl);
   // AFD-183: a set_fact step may read its own facts (a value it builds up over a loop).
   const facts =

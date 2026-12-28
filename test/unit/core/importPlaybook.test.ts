@@ -277,6 +277,124 @@ describe('mappings', () => {
     expect(r.notes.join()).toContain('Database (db)');
   });
 
+  it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {
+    const r = await load(
+      memory({
+        'p.yml': `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Reload
+      whne: false
+      shell: echo reload
+    - name: Old
+      ping:
+      sudo: yes
+    - name: Fine
+      ping:
+    - name: Guarded
+      block:
+        - name: Inside
+          ping:
+      loop: [1, 2]
+    - include_tasks: a.yml
+      whenn: x
+    - import_role: {name: r}
+      whn: x
+- name: All at once
+  hosts: all
+  seriel: 1
+  gather_facts: false
+  tasks:
+    - name: Hit
+      ping:
+`,
+        'a.yml': '- name: Read in\n  ping:\n- name: Second\n  ping:\n',
+        'roles/r/tasks/main.yml': '- ping:\n',
+      }),
+      'p.yml',
+    );
+    const { doc } = check(r);
+    expect(node(doc, 'reload').impl?.ref).toBe('ansible.builtin.shell');
+    for (const key of ['reload', 'old', 'inside', 'read-in', 'second', 'r'])
+      expect([key, node(doc, key).disabled]).toEqual([key, true]);
+    for (const key of ['fine', 'hit']) expect(node(doc, key).disabled).toBeUndefined();
+    const said = r.notes.filter((n) => n.includes('Ansible does not know there'));
+    expect(said.map((n) => /^p\.yml:\d+: (.*?) has (\w+),/.exec(n)?.slice(1))).toEqual([
+      ['Reload', 'whne'],
+      ['Old', 'sudo'],
+      ['Guarded', 'loop'],
+      ['a task', 'whenn'],
+      ['a task', 'whn'],
+      ['the play', 'seriel'],
+    ]);
+    expect(said[1]).toContain('sudo and su are become');
+  });
+
+  it('every key Ansible has for a play and a block is known (R3T5-5)', async () => {
+    const base = `name: n
+  connection: local
+  port: 22
+  remote_user: ops
+  vars: {}
+  module_defaults: {}
+  environment: {}
+  no_log: false
+  run_once: false
+  ignore_errors: false
+  ignore_unreachable: false
+  check_mode: false
+  diff: false
+  any_errors_fatal: false
+  throttle: 1
+  timeout: 9
+  debugger: never
+  become: false
+  become_method: sudo
+  become_user: root
+  become_flags: ''
+  become_exe: sudo
+  tags: []
+  collections: []
+`;
+    const r = await load(
+      memory({
+        'p.yml': `
+- hosts: all
+  ${base}
+  gather_facts: false
+  gather_subset: min
+  gather_timeout: 9
+  fact_path: /tmp
+  validate_argspec: false
+  vars_files: []
+  vars_prompt: []
+  roles: []
+  handlers: []
+  pre_tasks: []
+  post_tasks: []
+  force_handlers: false
+  max_fail_percentage: 100
+  serial: 1
+  strategy: linear
+  order: sorted
+  tasks:
+    - block: [{ping: }]
+      rescue: []
+      always: []
+      when: true
+      notify: []
+      delegate_to: localhost
+      delegate_facts: false
+      ${base.replaceAll('\n', '\n    ')}
+`,
+      }),
+      'p.yml',
+    );
+    expect(r.notes.join()).not.toContain('does not know');
+    expect(r.counts.drafts).toBe(0);
+  });
+
   it('turns what has no flow equivalent into drafts with notes', async () => {
     const r = await load(
       memory({
