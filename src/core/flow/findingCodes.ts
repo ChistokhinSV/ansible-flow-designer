@@ -287,6 +287,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       "A step notifies a name that is no handler's key and no topic a handler of its level listens to.",
     fix: "Mark the step to notify Runs When Notified, add the name to a handler's topics, or fix the name.",
   },
+  'generated-clash': {
+    meaning:
+      'Another flow in the same folder has the same key. Generated files are named by the key, so both write generated/<key>.yml and the flow saved last stands there.',
+    fix: 'Give one of the flows another key (set_flow), then generate its code again.',
+  },
   'binding-file-missing': {
     meaning:
       'A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',

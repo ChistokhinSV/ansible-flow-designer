@@ -2,9 +2,10 @@
 // naming the other file, with a quick fix that gives the flow new IDs. The designer keeps pause
 // points, remembered inputs and run history by the flow's ID and Code mode matches playbooks by
 // node ID, so a copy that keeps them mixes with the original (a pause point set on the copy showed
-// on the original).
+// on the original). R2T7-6: and flows of one folder that share a key, which write one file.
 import * as vscode from 'vscode';
 import { copiesAmong, keyFromFile, withNewIds } from '../core/flow/newIds';
+import { sameKeyText } from '../node/flowSiblings';
 import { CMD } from './commands/ids';
 import { headText } from './gitHead';
 import type { Host } from './host';
@@ -69,6 +70,19 @@ export function registerFlowCopies(host: Host): vscode.Disposable[] {
         );
         next.set(f.uri.toString(), [d]);
       }
+    // R2T7-6: an open flow's own checks say it already.
+    for (const f of host.index.clashes()) {
+      if (host.sessions.has(f.uri.toString())) continue;
+      const names = f.others.map((o) => o.path.split('/').pop() ?? '').sort();
+      const d = new vscode.Diagnostic(
+        rangeOf(await textOf(f.uri), f.key),
+        sameKeyText(f.key, names),
+        vscode.DiagnosticSeverity.Warning,
+      );
+      d.source = 'Ansible Flow';
+      d.code = 'generated-clash';
+      next.set(f.uri.toString(), [...(next.get(f.uri.toString()) ?? []), d]);
+    }
     problems.forEach((uri) => {
       if (!next.has(uri.toString())) problems.delete(uri);
     });

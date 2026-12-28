@@ -63,6 +63,7 @@ import { YamlEditError } from '../core/yaml/transaction';
 import { autoPositions, type LayoutDirection, layoutLevel, shownLayout } from '../node/autoLayout';
 import { checkBindings } from '../node/catalog/bindingCheck';
 import { notAsChosen } from '../node/flowMerge';
+import { sameKeyFindings } from '../node/flowSiblings';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
 import { sharedFindings } from '../node/sharedRefs';
@@ -363,6 +364,10 @@ export class FlowSession implements vscode.Disposable {
         ...libraryFindings(parsed.doc, this.libraryFor(parsed.doc)),
         // AFD-291: files steps read from the repository.
         ...repoFileFindings(parsed.doc, folder?.uri.fsPath),
+        // R2T7-6: another flow here that writes the same generated files.
+        ...(this.uri.scheme === 'file'
+          ? sameKeyFindings(this.uri.fsPath, parsed.doc.flow?.key)
+          : []),
         // AFD-340: an input default that hides the inventory's value.
         ...(this.vars?.index ? repoFindings(model, this.vars.index) : []),
       ];

@@ -394,8 +394,11 @@ export class FsFlowIO implements FlowIO {
    */
   async repoFindings(path: string, doc: FlowDocument): Promise<Finding[]> {
     const file = await this.locate(path);
-    const { repoFileFindings } = await import('./runBackend');
-    return repoFileFindings(doc, this.roots.find((r) => inside(r, file)) ?? dirname(file));
+    const { repoFileFindings, sameKeyFindings } = await import('./runBackend');
+    return [
+      ...sameKeyFindings(file, doc.flow.key),
+      ...repoFileFindings(doc, this.roots.find((r) => inside(r, file)) ?? dirname(file)),
+    ];
   }
 
   /** AFD-191: whether generated/ matches the flow (current, out of date, edited by hand, …). */
@@ -453,7 +456,15 @@ export class FsFlowIO implements FlowIO {
       plan.remove.length ? `removed ${plan.remove.join(', ')}` : '',
       plan.kept.length ? `kept ${plan.kept.join(', ')} (edited by hand)` : '',
     ].filter(Boolean);
-    return parts.length ? [`generated/: ${parts.join('; ')}`] : [];
+    if (!parts.length) return [];
+    // R2T7-6: another flow's code may have stood there.
+    const key = plan.result?.files[0]?.name.replace(/\.yml$/, '') ?? '';
+    const { sameKeyBeside, sameKeyText } = await import('./runBackend');
+    const others = plan.write.length ? sameKeyBeside(file, key) : [];
+    return [
+      `generated/: ${parts.join('; ')}`,
+      ...(others.length ? [`Warning: ${sameKeyText(key, others)}.`] : []),
+    ];
   }
 
   /** The workspace setting afd.codegen.onSave (.vscode/settings.json), default on. */

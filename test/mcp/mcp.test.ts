@@ -140,6 +140,18 @@ describe('MCP server', () => {
     expect((parse(disk()) as FlowDocument).flow.version).toBe(4);
   });
 
+  it('R2T7-6: two flows with one key say that they write one generated file', async () => {
+    const make = (at: string) =>
+      call('flow_new', { path: `flows/pair/${at}.flow.yaml`, name: 'Pair', key: 'pair' });
+    expect((await make('core')).text).not.toContain('has the key');
+    expect((await make('edge')).text).toContain('Warning: core.flow.yaml has the key "pair" too');
+    for (const at of ['core', 'edge'])
+      expect((await call('flow_validate', { path: `flows/pair/${at}.flow.yaml` })).text).toContain(
+        'generated/pair.yml: the flow saved last stands there',
+      );
+    rmSync(join(repo, 'flows/pair'), { recursive: true });
+  });
+
   it('AFD-115: renaming a step renames it in the scenarios file too', async () => {
     const scenarios = join(repo, 'flows/edge-baseline/edge-baseline.scenarios.yaml');
     const text = [
