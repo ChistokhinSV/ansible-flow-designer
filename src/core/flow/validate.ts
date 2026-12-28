@@ -15,7 +15,7 @@ import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
 import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
-import { endsTheRun } from './lastHosts';
+import { endsTheRun, runsHiddenTasks } from './lastHosts';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import { nodeModuleProblem } from './moduleCheck';
@@ -686,7 +686,8 @@ function checkEnginePorts(
 ): void {
   if (node.type !== 'task' && node.type !== 'subflow') return;
   const enabled = new Set(portsFor(node).map((p) => p.name));
-  if (node.impl?.kind === 'role' && !hasInner) {
+  if (runsHiddenTasks(node.impl) && !hasInner) {
+    const what = node.impl?.kind === 'role' ? 'role' : 'task file';
     for (const port of ['unreachable', 'unchanged']) {
       if (!enabled.has(port)) continue;
       add({
@@ -694,8 +695,8 @@ function checkEnginePorts(
         severity: 'warning',
         message:
           port === 'unreachable'
-            ? `${label(node)} runs a role: hosts that become unreachable inside it drop out of the run and cannot take "unreachable". Put the connecting step in its own module node or a subflow`
-            : `${label(node)} runs a role: Ansible gives no per-host "changed" for a role, so "unchanged" never fires`,
+            ? `${label(node)} runs a ${what}: hosts that become unreachable inside it drop out of the run and cannot take "unreachable". Put the connecting step in its own module node or a subflow`
+            : `${label(node)} runs a ${what}: Ansible gives no per-host "changed" for a ${what}, so "unchanged" never fires`,
         path: [...path, 'ports'],
         node: node.id,
         port,
@@ -2053,7 +2054,7 @@ function checkNotify(
       add({
         code: 'notify-no-change',
         severity: 'warning',
-        message: `${label(node)} notifies handlers but cannot say it changed something: only a step bound to a module reports a change`,
+        message: `${label(node)} notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file or a playbook`,
         path: [...path, 'notify'],
         node: node.id,
       });

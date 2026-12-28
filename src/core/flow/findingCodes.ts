@@ -76,7 +76,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     fix: 'disable_port, or change the node type.',
   },
   'port-role-unroutable': {
-    meaning: 'A role binding gives no signal for this port (e.g. unchanged).',
+    meaning:
+      'A role or a task file (include_tasks) gives no signal for this port (e.g. unchanged).',
     fix: 'Bind a module instead, or do not use the port.',
   },
   'open-fail-port': {
@@ -265,7 +266,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'notify-no-change': {
     meaning:
-      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change.',
+      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file (include_tasks) or a playbook.',
     fix: 'Notify from the module step that makes the change, or bind this step to a module.',
   },
   'notify-unknown': {

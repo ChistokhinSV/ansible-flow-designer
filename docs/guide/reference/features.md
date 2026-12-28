@@ -181,7 +181,7 @@ Everything Ansible Flow Designer does, in one list. New here? Start with [Tutori
   - The arriving hosts leave together: `ok_hosts` when the target finished, `failed_hosts` when a target host failed. `max_fail_percentage` tolerates that share of the target. A pattern that matches no host also fails them.
   - The work gets `afd_arriving` (the arriving hosts) and reads upstream outputs from the first of them; its outputs come back from the first target host that finished.
   - Real-run and AWX confirmations name every target and its host count.
-- **Engine limits the validator reports:** `unreachable` and `unchanged` on role nodes (Ansible gives no per-host signal for a role), and a `timeout` port without `settings.timeout`.
+- **Engine limits the validator reports:** `unreachable` and `unchanged` on role and task file nodes (Ansible gives no per-host signal for them), and a `timeout` port without `settings.timeout`.
 
 ## Using it
 

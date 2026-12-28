@@ -216,8 +216,9 @@ for a playbook: hosts that fail inside it stop there.
 
 ## Role limits
 
-Ansible gives no per-host "changed" or "unreachable" for a role, so `unchanged` and `unreachable`
-on a role step never fire, and the validator says so. Put such a check in its own module step.
+Ansible gives no per-host "changed" or "unreachable" for a role or a task file (`include_tasks`), so
+`unchanged` and `unreachable` on such a step never fire, its hosts take `ok_hosts`, and a handler it
+notifies does not run. The validator says so. Put such a check in its own module step.
 
 A role's handlers run at the end of its step, so a handler that fails sends the host to
 `failed_hosts`. A host the role ends itself (`meta: end_host`, `end_play` or `end_batch`) takes no

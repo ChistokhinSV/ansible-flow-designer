@@ -985,8 +985,7 @@ class Generator {
     );
     const twoWays = [...this.model.nodes.values()].some(
       ({ node: n }) =>
-        n.type === 'parallel' ||
-        (n.id !== node.id && portsFor(n).some((p) => p.name === 'always')),
+        n.type === 'parallel' || (n.id !== node.id && portsFor(n).some((p) => p.name === 'always')),
     );
     return leaves && twoWays ? this.group(ctx.path, node.key, 'took') : undefined;
   }
@@ -1814,7 +1813,8 @@ class Generator {
         ? on('unreachable')
         : this.unreachableNotEnabled(ctx, node);
       okChoices.push({ test: `(${reg}.unreachable | default(false))`, group, port: 'unreachable' });
-      if (enabled.has('unchanged'))
+      // R2T1-5: the result of an include is never "changed", whatever its tasks did.
+      if (enabled.has('unchanged') && !hidden)
         okChoices.push({ test: `not ${reg}.changed`, group: on('unchanged'), port: 'unchanged' });
     } else if (sim) {
       for (const port of ['unreachable', 'unchanged'])

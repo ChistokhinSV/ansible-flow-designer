@@ -4,6 +4,7 @@
 // for the hosts on which any step that notifies it changed something; other hosts pass by it. The
 // generator writes that as the handler's `when` over the notifying steps' registers.
 import { successors } from './adjacency';
+import { isIncludeTasks } from './lastHosts';
 import type { Edge, FlowNode } from './types';
 
 /** A name in `notify` that is a handler's key reaches that handler; otherwise it is a topic. */
@@ -55,6 +56,12 @@ export function reaches(edges: readonly Edge[], from: string, to: string): boole
   return false;
 }
 
-/** A step that can say it changed something: one bound to a module (its result registers). */
+/**
+ * A step that can say it changed something: one bound to a module (its result registers). A task
+ * file cannot, as a role cannot: the include has a result, which is never "changed".
+ */
 export const reportsChange = (node: FlowNode): boolean =>
-  node.type === 'task' && node.impl?.kind === 'module' && !!node.impl.ref;
+  node.type === 'task' &&
+  node.impl?.kind === 'module' &&
+  !!node.impl.ref &&
+  !isIncludeTasks(node.impl.ref);

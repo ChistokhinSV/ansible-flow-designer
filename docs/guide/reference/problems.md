@@ -22,7 +22,7 @@ Every problem the designer reports has a code. It shows in the Problems panel, i
 | edge-port-not-enabled | A wire uses an optional port the node has not enabled. | enable_port for that node and port. |
 | port-multiple-edges | An output port has more than one wire. | One wire per output: fan out with a parallel node. |
 | port-not-supported | The port is enabled on a node type that does not support it. | disable_port, or change the node type. |
-| port-role-unroutable | A role binding gives no signal for this port (e.g. unchanged). | Bind a module instead, or do not use the port. |
+| port-role-unroutable | A role or a task file (include_tasks) gives no signal for this port (e.g. unchanged). | Bind a module instead, or do not use the port. |
 | open-fail-port | A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run. | Wire it to a handler (apply_pattern), or leave_open with a reason. |
 | decision-no-reason | A port is left open on purpose without a reason. | Give a reason (leave_open again with reason). |
 | decision-not-fail | Only fail ports can be left open on purpose. | reopen it; wire the port instead. |
@@ -63,7 +63,7 @@ Every problem the designer reports has a code. It shows in the Problems panel, i
 | handler-not-after | A handler is notified by a step it does not come after on the hosts' way: it would run before the change, or not at all. | Move the handler after the step that notifies it (later on the same path), or notify another handler. |
 | handler-not-task | Something other than a step is marked Runs When Notified. | Mark a step instead; a subflow or a decision does not run when notified. |
 | handler-unnotified | A step runs only when notified, and no step of its level notifies it: it never runs. | Add it (or a topic it listens to) to the Notifies of the step whose change it follows, or clear Runs When Notified. |
-| notify-no-change | A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change. | Notify from the module step that makes the change, or bind this step to a module. |
+| notify-no-change | A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file (include_tasks) or a playbook. | Notify from the module step that makes the change, or bind this step to a module. |
 | notify-unknown | A step notifies a name that is no handler's key and no topic a handler of its level listens to. | Mark the step to notify Runs When Notified, add the name to a handler's topics, or fix the name. |
 | binding-file-missing | A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root. | Write the path from the repository root (templates/motd.j2), or add the file there. |
 | script-binding | A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates. | Bind the script on a task, upgrade the flow format, name it by its path from the repository root (scripts/check.py), and pass values as inputs: the script reads them as JSON from AFD_INPUT. |

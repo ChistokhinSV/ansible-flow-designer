@@ -270,7 +270,9 @@ describe('role and task file steps', () => {
         edges: doc.edges.filter((e) => ids.has(e.from.node)),
         boundary: {
           in: of('split'),
-          outputs: { ok_hosts: [...(first === 'parallel' ? [ok('a')] : []), ok('b'), ok('unlock')] },
+          outputs: {
+            ok_hosts: [...(first === 'parallel' ? [ok('a')] : []), ok('b'), ok('unlock')],
+          },
         },
       };
       doc.nodes = doc.nodes.filter((n) => !ids.has(n.id));
@@ -286,7 +288,41 @@ describe('role and task file steps', () => {
     for (const t of both.play('[b] b: hosts its code ended').tasks.slice(-2))
       expect(t.when).toContain("inventory_hostname not in (groups['flow_work__b_took'] ");
     // One way only: the group of its port says it, and the code stays as it was.
-    expect(inner('task').files.map((f) => f.text).join('')).not.toContain('_took');
+    expect(
+      inner('task')
+        .files.map((f) => f.text)
+        .join(''),
+    ).not.toContain('_took');
+  });
+
+  it('a task file never says "unchanged": its hosts go on, and Problems says so (R2T1-5)', () => {
+    const says = { ports: ['unchanged'], notify: ['restart'] };
+    const steps = (impl: unknown) =>
+      flow(
+        {
+          conf: { impl, ...says } as Partial<FlowNode>,
+          restart: { impl: module, notified: {} } as unknown as Partial<FlowNode>,
+        },
+        [
+          'start.ok_hosts>conf',
+          'conf.ok_hosts>restart',
+          'conf.unchanged>done',
+          'conf.failed_hosts>failed',
+          'restart.ok_hosts>done',
+          'restart.failed_hosts>failed',
+        ],
+      );
+    const said = (impl: unknown) =>
+      validateFlow(steps(impl))
+        .findings.map((f) => f.code)
+        .filter((c) => c === 'port-role-unroutable' || c === 'notify-no-change');
+    const text = (impl: unknown) => build(steps(impl)).files[0]?.text ?? '';
+    for (const impl of [role, files]) {
+      expect(text(impl)).not.toContain('not conf_result.changed');
+      expect(said(impl)).toEqual(['port-role-unroutable', 'notify-no-change']);
+    }
+    expect(text(module)).toContain('not conf_result.changed');
+    expect(said(module)).toEqual([]);
   });
 
   it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
