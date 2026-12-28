@@ -550,3 +550,13 @@ def test_the_callback_and_the_debugger_hide_by_the_same_rule():
 
     assert events.SECRET_NAME.pattern == mask.SECRET_NAME.pattern
     assert events.URL_PASSWORD.pattern == mask.URL_PASSWORD.pattern
+
+
+def test_a_secret_with_a_slash_is_hidden_as_jinja_writes_it_in_a_url():
+    known = events._Known()
+    known.add("Fict/pass word/9")
+    assert known.scrub("https://h/?p=Fict/pass%20word/9") == "https://h/?p=********"
+    assert known.scrub("https://h/?p=Fict%2Fpass%20word%2F9") == "https://h/?p=********"
+    from afd_lib import mask
+
+    assert "Fict/pass%20word/9" in mask.forms("Fict/pass word/9")

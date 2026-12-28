@@ -216,14 +216,15 @@ def _in_base64(raw: bytes) -> set[str]:
 
 def _forms(text: str) -> set[str]:
     """The forms a task commonly prints a secret in: plain, JSON-escaped, base64 (alone or inside
-    a longer one), URL-quoted, and each line of a multi-line value (a key or a certificate)."""
+    a longer one), URL-quoted (Jinja's urlencode leaves `/`), and each line of a multi-line value
+    (a key or a certificate)."""
     out = {text}
     out.add(json.dumps(text, ensure_ascii=False)[1:-1])
     out.add(json.dumps(text)[1:-1])
     raw = text.encode("utf-8", "surrogatepass")
     out.add(base64.b64encode(raw).decode())
     out |= _in_base64(raw)
-    out.add(urllib.parse.quote(text, safe=""))
+    out.update(urllib.parse.quote(text, safe=safe) for safe in ("", "/"))
     if "\n" in text:
         out.update(line.strip() for line in text.splitlines())
     return {f for f in out if len(f) >= MIN_LEARNED}
