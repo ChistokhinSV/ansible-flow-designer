@@ -5,6 +5,7 @@
 import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { defaultInventory } from '../inventory/origins';
+import { listTerms } from '../scenario/hostPattern';
 import { parseAnsibleValue } from '../yaml/ansible';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
@@ -111,14 +112,16 @@ export function parseInput(
             )
           : [];
         return Array.isArray(v) && names.every((n) => n && !/[\s,]/.test(n))
-          ? { value: names }
+          ? { value: listTerms(names) }
           : { error: 'a JSON list of names, or names separated by commas' };
       }
       return {
-        value: t
-          .split(/[,\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        value: listTerms(
+          t
+            .split(/[,\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
       };
     }
     case 'integer':

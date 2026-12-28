@@ -9,6 +9,7 @@
 //   (its other parent cannot have run) is left out, so the flow never runs a step AWX would not;
 // - a failure no edge handles stays open: AWX fails the workflow there too.
 // Values that are encrypted or look secret are imported by name only.
+
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { type IdFactory, slugify } from '../flow/ids';
@@ -26,6 +27,7 @@ import { flatPlays, importPlaybook } from '../import/playbook';
 import type { ImportResult } from '../import/result';
 import { cleanVars, isSecret } from '../import/secrets';
 import type { PlaybookForm } from '../import/source';
+import { patternTerms } from '../scenario/hostPattern';
 import { edgeKey, idleEdges, type Result, runsMore } from './convergence';
 import type { SurveyQuestion, WorkflowNodeSource, WorkflowSource } from './workflow';
 
@@ -151,7 +153,7 @@ class Importer {
         ...(src.limit
           ? {
               default: /^[\w.-]+([,:][\w.-]+)*$/.test(src.limit)
-                ? src.limit.split(/[,:]/)
+                ? patternTerms(src.limit)
                 : [src.limit],
             }
           : {}),

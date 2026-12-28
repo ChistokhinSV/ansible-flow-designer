@@ -580,7 +580,11 @@ class Generator {
       out.push(from.type === 'start' ? ctx.entry : this.target(ctx, from, e.from.port));
     }
     if (ctx.parent && ctx.parent.node.subflow?.boundary?.in === node.id) out.push(ctx.entry);
-    return [...new Set(out)];
+    // R1T8-1: the hosts of every group came from the start pattern, so it alone names them all. It
+    // cannot be joined to a group: Ansible splits text with a comma on commas only (`h1,h2:group`
+    // loses h2), and a pattern of only exclusions stops meaning "all but".
+    const start = out.find((h) => h.startsWith('{{'));
+    return start ? [start] : [...new Set(out)];
   }
 
   // ---- levels ----------------------------------------------------------------------------------
