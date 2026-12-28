@@ -537,6 +537,8 @@ export interface JoinProblem {
   kind: 'never' | 'holds';
   /** The wires of one branch that cannot deliver a host (`never`). */
   wires: Edge[];
+  /** Only hosts a step failed come to it (`never`): nothing is missing while all goes well. */
+  onlyFailed?: boolean;
 }
 
 /** The steps whose work goes to an inventory_target: their own, or a subflow's around them. */
@@ -653,6 +655,8 @@ export function joinProblems(model: FlowModel): JoinProblem[] {
   const can = portCarries(model);
   const paths = new FlowPaths(model, can);
   const live = liveWires(paths, (id) => paths.needs(id));
+  const well = new FlowPaths(model, (n, p) => can(n, p) && !isFailPort(p));
+  let liveWell: Set<Edge> | undefined;
   const out: JoinProblem[] = [];
   const never = new Set<Ulid>();
   for (const join of joins) {
@@ -662,16 +666,16 @@ export function joinProblems(model: FlowModel): JoinProblem[] {
     const empty = needs.find((n) => !n.took && !n.wires.some((w) => live.has(w)));
     if (!empty) continue;
     never.add(join.id);
-    out.push({ join, kind: 'never', wires: empty.wires });
+    liveWell ??= liveWires(well, (id) => well.needs(id));
+    const onlyFailed = !well.into(join.id).some((w) => liveWell?.has(w));
+    out.push({ join, kind: 'never', wires: empty.wires, ...(onlyFailed ? { onlyFailed } : {}) });
   }
   // Only what happens while nothing fails. On a flow too tangled to follow this quickly (it runs on
   // every edit) the warning is left out.
   const quiet = joins.filter(
     (j) => !never.has(j.id) && !portsFor(j).some((p) => p.name === 'failed_hosts'),
   );
-  const good = quiet.length
-    ? Arrivals.of(new FlowPaths(model, (n, p) => can(n, p) && !isFailPort(p)), 3_000)
-    : undefined;
+  const good = quiet.length ? Arrivals.of(well, 3_000) : undefined;
   for (const join of good ? quiet : []) {
     const c = (good as Arrivals).conditions;
     const held = c.and((good as Arrivals).at(join.id), c.not((good as Arrivals).passes(join.id)));

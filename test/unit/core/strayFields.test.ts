@@ -44,6 +44,14 @@ describe('fields of settings nothing reads', () => {
     expect(message).toContain('Use settings.max_fail_percentage: 0');
   });
 
+  it('R3T7-2: a keyword the step does its work without is a warning', () => {
+    const severity = (s: Record<string, unknown>) => strayIn('task', s)[0]?.[0];
+    expect(severity({ changed_when: false })).toBe('warning');
+    expect(severity({ ignore_errors: true })).toBe('warning');
+    expect(severity({ no_log: true })).toBe('error');
+    expect(severity({ diff: false })).toBe('error');
+  });
+
   it('on a subflow it belongs to the steps inside', () => {
     expect(strayIn('subflow', { run_once: true })[0]?.[2]).toContain(
       'impl.keywords.run_once of the steps',
@@ -94,13 +102,17 @@ describe('fields of a binding or a contract nothing reads', () => {
     ['run_once', 'impl.keywords.run_once'],
     ['check_mode', 'impl.keywords.check_mode'],
     ['no_log', 'impl.keywords.no_log'],
-    ['become', 'settings.become'],
-    ['become_user', 'settings.become_user'],
+    ['until', 'settings.until'],
+    ['become', 'settings.become', 'warning'],
+    ['become_user', 'settings.become_user', 'warning'],
+    ['tags', 'settings.tags', 'warning'],
+    ['timeout', 'settings.timeout', 'warning'],
     ['args', 'impl.params'],
     ['tasks_from', 'ansible.builtin.include_role'],
-  ])('%s beside params is an error that names its place', (key, place) => {
+  ])('%s beside params is said with its place', (key, place, severity = 'error') => {
+    // R3T7-2: an error only where the step would run otherwise than written, unseen.
     const [found] = taskWith({ impl: { ...ping, [key]: 'x' } });
-    expect(found?.slice(0, 2)).toEqual(['error', `impl.${key}`]);
+    expect(found?.slice(0, 2)).toEqual([severity, `impl.${key}`]);
     expect(found?.[2]).toContain(place);
     expect(checkOps([{ op: 'bind', node: 'a', impl: { ...ping, [key]: 'x' } }]).join()).toMatch(
       new RegExp(`impl: unknown field "${key}"; use .*${place.replaceAll('.', '\\.')}`),
@@ -128,7 +140,7 @@ describe('fields of a binding or a contract nothing reads', () => {
         .map((f) => [f.severity, f.message]),
     ).toEqual([
       ['error', expect.stringContaining('impl.keywords.when of the steps it is meant for')],
-      ['error', expect.stringContaining('Use settings.become')],
+      ['warning', expect.stringContaining('Use settings.become')],
     ]);
   });
 

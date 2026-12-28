@@ -213,9 +213,9 @@ connection: local
 A step bound to a playbook imports it with `afd_hosts` set to the hosts that arrive. Its plays
 should target `"{{ afd_hosts }}"`; the checklist says whether they do. Only `ok_hosts` can be routed
 for a playbook: hosts that fail inside it stop there and fail the run. A recovery wired to
-`failed_hosts`, `unreachable`, `timeout` or `always` of a playbook step would never run, so Problems
-shows an error for such a wire, and scenarios end the host at the step. To handle the failure, bind
-a role or modules, or import the playbook as steps.
+`failed_hosts`, `unreachable`, `timeout` or `always` of a playbook step never gets a host: Problems
+and the launch check warn about such a wire, and scenarios end the host at the step. The flow still
+runs. To handle the failure, bind a role or modules, or import the playbook as steps.
 
 ## Role limits
 

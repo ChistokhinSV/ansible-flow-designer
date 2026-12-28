@@ -128,7 +128,7 @@ class Importer {
     for (const { node, port, behind } of deadPlaybookPorts(buildModel(doc)))
       if (behind)
         this.notes.push(
-          `"${node.key}" · ${port} leads to "${behind.key}", which AWX runs after a failure. Here the step runs a whole playbook, and a host that fails inside it stops there, so "${behind.key}" never runs for it (Problems shows an error). With the playbook in this repository, import again to get its steps, whose failures can be routed; or take the wire off and run it apart.`,
+          `"${node.key}" · ${port} leads to "${behind.key}", which AWX runs after a failure. Here the step runs a whole playbook, and a host that fails inside it stops there, so "${behind.key}" never runs for it (Problems warns about it). With the playbook in this repository, import again to get its steps, whose failures can be routed; or take the wire off and run it apart.`,
         );
     if (this.hidden.size)
       this.notes.push(

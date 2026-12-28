@@ -36,7 +36,7 @@ edges:
   `now`, `range`, `dict`) is a warning: where the variable is not set, a text gets the function.
 - Wires, subflow entries and exits, decisions and layout may name nodes by key.
 - The [flow file format](../reference/flow-format.md) lists every field. A field in the wrong place
-  is not read: a `when` or `become` beside `params` is an error that names its place
+  is not read: a `when` beside `params` is an error that names its place (a `become` or `tags` a warning)
   (`impl.keywords.when`, `settings.become`), a name nothing knows is a warning.
 
 ### Values as Ansible reads them

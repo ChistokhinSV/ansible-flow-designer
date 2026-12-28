@@ -21,6 +21,7 @@ import {
   BINDING_FIELDS,
   bindingPlace,
   keywordReads,
+  lostKeyword,
   SETTINGS,
   strayPlace,
 } from './keywords';
@@ -275,9 +276,10 @@ function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
           : 'a host that fails inside it stops there, and only hosts that finish go on, by ok_hosts';
     add({
       code: 'playbook-port-unroutable',
-      // A recovery that never runs is worse than none: the flow promises it.
-      severity: behind && port !== 'unchanged' ? 'error' : 'warning',
-      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
+      // R3T7-2: no error. The rest of such a flow does its work, and a host that fails here fails the
+      // run: refusing it stopped nightly jobs that had always run.
+      severity: 'warning',
+      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire${port === 'unchanged' || port === 'timeout' ? '' : ': the run stops there for that host, and fails'}` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
       path: model.nodes.get(node.id)?.path ?? [],
       node: node.id,
       port,
@@ -353,11 +355,12 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 function checkJoins(model: FlowModel, add: (f: Finding) => void): void {
-  for (const { join, kind, wires } of joinProblems(model)) {
+  for (const { join, kind, wires, onlyFailed } of joinProblems(model)) {
     const from = wires.map((e) => `${label(model.nodes.get(e.from.node)?.node)} · ${e.from.port}`);
     add({
       code: kind === 'never' ? 'join-never-passes' : 'join-holds-hosts',
-      severity: kind === 'never' ? 'error' : 'warning',
+      // R3T7-2: a recovery nobody reaches is said; hosts all went well for, held unseen, is refused.
+      severity: kind === 'never' && !onlyFailed ? 'error' : 'warning',
       message:
         kind === 'never'
           ? `No host ever passes ${label(join)}: it waits for every branch, and none can come by ${from.join(' or ')}, so the steps behind it never run`
@@ -852,7 +855,10 @@ function checkBindingFields(node: FlowNode, path: Path, add: (f: Finding) => voi
           : found;
       add({
         code: 'binding-field-ignored',
-        severity: place && key !== 'name' ? 'error' : 'warning',
+        severity:
+          place && lostKeyword(key, (binding as Record<string, unknown>)[key])
+            ? 'error'
+            : 'warning',
         message: place
           ? `${label(node)}: ${part}.${key} is not read, so the step runs without it. Use ${place}`
           : `${label(node)}: ${part} has no field "${key}", so it does nothing`,
@@ -912,7 +918,8 @@ function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): v
         : place;
     add({
       code: 'setting-ignored',
-      severity: place ? 'error' : 'warning',
+      severity:
+        place && lostKeyword(key, settings[key as keyof typeof settings]) ? 'error' : 'warning',
       message: where
         ? `${label(node)}: settings.${key} is not read, so the step runs without it. Use ${where}`
         : `${label(node)}: settings has no field "${key}", so it does nothing`,

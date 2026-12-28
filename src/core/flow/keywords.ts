@@ -119,6 +119,44 @@ export function bindingPlace(key: string, part = 'impl'): string | undefined {
 }
 
 /**
+ * R3T7-2: keywords a step does without and still does its work, or fails where everybody sees it.
+ * Flows that hold one ran before anybody looked for them, so it is a warning.
+ */
+const DOES_WITHOUT: ReadonlySet<string> = new Set([
+  'name',
+  'tags',
+  'register',
+  'timeout',
+  'retries',
+  'delay',
+  'become',
+  'become_user',
+  'become_method',
+  'become_flags',
+  'become_exe',
+  'changed_when',
+  'ignore_errors',
+  'ignore_unreachable',
+  'debugger',
+  'async',
+  'poll',
+  'collections',
+  'execution_environment',
+]);
+
+/**
+ * Whether a keyword in a place nothing reads makes the step run otherwise than written, unseen: on
+ * other hosts, on all at once, for real in a check, with a secret in the output, or as a success.
+ */
+export function lostKeyword(key: string, value: unknown): boolean {
+  // A step tagged never was meant to wait until it is asked for.
+  if (key === 'tags') return [value].flat().includes('never');
+  // diff: false can keep a secret out of the output.
+  if (key === 'diff') return value !== true;
+  return !DOES_WITHOUT.has(key);
+}
+
+/**
  * AFD-517: a field written into settings that nothing reads, with its right place when it is a
  * keyword Ansible knows. Such a step would run otherwise than its author wrote: on the devices
  * instead of the controller, for `delegate_to`.

@@ -41,7 +41,7 @@ straight to the join, and whose `true` goes through one more step, passes both.
 Two problems are said before a run:
 - `join-never-passes` (an error): the join waits for a branch no host can come by, for example the
   `failed_hosts` of a playbook step, whose failed hosts stop inside the playbook. The steps behind
-  the join would never run.
+  the join would never run. Where only failed hosts come to the join, it is a warning.
 - `join-holds-hosts` (a warning): a branch can end elsewhere without a failure, so its hosts stop at
   the join while the run reads as a success. Turn on the join's `failed_hosts` and wire it, or set
   the join to **any**.
