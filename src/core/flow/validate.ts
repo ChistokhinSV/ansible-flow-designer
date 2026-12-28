@@ -14,7 +14,14 @@ import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
 import { deadPlaybookPorts, joinProblems, portCarries, runsPlaybook } from './joins';
-import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
+import {
+  BARE_PARAMS,
+  BINDING_FIELDS,
+  bindingPlace,
+  keywordReads,
+  SETTINGS,
+  strayPlace,
+} from './keywords';
 import { endsTheRun } from './lastHosts';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
@@ -36,7 +43,7 @@ import type { SchemaIssue } from './schema';
 import { scriptCheck } from './script';
 import { planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
-import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
+import type { Contract, FlowDocument, FlowNode, PortRef, Ulid } from './types';
 import { comparesWholeResult } from './until';
 import { varNameProblem, varNameWarning } from './varNames';
 
@@ -763,6 +770,73 @@ function checkEnginePorts(
 const RUNS_COMMAND =
   /^((ansible\.(builtin|legacy)\.)?(command|shell|raw|script|expect)|ansible\.windows\.win_(command|shell)|win_(command|shell))$/;
 
+const BINDINGS: [part: 'impl' | 'undo' | 'subflow', fields: readonly string[]][] = [
+  ['impl', BINDING_FIELDS],
+  ['undo', BINDING_FIELDS],
+  ['subflow', ['nodes', 'edges', 'annotations', 'layout', 'boundary']],
+];
+
+/** R2T7-3: fields of a binding nothing reads: a guard lost this way changes what runs, and where. */
+function checkBindingFields(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+  for (const [part, fields] of BINDINGS) {
+    const binding = node[part] as unknown;
+    if (!binding || typeof binding !== 'object' || Array.isArray(binding)) continue;
+    for (const key of Object.keys(binding)) {
+      if (fields.includes(key)) continue;
+      const found = bindingPlace(key, part);
+      const place =
+        part === 'subflow' && found?.startsWith('impl.')
+          ? `${found} of the steps it is meant for`
+          : found;
+      add({
+        code: 'binding-field-ignored',
+        severity: place && key !== 'name' ? 'error' : 'warning',
+        message: place
+          ? `${label(node)}: ${part}.${key} is not read, so the step runs without it. Use ${place}`
+          : `${label(node)}: ${part} has no field "${key}", so it does nothing`,
+        path: [...path, part, key],
+        node: node.id,
+        subject: `${part}.${key}`,
+      });
+    }
+  }
+}
+
+/** R2T7-3: the same for inputs and outputs, where an unknown field only does nothing. */
+function checkContractFields(
+  owner: string,
+  of: { inputs?: Contract; outputs?: Contract } | undefined,
+  path: Path,
+  node: Ulid | undefined,
+  add: (f: Finding) => void,
+): void {
+  for (const side of ['inputs', 'outputs'] as const)
+    for (const [name, field] of Object.entries(of?.[side] ?? {})) {
+      if (!field || typeof field !== 'object' || Array.isArray(field)) continue;
+      for (const key of Object.keys(field))
+        if (!CONTRACT_FIELDS.includes(key))
+          add({
+            code: 'contract-field-ignored',
+            severity: 'warning',
+            message: `${owner}: ${side}.${name} has no field "${key}", so it does nothing. It takes ${CONTRACT_FIELDS.join(', ')}`,
+            path: [...path, side, name, key],
+            ...(node ? { node } : {}),
+            subject: `${side}.${name}.${key}`,
+          });
+    }
+}
+
+const CONTRACT_FIELDS: readonly string[] = [
+  'type',
+  'required',
+  'default',
+  'from',
+  'optional',
+  'targets',
+  'description',
+  'secret',
+];
+
 /** AFD-517: fields of settings nothing reads. A keyword in the wrong place is an error. */
 function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): void {
   const { settings } = node;
@@ -1342,11 +1416,14 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkLifts(node, path, add);
   }
   checkTopLevelOutcomes(model, add);
+  checkContractFields('The flow', model.doc.flow, ['flow'], undefined, add);
   for (const { node, path, level } of model.nodes.values()) {
     checkBindingVars(model, node, level, path, flowInputs, external, add);
     checkConditions(model, node, level, path, flowInputs, external, add);
     checkTimingInputs(model, node, level, path, flowInputs, external, add);
     checkSettings(node, path, add);
+    checkBindingFields(node, path, add);
+    checkContractFields(label(node), node, path, node.id, add);
     checkPlaybookDir(node, path, add);
     checkScript(model, node, path, add);
     const wrong = nodeModuleProblem(model, node.id);

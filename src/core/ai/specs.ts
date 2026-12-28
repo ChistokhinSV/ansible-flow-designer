@@ -3,6 +3,7 @@
 // flow schema, inlined: some agents do not follow $ref in tool schemas.
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020.js';
 import schema from '../../../schema/flow.schema.json';
+import { bindingPlace, keywordProblem, strayPlace } from '../flow/keywords';
 import { PATTERN_IDS } from '../flow/patterns';
 
 type Json = Record<string, unknown>;
@@ -721,11 +722,40 @@ export const OP_SPECS: OpSpec[] = [
   },
 ];
 
+/**
+ * R2T7-3: every object with listed fields takes only those: one more was dropped without a word,
+ * and a step an assistant had guarded with `impl.when` ran on every host.
+ */
+function closed(s: unknown): unknown {
+  if (Array.isArray(s)) return s.map(closed);
+  if (!s || typeof s !== 'object') return s;
+  const o = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, closed(v)]));
+  const fields = o.properties && typeof o.properties === 'object' && 'type' in o;
+  return fields && o.additionalProperties === undefined ? { ...o, additionalProperties: false } : o;
+}
+
+/** Where a field an op does not take belongs, for the refusal (`where`: the part that holds it). */
+function rightPlace(op: string, where: string, key: string): string | undefined {
+  const part = where.split('.').at(-1) ?? '';
+  if (part === 'keywords') return keywordProblem(key);
+  if (part === 'impl' || part === 'undo') {
+    const place = bindingPlace(key, part);
+    return place && `use ${place}`;
+  }
+  if (part !== '' && part !== 'settings') return undefined;
+  if (part === '' && !['add_node', 'update_node', 'bind'].includes(op)) return undefined;
+  const place = part ? strayPlace(key) : bindingPlace(key);
+  // update_node changes a binding's keywords by a field of its own.
+  return (
+    place && `use ${op === 'update_node' ? place.replace(/^impl\.keywords/, 'keywords') : place}`
+  );
+}
+
 function opSchema(spec: OpSpec): Json {
   return {
     type: 'object',
     description: spec.summary,
-    properties: { op: { const: spec.op }, ...spec.properties },
+    properties: { op: { const: spec.op }, ...(closed(spec.properties) as Json) },
     required: ['op', ...spec.required],
     additionalProperties: false,
   };
@@ -1381,7 +1411,13 @@ export function checkOps(ops: unknown): string[] {
             : e.keyword === 'enum'
               ? `must be one of ${(params.allowedValues as unknown[]).map((x) => JSON.stringify(x)).join(', ')}`
               : (e.message ?? 'invalid');
-      problems.push(`op ${i + 1} (${name})${where ? ` ${where}` : ''}: ${what}`);
+      const place =
+        e.keyword === 'additionalProperties'
+          ? rightPlace(name as string, where, String(params.additionalProperty))
+          : undefined;
+      problems.push(
+        `op ${i + 1} (${name})${where ? ` ${where}` : ''}: ${what}${place ? `; ${place}` : ''}`,
+      );
     }
   }
   return problems;

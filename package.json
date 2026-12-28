@@ -1873,7 +1873,8 @@
                           "required": [
                             "type"
                           ],
-                          "description": "One input or output field."
+                          "description": "One input or output field.",
+                          "additionalProperties": false
                         },
                         "description": "Values the node needs, usually from: an earlier node or a flow input."
                       },
@@ -1971,7 +1972,8 @@
                           "required": [
                             "type"
                           ],
-                          "description": "One input or output field."
+                          "description": "One input or output field.",
+                          "additionalProperties": false
                         },
                         "description": "Values the node produces for later nodes."
                       },
@@ -2051,7 +2053,8 @@
                             "description": "Extra Ansible tags for the generated play."
                           }
                         },
-                        "description": "How the node runs (play keywords)."
+                        "description": "How the node runs (play keywords).",
+                        "additionalProperties": false
                       },
                       "impl": {
                         "type": [
@@ -2181,7 +2184,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What the node runs: a module, a role or a playbook. Absent: a TODO stub."
+                        "description": "What the node runs: a module, a role or a playbook. Absent: a TODO stub.",
+                        "additionalProperties": false
                       },
                       "undo": {
                         "type": [
@@ -2311,7 +2315,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself."
+                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.",
+                        "additionalProperties": false
                       },
                       "position": {
                         "type": "object",
@@ -2606,7 +2611,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it."
+                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.",
+                        "additionalProperties": false
                       },
                       "approval": {
                         "type": [
@@ -2783,7 +2789,8 @@
                             "description": "Extra Ansible tags for the generated play."
                           }
                         },
-                        "description": "Settings to change; a null value removes that setting."
+                        "description": "Settings to change; a null value removes that setting.",
+                        "additionalProperties": false
                       },
                       "keywords": {
                         "type": [
@@ -3289,7 +3296,8 @@
                         "required": [
                           "type"
                         ],
-                        "description": "The field; null removes it."
+                        "description": "The field; null removes it.",
+                        "additionalProperties": false
                       },
                       "rename": {
                         "type": "string",
@@ -3833,7 +3841,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "The binding; null removes it."
+                        "description": "The binding; null removes it.",
+                        "additionalProperties": false
                       },
                       "as": {
                         "type": "string",
