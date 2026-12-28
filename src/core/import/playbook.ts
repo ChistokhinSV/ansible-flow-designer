@@ -42,6 +42,7 @@ import type {
   ImportPlaybookForm,
   IncludeForm,
   Item,
+  LocalFile,
   MetaForm,
   PlaybookForm,
   PlayForm,
@@ -104,6 +105,11 @@ interface StepInfo {
 interface Handlers {
   list: { form: TaskForm; topics: Set<string> }[];
   notified: Map<number, Set<Notifier>>;
+  /**
+   * On a way only some hosts take (a rescue, a block that may fail, an include with a `when`): the
+   * notifications flushed there, which hold on for the hosts that did not come by.
+   */
+  flushed?: { handler: number; by: Notifier; result?: string }[];
 }
 
 /** A step that notified a handler: where it is, and the register its change is read from. */
@@ -111,6 +117,8 @@ interface Notifier {
   node: FlowNode;
   level: Level;
   register: string;
+  /** Results of the handler where a flush ran it for some hosts: not for those again. */
+  ran?: string[];
 }
 
 const typeOf = (v: unknown): ContractType =>
@@ -610,13 +618,26 @@ class PlaybookImporter {
       const info = this.steps.get(node.id);
       for (const k of f.keys) info?.produces.set(k, 'fact');
     }
-    if (play.gatherFacts)
-      this.module(level, {
-        title: 'Gather facts',
-        intent: 'Gather the facts of the hosts (the play gathered them)',
-        ref: 'ansible.builtin.gather_facts',
-        params: play.gatherParams,
-      });
+    if (play.gatherFacts) {
+      const node = this.module(
+        level,
+        {
+          title: 'Gather facts',
+          intent: 'Gather the facts of the hosts (the play gathered them)',
+          ref: 'ansible.builtin.gather_facts',
+          params: play.gatherParams,
+        },
+        play.ignoreUnreachable ? ['unreachable'] : [],
+      );
+      // How the play reaches its hosts holds for this step too.
+      const keywords = this.scrub(
+        this.opts.pasted ? play.keywords : localize({}, play.keywords, [], this.playDir).keywords,
+        'keywords',
+      ) as Record<string, unknown>;
+      if (node.impl && Object.keys(keywords).length) node.impl.keywords = keywords;
+      const settings = withTimeout(play.become ? { become: true } : {}, play.timeout);
+      if (Object.keys(settings).length) node.settings = settings;
+    }
     this.items(play.preTasks, level, handlers);
     this.flush(level, handlers);
     this.items(play.roles, level, handlers);
@@ -637,9 +658,17 @@ class PlaybookImporter {
     if (Object.keys(settings).length) {
       for (const s of own) s.node.settings = { ...settings, ...s.node.settings };
       this.notes.push(
-        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.`,
+        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );
     }
+    if (play.batches)
+      this.notes.push(
+        `Play "${play.name}": serial with a list of batches (${play.batches}) has no place in a flow and was left out, so every step runs on all hosts at once. ${BATCHES}`,
+      );
+    if (play.repeated.length)
+      this.notes.push(
+        `Play "${play.name}": ${play.repeated.join(', ')} ${play.repeated.length === 1 ? 'is a role' : 'are roles'} named more than once (under roles: or as a dependency). Ansible runs such a role once in a play; the flow runs it each time. Delete the step that is too many, or take the dependency out of the role's meta.`,
+      );
     if (play.dropped.length) this.notes.push(`Play "${play.name}": ${noPlace(play.dropped)}.`);
     if (play.collections.length)
       this.notes.push(
@@ -651,6 +680,20 @@ class PlaybookImporter {
 
   private items(list: Item[], level: Level, handlers: Handlers, suffix = ''): void {
     for (const item of list) this.item(item, level, handlers, suffix);
+  }
+
+  /** Builds a part only some hosts run: a handler flushed in it still runs later for the others. */
+  private aside(handlers: Handlers, build: () => void): void {
+    const outer = handlers.flushed;
+    const flushed: NonNullable<Handlers['flushed']> = [];
+    handlers.flushed = flushed;
+    build();
+    handlers.flushed = outer;
+    for (const { handler, by, result } of flushed) {
+      const set = handlers.notified.get(handler) ?? new Set<Notifier>();
+      set.add(result ? { ...by, ran: [...(by.ran ?? []), result] } : by);
+      handlers.notified.set(handler, set);
+    }
   }
 
   private item(item: Item, level: Level, handlers: Handlers, suffix: string): void {
@@ -680,6 +723,8 @@ class PlaybookImporter {
     suffix: string,
     when?: string,
     titled?: string,
+    /** Its result is read later: a name of its own. */
+    kept = false,
   ): void {
     if (shortName(t.module) === 'pause' && typeof t.params.prompt === 'string') {
       const node: FlowNode = {
@@ -694,34 +739,45 @@ class PlaybookImporter {
       this.notes.push(
         `${node.key}: the pause with a prompt became an approval (approved locally, asked in AWX).`,
       );
+      const left = Object.keys(t.keywords).filter((k) => /^(when|loop|with_.*)$/.test(k));
+      if (left.length)
+        this.notes.push(
+          `${node.key}: ${noPlace(left, true)}: the approval is asked every time. For a when, put a decision before it.`,
+        );
       return;
     }
     const title = titled || cleanTitle(t.name) || shortName(t.module);
     const key = this.key(level, `${title}${suffix}`, 'step');
     const origin = this.origin(t.origin.path, t.name || t.module);
     // AFD-524: a pasted task may notify a handler that was not copied with it.
-    const lost = this.opts.pasted
-      ? t.notify.filter((n) => !handlers.list.some((h) => h.topics.has(n)))
-      : [];
-    if (lost.length)
+    const lost = t.notify.filter((n) => !handlers.list.some((h) => h.topics.has(n)));
+    const plain = lost.filter((n) => !n.includes('{{'));
+    if (plain.length)
       this.notes.push(
-        `${key}: notifies ${lost.join(', ')}, which was not copied: the notification is left out.`,
+        this.opts.pasted
+          ? `${key}: notifies ${plain.join(', ')}, which was not copied: the notification is left out.`
+          : `${key}: notifies ${plain.join(', ')}, which is not a handler of its play (it may be a role's): the notification is left out, so the handler does not run. Add its work as a step this one notifies.`,
       );
+    for (const n of lost.filter((n) => n.includes('{{'))) {
+      const may = [
+        ...new Set(handlers.list.flatMap((h) => (mayMean(n, h.topics) ? [h.form.name] : []))),
+      ].filter(Boolean);
+      this.notes.push(
+        `${key}: notifies "${n}", a name only a run knows, so no handler runs for it in the flow${may.length ? ` (it may mean ${may.join(', ')})` : ''}. Write the name of the handler and ${this.opts.pasted ? 'paste' : 'import'} again, or add its work as a step this one notifies.`,
+      );
+    }
     const notifies = t.notify.length > lost.length;
     // A handler reads the change from the register, which no step of another level may take.
     const auto = `${groupPart(key)}_result`;
     const register =
-      t.register ?? (notifies || this.changes.has(auto) ? this.own(auto) : undefined);
+      t.register ?? (notifies || kept || this.changes.has(auto) ? this.own(auto) : undefined);
+    if (register && kept) this.changes.add(register);
     if (register && notifies) this.changes.add(register);
     if (this.opts.pasted) {
-      for (const f of t.files) this.relative.push(`${f.written} (${key})`);
+      for (const f of t.files) if (!f.templated) this.relative.push(`${f.written} (${key})`);
       if (readsPlaybookDir([t.params, t.keywords])) this.relative.push(`playbook_dir (${key})`);
     }
-    for (const f of t.files)
-      if (!f.path && !this.opts.pasted)
-        this.notes.push(
-          `${key}: ${f.written} (${f.param}) was not found next to ${t.origin.path}; kept as written.`,
-        );
+    this.fileNotes(key, t.files, t.origin.path);
     // AFD-176: local files and playbook_dir as the generated play finds them.
     const local = this.opts.pasted
       ? { params: t.params, keywords: t.keywords }
@@ -746,8 +802,7 @@ class PlaybookImporter {
     const settings: NodeSettings = {};
     if (t.become) settings.become = true;
     if (t.tags.length) settings.tags = [...new Set(t.tags)];
-    if (t.timeout)
-      settings.timeout = typeof t.timeout === 'number' ? duration(t.timeout) : t.timeout;
+    withTimeout(settings, t.timeout);
     if (t.retries !== undefined) settings.retries = t.retries;
     if (t.delay !== undefined) settings.delay = t.delay;
     if (t.until) settings.until = t.until;
@@ -788,10 +843,24 @@ class PlaybookImporter {
       });
   }
 
+  /** What a step names by a path that was not found. */
+  private fileNotes(key: string, files: LocalFile[], from: string): void {
+    for (const f of files)
+      if (f.templated)
+        this.notes.push(
+          `${key}: ${f.written} (${f.param}) is found only when the flow runs. If it is a relative path, the flow looks for it in another folder: write it from the repository root ({{ afd_repo_root }}/...).`,
+        );
+      else if (!f.path && !this.opts.pasted)
+        this.notes.push(
+          `${key}: ${f.written} (${f.param}) was not found next to ${from}; kept as written.`,
+        );
+  }
+
   /** A step bound to a module that the import adds itself (vars files, facts). */
   private module(
     level: Level,
     spec: { title: string; intent: string; ref: string; params: Record<string, unknown> },
+    ports: string[] = [],
   ): FlowNode {
     const node: FlowNode = {
       id: this.opts.newId(),
@@ -805,8 +874,9 @@ class PlaybookImporter {
         ref: spec.ref,
         ...(Object.keys(spec.params).length ? { params: spec.params } : {}),
       },
+      ...(ports.length ? { ports } : {}),
     };
-    this.place(level, node);
+    this.place(level, node, ports);
     return node;
   }
 
@@ -838,14 +908,29 @@ class PlaybookImporter {
       const registered = new Map(this.registered);
       // Notify links are within one level. A handler notified from another level (a task in a
       // block, which is a subflow) runs on the notifying steps' registers instead, as before.
-      const linked = by.every((n) => n.level === level);
+      const linked = by.every((n) => n.level === level && !n.ran);
       const when = linked
         ? undefined
-        : by.map((n) => `(${n.register} | default({})) is changed`).join(' or ');
+        : by
+            .map((n) =>
+              [
+                `(${n.register} | default({})) is changed`,
+                ...(n.ran ?? []).map((r) => `(${r} | default({})).changed is not defined`),
+              ].join(' and '),
+            )
+            .map((c) => (by.length > 1 && c.includes(' and ') ? `(${c})` : c))
+            .join(' or ');
       const before = level.nodes.length;
-      this.task(h.form, level, handlers, '', when);
+      this.task(h.form, level, handlers, '', when, undefined, !!handlers.flushed);
       const handler = level.nodes.slice(before).find((n) => n.type === 'task');
       if (!handler) return;
+      // A register the handler names itself may hold an earlier run. Then the hosts it ran for run
+      // it again, which is better than a handler that never does.
+      const result =
+        h.form.register && registered.has(h.form.register) ? undefined : handler.impl?.register;
+      if (handlers.flushed)
+        for (const n of by)
+          handlers.flushed.push({ handler: i, by: n, ...(result ? { result } : {}) });
       for (const n of by) {
         const later = registered.get(n.register);
         if (later && later !== n.node)
@@ -866,15 +951,17 @@ class PlaybookImporter {
       return;
     }
     const title = b.name || 'Block';
+    // A host that fails before a flush in the block is still to run the handlers.
+    const some = (build: () => void) => (b.rescue.length ? this.aside(handlers, build) : build());
     const sub = this.subflow(level, `${title}${suffix}`, (inner) =>
-      this.items(b.items, inner, handlers, suffix),
+      some(() => this.items(b.items, inner, handlers, suffix)),
     );
     const ok: PortRef[] = [{ node: sub.id, port: 'ok_hosts' }];
     let failed: PortRef[] = [{ node: sub.id, port: 'failed_hosts' }];
     if (b.rescue.length) {
       level.cursor = failed;
       const first = level.nodes.length;
-      this.items(b.rescue, level, handlers, suffix);
+      this.aside(handlers, () => this.items(b.rescue, level, handlers, suffix));
       ok.push(...level.cursor);
       const rescue = level.nodes.slice(first);
       this.failureFacts(rescue);
@@ -973,14 +1060,19 @@ class PlaybookImporter {
     // false side goes around the file's subflow (import_tasks puts it on each task instead).
     const gate = inc.when?.length ? this.includeGate(level, title, suffix, inc.when) : undefined;
     const first = level.nodes.length;
-    const only = inc.items.length === 1 ? inc.items[0] : undefined;
-    if (only?.kind === 'task') {
-      // AFD-194: a one-task file is a step on this level, titled by the include.
-      this.task(only, level, handlers, suffix, undefined, title);
-    } else
-      this.subflow(level, `${title}${suffix}`, (inner) =>
-        this.items(inc.items ?? [], inner, handlers, suffix),
-      );
+    const items = inc.items;
+    const only = items.length === 1 ? items[0] : undefined;
+    const build = () => {
+      if (only?.kind === 'task') {
+        // AFD-194: a one-task file is a step on this level, titled by the include.
+        this.task(only, level, handlers, suffix, undefined, title);
+      } else
+        this.subflow(level, `${title}${suffix}`, (inner) =>
+          this.items(items, inner, handlers, suffix),
+        );
+    };
+    if (gate) this.aside(handlers, build);
+    else build();
     this.pruneVars(level.nodes.slice(first), Object.keys(inc.vars ?? {}));
     if (gate) level.cursor = [...level.cursor, { node: gate.id, port: 'false' }];
   }
@@ -1000,6 +1092,7 @@ class PlaybookImporter {
     ) as Record<string, unknown>;
     const settings: NodeSettings = {};
     if (inc.become) settings.become = true;
+    withTimeout(settings, inc.timeout);
     if (inc.tags.length) settings.tags = [...new Set(inc.tags)];
     const node: FlowNode = {
       id: this.opts.newId(),
@@ -1020,7 +1113,10 @@ class PlaybookImporter {
     this.info(node, level);
     this.place(level, node);
     if (inc.dropped?.length) this.notes.push(`${key}: ${noPlace(inc.dropped, true)}.`);
+    this.fileNotes(key, inc.files ?? [], inc.origin.path);
     if (pasted) {
+      for (const f of inc.files ?? [])
+        if (!f.templated) this.relative.push(`${f.written} (${key})`);
       if (!inc.file.startsWith('/')) this.relative.push(`${inc.file} (${key})`);
       return;
     }
@@ -1087,6 +1183,7 @@ class PlaybookImporter {
   private role(r: RoleForm, level: Level, suffix: string): void {
     const settings: NodeSettings = {};
     if (r.become) settings.become = true;
+    withTimeout(settings, r.timeout);
     if (r.tags.length) settings.tags = [...new Set(r.tags)];
     const params = this.scrub(r.params, 'params') as Record<string, unknown>;
     const keywords = this.scrub(r.keywords, 'keywords') as Record<string, unknown>;
@@ -1123,8 +1220,9 @@ class PlaybookImporter {
               intent: `${r.ref}: tasks/${step.tasksFrom}`,
               status,
               impl: binding({ tasks_from: step.tasksFrom }, mergeKeywords(keywords, step.keywords)),
-              ...(step.tags.length ? { settings: { tags: step.tags } } : {}),
             };
+            const own = withTimeout(step.tags.length ? { tags: step.tags } : {}, r.timeout);
+            if (Object.keys(own).length) node.settings = own;
             const info = this.info(node, inner);
             // What the role sets is attributed to its last step.
             if (i === split.length - 1) for (const o of r.outputs) info.produces.set(o, 'fact');
@@ -1136,6 +1234,7 @@ class PlaybookImporter {
           intent: `Runs role ${r.ref}, one step per task file`,
         },
       );
+      delete settings.timeout;
       if (Object.keys(settings).length) sub.settings = settings;
       return;
     }
@@ -1152,6 +1251,7 @@ class PlaybookImporter {
     const info = this.info(node, level);
     for (const o of r.outputs) info.produces.set(o, 'fact');
     this.place(level, node);
+    this.fileNotes(node.key, r.files ?? [], r.origin.path);
   }
 
   private meta(m: MetaForm, level: Level, handlers: Handlers): void {
@@ -1420,6 +1520,22 @@ const isDone = (n: FlowNode): boolean =>
     : n.type === 'task'
       ? n.status === 'implemented'
       : n.type !== 'approval';
+
+const BATCHES =
+  'The playbook took one batch of hosts through all its steps before the next, and stopped when a batch failed. Here a step that fails no longer keeps the steps before it from the other hosts: run the flow on a few hosts first, then on the rest.';
+
+const withTimeout = (settings: NodeSettings, timeout?: number | string): NodeSettings => {
+  if (timeout) settings.timeout = typeof timeout === 'number' ? duration(timeout) : timeout;
+  return settings;
+};
+
+/** Whether a templated name may come out as one of a handler's names. */
+function mayMean(name: string, topics: ReadonlySet<string>): boolean {
+  const parts = name.split(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/);
+  if (!parts.some((p) => p.trim())) return false;
+  const like = new RegExp(`^${parts.map((p) => p.replaceAll(/\W/g, '\\$&')).join('.*')}$`, 's');
+  return [...topics].some((t) => like.test(t));
+}
 
 /** Plays in source order, imported ones included. */
 /** Tasks a list runs: blocks with their rescue and always, read-in includes; a role counts once. */

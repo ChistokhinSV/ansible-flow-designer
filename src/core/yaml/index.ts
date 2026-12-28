@@ -4,6 +4,7 @@ export {
   deleteKey,
   deleteKeys,
   insertItem,
+  itemSource,
   type OpResult,
   removeItem,
   removeItems,

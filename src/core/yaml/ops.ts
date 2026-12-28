@@ -1,6 +1,7 @@
 // Byte-preserving YAML edit operations. Each op returns minimal TextEdits against `file.text`;
 // text outside the edited lines (comments, quoting, blank lines) is never rewritten.
 import {
+  isAlias,
   isMap,
   isPair,
   isScalar,
@@ -8,6 +9,7 @@ import {
   type Node,
   type Pair,
   type Scalar,
+  visit,
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
@@ -33,6 +35,7 @@ import {
   renderInline,
   renderNested,
   renderNestedKey,
+  Source,
   type YamlValue,
 } from './render';
 
@@ -73,11 +76,90 @@ function quoteHint(node: Node | null): QuoteHint {
   return isScalar(node) ? (node.type as QuoteHint) : undefined;
 }
 
-function guardRefs(loc: Located, target: Node | null): OpResult | undefined {
+function guardRefs(file: YamlFile, loc: Located, target: Node | null): OpResult | undefined {
   if (loc.alias || loc.ancestors.some(hasAnchor) || hasRefs(target)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, target]);
   }
   return undefined;
+}
+
+/** R2T5-14: names the step and the line, for the person who has to change it in the text. */
+function refusal(file: YamlFile, on: readonly (Node | null | undefined)[]): OpResult {
+  let at: Node | undefined;
+  let step = '';
+  for (const node of on) {
+    const title = isMap(node) && node.has('id') ? (node.get('title') ?? node.get('key')) : '';
+    if (title) step = ` of "${title}"`;
+    if (at || !node) continue;
+    // An anchor on the way holds all that is under it; the target may hold one anywhere.
+    if (hasAnchor(node)) at = node;
+    else if (node === on.at(-1) || isAlias(node))
+      visit(node, {
+        Node(_, n) {
+          if (!isAlias(n) && !hasAnchor(n)) return;
+          at = n;
+          return visit.BREAK;
+        },
+      });
+  }
+  const name = isAlias(at) ? `*${at.source}` : `&${(at as Scalar | undefined)?.anchor}`;
+  const from = at?.range?.[0] ?? 0;
+  // The range of a value starts after its anchor.
+  const offset = isAlias(at) ? from : Math.max(0, file.text.lastIndexOf(name, from));
+  const line = file.text.slice(0, offset).split('\n').length;
+  return fail(
+    'unsupported',
+    `This part${step} shares its text with another place of the file through a YAML anchor (${name}, line ${line}). Change it in the text, or write the values out there instead of the anchor`,
+  );
+}
+
+/**
+ * R2T5-7: where the lines of a node end. YAML gives a comment after it to the node, with all lines
+ * up to the next one and that one's indentation. The comments in line with it, from column `col`
+ * on, are its own; one further left belongs to what comes next.
+ */
+function linesEnd(text: string, end: number, col: number): number {
+  const comment = (from: number, to: number) => /^([ \t]*)(#?)/.exec(text.slice(from, to));
+  let at = lineStart(text, end);
+  if (text.slice(at, end).trim()) at = lineEnd(text, end);
+  let own = at;
+  for (let to = at; to > 0; ) {
+    const from = lineStart(text, to - 1);
+    const m = comment(from, to);
+    if (m?.[2]) {
+      if ((m[1] ?? '').length < col) own = from;
+    } else if (text.slice(from, to).trim()) break;
+    to = from;
+  }
+  if (own < at) return own;
+  while (at < text.length) {
+    const next = text.indexOf('\n', at);
+    const to = next === -1 ? text.length : next + 1;
+    const m = comment(at, to);
+    if (m?.[2] && (m[1] ?? '').length >= col) own = to;
+    else if (text.slice(at, to).trim()) break;
+    at = to;
+  }
+  return own;
+}
+
+/** The end of a node's range, without the indentation of the next line that YAML may count in. */
+function rangeEnd(text: string, end: number): number {
+  const start = lineStart(text, end);
+  return end < text.length && !text.slice(start, end).trim() ? start : end;
+}
+
+/** Where the comments directly above the item at `dash` start; the item before owns deeper ones. */
+function leadStart(text: string, dash: number, first: boolean): number {
+  let at = lineStart(text, dash);
+  const col = dash - at;
+  while (at > 0) {
+    const from = lineStart(text, at - 1);
+    const m = /^([ \t]*)#/.exec(text.slice(from, at));
+    if (!m || (!first && (m[1] ?? '').length > col)) break;
+    at = from;
+  }
+  return at;
 }
 
 /** Text to insert at `pos` so that `lines` become whole lines there. */
@@ -92,8 +174,7 @@ function rerenderFlow(file: YamlFile, node: Node, value: YamlValue): OpResult {
   const range = node.range;
   if (!range) return fail('invalid', 'node has no source range');
   // Written anew as plain data, the aliases and merge keys beside the changed value would be lost.
-  if (hasRefs(node) || hasMerge(node))
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (hasRefs(node) || hasMerge(node)) return refusal(file, [node]);
   return ok([{ start: range[0], end: range[1], newText: nested(file, range[0], value) }]);
 }
 
@@ -184,7 +265,7 @@ function addFlowItem(
 
 /** Replaces the value at an existing location (map value or sequence item). */
 function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
-  const guard = guardRefs(loc, loc.node);
+  const guard = guardRefs(file, loc, loc.node);
   if (guard) return guard;
   const { text, style } = file;
   const old = loc.node;
@@ -202,7 +283,11 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
     const end =
       !range || range[0] === range[1]
         ? Math.max(at, range?.[1] ?? at)
-        : trimNewlines(text, range[0], isBlockCollection(old) ? range[2] : range[1]);
+        : trimNewlines(
+            text,
+            range[0],
+            isBlockCollection(old) ? rangeEnd(text, range[2]) : range[1],
+          );
     const newText = ` ${literal.indicator}${style.eol}${literal.lines.join(style.eol)}`;
     return ok([{ start: at, end, newText }]);
   }
@@ -251,7 +336,13 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
   }
 
   // Old value is a block collection.
-  const contentEnd = trimNewlines(text, old.range[0], old.range[2]);
+  const contentEnd = trimNewlines(
+    text,
+    old.range[0],
+    keyNode
+      ? linesEnd(text, old.range[2], column(text, keyNode.range?.[0] ?? 0) + 1)
+      : rangeEnd(text, old.range[2]),
+  );
   if (inline !== undefined) {
     const start = keyNode ? afterColon(text, keyNode) : old.range[0];
     return ok([{ start, end: contentEnd, newText: keyNode ? ` ${inline}` : inline }]);
@@ -290,7 +381,7 @@ export function setIn(
   const parentPath = path.slice(0, -1);
   const last = path.at(-1) as string | number;
   const parent = locate(file, parentPath);
-  if (parent?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (parent?.alias) return refusal(file, [...parent.ancestors, parent.node]);
   if (!parent) {
     // Written here, the map would take the place of the one an anchor brings, with all it holds.
     const merged = parentPath.findIndex((key, i) => {
@@ -322,7 +413,7 @@ function insertPair(
     return replaceAt(file, loc, { [key]: value });
   if (!isMap(map)) return fail('invalid', 'parent is not a map');
   if (loc.ancestors.some(hasAnchor) || hasAnchor(map)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, map]);
   }
   const anchor = before.map((k) => findPair(map, k)).find((p) => p !== undefined);
   const anchorKey = anchor?.key as Node | undefined;
@@ -354,7 +445,7 @@ function insertPair(
       { start: anchorKey.range[0], end: anchorKey.range[0], newText: body + style.eol + pad },
     ]);
   }
-  return ok([linesAt(file, map.range[2], lines)]);
+  return ok([linesAt(file, rangeEnd(text, map.range[2]), lines)]);
 }
 
 /**
@@ -374,21 +465,22 @@ function wholeLines(text: string, start: number, end: number): [number, number] 
 function pairSpan(text: string, pair: Pair<Node, Node | null>): [number, number] {
   const key = pair.key;
   const startKey = key.range?.[0] ?? 0;
-  return wholeLines(text, startKey, pair.value?.range?.[2] ?? key.range?.[2] ?? startKey);
+  const end = pair.value?.range?.[2] ?? key.range?.[2] ?? startKey;
+  return wholeLines(text, startKey, linesEnd(text, end, column(text, startKey) + 1));
 }
 
 /** Renames a map key in place: only the key's text changes; its value and comments stay. */
 export function renameKey(file: YamlFile, mapPath: Path, key: string, next: string): OpResult {
   const loc = locate(file, mapPath);
   const map = loc?.node;
-  if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (loc?.alias) return refusal(file, [...loc.ancestors, loc.node]);
   if (!loc || !isMap(map)) return fail('not-found', `no map at ${mapPath.join('.')}`);
   const pair = findPair(map, key);
   const range = (pair?.key as Node | undefined)?.range;
   if (!pair || !range) return fail('not-found', `no key ${key}`);
   if (findPair(map, next)) return fail('invalid', `key ${next} already exists`);
   if (loc.ancestors.some(hasAnchor) || hasAnchor(map) || hasRefs(pair.key)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, map, pair.key]);
   }
   const quoted = !!file.style.json;
   // A slash is plain in YAML: scenario files name steps inside subflows `sub/step` (AFD-115).
@@ -399,14 +491,14 @@ export function renameKey(file: YamlFile, mapPath: Path, key: string, next: stri
 export function deleteKey(file: YamlFile, mapPath: Path, key: string): OpResult {
   const loc = locate(file, mapPath);
   const map = loc?.node;
-  if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (loc?.alias) return refusal(file, [...loc.ancestors, loc.node]);
   if (!loc || !isMap(map)) return fail('not-found', `no map at ${mapPath.join('.')}`);
   const pair = findPair(map, key);
   if (!pair && isMergedIn(map, key))
     return fail('unsupported', `${key} comes from a YAML anchor (<<): change it in the text`);
   if (!pair) return fail('not-found', `no key ${key}`);
   if (loc.ancestors.some(hasAnchor) || hasAnchor(map) || hasRefs(pair.value) || hasRefs(pair.key)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, map, pair.value, pair.key]);
   }
   if (map.flow) {
     // Without its own key, the map could show the value a merge brings: refused below.
@@ -423,7 +515,7 @@ export function deleteKey(file: YamlFile, mapPath: Path, key: string): OpResult 
     if (mapPath.length > 0) return replaceAt(file, loc, {});
     // Last key of the document: keep an empty map rather than an empty (null) document.
     const start = lineStart(text, map.range?.[0] ?? 0);
-    const end = trimNewlines(text, start, map.range?.[2] ?? text.length);
+    const end = trimNewlines(text, start, rangeEnd(text, map.range?.[2] ?? text.length));
     return ok([{ start, end, newText: '{}' }]);
   }
   const keyStart = pair.key.range?.[0] ?? 0;
@@ -461,12 +553,12 @@ export function insertItem(
 ): OpResult {
   const loc = locate(file, seqPath);
   if (!loc) return setIn(file, seqPath, [value]);
-  if (loc.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (loc.alias) return refusal(file, [...loc.ancestors, loc.node]);
   const seq = loc.node;
   if (seq === null || (isScalar(seq) && seq.value === null)) return replaceAt(file, loc, [value]);
   if (!isSeq(seq)) return fail('invalid', 'not a sequence');
   if (loc.ancestors.some(hasAnchor) || hasAnchor(seq)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, seq]);
   }
   const at = index === 'end' ? seq.items.length : Math.min(index, seq.items.length);
   if (seq.flow) {
@@ -482,10 +574,11 @@ export function insertItem(
   const col = column(text, seq.range[0]);
   const lines = renderBlock([value], col, style);
   const next = seq.items[at] as Node | undefined;
-  if (!next?.range) return ok([linesAt(file, seq.range[2], lines)]);
+  if (!next?.range) return ok([linesAt(file, rangeEnd(text, seq.range[2]), lines)]);
   const ls = lineStart(text, next.range[0]);
   const dash = ls + col;
-  if (text.slice(ls, dash).trim() === '') return ok([linesAt(file, ls, lines)]);
+  if (text.slice(ls, dash).trim() === '')
+    return ok([linesAt(file, leadStart(text, dash, at === 0), lines)]);
   // The item shares its line with an outer `- ` marker (`- - a`): insert after that marker.
   const body = [lines[0]?.slice(col) ?? '', ...lines.slice(1)].join(style.eol);
   return ok([{ start: dash, end: dash, newText: body + style.eol + ' '.repeat(col) }]);
@@ -498,13 +591,13 @@ export function insertItem(
 export function appendItems(file: YamlFile, seqPath: Path, values: readonly YamlValue[]): OpResult {
   if (values.length === 0) return ok([]);
   const loc = locate(file, seqPath);
-  if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (loc?.alias) return refusal(file, [...loc.ancestors, loc.node]);
   const seq = loc?.node;
   if (!loc || seq == null || (isScalar(seq) && seq.value === null))
     return setIn(file, seqPath, [...values]);
   if (isSeq(seq) && seq.flow && !flowItems(file, seq)) {
     if (loc.ancestors.some(hasAnchor) || hasAnchor(seq))
-      return fail('unsupported', 'edit touches YAML anchors or aliases');
+      return refusal(file, [...loc.ancestors, seq]);
     return seq.items.length === 0
       ? replaceAt(file, loc, [...values])
       : rerenderFlow(file, seq, [...(seq.toJSON() as YamlValue[]), ...values]);
@@ -518,15 +611,46 @@ export function appendItems(file: YamlFile, seqPath: Path, values: readonly Yaml
   return ok(edits);
 }
 
-export function removeItem(file: YamlFile, seqPath: Path, index: number): OpResult {
+/** R2T5-8: an item with the lines it is written in, for another list; its value where there are none. */
+export function itemSource(
+  file: YamlFile,
+  seqPath: Path,
+  index: number,
+  value: YamlValue,
+): YamlValue {
+  const { text, style } = file;
+  const seq = locate(file, seqPath)?.node;
+  const item = isSeq(seq) ? (seq.items[index] as Node | undefined) : undefined;
+  if (!isSeq(seq) || seq.flow || style.json || !item?.range || !seq.range) return value;
+  const ls = lineStart(text, item.range[0]);
+  const col = column(text, seq.range[0]);
+  const dash = ls + col;
+  if (text[dash] !== '-' || text.slice(ls, dash).trim()) return value;
+  const lines = (from: number, to: number) =>
+    text.slice(from, trimNewlines(text, from, to)).split(/\r?\n/);
+  const rows = lines(dash + 1, linesEnd(text, item.range[1], col + 1));
+  const depth = column(text, item.range[0]);
+  const lead = leadStart(text, dash, index === 0);
+  return new Source(
+    lead < ls ? lines(lead, ls).map((l) => l.trim()) : [],
+    [
+      (rows[0] ?? '').trimStart(),
+      ...rows.slice(1).map((l) => (l.slice(0, depth).trim() ? l.trimStart() : l.slice(depth))),
+    ],
+    value,
+  );
+}
+
+/** `moved`: the comments directly above go too, with the item (`itemSource`). */
+export function removeItem(file: YamlFile, seqPath: Path, index: number, moved = false): OpResult {
   const loc = locate(file, seqPath);
   const seq = loc?.node;
-  if (loc?.alias) return fail('unsupported', 'edit touches YAML anchors or aliases');
+  if (loc?.alias) return refusal(file, [...loc.ancestors, loc.node]);
   if (!loc || !isSeq(seq)) return fail('not-found', `no sequence at ${seqPath.join('.')}`);
   const item = seq.items[index] as Node | undefined;
   if (!item?.range) return fail('not-found', `no item ${index}`);
   if (loc.ancestors.some(hasAnchor) || hasAnchor(seq) || hasRefs(item)) {
-    return fail('unsupported', 'edit touches YAML anchors or aliases');
+    return refusal(file, [...loc.ancestors, seq, item]);
   }
   if (seq.flow) {
     const edits = removeFlowItems(file, seq, new Set([index]));
@@ -546,27 +670,37 @@ export function removeItem(file: YamlFile, seqPath: Path, index: number): OpResu
     const nextDash = lineStart(text, next.range[0]) + (dash - ls);
     return ok([{ start: dash, end: nextDash, newText: '' }]);
   }
-  const [start, end] = wholeLines(text, item.range[0], item.range[2]);
+  const col = column(text, dash);
+  const from = moved ? leadStart(text, dash, index === 0) : item.range[0];
+  const [start, end] = wholeLines(text, from, linesEnd(text, item.range[1], col + 1));
   return ok([{ start, end, newText: '' }]);
 }
 
 /**
  * Several items of one sequence, as one op (AFD-160): a flow sequence (`[a, b, c]`) is rendered
- * again for each removal, so two removeItem ops in one applyAll overlapped and failed.
+ * again for each removal, so two removeItem ops in one applyAll overlapped and failed. Those in
+ * `moved` go to another list, with the comments above them.
  */
-export function removeItems(file: YamlFile, seqPath: Path, indexes: readonly number[]): OpResult {
+export function removeItems(
+  file: YamlFile,
+  seqPath: Path,
+  indexes: readonly number[],
+  moved: readonly number[] = [],
+): OpResult {
   const wanted = [...new Set(indexes)].sort((a, b) => b - a);
   if (wanted.length <= 1)
-    return wanted.length ? removeItem(file, seqPath, wanted[0] as number) : ok([]);
+    return wanted.length
+      ? removeItem(file, seqPath, wanted[0] as number, moved.includes(wanted[0] as number))
+      : ok([]);
   const loc = locate(file, seqPath);
   const seq = loc?.node;
   if (loc && isSeq(seq) && seq.flow) {
     if (loc.alias || loc.ancestors.some(hasAnchor) || hasAnchor(seq))
-      return fail('unsupported', 'edit touches YAML anchors or aliases');
+      return refusal(file, [...loc.ancestors, seq]);
     for (const i of wanted) {
       const item = seq.items[i] as Node | undefined;
       if (!item?.range) return fail('not-found', `no item ${i}`);
-      if (hasRefs(item)) return fail('unsupported', 'edit touches YAML anchors or aliases');
+      if (hasRefs(item)) return refusal(file, [...loc.ancestors, seq, item]);
     }
     const edits = removeFlowItems(file, seq, new Set(wanted));
     if (edits) return ok(edits);
@@ -578,7 +712,7 @@ export function removeItems(file: YamlFile, seqPath: Path, indexes: readonly num
   // Block items are whole lines of their own: the removals do not touch each other.
   const edits: TextEdit[] = [];
   for (const i of wanted) {
-    const one = removeItem(file, seqPath, i);
+    const one = removeItem(file, seqPath, i, moved.includes(i));
     if (!one.ok) return one;
     edits.push(...one.edits);
   }

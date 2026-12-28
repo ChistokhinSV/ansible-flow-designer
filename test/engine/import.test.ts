@@ -270,3 +270,180 @@ describe.each(IMAGES)('a playbook whose texts must stay as they are on %s', (ima
     expect(readFileSync(join(dir, 'orig.rc'), 'utf8')).toBe('0\n');
   });
 });
+
+// Round 2 of 2.0: patterns whose flow did something else without a word (R2T5-6, -10, -12), and
+// texts that reach a step through a Jinja expression (R2T5-13), each next to ansible-playbook.
+const TEXTS: Record<string, string> = {
+  path: 'C:\\temp\\new',
+  folder: 'C:\\temp\\',
+  quote: "Don't touch",
+  both: `say "it's" \\"now\\"`,
+  regex: '^mtu\\s+\\d+$',
+  braces: 'a {% b %} }} {# c',
+  lines: 'one\ntwo\r\nthree\\',
+  unicode: 'Zürich ☃ \\u0041',
+  empty: '',
+};
+const log = (what: string) =>
+  `ansible.builtin.shell: echo "${what}" >> {{ logs }}/{{ inventory_hostname }}`;
+const PATTERNS = `- name: Patterns
+  hosts: all
+  gather_facts: false
+  handlers:
+    - name: restart web
+      ${log('RESTARTED')}
+  tasks:
+    - name: Change
+      block:
+        - name: Write
+          ${log('configured')}
+          notify: restart web
+        - name: Test it
+          ansible.builtin.command: test {{ inventory_hostname }} != h1
+      rescue:
+        - name: Put the old one back
+          ${log('old')}
+        - name: Restart now
+          ansible.builtin.meta: flush_handlers
+    - name: Install the keys
+      ${log('key {{ item | basename }}')}
+      with_fileglob: files/keys/*.pub
+    - name: The settings of the host
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found: ["{{ inventory_hostname }}.yml", default.yml]
+    - name: Say them
+      ${log('site {{ site }}')}
+    - name: By import
+      ansible.builtin.import_tasks: more.yml
+      notify: restart web
+    - name: By one host
+      ansible.builtin.include_tasks: more.yml
+      run_once: true
+`;
+
+describe.each(IMAGES)('playbook patterns and texts on %s', (image) => {
+  let dir = '';
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'afd-patterns-'));
+    const put = (path: string, text: string) => {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    put('site.yml', PATTERNS);
+    put('more.yml', `- name: More\n  ${log('more')}\n`);
+    put('files/keys/a.pub', 'a\n');
+    put('files/keys/b.pub', 'b\n');
+    put('vars/h1.yml', 'site: first\n');
+    put('vars/default.yml', 'site: other\n');
+    put('hosts', 'h1\nh2\nh3\n[all:vars]\nansible_connection=local\n');
+    const read = await readPlaybook(fsSource(dir), 'site.yml');
+    if (!read.playbook) throw new Error(read.notes.join('\n'));
+    const { doc } = importPlaybook(read.playbook, {
+      key: 'site',
+      newId: createIdFactory(),
+      generatedDir: 'flows/site/generated',
+    });
+    // The step inside reads each text as an input of its subflow, whose default it is.
+    const id = createIdFactory();
+    const [start, sub, step, done] = [id(), id(), id(), id()] as [string, string, string, string];
+    const field = (from?: string) =>
+      Object.fromEntries(
+        Object.entries(TEXTS).map(([k, v]) => [
+          k,
+          from ? { type: 'string', from: `${from}.${k}` } : { type: 'string', default: v },
+        ]),
+      );
+    const texts = {
+      ...doc,
+      flow: { ...doc.flow, id: id(), key: 'texts', inputs: { devices: doc.flow.inputs?.devices } },
+      nodes: [
+        { id: start, key: 'start', type: 'start', title: 'Start' },
+        {
+          id: sub,
+          key: 'group',
+          type: 'subflow',
+          title: 'Group',
+          inputs: field(),
+          subflow: {
+            nodes: [
+              {
+                id: step,
+                key: 'show',
+                type: 'task',
+                title: 'Show',
+                inputs: field('group'),
+                impl: {
+                  kind: 'module',
+                  ref: 'ansible.builtin.copy',
+                  params: {
+                    dest: '{{ logs }}/texts.json',
+                    content: `{{ {${Object.keys(TEXTS)
+                      .map((k) => `'${k}': ${k}`)
+                      .join(', ')}} | to_json }}`,
+                  },
+                  keywords: { run_once: true },
+                },
+              },
+            ],
+            edges: [],
+            boundary: { in: step, outputs: { ok_hosts: [{ node: step, port: 'ok_hosts' }] } },
+          },
+        },
+        { id: done, key: 'done', type: 'end', title: 'Done', outcome: 'success' },
+      ],
+      edges: [
+        { id: id(), from: { node: start, port: 'ok_hosts' }, to: { node: sub, port: 'in' } },
+        { id: id(), from: { node: sub, port: 'ok_hosts' }, to: { node: done, port: 'in' } },
+      ],
+    } as unknown as FlowDocument;
+    for (const flow of [doc, texts]) {
+      const gen = optionA.generate(parse(flowText(flow)) as FlowDocument, {
+        source: 'x.flow.yaml',
+      });
+      if (!gen.ok) throw new Error(JSON.stringify(gen.findings));
+      for (const f of gen.files) put(`flows/${flow.flow.key}/generated/${f.name}`, f.text);
+    }
+    const play = (book: string, out: string) =>
+      `mkdir -p /work/${out}; chmod 777 /work/${out}; ansible-playbook -i hosts ${book} -e '{"devices":["all"],"logs":"/work/${out}"}' > /work/${out}.txt 2>&1`;
+    put(
+      'run.sh',
+      [
+        'cd /work',
+        'export ANSIBLE_HOST_PATTERN_MISMATCH=ignore ANSIBLE_LOCALHOST_WARNING=False',
+        play('site.yml', 'orig'),
+        play('flows/site/generated/site.yml', 'flow'),
+        play('flows/texts/generated/texts.yml', 'texts'),
+        'true',
+      ].join('\n'),
+    );
+    execFileSync('docker', ['run', '--rm', '-v', `${dir}:/work`, image, 'sh', '/work/run.sh'], {
+      stdio: 'pipe',
+      timeout: 600_000,
+    });
+  }, 660_000);
+
+  afterAll(() => {
+    if (dir && !process.env.AFD_KEEP) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('every host does what the playbook does, in its order', () => {
+    const orig = tree(join(dir, 'orig'));
+    // A glob gives its files in the order of the folder: any order is right.
+    const lines = (t: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(t).map(([h, s]) => [
+          h,
+          s.replace(/(key .*\n)+/, (k) => [...k.split('\n')].sort().join()),
+        ]),
+      );
+    expect(orig.h1?.match(/RESTARTED/g)).toHaveLength(2);
+    expect(orig.h2).toContain('site other');
+    expect(lines(tree(join(dir, 'flow')))).toEqual(lines(orig));
+  });
+
+  it('a text arrives as it is written', () => {
+    const said = readFileSync(join(dir, 'texts.txt'), 'utf8');
+    expect(JSON.parse(tree(join(dir, 'texts'))['texts.json'] ?? 'null'), said).toEqual(TEXTS);
+  });
+});

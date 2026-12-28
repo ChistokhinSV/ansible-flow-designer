@@ -3,6 +3,7 @@
 // script's repository path; `impl.params` says where and how it runs. Pure: the generator, the
 // validator, the binding tab and the tools read the same rules.
 import type { CatalogOption } from '../catalog/types';
+import { jinjaValue } from './jinjaValue';
 import type { ImplBinding } from './types';
 
 export const SCRIPT_RUN_ON = ['targets', 'controller'] as const;
@@ -153,7 +154,7 @@ export function controllerInterpreter(ref: string): string | undefined {
  */
 export function targetInterpreter(ref: string): string | undefined {
   if (!/\.py$/i.test(ref)) return undefined;
-  const text = `lookup('ansible.builtin.file', afd_repo_root ~ '/${scriptPath(ref)}', errors='ignore')`;
+  const text = `lookup('ansible.builtin.file', afd_repo_root ~ ${jinjaValue(`/${scriptPath(ref)}`)}, errors='ignore')`;
   return `{{ '' if (${text} or '#!').startswith('#!') else 'python3' }}`;
 }
 

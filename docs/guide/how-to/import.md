@@ -92,8 +92,18 @@ ready to run:
 - `meta` tasks other than `flush_handlers`, `noop` and the end ones: a draft step;
 - a module with an unknown short name: a step bound as the playbook writes it (implemented in a
   format 2 flow, since its status follows the binding), to check;
-- play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step;
+- play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step. The playbook
+  takes a batch of hosts through all steps before the next and stops when a batch fails; in the flow
+  a step that fails no longer keeps the steps before it from the other hosts. A `serial` with
+  several batches (`[1, "100%"]`) is left out. Run the flow on a few hosts first, then on the rest;
+- `become`, `any_errors_fatal`, `max_fail_percentage` or `gather_facts` given by a template: left out;
+- a handler notified by a templated name (`restart {{ svc }}`), or one that belongs to a role: it does
+  not run in the flow. The note names the handler it may mean;
+- a role named twice, or needed by two roles: Ansible runs it once in a play, the flow each time;
+- a file loop (`with_fileglob`, `with_first_found`, `with_file`) or an `include_vars` folder whose path
+  is not there, or is known only at run time. Paths that are found are written from the repository root;
 - `strategy` and `order`: left out;
+- a pause with a prompt that has a `when`: the approval is asked every time;
 - a `lookup` of a file by a relative path: noted. Write it in the step that needs it, as
   `lookup('file', afd_repo_root ~ '/files/a.txt')`;
 - a task whose text has a quote or a template that is not closed: Ansible does not run such a

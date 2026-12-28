@@ -4,6 +4,7 @@
 // its playbook are written from there, for the as-is import and the outline alike.
 
 import { mapStrings, renameExprRef, renameRef } from '../flow/jinja';
+import { jinjaValue } from '../flow/jinjaValue';
 import { BARE_KEYWORDS } from '../flow/keywords';
 import type { LocalFile } from './source';
 
@@ -18,7 +19,7 @@ export function fromRoot(repoPath: string): string {
 /** What `playbook_dir` was for the source play, as an expression from the repository root. */
 function playDirExpr(playDir: string): string {
   const dir = playDir.replace(/^\.?\/+/, '').replace(/\/+$/, '');
-  return dir && dir !== '.' ? `(${REPO_ROOT} ~ '/${dir}')` : REPO_ROOT;
+  return dir && dir !== '.' ? `(${REPO_ROOT} ~ ${jinjaValue(`/${dir}`)})` : REPO_ROOT;
 }
 
 /** A template with every read of playbook_dir turned into the play's folder from the root. */
