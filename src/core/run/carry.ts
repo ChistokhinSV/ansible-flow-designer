@@ -6,6 +6,7 @@
 import { withoutDisabled } from '../engine/bypass';
 import { carriedReads, outputPlaces, overlaps } from '../flow/carried';
 import { modelOf } from '../flow/model';
+import { flowInputSecret } from '../flow/secretInput';
 import type { FlowDocument } from '../flow/types';
 import { REDACTED } from './redact';
 
@@ -43,6 +44,14 @@ export interface Vetted {
   carried: Record<string, unknown>;
   /** Why the run cannot go past the approval. */
   stop?: string;
+}
+
+/** The secrets a run of the flow has, by name: which of them a value holds is not known. */
+function secretsOf(doc: FlowDocument): string {
+  const names = Object.keys(doc.flow.inputs ?? {}).filter((name) => flowInputSecret(doc, name));
+  return names.length
+    ? `The secret inputs of this flow: ${names.join(', ')}. A vaulted file or the inventory can hold others`
+    : 'This flow has no secret input: look for the secret in vaulted files and in the inventory';
 }
 
 const named = (n: { title: string; key: string }) => `"${n.title}" (${n.key})`;
@@ -99,7 +108,7 @@ export function vetCarried(
   if (hosts.size > 0)
     return {
       carried: out,
-      stop: `The run stops before the approval: the name of a host it works on (${[...hosts].slice(0, 3).join(', ')}) holds the text of a secret and is not one of the inventory's as the run started, so the run cannot keep it while it waits. Give a host that is added during a run a name without the secret`,
+      stop: `The run stops before the approval: the name of a host it works on (${[...hosts].slice(0, 3).join(', ')}) holds the text of a secret and is not one of the inventory's as the run started, so the run cannot keep it while it waits. Give a host that is added during a run a name without the secret. ${secretsOf(doc)}`,
     };
   if (empty || (held.length === 0 && stats.length === 0)) return { carried: out };
   const model = modelOf(withoutDisabled(doc));
@@ -115,11 +124,15 @@ export function vetCarried(
     const what = of
       ? `${of.output ? `the output ${of.output}` : `the result (${[by.name, ...path].join('.')})`} of ${named(of.node)}`
       : [by.name, ...path].join('.');
-    return { carried: out, stop: refusal(named(by.node), what, host) };
+    return { carried: out, stop: `${refusal(named(by.node), what, host)}. ${secretsOf(doc)}` };
   }
   for (const name of stats) {
     const by = reads.find((r) => r.name === name);
-    if (by) return { carried: out, stop: refusal(named(by.node), `the value ${name}`) };
+    if (by)
+      return {
+        carried: out,
+        stop: `${refusal(named(by.node), `the value ${name}`)}. ${secretsOf(doc)}`,
+      };
   }
   return { carried: out };
 }
