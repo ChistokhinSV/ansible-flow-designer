@@ -85,7 +85,8 @@ const changed = (step: Partial<FlowNode> | typeof role) =>
   ]);
 
 describe('host patterns (R1T8-1)', () => {
-  const START = "{{ devices if devices is string else devices | join(',') }}";
+  const START =
+    "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}";
   const steps = (o: Partial<FlowNode>) =>
     flow(
       { precheck: { impl: module, ...o } as Partial<FlowNode>, repair: module, upgrade: module },
@@ -169,7 +170,47 @@ describe('role and task file steps', () => {
     ]);
     expect(build(line).play('[verify] verify').hosts).toBe('flow_change_ok_hosts');
     const serial = changed({ impl: role, settings: { serial: 1 } } as Partial<FlowNode>);
-    expect(build(serial).play('[verify] verify').hosts).toBe('flow_change_ok_hosts');
+    expect(build(serial).play('[verify] verify').hosts).not.toContain('localhost');
+    // The order of the hosts ends in a term localhost is not in, and the step reads the play's hosts.
+    const peers = { ...role, params: { peers: '{{ ansible_play_hosts }}' } };
+    expect(build(changed(peers)).play('[verify] verify').hosts).toEqual([
+      'afd_order',
+      'flow_change_ok_hosts',
+      '&flow_change_ok_hosts',
+    ]);
+  });
+
+  it('hosts that wait at an approval are not taken for hosts the role ended', () => {
+    const { plays } = build(
+      flow(
+        {
+          split: { type: 'parallel', branches: 2 } as Partial<FlowNode>,
+          approve: { type: 'approval' },
+          drain: module,
+          both: { type: 'join', join_mode: 'any' } as Partial<FlowNode>,
+          upgrade: role,
+          check: module,
+        },
+        [
+          'start.ok_hosts>split',
+          'split.branch_1>approve',
+          'split.branch_2>drain',
+          'approve.approved>both',
+          'approve.rejected>failed',
+          'drain.ok_hosts>both',
+          'drain.failed_hosts>failed',
+          'both.ok_hosts>upgrade',
+          'upgrade.ok_hosts>check',
+          'upgrade.failed_hosts>failed',
+          'check.ok_hosts>done',
+          'check.failed_hosts>failed',
+        ],
+      ),
+    );
+    const held = (name: string) =>
+      plays.filter((p) => p.name === name).map((p) => p.hosts.includes('!flow_approve_held'));
+    expect(held('[upgrade] upgrade')).toContain(true);
+    expect(held('[upgrade] upgrade: hosts its code ended')).toEqual(held('[upgrade] upgrade'));
   });
 
   it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
