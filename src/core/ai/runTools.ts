@@ -324,12 +324,13 @@ const COMMANDS: readonly StepCommand[] = ['step', 'continue', 'pause', 'stop', '
 
 export function readStep(
   input: Input,
-): { run?: string; command: StepCommand; waitS: number } | { error: string } {
+): { run?: string; command: StepCommand; pause?: string; waitS: number } | { error: string } {
   if (!COMMANDS.includes(input.command as StepCommand))
     return { error: `command is one of ${COMMANDS.join(', ')}` };
   const waitS = waitOf(input);
   if (typeof waitS === 'string') return { error: waitS };
-  return { ...runOf(input), command: input.command as StepCommand, waitS };
+  const pause = typeof input.pause === 'string' && input.pause ? { pause: input.pause } : {};
+  return { ...runOf(input), command: input.command as StepCommand, ...pause, waitS };
 }
 
 export function readStatus(input: Input): { run?: string; outputTail: number } | { error: string } {
@@ -883,7 +884,7 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
     lines.push(`Running ${stepPath(model, view.step.running.node)}…`);
   if (paused) {
     const points: PointSpec[] = [...(view.step?.settings ?? []), ...(view.step?.points ?? [])];
-    lines.push('', ...pauseLines(paused, model, points, nowMs));
+    lines.push('', ...pauseLines(paused, model, points, nowMs), `Pause: ${paused.id}`);
   }
   const refused = view.step?.refused;
   if (refused) lines.push(`Refused: ${refused.command}: ${refused.why}`);

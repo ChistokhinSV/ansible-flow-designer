@@ -2,7 +2,7 @@
 // decision, its panel links to the approval in AWX, and the run panel lists the segment jobs.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -121,6 +121,44 @@ describe('AWX approvals in Run mode', () => {
 // AFD-273: approvals of a run that is not AWX's (a server that runs segments): the run's own
 // approvals, decided in the panel where the host allows it.
 describe('approvals a host decides', () => {
+  /** Yes, once it takes an answer (it waits a moment, see the double tap below). */
+  const sure = async (name: string) => {
+    const yes = screen.getByRole<HTMLButtonElement>('button', { name });
+    await waitFor(() => expect(yes.disabled).toBe(false), { timeout: 5_000 });
+    fireEvent.click(yes);
+  };
+
+  it('R1T7-2: a double tap decides nothing; the question names the run', async () => {
+    act(() =>
+      useUi.getState().setRun({
+        ...served({ [id('gate')]: { status: 'waiting', mayDecide: true } }),
+        runner: {
+          runId: 'r1',
+          number: 12,
+          url: 'https://afs.example.com/runs/r1',
+          state: 'waiting',
+          commit: 'a1b2c3d',
+          config: 'Firmware upgrade',
+        },
+      }),
+    );
+    render(<NodeRunPanel id={id('gate')} />);
+    fireEvent.change(screen.getByLabelText('Comment'), { target: { value: 'No NOC slot' } });
+    for (const [open, yes] of [
+      ['Approve…', 'Approve'],
+      ['Reject…', 'Reject'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: open }));
+      fireEvent.click(screen.getByRole('button', { name: yes }));
+      expect(posted.some((m) => (m as { type?: string }).type === 'approve')).toBe(false);
+      expect(document.querySelector('[data-approval-confirm]')?.textContent).toContain(
+        ` of ${doc.flow.name} #12, a real run? `,
+      );
+      expect(document.activeElement?.textContent).toBe('Keep waiting');
+      fireEvent.click(screen.getByRole('button', { name: 'Keep waiting' }));
+    }
+  });
+
   const served = (approval: RunView['approvals']): RunView => ({
     ...run('waiting'),
     awx: undefined,
@@ -128,7 +166,7 @@ describe('approvals a host decides', () => {
     approvals: approval,
   });
 
-  it('the node and the top bar wait; who may decide approves with a comment', () => {
+  it('the node and the top bar wait; who may decide approves with a comment', async () => {
     act(() =>
       useUi.getState().setRun(served({ [id('gate')]: { status: 'waiting', mayDecide: true } })),
     );
@@ -143,7 +181,7 @@ describe('approvals a host decides', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve…' }));
     expect(posted.some((m) => (m as { type?: string }).type === 'approve')).toBe(false);
     expect(screen.getByText('Window confirmed with the NOC')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await sure('Approve');
     expect(posted).toContainEqual({
       type: 'approve',
       node: id('gate'),
@@ -153,7 +191,7 @@ describe('approvals a host decides', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Sent: approved/);
   });
 
-  it('AFD-473: says how the run compares with the earlier check, and decides on that evidence', () => {
+  it('AFD-473: says how the run compares with the earlier check, and decides on that evidence', async () => {
     act(() =>
       useUi.getState().setRun(
         served({
@@ -184,7 +222,7 @@ describe('approvals a host decides', () => {
     // Only the names of the facts: never a value, a secret one least of all.
     expect(line).not.toMatch(/fw-01|protected/);
     fireEvent.click(screen.getByRole('button', { name: 'Approve…' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await sure('Approve');
     expect(posted).toContainEqual({
       type: 'approve',
       node: id('gate'),
@@ -193,7 +231,7 @@ describe('approvals a host decides', () => {
     });
   });
 
-  it('Reject needs a comment and asks once more, naming where the hosts go (AFD-329)', () => {
+  it('Reject needs a comment and asks once more, naming where the hosts go (AFD-329)', async () => {
     act(() =>
       useUi.getState().setRun(
         served({
@@ -216,7 +254,7 @@ describe('approvals a host decides', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep waiting' }));
     expect(posted.some((m) => (m as { type?: string }).type === 'approve')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Reject…' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await sure('Reject');
     expect(posted).toContainEqual({
       type: 'approve',
       node: id('gate'),

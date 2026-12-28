@@ -1093,6 +1093,7 @@ export class FlowSession implements vscode.Disposable {
                   ? CMD.debugRetry
                   : CMD.stopRun,
           this.uri,
+          m.pause,
         );
         break;
       case 'togglePausePoint':

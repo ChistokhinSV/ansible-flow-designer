@@ -35,6 +35,7 @@ import {
   inspectRequest,
   normalPoints,
   type PointSpec,
+  pauseRefusal,
   pointNode,
   type RunStep,
   STEP_CONTROL,
@@ -131,9 +132,10 @@ export interface RunFlowRequest {
 export interface StepDriver {
   /**
    * Step, Continue, Pause, Stop or (at a failure pause of a debug run) Retry; resolves with why
-   * it could not be sent, if it could not.
+   * it could not be sent, if it could not. `pause`: the pause it is meant for (pauseRefusal): the
+   * canvas, the debug toolbar and an agent can drive one run, and each sees it a moment later.
    */
-  send(command: StepCommand): Promise<string | undefined>;
+  send(command: StepCommand, pause?: string): Promise<string | undefined>;
   /** New pause points (bare ids, or with settings in a debug run), for the next step boundary. */
   setPoints(points: PointSpec[]): Promise<string | undefined>;
   /** ADR-0040: which failures pause a debug run, from the next step on. */
@@ -375,8 +377,10 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   let asked = 0;
   const driver: StepDriver | undefined = request.step
     ? {
-        send: async (command) => {
+        send: async (command, pause) => {
           const paused = stepState(stepEvents).paused;
+          const refused = pauseRefusal(command, pause, paused);
+          if (refused) return refused;
           // Pause is for a run that goes; a paused one waits already.
           if (command === 'pause' && paused) return undefined;
           if (command === 'retry') {

@@ -19,7 +19,8 @@ import type { StepDriver } from '../../node/run/runFlow';
 const going = new Map<string, StepDriver>();
 /** ADR-0040: runs a debug session drives: its adapter sets their points and filters. */
 const debugged = new Set<StepDriver>();
-const paused = new Set<string>();
+/** The pause each flow's canvas shows. */
+const paused = new Map<string, string>();
 
 function updateContext(): void {
   void vscode.commands.executeCommand('setContext', 'afd.stepping', going.size > 0);
@@ -51,11 +52,10 @@ export function stepStarted(
 export function stepReported(flow: vscode.Uri, run: RunView): void {
   const key = flow.toString();
   const was = paused.has(key);
-  const now = run.state === 'running' && !!run.step?.paused && going.has(key);
-  if (now === was) return;
-  if (now) paused.add(key);
+  const now = run.state === 'running' && going.has(key) ? run.step?.paused?.id : undefined;
+  if (now) paused.set(key, now);
   else paused.delete(key);
-  updateContext();
+  if (!!now !== was) updateContext();
 }
 
 /** The step-by-step run of `flow`, or the only one going when no flow is named. */
@@ -66,15 +66,21 @@ export function steppingOf(flow?: vscode.Uri): StepDriver | undefined {
 
 /**
  * Sends Step, Continue, Pause or Stop to the step-by-step run of `flow`. Returns what it did:
- * `sent`, `none` (no step-by-step run going) or the reason it could not be written.
+ * `sent`, `none` (no step-by-step run going) or the reason it could not be written. `pause`: the
+ * pause it is meant for; by default the one last shown, which may not be the current one any more.
  */
 export async function sendStep(
   command: StepCommand,
   flow?: vscode.Uri,
+  pause?: unknown,
 ): Promise<'sent' | 'none' | { error: string }> {
   const driver = steppingOf(flow);
   if (!driver) return 'none';
-  const error = await driver.send(command);
+  const key = flow?.toString() ?? [...going.keys()][0] ?? '';
+  const error = await driver.send(
+    command,
+    typeof pause === 'string' ? pause : (paused.get(key) ?? ''),
+  );
   return error ? { error } : 'sent';
 }
 
