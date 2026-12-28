@@ -47,6 +47,7 @@ import type {
   SetVar,
   TaskForm,
 } from './source';
+import { mergeKeywords } from './source';
 
 export interface PlaybookImportOptions {
   key: string;
@@ -1086,7 +1087,7 @@ class PlaybookImporter {
               title: step.name,
               intent: `${r.ref}: tasks/${step.tasksFrom}`,
               status,
-              impl: binding({ tasks_from: step.tasksFrom }, { ...keywords, ...step.keywords }),
+              impl: binding({ tasks_from: step.tasksFrom }, mergeKeywords(keywords, step.keywords)),
               ...(step.tags.length ? { settings: { tags: step.tags } } : {}),
             };
             const info = this.info(node, inner);

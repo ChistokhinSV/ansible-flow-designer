@@ -358,18 +358,60 @@ const asIntOrTemplate = (v: unknown): number | string | undefined =>
 
 /** A block's or play's own keys added to what its parent handed down. */
 function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
-  const keywords = { ...parent.keywords };
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
+const last = (name: string) => name.split('.').pop();
+
+/**
+ * Keywords over those handed down. `vars`, `environment` and `module_defaults` add up in Ansible,
+ * the inner value of a name winning; any other keyword replaces. The last two are lists there: one
+ * map says the same unless a template gives the names or one module has two spellings.
+ */
+function overKeywords(
+  outer: Record<string, unknown>,
+  own: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = { ...outer, ...own };
+  for (const k of ['vars', 'environment', 'module_defaults']) {
+    const [a, b] = [outer[k], own[k]];
+    if (a === undefined || a === null || b === undefined) continue;
+    if (b === null) out[k] = a;
+    else if (
+      isMapping(a) &&
+      isMapping(b) &&
+      (k === 'vars' ||
+        ![...Object.keys(a), ...Object.keys(b)].some(
+          (x) => isTemplated(x) || Object.keys(b).some((y) => x !== y && last(x) === last(y)),
+        ))
+    )
+      out[k] = { ...a, ...b };
+    else if (k !== 'vars') out[k] = [...list(a), ...list(b)];
+  }
+  return out;
+}
+
+/** The step's keywords on top of a task's own: `when`s add up, the task's own win otherwise. */
+export function mergeKeywords(
+  outer: Record<string, unknown>,
+  own: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = overKeywords(outer, own);
+  if (outer.when !== undefined && own.when !== undefined)
+    out.when = [
+      ...(Array.isArray(outer.when) ? outer.when : [outer.when]),
+      ...(Array.isArray(own.when) ? own.when : [own.when]),
+    ];
+  return out;
+}
+
+  const keywords: Record<string, unknown> = {};
   // A play's vars become flow inputs; a block's vars reach its tasks.
   for (const k of INHERITED)
-    if (raw[k] !== undefined && !(own === 'play' && k === 'vars')) {
-      const v = toValue(raw[k] as Plain);
-      keywords[k] =
-        k === 'vars' && isMapping(keywords.vars) && isMapping(v) ? { ...keywords.vars, ...v } : v;
-    }
+    if (raw[k] !== undefined && !(own === 'play' && k === 'vars'))
+      keywords[k] = toValue(raw[k] as Plain);
   const dropped = [...parent.dropped];
   if (own === 'block' && raw.any_errors_fatal !== undefined) dropped.push('any_errors_fatal');
   return {
-    keywords,
+    keywords: overKeywords(parent.keywords, keywords),
     when: own === 'block' && raw.when !== undefined ? [...parent.when, raw.when] : parent.when,
     tags: [...parent.tags, ...asList(raw.tags)],
     become: asBool(raw.become) ?? parent.become,
@@ -391,7 +433,7 @@ function taskKeywords(
   scope: Scope,
   raw: PlainMap,
 ): { keywords: Record<string, unknown>; dropped: string[] } {
-  const keywords: Record<string, unknown> = { ...scope.keywords };
+  const own: Record<string, unknown> = {};
   const dropped = [...scope.dropped];
   for (const [k, v] of Object.entries(raw)) {
     if (!isTaskKey(k) || k === 'when') continue;
@@ -418,14 +460,13 @@ function taskKeywords(
       ].includes(k)
     )
       continue;
-    if (k === 'with_list' || (k === 'with_items' && flatItems(v))) keywords.loop = toValue(v);
-    else if (k === 'vars' && isMapping(keywords.vars) && isMapping(v))
-      keywords.vars = { ...keywords.vars, ...(toValue(v) as Record<string, unknown>) };
-    else if (isAllowedKeyword(k)) keywords[k] = toValue(v);
+    if (k === 'with_list' || (k === 'with_items' && flatItems(v))) own.loop = toValue(v);
+    else if (isAllowedKeyword(k)) own[k] = toValue(v);
     else dropped.push(k);
   }
   const when = [...scope.when, ...(raw.when !== undefined ? [raw.when] : [])]
     .flatMap((w) => (Array.isArray(w) ? w : [w]))
+  const keywords = overKeywords(scope.keywords, own);
     .map((w) => toValue(w as Plain));
   if (when.length === 1) keywords.when = when[0];
   else if (when.length > 1) keywords.when = when;
@@ -986,6 +1027,10 @@ class Reader {
       tags,
       ...(become !== undefined ? { become } : {}),
       ...(asIntOrTemplate(raw.timeout) ? { timeout: asIntOrTemplate(raw.timeout) } : {}),
+    if (typeof found.value === 'string' && !splitArgs(found.value))
+      this.notes.push(
+        `${place(origin)}: a quote or a template in the text of ${found.module} is not closed, so Ansible does not run the source. The step has the text as it is written: check it.`,
+      );
       ...(asIntOrTemplate(raw.retries) !== undefined
         ? { retries: asIntOrTemplate(raw.retries) }
         : {}),
@@ -1028,10 +1073,6 @@ class Reader {
     const candidates = bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
     for (const path of candidates)
       if (await this.beside(path)) return [{ param: spec.param, written, path }];
-    if (typeof found.value === 'string' && !splitArgs(found.value))
-      this.notes.push(
-        `${place(origin)}: a quote or a template in the text of ${found.module} is not closed, so Ansible does not run the source. The step has the text as it is written: check it.`,
-      );
     return [{ param: spec.param, written }];
   }
 
@@ -1084,13 +1125,7 @@ class Reader {
       kind: 'include',
       name,
       file: target,
-      keywords: {
-        ...keywords,
-        ...handed.keywords,
-        ...(isMapping(keywords.vars) && isMapping(handed.keywords.vars)
-          ? { vars: { ...keywords.vars, ...handed.keywords.vars } }
-          : {}),
-      },
+      keywords: overKeywords(keywords, handed.keywords),
       tags,
       ...(become !== undefined ? { become } : {}),
       ...(handed.when.length ? { dropped: ["apply's when"] } : {}),

@@ -18,7 +18,7 @@ import type {
 import { walkNodes } from '../flow/walk';
 import { importPlaybook } from './playbook';
 import { join, normalize, parseAnsible, type SourceIO } from './read';
-import { type ReadOptions, type RoleForm, readPlaybook } from './source';
+import { mergeKeywords, type ReadOptions, type RoleForm, readPlaybook } from './source';
 
 /** What a host hands the expandRole command: the subflow to put in place and where it came from. */
 export interface RoleExpansion {
@@ -316,20 +316,6 @@ const isList = (text: string | undefined) => {
   const v = parseAnsible(text).value;
   return Array.isArray(v) && v.length > 0;
 };
-
-/** The step's keywords on top of a task's own: `when`s add up, the task's own win otherwise. */
-function mergeKeywords(
-  outer: Record<string, unknown>,
-  own: Record<string, unknown>,
-): Record<string, unknown> {
-  const out = { ...outer, ...own };
-  if (outer.when !== undefined && own.when !== undefined)
-    out.when = [
-      ...(Array.isArray(outer.when) ? outer.when : [outer.when]),
-      ...(Array.isArray(own.when) ? own.when : [own.when]),
-    ];
-  return out;
-}
 
 /** Imported steps carry where they came from (AFD-61); a copy of a role is no import. */
 function clean(body: SubflowBody): void {
