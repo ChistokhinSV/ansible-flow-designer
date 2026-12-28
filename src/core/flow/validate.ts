@@ -15,6 +15,7 @@ import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
 import { joinProblems } from './joins';
 import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
+import { endsTheRun } from './lastHosts';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import { nodeModuleProblem } from './moduleCheck';
@@ -159,6 +160,7 @@ export function validateFlow(
   checkRecoveryVerified(model, add);
   checkUndoMissing(model, add);
   checkJoins(model, add);
+  checkRunEnd(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -237,6 +239,24 @@ export function validateFlow(
  * AFD-489: an "all" join no host can pass (the steps behind it never run, and the run would still
  * read as a success), and one where hosts can wait for good though nothing failed.
  */
+/** R1T8-4: where Ansible itself ends the run although other hosts still have work to do. */
+function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, path } of model.nodes.values()) {
+    const why = endsTheRun(model, node);
+    if (!why || disabledBy(model, node.id)) continue;
+    add({
+      code: 'step-can-end-run',
+      severity: 'warning',
+      message:
+        why === 'playbook'
+          ? `${label(node)} runs a playbook: when every host of it fails or is lost there, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Bind a role or modules, or accept this with a reason`
+          : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Take the batches off, or accept this with a reason`,
+      path,
+      node: node.id,
+    });
+  }
+}
+
 function checkJoins(model: FlowModel, add: (f: Finding) => void): void {
   for (const { join, kind, wires } of joinProblems(model)) {
     const from = wires.map((e) => `${label(model.nodes.get(e.from.node)?.node)} · ${e.from.port}`);

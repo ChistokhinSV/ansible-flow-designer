@@ -219,5 +219,10 @@ for a playbook: hosts that fail inside it stop there.
 Ansible gives no per-host "changed" or "unreachable" for a role, so `unchanged` and `unreachable`
 on a role step never fire, and the validator says so. Put such a check in its own module step.
 
+A role's handlers run at the end of its step, so a handler that fails sends the host to
+`failed_hosts`. A host the role ends itself (`meta: end_host`, `end_play` or `end_batch`) takes no
+port: it stops there and counts as failed, unless no step follows. This also holds for a task file
+(`include_tasks`).
+
 See also: [Code mode](code-mode.md) for design vs code drift,
 [generated code](code-generation.md).

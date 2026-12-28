@@ -230,7 +230,7 @@ export const isOnDevice = (action: string): boolean =>
  * step's own task is `[key] Title`.
  */
 export const isGenerated = (task: string): boolean =>
-  /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
+  /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|the run goes on when |run the handlers it notified$|its failed hosts go on by their port$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
     task,
   );
 

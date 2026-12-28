@@ -432,6 +432,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'Hosts can reach an "all" join by one branch while another branch ends elsewhere without a failure: they stop at the join, and the run says nothing about the steps behind it.',
     fix: 'Enable failed_hosts on the join and wire it, wire the other branch to the join too, or set join_mode: any.',
   },
+  'step-can-end-run': {
+    meaning:
+      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included.',
+    fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
+  },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',
     fix: 'Remove a wire; retries use apply_pattern retry.',

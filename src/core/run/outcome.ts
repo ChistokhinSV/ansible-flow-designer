@@ -241,6 +241,9 @@ export function hostOutcomes(
   };
   const first = (host: string) => problemsOf(host, false);
   const unrouted = (host: string) => problemsOf(host, true);
+  /** R1T8-11: the step whose own code ended the host (`meta: end_host`). */
+  const endedIn = (host: string): Ulid | undefined =>
+    Object.entries(s.nodes).find(([, ports]) => ports.ended?.includes(host))?.[0];
   /** The approval that did not let the host on (rejected or timed out), if one did. */
   const notLetOn = (host: string): Ulid | undefined =>
     Object.entries(s.nodes).find(
@@ -307,8 +310,12 @@ export function hostOutcomes(
     wrong(f.host, f.node && own ? { node: f.node, problem: own } : first(f.host), f);
   }
   for (const host of Object.keys(s.outcome)) {
-    const p = unrouted(host) ?? first(host);
-    wrong(host, p, { node: p ? undefined : notLetOn(host) });
+    const ended = endedIn(host);
+    const p = ended ? undefined : (unrouted(host) ?? first(host));
+    wrong(host, p, {
+      node: p ? undefined : (ended ?? notLetOn(host)),
+      msg: ended ? s.outcome[host] : undefined,
+    });
   }
 
   // AFD-460: an end that stopped the run: its other hosts stopped before their next step.
@@ -357,7 +364,9 @@ export function hostOutcomes(
           s.running ??
           options.stoppedAt ??
           (work.told ? cutIn : undefined) ??
-          bound;
+          bound ??
+          // R1T8-4: a run that ended by itself: the step it never got to, a rollback above all.
+          (s.stoppedEarly && !options.stopped ? boundFor(host) : undefined);
         const step = stepOf(at);
         const where = !step
           ? undefined

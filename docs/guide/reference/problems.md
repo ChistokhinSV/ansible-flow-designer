@@ -98,6 +98,7 @@ Every problem the designer reports has a code. It shows in the Problems panel, i
 | success-port-unwired | A success port on the top level is not wired: its hosts stop there without reaching an end node. | Wire it to the next step or to an end node (Done). |
 | join-never-passes | An "all" join waits for a branch no host can come by, for example the failed_hosts of a playbook step (its failed hosts stop inside the playbook): the steps behind the join never run. | Remove the wire that cannot deliver hosts, or set join_mode: any. |
 | join-holds-hosts | Hosts can reach an "all" join by one branch while another branch ends elsewhere without a failure: they stop at the join, and the run says nothing about the steps behind it. | Enable failed_hosts on the join and wire it, wire the other branch to the join too, or set join_mode: any. |
+| step-can-end-run | Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included. | Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason. |
 | codegen-cycle | Wires form a cycle; flows run top-down. | Remove a wire; retries use apply_pattern retry. |
 | codegen-no-input | A node gets no hosts: nothing wires into it. | Wire an output into its in port, or delete it. |
 | codegen-no-targets | The generated playbook has no hosts to start with. | Add a host_list flow input with targets: true. |

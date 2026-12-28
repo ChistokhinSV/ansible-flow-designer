@@ -5,6 +5,7 @@
 import { outputVar, registerName } from '../flow/dataNames';
 import { resolveFrom } from '../flow/dataRefs';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
+import { isIncludeTasks } from '../flow/lastHosts';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
 import { controllerInterpreter, scriptParams, scriptPath, targetInterpreter } from '../flow/script';
@@ -34,11 +35,6 @@ const INCLUDE_TASK_KEYWORDS: ReadonlySet<string> = new Set([
   'run_once',
   'debugger',
 ]);
-
-/** A binding that runs a task file at run time (its tasks are not known to the flow). */
-export function isIncludeTasks(ref: string | undefined): boolean {
-  return /^(ansible\.(builtin|legacy)\.)?include_tasks$/.test(ref ?? '');
-}
 
 /** Whether a keyword value reads as true; a Jinja template may be, so it counts as true. */
 function keywordOn(value: unknown): boolean {
