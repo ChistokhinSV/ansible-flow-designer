@@ -240,7 +240,11 @@ describe('step outputs across an approval (AFD-420)', () => {
     };
     expect(stats.aggregate).toBe(true);
     expect(stats.data.afd_carried).toContain('inventory_hostname');
-    expect(stats.data.afd_carried).toContain('(afd_check__window) | default(none)');
+    // A null is carried as null; only a value the host never got is left out (R2T1-7).
+    expect(stats.data.afd_carried).toContain(
+      "{'afd_check__window': afd_check__window} if afd_check__window is defined else {}",
+    );
+    expect(stats.data.afd_carried).not.toContain("'none'");
   });
 
   it('the segment after restores it as a fact of each host before its steps run', () => {
@@ -419,7 +423,7 @@ describe('an approval beside another branch', () => {
     );
     const { plays } = built(doc);
     expect(JSON.stringify(plays('start'))).toContain(
-      "{'changed': true} if (change_result | default({})) is changed",
+      "{'change_result': {'changed': true}} if change_result | default({}) is changed else {}",
     );
     expect(JSON.stringify(plays('approve-approved'))).toContain('restore change_result');
   });

@@ -578,13 +578,13 @@ class Generator {
   private carryValues(start: string): OutMap | undefined {
     const vars = this.carriedVars();
     const changes = this.carriedChanges();
-    const names = [...vars, ...changes];
-    if (!names.length) return undefined;
-    // One expression, as for the flow's outputs: the host's name is a key inside it.
-    const values = `dict(${JSON.stringify(names)} | zip([${[
-      ...vars.map((n) => `(${n}) | default(none)`),
-      ...changes.map((n) => `{'changed': true} if (${n} | default({})) is changed else none`),
-    ].join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
+    if (!vars.length && !changes.length) return undefined;
+    // One expression, as for the flow's outputs: the host's name is a key inside it. Only what a
+    // host never got is left out: a null is a value, and is null after the approval too (R2T1-7).
+    const values = `{} | combine(${[
+      ...vars.map((n) => `{'${n}': ${n}} if ${n} is defined else {}`),
+      ...changes.map((n) => `{'${n}': {'changed': true}} if ${n} | default({}) is changed else {}`),
+    ].join(', ')})`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
       hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
