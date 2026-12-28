@@ -4,11 +4,15 @@
 
 import { outputVar, registerName } from '../flow/dataNames';
 import { resolveFrom } from '../flow/dataRefs';
+import { defaultExpr, jinjaValue } from '../flow/jinjaValue';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
 import { controllerInterpreter, scriptParams, scriptPath, targetInterpreter } from '../flow/script';
 import type { ContractType, FlowNode, ImplBinding } from '../flow/types';
+
+export { defaultExpr, jinjaValue };
+
 import { jinjaLiteral } from './util';
 import { flow, type Out, type OutMap, oneLine, writeBlock } from './yamlWriter';
 
@@ -369,21 +373,21 @@ export function inputVars(model: FlowModel, level: string, node: FlowNode, via?:
     const from = field?.from?.trim();
     // AFD-187: an input's default is what the step gets when its source left nothing; before, the
     // checker counted it as fed while the code never saw it.
-    const fallback = field?.default;
     if (!from) {
-      if (fallback !== undefined) vars[name] = fallback as Out;
+      if (field?.default !== undefined) vars[name] = field.default as Out;
       continue;
     }
     const src = sourceExpr(model, node, level, from);
+    // The default of the subflow input it reads, also under another name here.
+    const fallback = field?.default ?? src?.fallback;
     const expr = src && (src.host && via ? `${via}.${src.expr}` : src.expr);
     if (!expr) continue;
     if (expr === name) {
       // `x: "{{ x }}"` would recurse; the host's own variables (inventory, facts, extra vars) do
       // not include task vars, so a value set there still wins over the default (AFD-293).
-      const dflt = fallback ?? src.fallback;
-      if (dflt !== undefined)
+      if (fallback !== undefined)
         vars[name] =
-          `{{ hostvars[inventory_hostname][${jinjaValue(name)}] | default(${defaultExpr(dflt)}) }}`;
+          `{{ hostvars[inventory_hostname][${jinjaValue(name)}] | default(${defaultExpr(fallback)}) }}`;
       continue;
     }
     const unset = fallback === undefined ? scriptOutputUnset(model, node, level, from) : undefined;
@@ -428,52 +432,6 @@ export function scriptOutputSource(
   if (src.kind !== 'output' || src.node.impl?.kind !== 'script' || src.node.disabled) return;
   if (src.node.outputs?.[src.name]?.from?.trim().startsWith('impl.')) return;
   return src;
-}
-
-/** A YAML value as a Jinja literal: strings quoted, null as none, lists and dicts element-wise. */
-export function jinjaValue(value: unknown): string {
-  if (value === null || value === undefined) return 'none';
-  if (typeof value === 'string')
-    return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
-  // `.inf` and `.nan`: Jinja has no word for them.
-  if (typeof value === 'number' && !Number.isFinite(value))
-    return `('${String(value).replace('Infinity', 'inf').toLowerCase()}' | float)`;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return `[${value.map(jinjaValue).join(', ')}]`;
-  if (typeof value === 'object')
-    return `{${Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${jinjaValue(k)}: ${jinjaValue(v)}`)
-      .join(', ')}}`;
-  return 'none';
-}
-
-/**
- * AFD-428: a default as the argument of `default(...)`. A default that holds a template (a role's
- * `seed_hosts: "{{ groups['lab'] }}"`, an image name with `{{ version }}` in it) is written as the
- * expression it stands for: as a quoted text it was never rendered, since Ansible does not template
- * the result of an expression again. A whole template keeps its value's type; text around
- * templates is joined. Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
- */
-export function defaultExpr(value: unknown): string {
-  if (typeof value === 'string') {
-    if (!value.includes('{{') || /\{[%#]/.test(value)) return jinjaValue(value);
-    const parts: string[] = [];
-    let at = 0;
-    for (const m of value.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
-      if (m.index > at) parts.push(jinjaValue(value.slice(at, m.index)));
-      parts.push(`(${(m[1] ?? '').trim()})`);
-      at = m.index + m[0].length;
-    }
-    if (!parts.length) return jinjaValue(value);
-    if (at < value.length) parts.push(jinjaValue(value.slice(at)));
-    return parts.length === 1 ? (parts[0] as string) : `(${parts.join(' ~ ')})`;
-  }
-  if (Array.isArray(value)) return `[${value.map(defaultExpr).join(', ')}]`;
-  if (value && typeof value === 'object')
-    return `{${Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${jinjaValue(k)}: ${defaultExpr(v)}`)
-      .join(', ')}}`;
-  return jinjaValue(value);
 }
 
 const PLACEHOLDER: Record<ContractType, Out> = {

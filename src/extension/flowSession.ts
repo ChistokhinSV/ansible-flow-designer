@@ -1644,6 +1644,7 @@ export class FlowSession implements vscode.Disposable {
     }
     markTour(command);
     if (follow) announceFollow(follow);
+    if (result.say) void vscode.window.showInformationMessage(`${result.say.join('. ')}.`);
     if (result.dropped) announceImplementedAgain(flowFromFile(result.file).doc, result.dropped);
     return { ok: true, ...made };
   }

@@ -409,7 +409,9 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
 - To make the subflow the library's copy, the host applies the command
   `{kind: 'adoptReference', node, ref: {from, version, design, commit?}, source?}` with `planCommand`:
   only `ref` is written, so its id, key, wires, inner steps and pause points stay, and undo takes
-  it back in one step. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
+  it back in one step. For every command, `say` in the answer of `planCommand` holds what the person
+  has to read (something of theirs that Update Shared Subflow, Dissolve or Paste could not keep, or
+  kept although the source differs): show it, for example with `notify`. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
   changed since is refused, as is one that is already a copy. `source`, when given, is the library
   flow's subflow and must have the same key.
 

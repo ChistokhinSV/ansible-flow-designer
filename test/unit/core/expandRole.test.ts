@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { applyOps } from '../../../src/core/ai/ops';
 import { optionA } from '../../../src/core/engine/optionA';
 import { canvasMenu } from '../../../src/core/flow/canvasMenu';
-import { CommandError, planCommand } from '../../../src/core/flow/commands';
+import { CommandError, type FlowCommand, planCommand } from '../../../src/core/flow/commands';
 import { parseFlow } from '../../../src/core/flow/document';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel, modelOf, ROOT } from '../../../src/core/flow/model';
@@ -212,6 +212,24 @@ describe('expanding a role', () => {
     });
     expect(web.inputs?.web_port?.default).toBe(9090);
     expect(web.subflow?.nodes).toHaveLength(4);
+  });
+
+  it('Update Expanded Role keeps what this flow gave the inputs since (R1T6-3)', async () => {
+    const first = await expanded(flow('web'), 'web');
+    const web = nodeOf(first.doc, 'web');
+    const inputs = { ...web.inputs, web_port: { ...web.inputs?.web_port, from: 'flow.devices' } };
+    const ctx = { newId: createIdFactory() };
+    const wired = planCommand(
+      first.text,
+      { kind: 'updateNode', id: web.id, patch: { inputs } } as FlowCommand,
+      ctx,
+    ).text;
+    const again = await expanded(wired, 'web');
+    expect(nodeOf(again.doc, 'web').inputs?.web_port).toEqual(inputs.web_port);
+    // Going back to the role step would drop it: refused, as before the update.
+    expect(() => planCommand(again.text, { kind: 'collapseRole', id: web.id }, ctx)).toThrow(
+      CommandError,
+    );
   });
 
   it('the canvas menu offers Expand on a role step, and Collapse and Update on the subflow', async () => {
