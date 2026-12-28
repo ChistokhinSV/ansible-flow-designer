@@ -160,6 +160,23 @@ def _secrets() -> set[str]:
     return found
 
 
+def _outside() -> set[str]:
+    """What a server that runs this read from secret providers, and the values of its environment
+    credentials (AFD_EXTERNAL_SECRETS_FILE: a JSON list, or an object by name)."""
+    found: set[str] = set()
+    path = os.environ.get("AFD_EXTERNAL_SECRETS_FILE")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return found
+        if isinstance(data, (dict, list)):
+            for v in data.values() if isinstance(data, dict) else data:
+                _leaves(v, found)
+    return found
+
+
 # AFD-401: values learned from the run's variables shorter than this are not replaced: they would
 # mask ordinary words and numbers (the debugger's rule, probe/afd_lib/mask.py MIN_KNOWN).
 MIN_LEARNED = 4
@@ -181,13 +198,31 @@ NOT_LEARNED = {
 PLAIN_WORDS = {"true", "false", "yes", "no", "none", "null", MARK_SECRET, MARK_VAULT}
 
 
+# Shorter pieces of base64 stand in ordinary text too.
+MIN_INNER = 8
+
+
+def _in_base64(raw: bytes) -> set[str]:
+    """A secret inside the base64 of a longer text (`user:password`, a manifest): one of three
+    ways by the byte it starts at, without the characters it shares with its neighbours."""
+    out: set[str] = set()
+    for before in range(3):
+        text = base64.b64encode(b"\0" * before + raw).decode()
+        inner = text[-(-before * 8 // 6) : (before + len(raw)) * 8 // 6]
+        if len(inner) >= MIN_INNER:
+            out.update((inner, inner.replace("+", "-").replace("/", "_")))
+    return out
+
+
 def _forms(text: str) -> set[str]:
-    """The forms a task commonly prints a learned secret in: plain, JSON-escaped, base64,
-    URL-quoted, and each line of a multi-line value (a key or a certificate)."""
+    """The forms a task commonly prints a secret in: plain, JSON-escaped, base64 (alone or inside
+    a longer one), URL-quoted, and each line of a multi-line value (a key or a certificate)."""
     out = {text}
     out.add(json.dumps(text, ensure_ascii=False)[1:-1])
     out.add(json.dumps(text)[1:-1])
-    out.add(base64.b64encode(text.encode("utf-8", "surrogatepass")).decode())
+    raw = text.encode("utf-8", "surrogatepass")
+    out.add(base64.b64encode(raw).decode())
+    out |= _in_base64(raw)
     out.add(urllib.parse.quote(text, safe=""))
     if "\n" in text:
         out.update(line.strip() for line in text.splitlines())
@@ -229,6 +264,26 @@ class _Known:
     def scrub(self, text: str) -> str:
         pattern = self._pattern()
         return hide_urls(pattern.sub(REDACTED, text) if pattern else text)
+
+
+class _Words:
+    """What the words and values of a run lose: its own secrets, and what a server hands to it. The
+    latter may be an ordinary word or a host's name (an environment variable), so an event's
+    results, hosts and steps are never matched against it."""
+
+    def __init__(self, *known: _Known) -> None:
+        self._known = known
+
+    def __bool__(self) -> bool:
+        return any(self._known)
+
+    def found(self, text: str) -> bool:
+        return any(k.found(text) for k in self._known)
+
+    def scrub(self, text: str) -> str:
+        for k in self._known:
+            text = k.scrub(text)
+        return text
 
 
 class _Learner:
@@ -325,6 +380,42 @@ def _scrub(value: object, known: _Known) -> object:
     return value
 
 
+# Never a secret, whatever its text: what an event is, and how its task went.
+FACTS = ("event", "status", "action", "node", "step", "steps", "kind", "command", "reason")
+# The keys that hold words and values of the run, at any depth of an event.
+WORD_KEYS = {
+    "msg", "message", "error", "why", "refused", "task", "out", "value",
+    "afd_outputs", "afd_summaries", "afd_messages",
+}  # fmt: skip
+ROUTES = ("group_by", "add_host")
+
+
+def _scrub_values(value: object, words: _Words) -> object:
+    """Every text and number inside a value; keys stay."""
+    if isinstance(value, str):
+        return words.scrub(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return REDACTED if words.scrub(str(value)) == REDACTED else value
+    if isinstance(value, list):
+        return [_scrub_values(v, words) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub_values(v, words) for k, v in value.items()}
+    return value
+
+
+def _scrub_words(value: object, words: _Words) -> object:
+    """An event with its words and values scrubbed, and nothing else in it. What the engine
+    carries to the next part of a run (`afd_carried`) stays: masked, it would reach the devices."""
+    if isinstance(value, list):
+        return [_scrub_words(v, words) for v in value]
+    if isinstance(value, dict):
+        return {
+            k: _scrub_values(v, words) if k in WORD_KEYS else _scrub_words(v, words)
+            for k, v in value.items()
+        }
+    return value
+
+
 def _redact_keys(value: object) -> object:
     """A dict entry with a secret-looking key, at any depth, keeps its key and loses its value."""
     if isinstance(value, dict):
@@ -336,7 +427,7 @@ def _redact_keys(value: object) -> object:
     return value
 
 
-def _hidden(value: object, secrets: _Known) -> bool:
+def _hidden(value: object, secrets: _Known | _Words) -> bool:
     """A value that holds a vaulted value or one of the run's secrets anywhere inside it."""
     if isinstance(value, str):
         marked = value in (MARK_SECRET, MARK_VAULT) or VAULT_MASK in value
@@ -726,7 +817,7 @@ def _cut(text: str, limit: int) -> str:
     return text[:half] + "…" + text[len(text) - half :]
 
 
-def _text(value: object, known: _Known) -> str | None:
+def _text(value: object, known: _Known | _Words) -> str | None:
     """Output as text without the run's secrets, cut at OUT_LIMIT; None when empty. Replaced
     before the cut, so a secret across the cut leaves no part of itself."""
     if value is None or value == "" or value == []:
@@ -751,7 +842,14 @@ class CallbackModule(CallbackBase):
         self._node: str | None = None
         # AFD-139: secret values never reach the file, also when the run stops before the
         # extension's own redaction pass at its end.
-        self._secrets = _Known(_secrets())
+        own = _secrets()
+        self._secrets = _Known(own)
+        for text in own:
+            self._secrets.add(text)
+        outside = _Known()
+        for text in _outside():
+            outside.add(text)
+        self._words = _Words(self._secrets, outside)
         # AFD-401: and the plain texts of the run's vaulted values and of its values under
         # secret-looking names, learned per play and per host before their tasks run.
         self._learner = _Learner(self._secrets)
@@ -805,14 +903,29 @@ class CallbackModule(CallbackBase):
 
     def scrub_text(self, text: str) -> str:
         try:
-            return self._secrets.scrub(text)
+            return self._words.scrub(text)
         except Exception:  # noqa: BLE001 - output is never lost to the masking
             return text
 
     def scrub_event(self, event: object) -> object:
-        if not self._secrets and "://" not in str(event):
+        if not self._words and "://" not in str(event):
             return event
-        return _scrub(json.loads(json.dumps(event, default=str)), self._secrets)
+        whole = json.loads(json.dumps(event, default=str))
+        if not isinstance(whole, dict):
+            return _scrub(whole, self._secrets)
+        out = _scrub(whole, self._secrets)
+        out.update({k: whole[k] for k in FACTS if k in whole})
+        # The name of a routing task holds the port its hosts leave by.
+        kept = {"task": out["task"]} if self._routes(whole) else {}
+        out = {**_scrub_words(out, self._words), **kept}
+        name = out.get("name")
+        if isinstance(name, str) and not name.endswith("] Outcome"):
+            out["name"] = self._words.scrub(name)
+        return out
+
+    @staticmethod
+    def _routes(event: dict[str, object]) -> bool:
+        return "task" in event and str(event.get("action")).rsplit(".", 1)[-1] in ROUTES
 
     def _learn(self, what: str, get) -> None:
         """Learning never stops a run: a variable that cannot be read is not learned."""
@@ -902,7 +1015,7 @@ class CallbackModule(CallbackBase):
             # Secret-looking keys lose their values first: a dict input keeps its other keys,
             # though its password is a learned secret too (AFD-401).
             value = _redact_keys(value)
-            if SECRET_NAME.search(name) or _hidden(value, self._secrets):
+            if SECRET_NAME.search(name) or _hidden(value, self._words):
                 recorded[name] = {"missing": "secret"}
                 continue
             if value == MARK_UNDEFINED:
@@ -1269,9 +1382,7 @@ class CallbackModule(CallbackBase):
             if isinstance(data.get("rc"), int):
                 event["rc"] = data["rc"]
             out = {
-                k: t
-                for k in ("stdout", "stderr", "msg")
-                if (t := _text(data.get(k), self._secrets))
+                k: t for k in ("stdout", "stderr", "msg") if (t := _text(data.get(k), self._words))
             }
             if out:
                 event["out"] = out
