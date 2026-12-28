@@ -112,6 +112,8 @@ export interface RunSummary {
    * there leave by its fail port together; these are the ones it went wrong on.
    */
   targetFailed?: Record<Ulid, string[]>;
+  /** Steps whose own target had no host in the run, with what the run said of it (R2T2-1). */
+  targetEmpty?: Record<Ulid, string>;
   /**
    * Per step, the hosts a check run skipped a task of it for (a command, a module that cannot
    * check): what a real run would change there is not known. Not a task its `when` left out.
@@ -178,6 +180,7 @@ interface Event {
   group?: string;
   added?: { host?: string; groups?: string[] | string };
   msg?: string;
+  out?: { msg?: string };
   ignored?: boolean;
   hosts?: Record<string, unknown>;
   ts?: number;
@@ -239,6 +242,8 @@ interface Pending extends RunFailure {
 /** The generated task that says how a target's host fared at a step with a target of its own. */
 const TARGET_TASK = /^\[[^\]]*\] target (failed|done)$/;
 const TARGET_FAILED = /_target_(failed|timeout)$/;
+/** The one that says the target has no host in the run. */
+const TARGET_EMPTY = /^\[[^\]]*\] target matched no host$/;
 
 /** AFD-483: one step on one host, as it is put together. */
 interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
@@ -651,6 +656,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let limitAt: string | undefined;
   const dropped = new Set<string>();
   const targetFailed: Record<Ulid, Set<string>> = {};
+  const targetEmpty: Record<Ulid, string> = {};
   const unchecked: Record<Ulid, Set<string>> = {};
   /** The generator's own task put the host in a group: the flow sent it on. */
   const routing = (e: Event) => !!e.group && (!!routes[e.group] || isGenerated(e.task ?? ''));
@@ -849,6 +855,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step, e.task);
     }
     const at = e.node ?? playNode;
+    if (at && e.status === 'ok' && e.out?.msg && TARGET_EMPTY.test(e.task ?? ''))
+      targetEmpty[at] = e.out.msg;
     if (e.status === 'unreachable') lost.set(e.host, { play, ...(at ? { at } : {}) });
     // A step of the flow, or the steps a playbook's play belongs to.
     const reads = isGenerated(e.task ?? '') || isFrame(e.action ?? '') || !!e.reads;
@@ -1025,6 +1033,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(work.size ? { work: grouped() } : {}),
       ...(wentTo.size && others() ? { others: others() } : {}),
       ...(behind.size ? { dropped: [...behind].sort() } : {}),
+      ...(Object.keys(targetEmpty).length ? { targetEmpty } : {}),
       ...(Object.values(targetFailed).some((h) => h.size)
         ? { targetFailed: byStep(targetFailed) }
         : {}),

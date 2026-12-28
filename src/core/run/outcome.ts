@@ -323,7 +323,10 @@ export function hostOutcomes(
   /** The step whose target failed, for a host that left it by a fail port with nothing done to it. */
   const byTarget = (host: string) => {
     const at = targets.find(([node]) => left(node, host, isFailPort));
-    if (!at) return undefined;
+    if (!at) {
+      const none = Object.entries(s.targetEmpty ?? {}).find(([n]) => left(n, host, isFailPort));
+      return none && { node: none[0], msg: none[1] };
+    }
     const [node, failed] = at;
     const why = failed.map((h) => s.problems?.[node]?.[h]?.msg).find(Boolean);
     return { node, msg: `It failed on ${failed.join(', ')}${why ? `: ${why}` : ''}` };

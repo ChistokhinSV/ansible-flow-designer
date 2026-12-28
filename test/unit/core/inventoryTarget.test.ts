@@ -66,6 +66,25 @@ describe('inventory_target in Option A', () => {
     );
   });
 
+  it('counts the target hosts this run includes, not those a limit leaves out (R2T2-1)', () => {
+    const [, work, route] = of(find(doc, 'drain'));
+    const tasks = work?.tasks ?? [];
+    const fact = tasks.find((t) => t['ansible.builtin.set_fact']);
+    // The play's own host list: Ansible has taken the limit off it, and hosts lost in it are kept.
+    expect(JSON.stringify(fact)).toContain('intersect(ansible_play_hosts_all)');
+    const mark = tasks.findIndex((t) => t['ansible.builtin.group_by']);
+    expect(tasks[mark]).toMatchObject({
+      'ansible.builtin.group_by': { key: 'flow_drain_target_here' },
+    });
+    expect(mark).toBeLessThan(tasks.findIndex((t) => t.block));
+    expect(route?.vars?.afd_target).toBe(
+      "{{ hostvars[groups['flow_drain_target_here'] | first].afd_target_hosts if groups['flow_drain_target_here'] | default([]) else [] }}",
+    );
+    const none = route?.tasks?.find((t) => t.name === '[drain] target matched no host');
+    expect(none?.when).toBe('afd_target | length == 0');
+    expect(JSON.stringify(none)).toContain('has no host left in this run');
+  });
+
   it('inputs come from the first arriving host; outputs go back from the first finished target host', () => {
     const [, work, route] = of(find(doc, 'announce'));
     expect(work?.vars?.word).toBe('{{ hostvars[afd_arriving | first].afd_precheck__note }}');
@@ -103,7 +122,7 @@ describe('inventory_target in Option A', () => {
     drain.ports = ['timeout'];
     drain.settings = { inventory_target: 'lb', timeout: '30s' };
     const [, work, route] = plays(d).of(drain);
-    const block = work?.tasks?.[1] as { rescue: Record<string, { key: string }>[] };
+    const block = work?.tasks?.at(-1) as { rescue: Record<string, { key: string }>[] };
     expect(block.rescue[0]?.['ansible.builtin.group_by']?.key).toContain(
       "'flow_drain_target_timeout' if",
     );

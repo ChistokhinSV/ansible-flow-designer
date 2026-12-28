@@ -732,7 +732,13 @@ class Generator {
       const settings = node.settings ?? {};
       const parts = new Set(portsFor(node).flatMap((p) => (p.direction === 'out' ? p.name : [])));
       if (this.overrides.has(node.id))
-        for (const p of ['arriving', 'target_done', 'target_failed', 'target_timeout'])
+        for (const p of [
+          'arriving',
+          'target_here',
+          'target_done',
+          'target_failed',
+          'target_timeout',
+        ])
           parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
@@ -1234,6 +1240,7 @@ class Generator {
     const own = (part: string) => this.group(ctx.path, node.key, part);
     const arrived = own('arriving');
     const done = own('target_done');
+    const here = own('target_here');
     const timedOut = own('target_timeout');
     const failedOnTarget = own('target_failed');
     const enabled = new Set(portsFor(node).map((p) => p.name));
@@ -1259,6 +1266,19 @@ class Generator {
       'ansible.builtin.meta': 'end_play',
       when: 'afd_arriving | length == 0',
     };
+    // R2T2-1: the target's hosts this run has, as Ansible counts them: without those a limit leaves
+    // out, and with those lost before this step, for which the work was not done.
+    const inRun: Out[] = [
+      {
+        name: `[${node.key}] target hosts of this run`,
+        'ansible.builtin.set_fact': {
+          afd_target_hosts:
+            "{{ query('ansible.builtin.inventory_hostnames', afd_target_pattern) | intersect(ansible_play_hosts_all) }}",
+        },
+        vars: { afd_target_pattern: target },
+      },
+      { name: `[${node.key}] target is here`, 'ansible.builtin.group_by': { key: here } },
+    ];
     const plays: Out[] = [
       {
         name: `${title}: arriving hosts`,
@@ -1298,6 +1318,7 @@ class Generator {
           vars: { flow_node_id: node.id, afd_arriving: arriving },
           tasks: [
             guard,
+            ...inRun,
             ...this.captures(node),
             { name: `[${node.key}] target done`, 'ansible.builtin.group_by': { key: done } },
           ],
@@ -1373,6 +1394,7 @@ class Generator {
                 },
               ]
             : []),
+          ...inRun,
           ...this.recordInputs(node),
           {
             block: [body, ...extra, ...this.captures(node), finished],
@@ -1419,7 +1441,7 @@ class Generator {
       {
         name: `[${node.key}] target matched no host`,
         'ansible.builtin.debug': {
-          msg: 'inventory_target {{ afd_target_pattern }} matched no host: every arriving host takes failed_hosts',
+          msg: "inventory_target {{ afd_target_pattern }} {{ 'has no host left in this run (a limit leaves them out, or they were lost)' if query('ansible.builtin.inventory_hostnames', afd_target_pattern) else 'matched no host' }}: every arriving host takes failed_hosts",
         },
         when: 'afd_target | length == 0',
         run_once: true,
@@ -1465,7 +1487,7 @@ class Generator {
       vars: {
         flow_node_id: node.id,
         afd_target_pattern: target,
-        afd_target: "{{ query('ansible.builtin.inventory_hostnames', afd_target_pattern) }}",
+        afd_target: `{{ hostvars[groups['${here}'] | first].afd_target_hosts if groups['${here}'] | default([]) else [] }}`,
         afd_target_done: `{{ groups['${done}'] | default([]) }}`,
         afd_target_failed: '{{ afd_target | difference(afd_target_done) }}',
       },

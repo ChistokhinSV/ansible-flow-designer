@@ -178,7 +178,7 @@ Everything Ansible Flow Designer does, in one list. New here? Start with [Tutori
   - A failure with no AWX path stays open, so the banner shows what AWX would fail on.
   - Survey questions and extra vars become flow inputs. Passwords, `$encrypted$` values and secret-looking names are imported by name only.
 - **Run on another target (`inventory_target`):** a task (or a subflow, whose inner steps inherit it) with `settings.inventory_target` runs its work once on that pattern instead of on the hosts that arrive. For example, drain traffic on `edge_switches,core_spines`, or update the load balancers in `{{ lb_group }}`.
-  - The arriving hosts leave together: `ok_hosts` when the target finished, `failed_hosts` when a target host failed. `max_fail_percentage` tolerates that share of the target. A pattern that matches no host also fails them.
+  - The arriving hosts leave together: `ok_hosts` when the target finished, `failed_hosts` when a target host failed. `max_fail_percentage` tolerates that share of the target. Only the target's hosts that the run includes count, so a limit does not fail the step. A pattern that matches no host, or none left in the run, also fails them.
   - The work gets `afd_arriving` (the arriving hosts) and reads upstream outputs from the first of them; its outputs come back from the first target host that finished.
   - Real-run and AWX confirmations name every target and its host count.
 - **Engine limits the validator reports:** `unreachable` and `unchanged` on role and task file nodes (Ansible gives no per-host signal for them), and a `timeout` port without `settings.timeout`.

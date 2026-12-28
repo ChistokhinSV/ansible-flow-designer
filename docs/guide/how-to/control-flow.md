@@ -75,5 +75,7 @@ A task, or a subflow (its inner steps inherit it), can run its work once on anot
 `{{ lb_group }}`.
 - The arriving hosts wait and leave together: `ok_hosts` when the target finished, `failed_hosts`
   when a target host failed (`max_fail_percentage` tolerates a share).
-- A pattern that matches no host fails them.
+- The step counts only the target's hosts that are in the run: hosts left out by a limit do not
+  fail it. When the pattern matches no host, or none of its hosts is left in the run, the arriving
+  hosts take `failed_hosts`, and the run says why.
 - Real-run and AWX confirmations name every target and its host count.

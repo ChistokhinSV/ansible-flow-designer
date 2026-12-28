@@ -61,14 +61,15 @@ The node compiles to three plays, all tagged `node_<ULID>` and carrying `flow_no
 2. `[key] Title` runs on the target pattern; Jinja such as `{{ lb_group }}` is filled in from the extra vars.
    - It ends at once (`meta: end_play`) when no host arrived.
    - `afd_arriving` lists the arriving hosts.
+   - A target host first records the target's hosts that this run includes, so the hosts a `--limit` leaves out are not counted.
    - Inputs that come from upstream outputs are read from the first arriving host (`hostvars[afd_arriving | first]`); `flow.*` inputs stay extra vars.
    - The binding runs in a block. Hosts that finish join `flow_<key>_target_done`. Unreachable module results and rescued hosts join `_target_failed`, or `_target_timeout` when the timeout port is enabled and the task timed out.
    - A playbook binding gets `afd_hosts` set to the target (or `afd_no_hosts` when nobody arrived), and a `: target done` play on the target collects the hosts still in the run.
 3. `[key] Title: route` runs on the arriving hosts:
    - outputs are copied from the first finished target host (`set_fact` of each output's root variable);
-   - they leave together through `ok_hosts`, or through `failed_hosts` (`timeout`) when the target matched no host, or when its unfinished share exceeds `max_fail_percentage` (with none set, when any target host did not finish);
+   - they leave together through `ok_hosts`, or through `failed_hosts` (`timeout`) when the target has no host in the run, or when its unfinished share exceeds `max_fail_percentage` (with none set, when any target host did not finish);
    - `always` takes every arriving host when it is enabled;
-   - debug messages name a target that matched nothing and the target hosts that did not finish.
+   - debug messages name a target that matched nothing or has no host left in the run, and the target hosts that did not finish.
 
 Arriving hosts never take `unreachable` or `unchanged` on such a node, and never take `timeout` with a playbook binding; codegen warns (`codegen-target-ports`). AWX play names map back to the node through the `: arriving hosts`, `: route` and `: target done` suffixes. Real-run and AWX confirmations name every target and its host count, which also feeds the production check. The audit log records the declared patterns and counts, never input values.
 
