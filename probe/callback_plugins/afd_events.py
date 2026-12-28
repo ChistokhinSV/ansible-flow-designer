@@ -738,6 +738,19 @@ def _text(value: object, known: _Known) -> str | None:
     return known.scrub(value)[:OUT_LIMIT]
 
 
+def _unlearned(result) -> bool:
+    """A skipped task says why when its `when` or an empty loop left it out. One without a reason
+    was skipped by the module itself; no_log hides the reason of a task with a condition."""
+
+    def silent(data: Mapping) -> bool:
+        items = data.get("results")
+        if isinstance(items, list):
+            return any(silent(item) for item in items if isinstance(item, Mapping))
+        return not any(k in data for k in ("skip_reason", "skipped_reason", "false_condition"))
+
+    return silent(result._result)
+
+
 class CallbackModule(CallbackBase):
     CALLBACK_VERSION = 2.0
     CALLBACK_TYPE = "notification"
@@ -965,6 +978,20 @@ class CallbackModule(CallbackBase):
         """AFD-509: a wait_for with nothing to wait for is a pause."""
         args = fields.get("args", getattr(task, "args", None))
         return isinstance(args, Mapping) and not (args.get("port") or args.get("path"))
+
+    def _ends(self, status: str, result) -> dict[str, object]:
+        """What Ansible does with a result beyond its host. `fatal`: the failure ends the play for
+        every host of it, and nothing is reported of the others ("limit": it does when more hosts
+        failed than max_fail_percentage lets, where a lost host does not count). `unchecked`: the check run skipped
+        the task (a command, a module that cannot check), not a condition of its author."""
+        task = result._task
+        if status in ("failed", "unreachable") and not getattr(task, "ignore_errors", None):
+            if getattr(task, "any_errors_fatal", None) or getattr(task, "run_once", None):
+                return {"fatal": True}
+            limit = getattr(self._play, "max_fail_percentage", None)
+            return {"fatal": "limit"} if status == "failed" and limit is not None else {}
+        check = bool(context and (getattr(context, "CLIARGS", None) or {}).get("check"))
+        return {"unchecked": True} if status == "skipped" and check and _unlearned(result) else {}
 
     def _where(self, fields: Mapping, result) -> dict[str, object]:
         """AFD-487, AFD-509: the machine the task worked on when that is not its host: `on`, by the
@@ -1228,6 +1255,7 @@ class CallbackModule(CallbackBase):
             "node": self._node,
             **self._step_of(result._task),
             **self._untold(result, bool(extra.get("item"))),
+            **self._ends(status, result),
         }
         if data.get("add_group"):
             event["group"] = data["add_group"]

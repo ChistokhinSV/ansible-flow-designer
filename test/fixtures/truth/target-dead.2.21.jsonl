@@ -1,0 +1,46 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "[apply] apply", "node": "01JW0000000000000000000001", "ts": 0.07}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000001", "ts": 0.1}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000001", "ts": 0.12}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000001", "ts": 0.14}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "changed": true, "rc": 0, "ts": 1.36}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "changed": true, "rc": 0, "ts": 1.43}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "changed": true, "rc": 0, "ts": 1.46}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_apply_ok_hosts", "ts": 1.64}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_apply_ok_hosts", "ts": 1.71}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_apply_ok_hosts", "ts": 1.81}
+{"event": "play", "name": "[undrain] undrain: arriving hosts", "node": "01JW0000000000000000000002", "ts": 1.81}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000002", "ts": 1.84}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000002", "ts": 1.89}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000002", "ts": 1.92}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[undrain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_arriving", "ts": 1.97}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[undrain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_arriving", "ts": 2.01}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[undrain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_arriving", "ts": 2.02}
+{"event": "play", "name": "[undrain] undrain", "node": "01JW0000000000000000000002", "ts": 2.04}
+{"event": "result", "status": "skipped", "host": "sw-edge-01", "task": "[undrain] no host arrived", "action": "ansible.builtin.meta", "node": "01JW0000000000000000000002", "ts": 2.08}
+{"event": "host", "host": "sw-edge-01", "node": "01JW0000000000000000000002", "ts": 2.08}
+{"event": "host", "host": "sw-edge-02", "node": "01JW0000000000000000000002", "ts": 2.1}
+{"event": "result", "status": "unreachable", "host": "sw-edge-01", "task": "[undrain] undrain", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "msg": "Task failed: Failed to connect to the host: Connection timed out", "changed": false, "out": {"msg": "Task failed: Failed to connect to the host: Connection timed out"}, "ts": 2.16}
+{"event": "result", "status": "ok", "host": "sw-edge-02", "task": "[undrain] undrain", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 3.01}
+{"event": "result", "status": "ok", "host": "sw-edge-01", "task": "[undrain] target done", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_target_failed", "ts": 3.29}
+{"event": "result", "status": "ok", "host": "sw-edge-02", "task": "[undrain] target done", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_target_done", "ts": 3.3}
+{"event": "play", "name": "[undrain] undrain: route", "node": "01JW0000000000000000000002", "ts": 3.32}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000002", "ts": 3.33}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[undrain] target matched no host", "action": "ansible.builtin.debug", "node": "01JW0000000000000000000002", "changed": false, "ts": 3.39}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[undrain] target hosts that did not finish", "action": "ansible.builtin.debug", "node": "01JW0000000000000000000002", "changed": false, "out": {"msg": "sw-edge-01"}, "ts": 3.5}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000002", "ts": 3.52}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000002", "ts": 3.54}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[undrain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000002", "changed": false, "ts": 3.62}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[undrain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000002", "changed": false, "ts": 3.64}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[undrain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000002", "changed": false, "ts": 3.68}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[undrain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_failed_hosts", "ts": 3.88}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[undrain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_failed_hosts", "ts": 3.88}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[undrain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_undrain_failed_hosts", "ts": 3.9}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 3.93}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[apply] unreachable", "action": "ansible.builtin.fail", "node": null, "changed": false, "ts": 4.05}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "[apply] unreachable", "action": "ansible.builtin.fail", "node": null, "changed": false, "ts": 4.06}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[apply] unreachable", "action": "ansible.builtin.fail", "node": null, "changed": false, "ts": 4.08}
+{"event": "result", "status": "failed", "host": "fw-03", "task": "[failed] Failed", "action": "ansible.builtin.fail", "node": null, "msg": "Ended at [failed] Failed (outcome: failed)", "changed": false, "out": {"msg": "Ended at [failed] Failed (outcome: failed)"}, "ignored": false, "ts": 4.2}
+{"event": "result", "status": "failed", "host": "fw-01", "task": "[failed] Failed", "action": "ansible.builtin.fail", "node": null, "msg": "Ended at [failed] Failed (outcome: failed)", "changed": false, "out": {"msg": "Ended at [failed] Failed (outcome: failed)"}, "ignored": false, "ts": 4.21}
+{"event": "result", "status": "failed", "host": "fw-02", "task": "[failed] Failed", "action": "ansible.builtin.fail", "node": null, "msg": "Ended at [failed] Failed (outcome: failed)", "changed": false, "out": {"msg": "Ended at [failed] Failed (outcome: failed)"}, "ignored": false, "ts": 4.26}
+{"event": "stats", "hosts": {"fw-01": {"ok": 5, "failures": 1, "unreachable": 0, "changed": 4, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 6, "failures": 1, "unreachable": 0, "changed": 4, "skipped": 2, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 5, "failures": 1, "unreachable": 0, "changed": 4, "skipped": 1, "rescued": 0, "ignored": 0}, "sw-edge-01": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 1}, "sw-edge-02": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 4.26}

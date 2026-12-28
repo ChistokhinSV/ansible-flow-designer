@@ -1,0 +1,23 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "[one] one", "node": "01JW0000000000000000000001", "ts": 0.03}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000001", "ts": 0.06}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000001", "ts": 0.08}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000001", "ts": 0.1}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[one] one", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "All items skipped"}, "ts": 2.55}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "[one] one", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "All items skipped"}, "ts": 3.07}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[one] one", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "All items skipped"}, "ts": 3.2}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 3.27}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 3.28}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 3.3}
+{"event": "play", "name": "[two] two", "node": "01JW0000000000000000000002", "ts": 3.31}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000002", "ts": 3.37}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000002", "ts": 3.39}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000002", "ts": 3.4}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[two] two", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "unchecked": true, "censored": true, "changed": false, "ts": 4.56}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "[two] two", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "unchecked": true, "censored": true, "changed": false, "ts": 4.61}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[two] two", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "unchecked": true, "censored": true, "changed": false, "ts": 4.75}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[two] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_two_ok_hosts", "ts": 4.84}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[two] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_two_ok_hosts", "ts": 4.84}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[two] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_two_ok_hosts", "ts": 4.86}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 4.87}
+{"event": "stats", "hosts": {"fw-01": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 2, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 2, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 2, "rescued": 0, "ignored": 0}}, "ts": 4.87}

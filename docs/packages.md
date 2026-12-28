@@ -754,6 +754,15 @@ const lines = hostOutcomes(doc, view.summary, {
 - `RunSummary.others` names the machines that are no hosts of the run and on which a task may have
   changed something (`delegate_to` a backup server; in a check, would change), each with its steps.
   They are in no count and have no outcome. The controller (`localhost`) is not among them.
+- What Ansible itself decides about a host is kept in optional fields, absent from older runs.
+  `dropped`: hosts it gave up on because of another host (`any_errors_fatal`, a `run_once` task
+  that failed, a failure percentage); they are `stopped` in their step. `targetFailed`: per step
+  with a target of its own, the target's hosts it failed on; they are `failed` at that step, also
+  when the flow handled it. `unchecked`: per step, the hosts a check skipped a task for (a command,
+  a module that cannot check); they are `went well`, never `not changed`, with an unknown effect.
+- A failure a playbook rescued or cleared itself is in no `failures`. A host lost at a task with
+  `ignore_unreachable` is in `unreachable` until a task on the host itself goes well again, and
+  `runVerdict` does not call such a run ok, whatever code Ansible ended with.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play
