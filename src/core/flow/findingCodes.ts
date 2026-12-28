@@ -20,6 +20,15 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A task keyword in impl.keywords that the flow models itself (register, tags, become, timeout, retries, until, notify, block) or that is no task keyword.',
     fix: 'Move it where the message says (impl.register, settings, a handler step, a subflow), or remove it.',
   },
+  'binding-field-ignored': {
+    meaning:
+      'impl (or undo, or subflow) holds a field nothing reads, such as when or become beside params: the step runs without it.',
+    fix: 'Move it where the message says: task keywords go in impl.keywords, become and tags in settings.',
+  },
+  'contract-field-ignored': {
+    meaning: 'An input or output holds a field the format does not have, so it does nothing.',
+    fix: 'Remove it, or use one of the fields the message lists.',
+  },
   'setting-ignored': {
     meaning:
       'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (delegate_to, run_once, when; an error, because the step would run otherwise than written), or a name settings does not have.',
@@ -80,10 +89,15 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A role or a task file (include_tasks) gives no signal for this port (e.g. unchanged).',
     fix: 'Bind a module instead, or do not use the port.',
   },
+  'playbook-port-unroutable': {
+    meaning:
+      'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs.',
+    fix: 'Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps.',
+  },
   'open-fail-port': {
     meaning:
       'A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run.',
-    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason.',
+    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason. On a playbook step only leave_open: its failed hosts cannot be routed.',
   },
   'decision-no-reason': {
     meaning: 'A port is left open on purpose without a reason.',
@@ -278,6 +292,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       "A step notifies a name that is no handler's key and no topic a handler of its level listens to.",
     fix: "Mark the step to notify Runs When Notified, add the name to a handler's topics, or fix the name.",
+  },
+  'generated-clash': {
+    meaning:
+      'Another flow in the same folder has the same key. Generated files are named by the key, so both write generated/<key>.yml and the flow saved last stands there.',
+    fix: 'Give one of the flows another key (set_flow), then generate its code again.',
   },
   'binding-file-missing': {
     meaning:

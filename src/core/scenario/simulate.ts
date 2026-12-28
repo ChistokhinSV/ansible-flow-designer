@@ -151,19 +151,40 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
     }
   };
 
+  /** R2T7-2: a host a playbook step failed is out of the run: no later play has it. */
+  const lost = new Set<string>();
+  const lose = (step: PlanStep, h: string, msg: string) => {
+    abort(step, [h], `[${keyOf(step)}] TODO`, () => msg);
+    lost.add(h);
+  };
+
   let aborted = false;
   // AFD-460: an end stopped the run: the plays after it take no host.
   let stoppedAll: RunSummary['stoppedAll'];
   for (const step of plan.steps) {
     if (stoppedAll) break;
-    const hosts = inv.hosts.filter((h) =>
+    const named = inv.hosts.filter((h) =>
       step.hosts.some((t) => ('start' in t ? start.includes(h) : of(t.group).has(h))),
     );
+    const hosts = named.filter((h) => !lost.has(h));
     if (hosts.length === 0) continue;
     for (const h of hosts) seen.add(h);
     const p = step.ports;
     switch (step.kind) {
       case 'task': {
+        if (step.playbook) {
+          const failing = new Set(
+            (['failed', 'timeout', 'unreachable'] as const)
+              .filter((o) => o === 'failed' || p[o])
+              .flatMap((o) => [...forced(step, o)]),
+          );
+          for (const h of hosts)
+            if (failing.has(h)) lose(step, h, step.todo);
+            else add(p.ok_hosts, h);
+          // Ansible ends the run when a play loses every host it names.
+          aborted = named.every((h) => failing.has(h)) && hosts.length === named.length;
+          break;
+        }
         if (step.serial && step.maxFail)
           needs.push({
             code: 'serial-max-fail',
@@ -198,12 +219,12 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         if (step.maxFail) {
           const { limit } = step.maxFail;
           const count = failedHere;
-          if (count * 100 > limit * hosts.length) {
+          if (count * 100 > limit * named.length) {
             abort(
               step,
               hosts,
               `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`,
-              () => `Flow stopped at [${keyOf(step)}]: ${count} of ${hosts.length} hosts failed`,
+              () => `Flow stopped at [${keyOf(step)}]: ${count} of ${named.length} hosts failed`,
             );
             aborted = true;
           }
@@ -280,7 +301,9 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         let timedOut = 0;
         for (const t of target) {
           seen.add(t);
-          if (!failing.has(t)) done.add(t);
+          if (lost.has(t)) continue;
+          if (step.playbook && failing.has(t)) lose(step, t, step.todo);
+          else if (!failing.has(t)) done.add(t);
           else {
             problem(step.attribute, t, {
               task: `[${keyOf(step)}] TODO`,
@@ -289,6 +312,10 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             });
             if (p.timeout && late.has(t)) timedOut++;
           }
+        }
+        if (step.playbook && target.length > 0 && target.every((t) => failing.has(t))) {
+          aborted = true;
+          break;
         }
         const missed = target.length - done.size;
         const failed =
@@ -300,6 +327,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             : p.failed_hosts
           : p.ok_hosts;
         for (const h of hosts) {
+          if (lost.has(h)) continue;
           add(group, h);
           if (p.always) add(p.always, h);
         }

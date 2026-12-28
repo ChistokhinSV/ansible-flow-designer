@@ -67,6 +67,19 @@ function withRunOnce(doc: FlowDocument, ...keys: string[]): FlowDocument {
   return copy;
 }
 
+/** A copy whose steps of these keys (or every nth step) run a playbook (R2T7-2). */
+function withPlaybook(doc: FlowDocument, ...keys: (string | number)[]): FlowDocument {
+  const copy = structuredClone(doc);
+  let i = 0;
+  for (const { node } of buildModel(copy).nodes.values())
+    if (
+      node.type === 'task' &&
+      (keys.includes(node.key) || (typeof keys[0] === 'number' && i++ % keys[0] === 0))
+    )
+      node.impl = { kind: 'playbook', ref: 'playbooks/site.yml' };
+  return copy;
+}
+
 /** A random scenario on any flow: its targets input gets the hosts, other inputs a value. */
 function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, string[]>): Run {
   const s = fuzzScenario(doc, seed);
@@ -154,6 +167,23 @@ export function simulateCases(fuzz = 60): Case[] {
       inputs: { devices: eight },
       force: { probe: { [port]: ['h03'] }, work: { timeout: ['h02'], failed: ['h05'] } },
     });
+  // R2T7-2: a host that fails inside a playbook is out of the run, whatever its ports are wired to.
+  add('playbook: failed hosts stop, the rest go on', withPlaybook(ports, 'work', 'br2'), {
+    inputs: { devices: eight },
+    force: {
+      probe: { unchanged: ['h05', 'h06'] },
+      work: { timeout: ['h02'], failed: ['h03'], unchanged: ['h04'] },
+      br2: { failed: ['h06'] },
+    },
+  });
+  add('playbook: every host fails, the run ends', withPlaybook(levels, 'gate'), {
+    inputs: { devices: ['h01', 'h02'] },
+    force: { gate: { failed: ['h01', 'h02'] } },
+  });
+  add('playbook: inside a subflow, nothing bubbles', withPlaybook(levels, 'prepare', 'gate'), {
+    inputs: { devices: FIVE },
+    force: { 'stage/prepare': { failed: ['h02'] }, gate: { failed: ['h03'] } },
+  });
   const target = load(TARGET);
   const lb = (force?: Run['force'], lb_group = 'lb'): Run => ({
     inputs: { devices: ['h01', 'h02'], lb_group },
@@ -168,6 +198,10 @@ export function simulateCases(fuzz = 60): Case[] {
     lb({ drain: { failed: ['lb-02'] } }),
   );
   add('target: the whole target fails', target, lb({ drain: { failed: ['lb-01', 'lb-02'] } }));
+  const book = withPlaybook(target, 'drain', 'quiesce');
+  add('target: a playbook fails on one', book, lb({ drain: { failed: ['lb-02'] } }));
+  add('target: a playbook fails on all', book, lb({ drain: { failed: ['lb-01', 'lb-02'] } }));
+  add('target: a playbook in a subflow', book, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
   add('target: no host matched', target, lb(undefined, 'no_such_group'));
   add('target: inherited, bubbles', target, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
   const files: [string, string, ((t: string) => string)?, Record<string, string[]>?][] = [
@@ -198,6 +232,12 @@ export function simulateCases(fuzz = 60): Case[] {
   for (let seed = 1; seed <= fuzz; seed++) {
     const doc = fuzzFlow(seed);
     add(`fuzz ${seed}`, doc, fuzzScenario(doc, seed));
+    if (seed % 3 === 0)
+      add(
+        `fuzz ${seed} with playbooks`,
+        withPlaybook(doc, 1 + (seed % 2)),
+        fuzzScenario(doc, seed),
+      );
   }
   return out;
 }

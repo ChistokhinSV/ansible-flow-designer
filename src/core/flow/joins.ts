@@ -130,6 +130,21 @@ export class FlowPaths {
     return this.model.levels.get(ROOT)?.nodes.find((n) => n?.type === 'start');
   }
 
+  /** The first step that does something (a task, an approval) behind these wires. */
+  workBehind(wires: Edge[]): FlowNode | undefined {
+    const seen = new Set<Ulid>();
+    const queue = [...wires];
+    for (let e = queue.shift(); e; e = queue.shift()) {
+      const at = this.enter(e.to.node);
+      if (!at || seen.has(at)) continue;
+      seen.add(at);
+      const node = this.node(at) as FlowNode;
+      if (!this.off(at) && ['task', 'subflow', 'approval'].includes(node.type)) return node;
+      queue.push(...this.onwards(at));
+    }
+    return undefined;
+  }
+
   /** The wires into a node, in document order. */
   into(id: Ulid): Edge[] {
     const level = this.model.levels.get(this.model.nodes.get(id)?.level ?? '');
@@ -524,6 +539,62 @@ export interface JoinProblem {
   wires: Edge[];
 }
 
+/** The steps whose work goes to an inventory_target: their own, or a subflow's around them. */
+function onTarget(model: FlowModel): Set<Ulid> {
+  const targets = new Set<Ulid>();
+  for (const [id, { node, level }] of model.nodes) {
+    if (node.subflow?.nodes?.length) continue;
+    for (let at: { node: FlowNode; level: string } | undefined = { node, level }; at; ) {
+      if (at.node.settings?.inventory_target?.trim()) targets.add(id);
+      at = at.level === ROOT ? undefined : model.nodes.get(at.level);
+    }
+  }
+  return targets;
+}
+
+/** R2T7-2: a step whose binding is a playbook (Ansible imports it whole). */
+export const runsPlaybook = (node: FlowNode | undefined): boolean =>
+  node?.impl?.kind === 'playbook' && !!node.impl.ref && !node.subflow?.nodes?.length;
+
+/** Whether a port of a step can carry hosts, by what the generated code does. */
+export function portCarries(model: FlowModel): (node: FlowNode, port: string) => boolean {
+  return routable(onTarget(model));
+}
+
+/** R2T7-2: a port of a playbook step that never carries a host, with what waits behind it. */
+export interface DeadPort {
+  node: FlowNode;
+  port: string;
+  /** The wires it leads to, also where it leaves its subflow. */
+  wires: Edge[];
+  /** A step behind those wires: it never runs for these hosts. */
+  behind?: FlowNode;
+}
+
+/**
+ * The wired ports of playbook steps no host ever takes: a host that fails or is lost inside a
+ * playbook is out of the run, and Ansible does not say which hosts it changed.
+ */
+export function deadPlaybookPorts(model: FlowModel): DeadPort[] {
+  const steps = [...model.nodes.values()]
+    .map((e) => e.node)
+    .filter((n) => runsPlaybook(n) && !disabledBy(model, n.id));
+  if (steps.length === 0) return [];
+  const can = portCarries(model);
+  const paths = new FlowPaths(model);
+  const out: DeadPort[] = [];
+  for (const node of steps)
+    for (const { name: port, direction } of portsFor(node)) {
+      // `cancelled` was never built for any step, and has a problem of its own.
+      if (direction !== 'out' || port === 'cancelled' || can(node, port)) continue;
+      const wires = paths.wires(node.id, port);
+      if (wires.length === 0) continue;
+      const behind = paths.workBehind(wires);
+      out.push({ node, port, wires, ...(behind ? { behind } : {}) });
+    }
+  return out;
+}
+
 /** A port the binding of a step can never send hosts to, by what the generated code does. */
 function routable(targets: ReadonlySet<Ulid>) {
   return (node: FlowNode, port: string): boolean => {
@@ -579,15 +650,7 @@ export function joinProblems(model: FlowModel): JoinProblem[] {
     .map((e) => e.node)
     .filter((n) => n.type === 'join' && n.join_mode !== 'any' && !disabledBy(model, n.id));
   if (joins.length === 0) return [];
-  const targets = new Set<Ulid>();
-  for (const [id, { node, level }] of model.nodes) {
-    if (node.subflow?.nodes?.length) continue;
-    for (let at: { node: FlowNode; level: string } | undefined = { node, level }; at; ) {
-      if (at.node.settings?.inventory_target?.trim()) targets.add(id);
-      at = at.level === ROOT ? undefined : model.nodes.get(at.level);
-    }
-  }
-  const can = routable(targets);
+  const can = portCarries(model);
   const paths = new FlowPaths(model, can);
   const live = liveWires(paths, (id) => paths.needs(id));
   const out: JoinProblem[] = [];

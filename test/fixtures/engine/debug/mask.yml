@@ -50,6 +50,7 @@
   vars:
     flow_node_id: n-check
     step_input_vlan: 120
+    shadowed: plain
     step_input_secret_password: "{{ db_password }}"
   tasks:
     - name: "[check] noop"

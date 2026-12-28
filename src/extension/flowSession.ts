@@ -62,6 +62,8 @@ import { parseYaml, type YamlFile } from '../core/yaml/parse';
 import { YamlEditError } from '../core/yaml/transaction';
 import { autoPositions, type LayoutDirection, layoutLevel, shownLayout } from '../node/autoLayout';
 import { checkBindings } from '../node/catalog/bindingCheck';
+import { notAsChosen } from '../node/flowMerge';
+import { sameKeyFindings } from '../node/flowSiblings';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
 import { sharedFindings } from '../node/sharedRefs';
@@ -362,6 +364,10 @@ export class FlowSession implements vscode.Disposable {
         ...libraryFindings(parsed.doc, this.libraryFor(parsed.doc)),
         // AFD-291: files steps read from the repository.
         ...repoFileFindings(parsed.doc, folder?.uri.fsPath),
+        // R2T7-6: another flow here that writes the same generated files.
+        ...(this.uri.scheme === 'file'
+          ? sameKeyFindings(this.uri.fsPath, parsed.doc.flow?.key)
+          : []),
         // AFD-340: an input default that hides the inventory's value.
         ...(this.vars?.index ? repoFindings(model, this.vars.index) : []),
       ];
@@ -826,6 +832,9 @@ export class FlowSession implements vscode.Disposable {
     // AFD-320: a past version (History) reads only; the designer hides the rest, this refuses it.
     const past = pastOf(this.document.uri);
     if (past && !pastAllows(m.type)) throw new Error(VIEWER_REFUSAL);
+    // R2T7-5: messages are handled side by side: a button pressed right after an edit or a merge
+    // choice acted on the file without it.
+    if (ACTS_ON_FILE.has(m.type)) await this.commands;
     switch (m.type) {
       case 'ready':
         this.readyPanels.add(panel);
@@ -1894,30 +1903,62 @@ export class FlowSession implements vscode.Disposable {
     return this.merge ? mergeView(this.merge, this.document.getText()).view : undefined;
   }
 
+  /** After the commands and choices before it (R2T7-5: Finish staged a file without the choice). */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.commands.then(work);
+    this.commands = next.catch(() => undefined);
+    return next;
+  }
+
   /** AFD-283: Mine or Theirs for one conflict; the file follows. */
-  async chooseMerge(id: string, side: MergeSide): Promise<void> {
-    if (!this.merge) return;
-    choose(this.merge, id, side);
-    await this.applyMerge();
+  chooseMerge(id: string, side: MergeSide): Promise<void> {
+    return this.inTurn(async () => {
+      if (!this.merge) return;
+      choose(this.merge, id, side);
+      await this.applyMerge();
+    });
   }
 
   /** AFD-283: Finish merge: saved, the waiting state gone, the file added to git's index. */
-  async finishMerge(): Promise<boolean> {
+  finishMerge(): Promise<boolean> {
+    return this.inTurn(() => this.finishNow());
+  }
+
+  private async finishNow(): Promise<boolean> {
     if (!this.merge) return false;
     const w = this.merge;
-    this.merge = undefined;
-    if (this.document.isDirty) await this.document.save();
-    this.broadcast({ type: 'mergeConflicts', merge: null });
+    const stay = (why: string) => {
+      void vscode.window.showErrorMessage(`The merge is not finished: ${why}`);
+      return false;
+    };
+    // The same as at a choice, for a note drawn before the file said something else.
+    const other = notAsChosen(w.state, this.document.getText());
+    if (other.length)
+      return stay(
+        `the flow does not have the side you chose for ${other.join(', ')} (an undo, or an edit). Choose Mine or Theirs again, then Finish merge`,
+      );
+    // Git stages the file on disk, and VS Code can still call a flow clean that has a new edit.
+    for (let i = 0; !(await this.onDisk()); i++) {
+      if (i === 3) return stay('the flow could not be saved');
+      await this.document.save();
+    }
     try {
       await finish(w);
     } catch (e) {
-      void vscode.window.showErrorMessage(`git add failed: ${(e as Error).message}`);
-      return false;
+      return stay(`git add failed: ${(e as Error).message}`);
     }
+    this.merge = undefined;
+    this.broadcast({ type: 'mergeConflicts', merge: null });
     void vscode.window.showInformationMessage(
       `${w.file} is merged (git add); commit to finish the merge.`,
     );
     return true;
+  }
+
+  /** The file holds the text shown here. */
+  private async onDisk(): Promise<boolean> {
+    const bytes = await vscode.workspace.fs.readFile(this.uri);
+    return new TextDecoder().decode(bytes) === this.document.getText();
   }
 
   /** AFD-283: tells a panel (or every panel) about the merge git left for this flow, if any. */
@@ -1963,6 +2004,28 @@ export class FlowSession implements vscode.Disposable {
     this.panels.clear();
   }
 }
+
+/** Messages of buttons that save, run, generate, send or stage the flow as its file says. */
+const ACTS_ON_FILE: ReadonlySet<WebviewMessage['type']> = new Set<WebviewMessage['type']>([
+  'run',
+  'runPartial',
+  'launchCheck',
+  'launchRun',
+  'launchServer',
+  'launchAwx',
+  'launchRunner',
+  'debugRunner',
+  'runScenarios',
+  'saveToLibrary',
+  'validate',
+  'generate',
+  'peekCode',
+  'handEdit',
+  'driftAction',
+  'export',
+  'completeIds',
+  'initFlow',
+]);
 
 /** No YAML content yet: whitespace or comments only. */
 function isEmptyFile(file: YamlFile): boolean {

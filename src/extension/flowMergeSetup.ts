@@ -1,10 +1,16 @@
 // AFD-283: Ansible Flow: Set Up Flow Merging in Repository. Puts the merge driver into the
 // repository (.afd/afd-merge.js, to commit), tells git which files it merges (.gitattributes, to
-// commit) and sets this clone's git to call it (git settings are per clone: others run the same
-// two `git config` lines, which the message gives).
+// commit) and sets this clone's git to call it (git settings are per clone: others run the command
+// too, or the two `git config` lines of the guide).
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
-import { MERGE_DRIVER, withMergeAttributes } from '../node/flowMerge';
+import {
+  MERGE_DRIVER,
+  MERGE_NODE,
+  mergeDriverProblem,
+  renewMergeDriver,
+  withMergeAttributes,
+} from '../node/flowMerge';
 
 const git = (cwd: string, args: string[]) =>
   new Promise<void>((done, fail) =>
@@ -20,11 +26,19 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     void vscode.window.showErrorMessage('Open a folder to set up flow merging in');
     return;
   }
-  await vscode.workspace.fs.copy(
-    vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js'),
-    vscode.Uri.joinPath(folder.uri, '.afd', 'afd-merge.js'),
-    { overwrite: true },
-  );
+  const script = vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js');
+  // R2T7-4: a driver git cannot run loses the other side's changes; nothing is set up then.
+  const problem = await mergeDriverProblem(script.fsPath);
+  if (problem) {
+    const renewed = await renewMergeDriver(folder.uri.fsPath);
+    void vscode.window.showErrorMessage(
+      `Flow merging is not set up: ${problem}. Git runs the merge with Node.js ${MERGE_NODE} or later: install it, restart VS Code and set up again. Until then git merges flows as text here${renewed ? ' (the older setting of this clone now does so too)' : ''}.`,
+    );
+    return;
+  }
+  await vscode.workspace.fs.copy(script, vscode.Uri.joinPath(folder.uri, '.afd', 'afd-merge.js'), {
+    overwrite: true,
+  });
   const attributes = vscode.Uri.joinPath(folder.uri, '.gitattributes');
   const before = await vscode.workspace.fs.readFile(attributes).then(
     (b) => new TextDecoder().decode(b),
@@ -44,6 +58,13 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     return;
   }
   void vscode.window.showInformationMessage(
-    `Flows now merge by their steps in this clone. Commit .afd/afd-merge.js and .gitattributes; each other clone runs once: git config merge.ansible-flow.driver "${MERGE_DRIVER}"`,
+    `Flows now merge by their steps in this clone. Commit .afd/afd-merge.js and .gitattributes; in each other clone run Set Up Flow Merging once. A clone without it merges flows as text.`,
   );
+}
+
+/** At the start: clones set up with the older driver line get the one that never drops a side. */
+export async function renewFlowMerging(): Promise<void> {
+  if (!vscode.workspace.isTrusted) return;
+  for (const f of vscode.workspace.workspaceFolders ?? [])
+    if (f.uri.scheme === 'file') await renewMergeDriver(f.uri.fsPath);
 }

@@ -144,6 +144,8 @@ export type PlanStep =
       todo: string;
       /** max_fail_percentage: the limit, against the hosts this step fails (AFD-144). */
       maxFail?: { limit: number };
+      /** R2T7-2: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
+      playbook?: true;
       once?: RunOnce;
     })
   | (StepBase & { kind: 'decision' })
@@ -166,6 +168,7 @@ export type PlanStep =
       pattern: string;
       todo: string;
       maxFail?: number;
+      playbook?: true;
       once?: RunOnce;
     });
 

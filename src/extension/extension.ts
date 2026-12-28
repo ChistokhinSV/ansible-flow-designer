@@ -18,6 +18,7 @@ import { environmentFor } from './env/environment';
 import { registerExport } from './export';
 import { Feedback, registerFeedback } from './feedback';
 import { registerFlowCopies } from './flowCopies';
+import { renewFlowMerging } from './flowMergeSetup';
 import { registerFlowsView } from './flowsView';
 import { registerGeneratedPreview } from './handEdits';
 import { registerHelp } from './help';
@@ -53,6 +54,8 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     host.storage.fsPath,
     vscode.workspace.getConfiguration('afd').get<number>('runs.keep', KEEP_RUNS),
   ).catch(() => undefined);
+  // R2T7-4: a clone's older merge setting kept only our version where Node.js is missing.
+  if (!host.testMode) void renewFlowMerging().catch(() => undefined);
 
   // AFD-19: Copilot's flow tools see the workspace's flows; edits are one undo step each.
   const flowIO = hostFlowIO({

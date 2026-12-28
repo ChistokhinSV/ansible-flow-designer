@@ -11,6 +11,9 @@
 # - `hostvars` with a host chosen at run time checks that path on every host of the inventory;
 #   `hostvars` or `vars` with no path checks every variable.
 # - A value that is a template (a raw inventory or play variable) is checked by what it reads.
+# - A `vars` lookup reads the variable it names (a variable's own template may run one). A lookup
+#   or a file (`include`) chosen at run time may read any variable.
+# - What cannot be followed to its end (a chain of templates too long) is masked, never shown.
 # - Magic variables (groups, inventory_hostname, ...) hold names and settings, not secrets.
 # Only raw values are read here (variable_manager.get_vars): nothing is rendered, no lookup runs.
 from __future__ import annotations
@@ -23,7 +26,8 @@ from .mask import Masker, _is_hostvars
 
 DYN = object()  # a part of a path chosen at run time
 DEPTH = 40
-TEMPLATE_DEPTH = 8
+TEMPLATE_DEPTH = 20
+LOOKUPS = ("lookup", "query", "q")
 # `hostvars[<a host chosen at run time>]` is checked on every host up to this many.
 MAX_HOSTS = 300
 # Roots read as the variables of a host.
@@ -71,6 +75,24 @@ def _chain(node) -> tuple[str, list] | None:
             return None
 
 
+def _lookup_reads(node) -> list[tuple[str, list]]:
+    """What a `lookup(...)` call reads by name: its terms for `vars`, any variable for a lookup
+    chosen at run time, nothing for another one (they are blocked, or read what is given to them)."""
+    from jinja2 import nodes
+
+    plugin = _constant(node.args[0]) if node.args else DYN
+    if plugin is DYN or node.dyn_args is not None:
+        return [("vars", [DYN])]
+    if str(plugin).rsplit(".", 1)[-1] != "vars":
+        return []
+    reads: list[tuple[str, list]] = []
+    for arg in node.args[1:]:
+        names = arg.items if isinstance(arg, (nodes.List, nodes.Tuple)) else [arg]
+        for name in (_constant(n) for n in names):
+            reads.append(("vars", [DYN]) if name is DYN else (str(name), []))
+    return reads
+
+
 def references(ast) -> tuple[list[tuple[str, list]], list[str]]:
     """Every variable an AST reads, as (root, keys), and the string constants that are templates."""
     from jinja2 import nodes
@@ -79,6 +101,17 @@ def references(ast) -> tuple[list[tuple[str, list]], list[str]]:
     texts: list[str] = []
 
     def visit(node) -> None:
+        if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
+            if node.node.name in LOOKUPS:
+                refs.extend(_lookup_reads(node))
+                for child in node.iter_child_nodes():
+                    if child is not node.node:
+                        visit(child)
+                return
+        elif isinstance(node, nodes.Name) and node.name in LOOKUPS:
+            refs.append(("vars", [DYN]))  # the function itself, called under another name
+        elif isinstance(node, (nodes.Include, nodes.Import, nodes.FromImport, nodes.Extends)):
+            refs.append(("vars", [DYN]))
         if isinstance(node, (nodes.Getattr, nodes.Getitem, nodes.Name)):
             chain = _chain(node)
             if chain is not None:
@@ -105,7 +138,8 @@ def references(ast) -> tuple[list[tuple[str, list]], list[str]]:
 
 
 class Taint:
-    """What a host's expression reads, checked against the masking. One per pause and host."""
+    """What a host's expression reads, checked against the masking. One per pause and host:
+    each question starts anew (`expression`, `template`), nothing of the one before is kept."""
 
     def __init__(
         self,
@@ -117,6 +151,8 @@ class Taint:
         *,
         nolog: set[str] | None = None,
         secret: set[str] | None = None,
+        hostvars: Callable[[str], Mapping | None] | None = None,
+        scoped: bool = False,
     ) -> None:
         self.masker = masker
         self.environment = environment
@@ -125,6 +161,12 @@ class Taint:
         self.host = host
         self.nolog = nolog or set()
         self.secret = secret or set()
+        # `hostvars[h]` holds the host's own variables, without the play's: a name both have is
+        # another value there. `scoped`: this Taint reads templates inside a `hostvars[host]`.
+        self.hostvars = hostvars or variables
+        self.scoped = scoped
+        # The templates met so far by the question being answered: a cycle ends, and none is read
+        # twice. Never kept for the next question: what it met would read as "not masked".
         self._templates: set[str] = set()
 
     # ---- entry points ----------------------------------------------------------------------
@@ -132,17 +174,19 @@ class Taint:
         """Why the result of `expr` (no braces) is masked whole, or None."""
         return self.template("{{ " + expr + " }}")
 
-    def template(self, text: str, depth: int = 0) -> str | None:
+    def template(self, text: str) -> str | None:
         """Why the rendering of `text` is masked whole, or None. An AST that does not parse reads
         nothing here (the render fails on its own)."""
-        if depth > TEMPLATE_DEPTH:
-            return None
+        self._templates = set()
+        return self._reads(text, 0)
+
+    def _reads(self, text: str, depth: int) -> str | None:
         try:
             ast = self.environment.parse(text)
         except Exception:  # noqa: BLE001
             return None
         refs, texts = references(ast)
-        own = self.variables(self.host) or {}
+        own = (self.hostvars if self.scoped else self.variables)(self.host) or {}
         for root, keys in refs:
             why = self._root(own, root, keys, depth)
             if why:
@@ -164,15 +208,16 @@ class Taint:
     def _hostvars(self, keys: list, depth: int) -> str | None:
         first = keys[0] if keys else DYN
         known = self.inventory_hosts()
-        if first is not DYN and str(first) in known:
+        # localhost is there without the inventory naming it.
+        if first is not DYN and (str(first) in known or self.hostvars(str(first)) is not None):
             hosts, rest = [str(first)], keys[1:]
         else:
             # A host chosen at run time, or no host at all (`hostvars | dict2items`, `.values()`).
             if len(known) > MAX_HOSTS:
                 raise TooMany
-            hosts, rest = known, (keys[1:] if keys else [])
+            hosts, rest = [*known, "localhost"], (keys[1:] if keys else [])
         for h in hosts:
-            hv = self.variables(h)
+            hv = self.hostvars(h)
             if hv is None:
                 continue
             why = self._in_vars(hv, rest, depth, host=h, whole=True)
@@ -206,8 +251,8 @@ class Taint:
     def _variable(
         self, name: str, value: object, keys: list, depth: int, host: str | None
     ) -> str | None:
-        if name in MAGIC and name not in ROOTS:
-            return None
+        if name in MAGIC and name not in ROOTS and name != "environment":
+            return None  # `environment` is a play's keyword: as a variable it is a person's own
         if name in ROOTS:
             return None  # the lazy objects themselves (2.19's `vars` is every variable again)
         if name in self.nolog:
@@ -244,7 +289,7 @@ class Taint:
         """A masked part anywhere inside `value`, or a template there that reads one; a
         secret-looking name only when nothing stronger is found."""
         if level > DEPTH:
-            return None
+            return "name"  # too deep to look at: not shown
         weak = None
         parts: list[tuple[str, object]] = []
         if isinstance(value, Mapping):
@@ -255,6 +300,8 @@ class Taint:
             parts = [("", v) for v in value]
         elif isinstance(value, str):
             text = str.__str__(value)
+            if text.startswith("#jinja2:"):
+                return "name"  # its own delimiters: not read here
             if "{{" in text or "{%" in text:
                 return self._text(text, depth + 1, host)
             return None
@@ -267,12 +314,14 @@ class Taint:
 
     def _text(self, text: str, depth: int, host: str | None = None) -> str | None:
         """A template inside a value: what it reads, as the host that has it."""
-        key = f"{host or self.host}\0{text}"
-        if key in self._templates or depth > TEMPLATE_DEPTH:
-            return None
+        key = f"{'h' if host or self.scoped else 'p'}\0{host or self.host}\0{text}"
+        if key in self._templates:
+            return None  # its reader above, or an earlier part of this question, answers for it
+        if depth > TEMPLATE_DEPTH:
+            return "name"
         self._templates.add(key)
-        if host is None or host == self.host:
-            return self.template(text, depth)
+        if host is None:
+            return self._reads(text, depth)
         other = Taint(
             self.masker,
             self.environment,
@@ -281,9 +330,11 @@ class Taint:
             host,
             nolog=self.nolog,
             secret=self.secret,
+            hostvars=self.hostvars,
+            scoped=True,
         )
         other._templates = self._templates
-        return other.template(text, depth)
+        return other._reads(text, depth)
 
 
 def mask_blocks(

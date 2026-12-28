@@ -319,7 +319,7 @@ class Masker:
         if why:
             return Masked(why)
         if depth > DEPTH:
-            return value
+            return Masked("name")  # too deep to look at: not shown
         if isinstance(value, Mapping) and not _is_hostvars(value):
             return {k: self.mask(str(k), v, depth + 1) for k, v in value.items()}
         if isinstance(value, (list, tuple)):

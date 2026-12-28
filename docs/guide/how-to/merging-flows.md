@@ -20,15 +20,18 @@ Run **Ansible Flow: Set Up Flow Merging in Repository** once in the repository. 
 - and sets this clone's git to use it.
 
 Commit `.afd/afd-merge.js` and `.gitattributes`. Git keeps the driver setting per clone, so each
-person (and each CI machine that merges) runs once:
+person runs the command once in their clone. Where there is no VS Code (a CI machine that merges),
+set it with git, in one line:
 
 ```bash
-git config merge.ansible-flow.name "Ansible Flow Designer flow merge"
-git config merge.ansible-flow.driver "node .afd/afd-merge.js %O %A %B %P"
+git config merge.ansible-flow.driver 'node .afd/afd-merge.js 2>/dev/null; if test $? = 2; then node .afd/afd-merge.js %O %A %B %P; else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2; git merge-file -L ours -L base -L theirs %A %O %B; fi'
 ```
 
-Node.js 22 or later must be on the path. A clone without the setting merges flows as text, as
-before.
+Node.js 22 or later must be on the path git sees. Without it, setup says so and sets nothing. A
+clone without the setting merges flows as text, as before, with markers where both sides changed a
+line. So does a clone that is set up and has lost Node.js, or is on a branch without
+`.afd/afd-merge.js`. An older setting kept only your version there: the designer replaces it when
+it starts with the repository open.
 
 ## What merges by itself
 
@@ -61,7 +64,8 @@ both versions, and on which line.
 Open the flow: a **Merge** note above the canvas lists each conflict with **Mine** and **Theirs**.
 Picking one changes the flow at once (one undo step each), and a conflict on a step shows the step
 when you click its name. A choice can be changed back. When all is as it should be, **Finish
-merge** marks the file as merged (`git add`); commit to finish the merge.
+merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
+stops and says so when the flow does not have a side you chose, for example after an undo.
 
 The three versions wait in the repository's git folder (`.git/afd-merge/`), never in the work
 tree. A merged flow that breaks a rule neither side broke is also left for you, with the rule

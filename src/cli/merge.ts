@@ -3,7 +3,9 @@
 //   *.flow.yaml merge=ansible-flow
 // and in the clone's git settings
 //   git config merge.ansible-flow.name "Ansible Flow Designer flow merge"
-//   git config merge.ansible-flow.driver "node .afd/afd-merge.js %O %A %B %P"
+//   git config merge.ansible-flow.driver '...node .afd/afd-merge.js %O %A %B %P...'
+// (MERGE_DRIVER: it merges as text where this script cannot run, and calls it without arguments to
+// know: exit 2, so keep that code for this alone).
 // git calls it with the common version, ours (where the result goes), theirs and the file's path.
 // Exit 0: merged. Exit 1: the file is left for a person, with no text markers: a flow the
 // designer opens, saying what to choose. A file that is not a flow is merged as text by git.
@@ -16,7 +18,7 @@ const [basePath, oursPath, theirsPath, named] = process.argv.slice(2);
 if (!basePath || !oursPath || !theirsPath) {
   console.error('Usage: afd-merge.js <base> <ours> <theirs> [<path in the repository>]');
   console.error(
-    'A git merge driver: git config merge.ansible-flow.driver "node .afd/afd-merge.js %O %A %B %P"',
+    'A git merge driver: set it up with Ansible Flow: Set Up Flow Merging in Repository',
   );
   process.exit(2);
 }
@@ -24,7 +26,14 @@ if (!basePath || !oursPath || !theirsPath) {
 const file = named ?? oursPath;
 const read = (p: string) => readFileSync(p, 'utf8');
 const [base, ours, theirs] = [read(basePath), read(oursPath), read(theirsPath)];
-const merged = mergeFlowTexts(base, ours, theirs);
+const merged = (() => {
+  try {
+    return mergeFlowTexts(base, ours, theirs);
+  } catch (e) {
+    // R2T7-4: a fault here must not leave our version alone, as if there were nothing to merge.
+    return { kind: 'not-flows' as const, why: (e as Error).message };
+  }
+})();
 
 if (merged.kind === 'not-flows') {
   // What git would have done: the text, with markers where both sides changed a line.

@@ -1,5 +1,6 @@
 // What clicking a port offers (04 §3, mockup 07): suggestions for an open port by its kind, edit
 // actions for a connected one. Pure, so the canvas menu and the inspector list the same items.
+import { portCarries, runsPlaybook } from './joins';
 import type { FlowModel } from './model';
 import { findRollback, isRollback, PATTERNS, type PatternId, patternFits } from './patterns';
 import { isFailPort, legalPorts, mainOutputs, portDirection } from './ports';
@@ -122,8 +123,11 @@ export function portMenu(model: FlowModel, ref: PortRef): PortMenu | undefined {
   }
 
   if (isFailPort(ref.port)) {
-    items.push(...failSuggestions(model, node, ref.port, level));
-    items.push({ kind: 'pick', label: 'Connect to Another Node…', mode: 'to' });
+    // R2T7-2: a playbook step's failed hosts stop in it, so a wire here would lead nobody on.
+    if (!runsPlaybook(node) || portCarries(model)(node, ref.port)) {
+      items.push(...failSuggestions(model, node, ref.port, level));
+      items.push({ kind: 'pick', label: 'Connect to Another Node…', mode: 'to' });
+    }
     if (decided) {
       items.push({ kind: 'decide', label: 'Edit Reason…' }, { kind: 'reopen', label: 'Reopen' });
     } else if (legal.enabled) {

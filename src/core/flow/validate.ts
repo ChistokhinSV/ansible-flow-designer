@@ -15,8 +15,15 @@ import { factSetter, factSource, setFactNames } from './facts';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
-import { joinProblems } from './joins';
-import { BARE_PARAMS, keywordReads, SETTINGS, strayPlace } from './keywords';
+import { deadPlaybookPorts, joinProblems, portCarries, runsPlaybook } from './joins';
+import {
+  BARE_PARAMS,
+  BINDING_FIELDS,
+  bindingPlace,
+  keywordReads,
+  SETTINGS,
+  strayPlace,
+} from './keywords';
 import { endsTheRun, runsHiddenTasks } from './lastHosts';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
@@ -38,7 +45,7 @@ import type { SchemaIssue } from './schema';
 import { scriptCheck } from './script';
 import { oncePerPart, planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
-import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
+import type { Contract, FlowDocument, FlowNode, PortRef, Ulid } from './types';
 import { comparesWholeResult } from './until';
 import { varNameProblem, varNameWarning } from './varNames';
 
@@ -166,11 +173,13 @@ export function validateFlow(
   checkRunEnd(model, add);
   checkSecretsCarried(model, add);
   checkFailLimit(model, add);
+  checkPlaybookPorts(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
   checkFlowOutputs(model, add);
 
+  const carries = portCarries(model);
   for (const open of openFailPorts(model)) {
     const entry = model.nodes.get(open.node);
     // AFD-211: a step that ignores its errors fails only where Ansible will not ignore them (an
@@ -182,7 +191,10 @@ export function validateFlow(
       // AFD-72: what happens to the hosts, and the two ways out, in plain words.
       message: quiet
         ? `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go; the step ignores errors (ignore_errors or failed_when: false), so only an undefined variable or a module that cannot run fails its hosts`
-        : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
+        : runsPlaybook(entry?.node) && !carries(entry?.node as FlowNode, open.port)
+          ? // R2T7-2: wiring it would change nothing.
+            `Open fail port: ${label(entry?.node)} · ${open.port} of a playbook step: a host that fails inside the playbook stops there and fails the run, and no wire can send it on. Accept… to keep it, or bind a role or modules to handle the failure`
+          : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
       path: entry?.path ?? [],
       node: open.node,
       port: open.port,
@@ -250,6 +262,27 @@ export function validateFlow(
       )
     : findings;
   return { model, findings: kept };
+}
+
+/** R2T7-2: a playbook step's hosts leave by ok_hosts only, so what other wires lead to never runs. */
+function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, port, behind } of deadPlaybookPorts(model)) {
+    const why =
+      port === 'unchanged'
+        ? 'Ansible does not say which hosts a playbook changed, so every host that finishes leaves by ok_hosts'
+        : port === 'timeout'
+          ? 'Ansible has no timeout for a whole playbook'
+          : 'a host that fails inside it stops there, and only hosts that finish go on, by ok_hosts';
+    add({
+      code: 'playbook-port-unroutable',
+      // A recovery that never runs is worse than none: the flow promises it.
+      severity: behind && port !== 'unchanged' ? 'error' : 'warning',
+      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
+      path: model.nodes.get(node.id)?.path ?? [],
+      node: node.id,
+      port,
+    });
+  }
 }
 
 /**
@@ -798,6 +831,73 @@ function checkEnginePorts(
 /** Ansible's modules that run what they are given, for as long as it takes. */
 const RUNS_COMMAND =
   /^((ansible\.(builtin|legacy)\.)?(command|shell|raw|script|expect)|ansible\.windows\.win_(command|shell)|win_(command|shell))$/;
+
+const BINDINGS: [part: 'impl' | 'undo' | 'subflow', fields: readonly string[]][] = [
+  ['impl', BINDING_FIELDS],
+  ['undo', BINDING_FIELDS],
+  ['subflow', ['nodes', 'edges', 'annotations', 'layout', 'boundary']],
+];
+
+/** R2T7-3: fields of a binding nothing reads: a guard lost this way changes what runs, and where. */
+function checkBindingFields(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+  for (const [part, fields] of BINDINGS) {
+    const binding = node[part] as unknown;
+    if (!binding || typeof binding !== 'object' || Array.isArray(binding)) continue;
+    for (const key of Object.keys(binding)) {
+      if (fields.includes(key)) continue;
+      const found = bindingPlace(key, part);
+      const place =
+        part === 'subflow' && found?.startsWith('impl.')
+          ? `${found} of the steps it is meant for`
+          : found;
+      add({
+        code: 'binding-field-ignored',
+        severity: place && key !== 'name' ? 'error' : 'warning',
+        message: place
+          ? `${label(node)}: ${part}.${key} is not read, so the step runs without it. Use ${place}`
+          : `${label(node)}: ${part} has no field "${key}", so it does nothing`,
+        path: [...path, part, key],
+        node: node.id,
+        subject: `${part}.${key}`,
+      });
+    }
+  }
+}
+
+/** R2T7-3: the same for inputs and outputs, where an unknown field only does nothing. */
+function checkContractFields(
+  owner: string,
+  of: { inputs?: Contract; outputs?: Contract } | undefined,
+  path: Path,
+  node: Ulid | undefined,
+  add: (f: Finding) => void,
+): void {
+  for (const side of ['inputs', 'outputs'] as const)
+    for (const [name, field] of Object.entries(of?.[side] ?? {})) {
+      if (!field || typeof field !== 'object' || Array.isArray(field)) continue;
+      for (const key of Object.keys(field))
+        if (!CONTRACT_FIELDS.includes(key))
+          add({
+            code: 'contract-field-ignored',
+            severity: 'warning',
+            message: `${owner}: ${side}.${name} has no field "${key}", so it does nothing. It takes ${CONTRACT_FIELDS.join(', ')}`,
+            path: [...path, side, name, key],
+            ...(node ? { node } : {}),
+            subject: `${side}.${name}.${key}`,
+          });
+    }
+}
+
+const CONTRACT_FIELDS: readonly string[] = [
+  'type',
+  'required',
+  'default',
+  'from',
+  'optional',
+  'targets',
+  'description',
+  'secret',
+];
 
 /** AFD-517: fields of settings nothing reads. A keyword in the wrong place is an error. */
 function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): void {
@@ -1378,11 +1478,14 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
     checkLifts(node, path, add);
   }
   checkTopLevelOutcomes(model, add);
+  checkContractFields('The flow', model.doc.flow, ['flow'], undefined, add);
   for (const { node, path, level } of model.nodes.values()) {
     checkBindingVars(model, node, level, path, flowInputs, external, add);
     checkConditions(model, node, level, path, flowInputs, external, add);
     checkTimingInputs(model, node, level, path, flowInputs, external, add);
     checkSettings(node, path, add);
+    checkBindingFields(node, path, add);
+    checkContractFields(label(node), node, path, node.id, add);
     checkPlaybookDir(node, path, add);
     checkScript(model, node, path, add);
     const wrong = nodeModuleProblem(model, node.id);

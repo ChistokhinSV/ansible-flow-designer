@@ -13,6 +13,8 @@ import { patternWords } from '../engine/targets';
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { type IdFactory, slugify } from '../flow/ids';
+import { deadPlaybookPorts } from '../flow/joins';
+import { buildModel } from '../flow/model';
 import type {
   BoundaryExit,
   Contract,
@@ -122,6 +124,12 @@ class Importer {
       },
       level,
     );
+    // R2T7-2: AWX runs these after a failed job; Ansible takes the failed hosts out of the run.
+    for (const { node, port, behind } of deadPlaybookPorts(buildModel(doc)))
+      if (behind)
+        this.notes.push(
+          `"${node.key}" · ${port} leads to "${behind.key}", which AWX runs after a failure. Here the step runs a whole playbook, and a host that fails inside it stops there, so "${behind.key}" never runs for it (Problems shows an error). With the playbook in this repository, import again to get its steps, whose failures can be routed; or take the wire off and run it apart.`,
+        );
     if (this.hidden.size)
       this.notes.push(
         `Imported by name only (encrypted or secret-looking): ${[...this.hidden].sort().join(', ')}.`,

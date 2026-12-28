@@ -94,6 +94,30 @@ export const SETTINGS: readonly string[] = [
   'tags',
 ];
 
+/** The fields of a binding (`impl`, `undo`); the schema describes them (R2T7-3). */
+export const BINDING_FIELDS: readonly string[] = [
+  'kind',
+  'ref',
+  'collection_version',
+  'params',
+  'register',
+  'keywords',
+];
+
+const ROLE_PART = /^(tasks|vars|defaults|handlers)_from$/;
+
+/**
+ * R2T7-3: a field written into a binding that nothing reads, with its right place: `when` beside
+ * `params` guarded nothing, and the step ran on every host. `part`: impl or undo.
+ */
+export function bindingPlace(key: string, part = 'impl'): string | undefined {
+  if (SETTINGS.includes(key)) return `settings.${key}`;
+  if (ROLE_PART.test(key))
+    return `a module binding of ansible.builtin.include_role with params name and ${key}`;
+  const place = strayPlace(key);
+  return part === 'undo' ? place?.replace(/\bimpl\b/g, part) : place;
+}
+
 /**
  * AFD-517: a field written into settings that nothing reads, with its right place when it is a
  * keyword Ansible knows. Such a step would run otherwise than its author wrote: on the devices

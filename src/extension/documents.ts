@@ -90,8 +90,8 @@ export function codegenNotice(outcome: CodegenOutcome): Notice {
     ? `; ${outcome.kept.length} edited by hand left as they are`
     : '';
   return {
-    level: 'success',
-    text: `${n > 0 ? `Generated ${n} file(s) in ${where}` : `${where} is up to date`}${kept}`,
+    level: outcome.clash ? 'info' : 'success',
+    text: `${n > 0 ? `Generated ${n} file(s) in ${where}` : `${where} is up to date`}${kept}${outcome.clash ? `. ${outcome.clash}` : ''}`,
   };
 }
 
@@ -138,7 +138,10 @@ export async function writeCode(
     }
   }
   if (outcome.written.length > 0 || explicit)
-    vscode.window.setStatusBarMessage(`$(check) ${codegenNotice(outcome).text}`, 4000);
+    vscode.window.setStatusBarMessage(
+      `$(${outcome.clash ? 'warning' : 'check'}) ${codegenNotice(outcome).text}`,
+      outcome.clash ? 8000 : 4000,
+    );
   return outcome;
 }
 

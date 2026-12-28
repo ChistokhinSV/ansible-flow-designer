@@ -35,7 +35,9 @@ edges:
   `true`, `none`, `class`) are not names either. Any other name is a `bad-name` problem. The name of an Ansible function (`q`, `lookup`,
   `now`, `range`, `dict`) is a warning: where the variable is not set, a text gets the function.
 - Wires, subflow entries and exits, decisions and layout may name nodes by key.
-- The [flow file format](../reference/flow-format.md) lists every field.
+- The [flow file format](../reference/flow-format.md) lists every field. A field in the wrong place
+  is not read: a `when` or `become` beside `params` is an error that names its place
+  (`impl.keywords.when`, `settings.become`), a name nothing knows is a warning.
 
 ### Values as Ansible reads them
 
