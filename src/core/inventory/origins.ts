@@ -5,6 +5,7 @@
 // finds names.
 import { isMap, isScalar, LineCounter, parseDocument, type YAMLMap } from 'yaml';
 import { nodeOf, pairsOf, readMergeKeys, uniqueKeys } from '../yaml/ansible';
+import { hostWord, iniHost, nameProblem, shellWords } from './hostName';
 
 /** What an inventory source is, by how Ansible's inventory plugins take it. */
 export type SourceKind =
@@ -103,7 +104,7 @@ export function cfgValue(cfg: string, section: string, key: string): string | un
 
 export interface OriginEntry {
   type: 'host' | 'group';
-  /** The name as written: a host name, a host range (`sw[01:10]`), or a group name. */
+  /** A host name as Ansible has it (no port, no quotes), a host range (`sw[01:10]`), or a group name. */
   name: string;
   /** For a host: the group it is written under (`ungrouped` before the first section). */
   group?: string;
@@ -127,7 +128,8 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
   text.split(/\r?\n/).forEach((raw, line) => {
     const text = raw.trim();
     if (!text || text.startsWith('#') || text.startsWith(';')) return;
-    const header = /^\[([^\]:]+)(?::(vars|children))?\]/.exec(text);
+    // `[192.0.2.7]:22` is a host with a port.
+    const header = /^\[([^\]:]+)(?::(vars|children))?\](?!:\d)/.exec(text);
     if (header) {
       group = (header[1] as string).trim();
       section = (header[2] as 'vars' | 'children' | undefined) ?? 'hosts';
@@ -135,9 +137,9 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
       return;
     }
     if (section === 'vars') return;
-    const name = text.split(/\s+/)[0] as string;
-    if (section === 'children') out.push({ type: 'group', name, file, line });
-    else out.push({ type: 'host', name, group, file, line });
+    if (section === 'children')
+      out.push({ type: 'group', name: text.split(/\s+/)[0] as string, file, line });
+    else out.push({ type: 'host', name: iniHost(text).name, group, file, line });
   });
   return out;
 }
@@ -182,7 +184,14 @@ export function yamlEntries(
         if (what === 'hosts' && isMap(names))
           for (const host of pairsOf(names)) {
             const name = keyName(host.key);
-            if (name) out.push({ type: 'host', name, group, file, line: lineOf(host.key) });
+            if (name)
+              out.push({
+                type: 'host',
+                name: hostWord(name).name,
+                group,
+                file,
+                line: lineOf(host.key),
+              });
           }
         else if (what === 'children' && isMap(names)) walk(names, depth + 1);
       }
@@ -227,7 +236,12 @@ export function yamlProblems(
   if (out.length) return out;
   const name = (key: unknown) => (isScalar(key) ? String(key.value) : '?');
   const empty = (v: unknown) => v === null || v === undefined || (isScalar(v) && v.value === null);
+  const named = (key: unknown, of: 'host' | 'group') => {
+    const message = nameProblem(key, of);
+    if (message) out.push({ file, line: at(key), message });
+  };
   const group = (key: unknown, given: unknown, depth: number) => {
+    named(key, 'group');
     const value = nodeOf(given);
     if (empty(value) || depth > 32) return;
     if (!isMap(value)) {
@@ -260,6 +274,7 @@ export function yamlProblems(
       }
       if (what === 'hosts')
         for (const host of pairsOf(under)) {
+          named(host.key, 'host');
           const vars = nodeOf(host.value);
           const range = rangeProblem(name(host.key));
           if (range) out.push({ file, line: at(host.key), message: range });
@@ -289,34 +304,13 @@ export function yamlProblems(
  * Undefined when a quote does not close or a backslash ends the line: Ansible refuses the file.
  */
 export function iniHostWords(line: string): string[] | undefined {
-  const words: string[] = [];
-  let word: string | undefined;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i] as string;
-    if (c === '#') break;
-    if (/[ \t\r\n]/.test(c)) {
-      if (word !== undefined) words.push(word);
-      word = undefined;
-    } else if (c === '\\') {
-      if (++i >= line.length) return undefined;
-      word = (word ?? '') + line[i];
-    } else if (c === '"' || c === "'") {
-      word ??= '';
-      for (i++; line[i] !== c; i++) {
-        if (i >= line.length) return undefined;
-        // Between double quotes only a quote or a backslash is escaped.
-        if (c === '"' && line[i] === '\\' && /["\\]/.test(line[i + 1] ?? '')) i++;
-        word += line[i];
-      }
-    } else word = (word ?? '') + c;
-  }
-  if (word !== undefined) words.push(word);
-  return words;
+  const { words, open } = shellWords(line);
+  return open ? undefined : words.map((w) => w.text);
 }
 
-/** A host whose name starts with a bracket: a range (`[01:10]-sw`) or an IPv6 address. */
+/** A host whose name starts with a bracket: a range (`[01:10]-sw`), an address, or either with a port. */
 const BRACKET_HOST =
-  /^\[(?:[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
+  /^\[(?:[^\]\s]+\]:\d+(?:\s|$)|[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
 
 /** What Ansible refuses in a static INI inventory: a word after a host that is not name=value. */
 export function iniProblems(file: string, text: string): InventoryProblem[] {
@@ -448,7 +442,8 @@ function firstRange(
  * Why Ansible does not take a host's name for its range; undefined when it does. Ansible stops reading the file there: the hosts written after it are left out.
  */
 export function rangeProblem(pattern: string): string | undefined {
-  const range = firstRange(pattern);
+  // The brackets of `[192.0.2.7]:22` are no range.
+  const range = firstRange(hostWord(pattern).name);
   if (range === undefined) return undefined;
   if (typeof range === 'string')
     return `${pattern}: Ansible does not read this range (${range}) and stops there, without the hosts after it. Write it like sw[01:04]`;

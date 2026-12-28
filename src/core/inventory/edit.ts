@@ -19,6 +19,7 @@ import type { Path } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
+import { hostWord, iniHost, renamedWord } from './hostName';
 import { expandRange, isStatic, type SourceKind } from './origins';
 import { secretInLiteral, secretWord } from './secretWords';
 
@@ -87,8 +88,11 @@ interface IniLine {
   group: string;
   section: 'hosts' | 'children' | 'vars';
   header?: true;
-  /** First word of a host or child line, the key of a variable line. */
+  /** The host as Ansible names it, a child's name, the key of a variable line. */
   name?: string;
+  /** A host's word, with its port, and that word as it is written: in quotes, perhaps. */
+  word?: string;
+  written?: string;
 }
 
 function iniLines(text: string): IniLine[] {
@@ -96,13 +100,14 @@ function iniLines(text: string): IniLine[] {
   let section: IniLine['section'] = 'hosts';
   return text.split(/\r?\n/).map((raw): IniLine => {
     const t = raw.trim();
-    const header = /^\[([^\]:]+)(?::(vars|children))?\]/.exec(t);
+    const header = /^\[([^\]:]+)(?::(vars|children))?\](?!:\d)/.exec(t);
     if (header) {
       group = (header[1] as string).trim();
       section = (header[2] as 'vars' | 'children' | undefined) ?? 'hosts';
       return { raw, group, section, header: true };
     }
     if (!t || t.startsWith('#') || t.startsWith(';')) return { raw, group, section };
+    if (section === 'hosts') return { raw, group, section, ...iniHost(t) };
     const name = section === 'vars' ? t.split('=')[0]?.trim() : t.split(/\s+/)[0];
     return { raw, group, section, name };
   });
@@ -146,6 +151,9 @@ function sectionEnd(lines: IniLine[], group: string, section: IniLine['section']
   }
   return end;
 }
+
+/** The start of a host's line: its word as written. */
+const hostPart = (l: IniLine) => l.written ?? l.name ?? '';
 
 const line = (raw: string, like: IniLine): IniLine => ({ ...like, raw, header: undefined });
 
@@ -241,7 +249,17 @@ function iniHostsWritten(lines: IniLine[], host: string, group?: string): number
 
 /** The host is there only as one of a range: it has no line of its own to change. */
 function inRange(names: readonly string[], host: string): string | undefined {
-  return names.find((n) => n !== host && (expandRange(n) ?? []).includes(host));
+  return names
+    .map((n) => hostWord(n).name)
+    .find((n) => n !== host && (expandRange(n) ?? []).includes(host));
+}
+
+/** A port that is part of the host's name in the file is no variable to take out. */
+function inName(key: string, host: string, words: readonly string[], file: string) {
+  const word = key === 'ansible_port' ? words.find((w) => /:\d+["']?$/.test(w)) : undefined;
+  return word
+    ? { error: `The port of ${host} is written in its name (${word}) in ${file}: change it there` }
+    : undefined;
 }
 
 function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
@@ -260,8 +278,9 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
   };
   switch (op.op) {
     case 'add_host': {
-      if (iniHostsWritten(lines, op.host, op.group).length)
-        return { error: `${op.host} is in ${op.group} already` };
+      const { name } = hostWord(op.host);
+      if (iniHostsWritten(lines, name, op.group).length)
+        return { error: `${name} is in ${op.group} already` };
       lines = iniAdd(lines, op.group, 'hosts', op.host, op.host);
       break;
     }
@@ -282,7 +301,15 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
         return rangeError(op.host) ?? { error: `${op.host} is not written in ${file.path}` };
       for (const i of at) {
         const l = lines[i] as IniLine;
-        lines[i] = { ...l, name: op.to, raw: l.raw.replace(op.host, op.to) };
+        const from = l.raw.length - l.raw.trimStart().length;
+        const to = renamedWord(l.word ?? op.host, op.to);
+        lines[i] = {
+          ...l,
+          name: hostWord(to).name,
+          word: to,
+          written: to,
+          raw: `${l.raw.slice(0, from)}${to}${l.raw.slice(from + hostPart(l).length)}`,
+        };
       }
       break;
     }
@@ -406,20 +433,29 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
         const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         const indent = /^\s*/.exec(body)?.[0] ?? '';
-        const words = iniWords(body.trim().slice(host.length));
+        const words = iniWords(body.trim().slice(hostPart(l).length));
         const found = words.findLastIndex((w) => w.startsWith(`${op.key}=`));
         if (found < 0) continue;
         const refused = overList((words[found] as string).slice(op.key.length + 1));
         if (refused) return refused;
         if (op.op === 'remove_var') words.splice(found, 1);
         else words[found] = `${op.key}=${value}`;
-        lines[i] = { ...l, raw: `${indent}${[host, ...words].join(' ')}${comment}` };
+        lines[i] = { ...l, raw: `${indent}${[hostPart(l), ...words].join(' ')}${comment}` };
         done = true;
         break;
       }
       if (!done) {
         if (op.op === 'remove_var')
-          return { error: `${op.key} is not written for ${host} in ${file.path}` };
+          return (
+            inName(
+              op.key,
+              host,
+              at.map((i) => hostPart(lines[i] as IniLine)),
+              file.path,
+            ) ?? {
+              error: `${op.key} is not written for ${host} in ${file.path}`,
+            }
+          );
         const i = at[0] as number;
         const l = lines[i] as IniLine;
         const comment = hostComment(l.raw);
@@ -485,6 +521,10 @@ function groupsOf(data: unknown): YamlGroup[] {
 const hostsOf = (g: YamlGroup): Record<string, unknown> | undefined =>
   isObject(g.value?.hosts) ? g.value.hosts : undefined;
 
+/** The keys that write this host in a group's `hosts`: `bare` and `bare:2222` are one host. */
+const keysOf = (g: YamlGroup, host: string): string[] =>
+  Object.keys(hostsOf(g) ?? {}).filter((key) => hostWord(key).name === host);
+
 function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
   const groups = yamlGroups(file.text);
   const tx = new YamlTransaction(file.text, undefined, 'ansible');
@@ -498,7 +538,7 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
       ? tx.apply((f) => setIn(f, [...mapPath, key], value))
       : tx.apply((f) => setIn(f, mapPath, { [key]: value }));
   const withHost = (host: string, group?: string) =>
-    groups.filter((g) => (!group || g.name === group) && hostsOf(g) && host in (hostsOf(g) ?? {}));
+    groups.filter((g) => (!group || g.name === group) && keysOf(g, host).length > 0);
   const rangeError = (host: string, group?: string) => {
     const names = groups
       .filter((g) => !group || g.name === group)
@@ -514,8 +554,8 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
     case 'add_host': {
       const g = named(op.group)[0];
       if (!g) return { error: `The group ${op.group} is not written in ${file.path}` };
-      if (withHost(op.host, op.group).length)
-        return { error: `${op.host} is in ${op.group} already` };
+      const { name } = hostWord(op.host);
+      if (withHost(name, op.group).length) return { error: `${name} is in ${op.group} already` };
       if (g.value === null || Object.keys(g.value).length === 0)
         tx.apply((f) => setIn(f, g.path, { hosts: { [op.host]: {} } }));
       else put([...g.path, 'hosts'], g.value.hosts, op.host, {});
@@ -529,14 +569,18 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
             error: `${op.host} is not written in ${op.group ?? file.path}`,
           }
         );
-      for (const g of at) tx.apply((f) => deleteKey(f, [...g.path, 'hosts'], op.host));
+      for (const g of at)
+        for (const key of keysOf(g, op.host))
+          tx.apply((f) => deleteKey(f, [...g.path, 'hosts'], key));
       break;
     }
     case 'rename_host': {
       const at = withHost(op.host);
       if (!at.length)
         return rangeError(op.host) ?? { error: `${op.host} is not written in ${file.path}` };
-      for (const g of at) tx.apply((f) => renameKey(f, [...g.path, 'hosts'], op.host, op.to));
+      for (const g of at)
+        for (const key of keysOf(g, op.host))
+          tx.apply((f) => renameKey(f, [...g.path, 'hosts'], key, renamedWord(key, op.to)));
       break;
     }
     case 'add_group': {
@@ -700,16 +744,24 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
         if (!at.length)
           return rangeError(host) ?? { error: `${host} is not written in ${file.path}` };
         // Where the variable is written already, else the host's first place.
-        const g =
-          lastBy(
-            at.filter((x) => {
-              const vars = hostsOf(x)?.[host];
-              return isObject(vars) && Object.hasOwn(vars, op.key);
-            }),
-            'hostsTurn',
-          ) ?? (at[0] as YamlGroup);
-        mapPath = [...g.path, 'hosts', host];
-        now = hostsOf(g)?.[host];
+        const keyWith = (x: YamlGroup) =>
+          keysOf(x, host).findLast((key) => {
+            const vars = hostsOf(x)?.[key];
+            return isObject(vars) && Object.hasOwn(vars, op.key);
+          });
+        const g = lastBy(at.filter(keyWith), 'hostsTurn') ?? (at[0] as YamlGroup);
+        const key = keyWith(g) ?? (keysOf(g, host)[0] as string);
+        mapPath = [...g.path, 'hosts', key];
+        now = hostsOf(g)?.[key];
+        if (op.op === 'remove_var' && !keyWith(g)) {
+          const named = inName(
+            op.key,
+            host,
+            at.flatMap((x) => keysOf(x, host)),
+            file.path,
+          );
+          if (named) return named;
+        }
         who = host;
       }
       if (op.op === 'remove_var') {
@@ -761,7 +813,7 @@ export function written(file: InventoryFile): { groups: string[]; hosts: Map<str
     if (file.kind === 'yaml')
       for (const g of parsedFile(file).groups) {
         add(g.name);
-        for (const h of Object.keys(hostsOf(g) ?? {})) add(g.name, h);
+        for (const h of Object.keys(hostsOf(g) ?? {})) add(g.name, hostWord(h).name);
       }
     else if (file.kind === 'ini')
       for (const l of iniLines(file.text)) {
@@ -802,7 +854,7 @@ export function groupTree(
           const parent = g.path.length >= 3 ? String(g.path[g.path.length - 3]) : undefined;
           if (parent && parent !== g.name) entry.parents.add(parent);
           for (const h of Object.keys(hostsOf(g) ?? {}))
-            for (const n of hosts(h)) entry.hosts.add(n);
+            for (const n of hosts(hostWord(h).name)) entry.hosts.add(n);
         }
       else if (file.kind === 'ini')
         for (const l of iniLines(file.text)) {
@@ -998,6 +1050,8 @@ export interface VarEntry {
   line: number;
   /** Written on the line of a host range the host is one of. */
   range?: true;
+  /** The port in the host's name (`sw-01:2222`): the name as written. */
+  inName?: string;
 }
 
 /** Zero-based line of an offset. The line starts are found once: a large file has many keys. */
@@ -1056,20 +1110,27 @@ function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
   return out;
 }
 
-/** The host names that ranges stand for, each with the keys that name it, in order. */
-function rangeMembers(names: Iterable<string>): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const name of names)
+/** The host names the keys stand for, each with the keys that name it, in order. */
+function hostKeys(keys: Iterable<string>): Pick<GroupHosts, 'own' | 'members'> {
+  const own = new Map<string, string[]>();
+  const members = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, name: string, key: string) =>
+    map.set(name, [...(map.get(name) ?? []), key]);
+  for (const key of keys) {
+    const { name } = hostWord(key);
+    add(own, name, key);
     if (name.includes('['))
-      for (const one of expandRange(name) ?? [])
-        if (one !== name) out.set(one, [...(out.get(one) ?? []), name]);
-  return out;
+      for (const one of expandRange(name) ?? []) if (one !== name) add(members, one, key);
+  }
+  return { own, members };
 }
 
 /** A group's hosts in a file, ready to be asked for by name. */
 interface GroupHosts {
   /** Host key as written, to its variables. */
   nodes: Map<string, unknown>;
+  /** By host name: the keys that write it, and those of the ranges it is one of. */
+  own: Map<string, string[]>;
   members: Map<string, string[]>;
   /** The keys, each with its place in the order written. */
   order: Map<string, number>;
@@ -1133,19 +1194,44 @@ class ParsedFile {
       const names = Object.keys(written);
       hosts = {
         nodes,
-        members: rangeMembers(names),
+        ...hostKeys(names),
         order: new Map(names.map((n, i) => [n, i])),
       };
       this.hosts.set(g, hosts);
     }
-    const { nodes, members, order } = hosts;
-    const keys = [
-      ...(Object.hasOwn(written, host) ? [host] : []),
-      ...((ranges && members.get(host)) || []),
-    ].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
-    return keys.flatMap((key) =>
-      mapVars(vars, nodes.get(key)).map((v) => (key === host ? v : { ...v, range: true as const })),
+    const { nodes, own, members, order } = hosts;
+    const mine = own.get(host) ?? [];
+    const keys = [...mine, ...((ranges && members.get(host)) || [])].sort(
+      (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
     );
+    return keys.flatMap((key) =>
+      mapVars(vars, nodes.get(key)).map((v) =>
+        mine.includes(key) ? v : { ...v, range: true as const },
+      ),
+    );
+  }
+
+  /** The first key that writes the host, a range's too, with its line. */
+  firstKey(
+    g: YamlGroup,
+    host: string,
+  ): { word: string; line: () => number; range: boolean } | undefined {
+    this.hostVars(g, host, false);
+    const hosts = this.hosts.get(g);
+    if (!hosts) return undefined;
+    const mine = hosts.own.get(host) ?? [];
+    const word = [...mine, ...(hosts.members.get(host) ?? [])].sort(
+      (a, b) => (hosts.order.get(a) ?? 0) - (hosts.order.get(b) ?? 0),
+    )[0];
+    if (word === undefined) return undefined;
+    const { vars } = this.read;
+    const line = () => {
+      const key = itemsOf(nodeAt(vars, [...g.path, 'hosts']))?.find(
+        (p) => (p.key as { value?: unknown } | null)?.value === word,
+      )?.key as { range?: [number, number, number] } | undefined;
+      return vars.lineOf(key?.range?.[0] ?? 0);
+    };
+    return { word, line, range: !mine.includes(word) };
   }
 
   get iniIndex(): IniIndex {
@@ -1234,6 +1320,19 @@ export function inlineVars(
     if (at === undefined) seen.set(v.key, out.push(v) - 1);
     else out[at] = v;
   };
+  /**
+   * A port in the name counts where the host is first written, as Ansible makes the host there; a
+   * variable of that name wins over it wherever it is.
+   */
+  let first = true;
+  const port = (word: string, file: string, line: () => number, range: boolean, at: string) => {
+    if (!first) return;
+    first = false;
+    const { port } = hostWord(word);
+    if (port === undefined || (range && !ranges) || (under && at !== under)) return;
+    const v: VarEntry = { key: 'ansible_port', value: port, file, line: line(), inName: word };
+    if (!seen.has(v.key)) push(range ? { ...v, range: true } : v);
+  };
   for (const file of files) {
     const parsed = parsedFile(file);
     if (file.kind === 'yaml') {
@@ -1249,8 +1348,11 @@ export function inlineVars(
           .sort((a, b) => a.varsTurn - b.varsTurn))
           for (const v of parsed.groupVars(g)) push(v);
       if (host)
-        for (const g of parsed.hostGroups)
+        for (const g of parsed.hostGroups) {
+          const written = first ? parsed.firstKey(g, host) : undefined;
+          if (written) port(written.word, file.path, written.line, written.range, g.name);
           if (!under || g.name === under) for (const v of parsed.hostVars(g, host, ranges)) push(v);
+        }
     } else if (file.kind === 'ini') {
       const { lines, groupVars, hosts, members } = parsed.iniIndex;
       for (const i of (group && groupVars.get(group)) || []) {
@@ -1260,6 +1362,9 @@ export function inlineVars(
       }
       if (!host) continue;
       const own = hosts.get(host) ?? [];
+      const there = Math.min(...own, ...(members.get(host) ?? []));
+      const top = lines[there];
+      if (top) port(top.word ?? '', file.path, () => there, !own.includes(there), top.group);
       const at = ranges
         ? [...new Set([...own, ...(members.get(host) ?? [])])].sort((a, b) => a - b)
         : own;
@@ -1269,7 +1374,7 @@ export function inlineVars(
         const body = l.raw
           .slice(0, l.raw.length - hostComment(l.raw).length)
           .trim()
-          .slice((l.name ?? '').length);
+          .slice(hostPart(l).length);
         for (const word of iniWords(body)) {
           const eq = word.indexOf('=');
           if (eq > 0)
