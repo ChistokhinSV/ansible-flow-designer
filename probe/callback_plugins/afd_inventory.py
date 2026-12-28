@@ -31,6 +31,10 @@ DOCUMENTATION = """
         - Ends the run before its first play when a source of the inventory could not be read.
 """
 
+WAY_OUT = (
+    ". If it lists no hosts, move it out of the inventory folder, or give it an ending Ansible "
+    "skips, such as .bak"
+)
 REFUSED = "Not started: "
 # The same exit code as Ansible's own for an inventory or a playbook it cannot read.
 EXIT_CODE = 4
@@ -134,6 +138,13 @@ def unread_sources(manager, loader) -> list[str]:
         elif os.path.exists(path):
             out.append(path)
     return out
+
+
+def in_folder(path: str, manager) -> bool:
+    """Whether the file is one of an inventory folder, not a source of its own."""
+    return "," not in path and path not in {
+        unfrackpath(str(s), follow=False) for s in manager._sources or [] if s
+    }
 
 
 def _shown(path: str) -> str:
@@ -246,7 +257,14 @@ class CallbackModule(CallbackBase):
             return
         # What Ansible has warned of so far: it keeps it, to say each thing once.
         said = list(getattr(self._display, "_warns", None) or [])
-        found = [{"file": _shown(p), "reason": reason_of(p, said)} for p in unread[:5]]
+        found = [
+            {
+                "file": _shown(p),
+                "reason": reason_of(p, said),
+                **({"folder": True} if in_folder(p, manager) else {}),
+            }
+            for p in unread[:5]
+        ]
         self._say(unread=found)
         more = f" ({len(unread) - 1} more could not be read)" if len(unread) > 1 else ""
         first = found[0]
@@ -254,6 +272,8 @@ class CallbackModule(CallbackBase):
             f"{REFUSED}Ansible could not read the inventory {first['file']} to its end, so hosts "
             f"may be missing from it{more}: {first['reason']}"
         )
+        if first.get("folder"):
+            line = line.rstrip(". ") + WAY_OUT
         sys.stdout.flush()
         self._display.display(line)
         sys.stdout.flush()
