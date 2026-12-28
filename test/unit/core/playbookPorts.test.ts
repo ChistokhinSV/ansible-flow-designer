@@ -71,6 +71,16 @@ describe('the ports of a playbook step', () => {
           ]),
         ),
       ).toEqual([`error ${port}`]);
+    // Never built for any step: its own problem says so.
+    expect(
+      found(
+        flow(`${change(', ports: [cancelled]')}\n${recover}`, [
+          ...WIRED.slice(0, 2),
+          'change.cancelled -> recover',
+          'recover.ok_hosts -> rolled',
+        ]),
+      ),
+    ).toEqual([]);
   });
 
   it('a wire that only skips work, or only leads to an end, is a warning', () => {

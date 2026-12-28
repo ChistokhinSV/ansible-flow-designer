@@ -585,7 +585,8 @@ export function deadPlaybookPorts(model: FlowModel): DeadPort[] {
   const out: DeadPort[] = [];
   for (const node of steps)
     for (const { name: port, direction } of portsFor(node)) {
-      if (direction !== 'out' || can(node, port)) continue;
+      // `cancelled` was never built for any step, and has a problem of its own.
+      if (direction !== 'out' || port === 'cancelled' || can(node, port)) continue;
       const wires = paths.wires(node.id, port);
       if (wires.length === 0) continue;
       const behind = paths.workBehind(wires);
