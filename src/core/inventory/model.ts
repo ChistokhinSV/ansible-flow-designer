@@ -142,6 +142,8 @@ function sourceOf(s: SourceInfo, read: boolean): ModelSource {
     case 'toml':
       return out(`${s.path} is TOML: ${SOURCE_LABEL.toml}.`);
     default:
+      if (s.unread === 'vaulted')
+        return out(`${s.path} is encrypted with Ansible Vault: its hosts are not shown here.`);
       return read ? out() : out(`${s.path} is too large to read.`);
   }
 }

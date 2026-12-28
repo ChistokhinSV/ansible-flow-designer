@@ -141,11 +141,18 @@ function list(data: InventoryData, label: string, input: InventoryInput): ToolRe
     );
   if (!model.sources.length)
     lines.push('- (none: ansible.cfg names no inventory in the repository)');
-  if (model.problems.length) {
-    lines.push('Problems (Ansible leaves out what it cannot read: the group, or the whole file):');
-    for (const p of model.problems.slice(0, 20))
-      lines.push(`- ${p.file}:${p.line + 1}: ${p.message}`);
-  }
+  const said = (head: string, problems: typeof model.problems) => {
+    if (problems.length) lines.push(head);
+    for (const p of problems.slice(0, 20)) lines.push(`- ${p.file}:${p.line + 1}: ${p.message}`);
+  };
+  said(
+    'Problems (Ansible stops reading the file here, so hosts are left out):',
+    model.problems.filter((p) => !p.goesOn),
+  );
+  said(
+    'Notes (Ansible reads on, but not as written):',
+    model.problems.filter((p) => p.goesOn),
+  );
   lines.push('Groups as written in the files:');
   for (const g of writtenGroups) {
     const hosts = g.hostLines;

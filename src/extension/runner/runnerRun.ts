@@ -552,6 +552,7 @@ function viewOf(
                 ...a,
                 url: info.url,
                 ...(gateOf(node)?.mayDecide ? { mayDecide: true } : {}),
+                ...(gateOf(node)?.notHere?.length ? { notHere: gateOf(node)?.notHere } : {}),
                 // AFD-473: what its deciders weigh, and the version a decision sends back.
                 ...(gateOf(node)?.evidence ? { evidence: gateOf(node)?.evidence } : {}),
               },

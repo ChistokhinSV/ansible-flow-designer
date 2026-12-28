@@ -1020,6 +1020,7 @@ function ApprovalDecision({
   };
   const evidence = approval.status === 'waiting' ? evidenceText(approval.evidence) : undefined;
   const next = approval.next;
+  const absent = approval.notHere ?? [];
   const deciders = approval.deciders?.length
     ? approval.deciders.length === 1
       ? approval.deciders[0]
@@ -1055,6 +1056,20 @@ function ApprovalDecision({
       {message && approval.status === 'waiting' ? (
         <div className="afd-approval-message" data-approval-message>
           <SummaryHtml text={message} level={level} />
+        </div>
+      ) : null}
+      {approval.status === 'waiting' && absent.length ? (
+        <div data-approval-not-here>
+          <p>{absent.length === 1 ? '1 host' : `${absent.length} hosts`} did not get here:</p>
+          <ul>
+            {absent.slice(0, 12).map((h) => (
+              <li key={h.name}>
+                {h.name}: {h.words}
+                {h.reason ? ` (${h.reason})` : ''}
+              </li>
+            ))}
+            {absent.length > 12 ? <li>and {absent.length - 12} more</li> : null}
+          </ul>
         </div>
       ) : null}
       {approval.status === 'waiting' && approval.mayDecide ? (

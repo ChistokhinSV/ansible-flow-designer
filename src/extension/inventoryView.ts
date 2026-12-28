@@ -40,7 +40,7 @@ export type InventoryItem =
   /** AFD-260: a variable of a host or a group, where it is written. */
   | { kind: 'var'; variable: ShownVar; host?: string; group?: string }
   /** AFD-262: something Ansible will refuse in an inventory file; opens its line. */
-  | { kind: 'problem'; file: string; line: number; message: string }
+  | { kind: 'problem'; file: string; line: number; message: string; goesOn?: true }
   | { kind: 'note'; text: string; command?: vscode.Command };
 
 const sourceLabel = (kind: SourceFile['kind']): string =>
@@ -193,10 +193,12 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
       if (item.kind === 'problem') {
         const t = new vscode.TreeItem(item.message);
         t.description = `${item.file}:${item.line + 1}`;
-        t.tooltip = `${item.file}, line ${item.line + 1}: ${item.message}.${isSource(item.file) ? ' Ansible leaves out what it cannot read: the group, or the whole file.' : ''}`;
+        t.tooltip = `${item.file}, line ${item.line + 1}: ${item.message}.${isSource(item.file) && !item.goesOn ? ' Ansible stops reading the file there.' : ''}`;
         t.iconPath = new vscode.ThemeIcon(
-          'warning',
-          new vscode.ThemeColor('problemsWarningIcon.foreground'),
+          item.goesOn ? 'info' : 'warning',
+          new vscode.ThemeColor(
+            item.goesOn ? 'problemsInfoIcon.foreground' : 'problemsWarningIcon.foreground',
+          ),
         );
         t.command = { command: 'afd.inventory.open', title: 'Open in Editor', arguments: [item] };
         return t;
@@ -318,7 +320,14 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
           },
         ];
       const top = topGroups(tree as Tree);
-      const refused = [...new Set((files?.problems ?? []).map((p) => p.file).filter(isSource))];
+      const refused = [
+        ...new Set(
+          (files?.problems ?? [])
+            .filter((p) => !p.goesOn)
+            .map((p) => p.file)
+            .filter(isSource),
+        ),
+      ];
       // What Ansible refuses comes first: it is why hosts are missing.
       const sources: InventoryItem[] = [
         ...(files?.problems ?? []).map((p): InventoryItem => ({ kind: 'problem', ...p })),

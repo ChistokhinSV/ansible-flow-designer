@@ -298,7 +298,7 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     if (text === undefined) continue;
     let data: unknown;
     try {
-      data = parseAnsibleValue(text);
+      data = parseAnsibleValue(text, true);
     } catch {
       continue;
     }
@@ -392,7 +392,7 @@ async function mainFiles(fs: InventoryFs, dir: string): Promise<string[]> {
 function specDefs(file: string, text: string, role: string): VarDef[] {
   let data: unknown;
   try {
-    data = parseAnsibleValue(text);
+    data = parseAnsibleValue(text, true);
   } catch {
     return [];
   }

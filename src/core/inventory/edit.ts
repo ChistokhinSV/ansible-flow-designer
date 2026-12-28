@@ -20,7 +20,7 @@ import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
 import { hostWord, iniHost, renamedWord } from './hostName';
-import { expandRange, isStatic, type SourceKind } from './origins';
+import { expandRange, isStatic, repeatedKeys, type SourceKind } from './origins';
 import { secretInLiteral, secretWord } from './secretWords';
 
 export interface InventoryFile {
@@ -100,10 +100,10 @@ function iniLines(text: string): IniLine[] {
   let section: IniLine['section'] = 'hosts';
   return text.split(/\r?\n/).map((raw): IniLine => {
     const t = raw.trim();
-    const header = /^\[([^\]:]+)(?::(vars|children))?\](?!:\d)/.exec(t);
+    const header = /^\[([^\]:]+)(?::(vars|children|hosts))?\](?!:\d)/.exec(t);
     if (header) {
       group = (header[1] as string).trim();
-      section = (header[2] as 'vars' | 'children' | undefined) ?? 'hosts';
+      section = (header[2] as IniLine['section'] | undefined) ?? 'hosts';
       return { raw, group, section, header: true };
     }
     if (!t || t.startsWith('#') || t.startsWith(';')) return { raw, group, section };
@@ -801,7 +801,21 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
 
 // ---------------------------------------------------------------- both
 
+/**
+ * R3T6-1: why a file that writes a key twice is not changed here. Ansible uses the last; taken out
+ * or renamed, the one before it would come to life with its old values.
+ */
+function writtenTwice(path: string, text: string): string | undefined {
+  const twice = repeatedKeys(text)[0];
+  return (
+    twice &&
+    `${path} writes ${twice.name} more than once (lines ${twice.lines.map((l) => l + 1).join(', ')}), and Ansible uses only the last: take the others out of the file first`
+  );
+}
+
 function editFile(file: InventoryFile, op: InventoryOp): string | { error: string } {
+  const twice = file.kind === 'yaml' ? writtenTwice(file.path, file.text) : undefined;
+  if (twice) return { error: twice };
   try {
     return file.kind === 'yaml' ? yamlEdit(file, op) : iniEdit(file, op);
   } catch (e) {
@@ -1101,7 +1115,7 @@ interface VarText {
 
 /** Throws for a text that does not read. */
 function varText(file: string, text: string): VarText {
-  const doc = parseAnsible(text);
+  const doc = parseAnsible(text, true);
   return { file, doc, lineOf: lineFinder(text) };
 }
 
@@ -1442,6 +1456,8 @@ export function setVarInFile(
     return { error: 'The file is encrypted with ansible-vault: change it with ansible-vault edit' };
   const base =
     text === undefined || text.trim() === '' || text.trim() === '---' ? '---\n{}\n' : text;
+  const twice = writtenTwice('The file', base);
+  if (twice) return { error: twice };
   try {
     const tx = new YamlTransaction(base, undefined, 'ansible');
     const now = parseAnsibleValue(base) as unknown;
@@ -1469,6 +1485,8 @@ export function setVarInFile(
 export function removeVarInFile(text: string, key: string): string | { error: string } {
   if (isVaultFile(text))
     return { error: 'The file is encrypted with ansible-vault: change it with ansible-vault edit' };
+  const twice = writtenTwice('The file', text);
+  if (twice) return { error: twice };
   try {
     return new YamlTransaction(text, undefined, 'ansible').apply((f) => deleteKey(f, [], key)).text;
   } catch (e) {

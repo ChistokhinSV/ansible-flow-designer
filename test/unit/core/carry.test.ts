@@ -73,6 +73,8 @@ describe('a secret at an approval', () => {
       /before the approval.*"Apply" \(apply\).*output line of "Build" \(build\)/,
     );
     expect(stop).toContain('on fw-01');
+    // Which one it is, nobody knows here: the names to look at, never a value.
+    expect(stop).toContain('The secret inputs of this flow: community.');
   });
 
   it('is left out when no later step reads it', () => {

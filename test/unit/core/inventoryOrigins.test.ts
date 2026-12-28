@@ -230,7 +230,7 @@ describe('AFD-262: what Ansible refuses in an inventory file', () => {
           'h01: "192.0.2.11" is not name=value (a host\'s address is written ansible_host=192.0.2.11)',
       },
     ]);
-    expect(iniProblems('hosts', '[lab:hosts]\n')[0]?.message).toMatch(/a section is a group/);
+    expect(iniProblems('hosts', '[lab:host]\n')[0]?.message).toMatch(/a section is a group/);
     expect(iniProblems('hosts', '[lab:vars]\nansible_user netops\n')[0]?.message).toMatch(
       /name=value/,
     );

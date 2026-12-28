@@ -138,6 +138,8 @@ export interface RunnerGate {
   status: string;
   mayDecide: boolean;
   why?: string;
+  /** The run's hosts that did not get to it (servers from 2.0). */
+  notHere?: { name: string; words: string; reason?: string }[];
   /** AFD-473: what its deciders weigh (servers with approval evidence). */
   evidence?: ApprovalEvidence;
 }

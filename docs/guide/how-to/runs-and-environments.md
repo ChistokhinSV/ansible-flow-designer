@@ -221,6 +221,9 @@ The view and the inventory's files stay together:
   the port shows as its `ansible_port`. A rename keeps the port. A name YAML reads as a number, a
   date or yes and no (`10:`) is listed as a problem: Ansible refuses the file until it stands in
   quotes (`"10":`).
+- **A name written twice** in one place of a YAML file (a host, a group, a variable): Ansible uses only
+  the last, and so does the view, with a note at its line. Such a file is not edited from the view
+  until one of them is gone.
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
