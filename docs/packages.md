@@ -72,8 +72,10 @@ Files a host hands to Python or to a schema tool by path. The package says where
 import { contractDir, probeDir, schemaDir } from '@ansible-flow/assets';
 ```
 
-- `probeDir` holds `afd_probe/` (the probe: `python -m afd_probe serve`) and
-  `callback_plugins/afd_events.py` (the callback that writes a run's events). It is the `probe`
+- `probeDir` holds `afd_probe/` (the probe: `python -m afd_probe serve`),
+  `callback_plugins/afd_events.py` (the callback that writes a run's events) and
+  `callback_plugins/afd_inventory.py` (ends a run before its first play when Ansible could not
+  read its inventory to the end, and names the hosts of the `AFD_WANTED` file that it lacks). It is the `probe`
   path that `runProcess` and `probeProcess` of the core take.
 - `schemaDir` holds `flow.schema.json` and `scenarios.schema.json`.
 - `contractDir` holds the contract with Ansible Flow Server (AFD-280): `server-api.json`, the

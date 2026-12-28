@@ -732,7 +732,11 @@ function RunStatus({ run }: { run: RunView | null }) {
   const where = run.awx ? `AWX #${run.awx.jobId} · ` : '';
   const hosts = hostsWord(s?.hosts.length ?? 0);
   // AFD-402: hosts that could not be reached are said so, as on their step.
-  const lost = failedWords(failed, s ? unreachableFailed(s) : 0);
+  const missing = run.skippedTargets?.length ?? 0;
+  const lost = [
+    ...(failed || !missing ? [failedWords(failed, s ? unreachableFailed(s) : 0)] : []),
+    ...(missing ? [`${missing} not in the inventory`] : []),
+  ].join(', ');
   // AFS-153: a server's pages say how a run went, not Ansible's exit code.
   // AFD-359: hosts a decision sent to a failed end were not approved; nothing broke.
   const against = server && !ok && s ? decidedAgainst(s) : undefined;

@@ -125,6 +125,7 @@ import { contractDir, probeDir, samplesDir, schemaDir } from '${SCOPE}/assets';
 for (const file of [
   join(probeDir, 'afd_probe', 'serve.py'),
   join(probeDir, 'callback_plugins', 'afd_events.py'),
+  join(probeDir, 'callback_plugins', 'afd_inventory.py'),
   join(probeDir, 'vars_plugins', 'afd_repo_vars.py'),
   join(probeDir, 'strategy_plugins', 'afd_step.py'),
   join(probeDir, 'afd_lib', 'debug.py'),

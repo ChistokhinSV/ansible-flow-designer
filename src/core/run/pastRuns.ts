@@ -17,6 +17,8 @@ export interface PastRun {
   unreachable?: number;
   /** The flow version it ran. */
   flowVersion?: number;
+  /** How many hosts and groups it was started for that its inventory did not have. */
+  missing?: number;
   /** AFD-244: what a partial run ran. */
   partial?: string;
   /** AFS-139: a run of a host (Ansible Flow Server) that has not ended yet. */
@@ -72,6 +74,7 @@ export function pastRunOf(run: RunView): PastRun | undefined {
     hosts: runHosts(run).length,
     failed,
     ...(unreachable ? { unreachable } : {}),
+    ...(run.skippedTargets?.length ? { missing: run.skippedTargets.length } : {}),
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
     ...(run.step?.debug ? { debug: true } : {}),
@@ -115,8 +118,10 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
     ? (run.ended ?? (server ? 'failed' : 'did not finish'))
     : run.failed
       ? failedWords(run.failed, run.unreachable)
-      : server
-        ? 'went well'
-        : 'all passed';
+      : run.missing
+        ? `${run.missing} not in the inventory`
+        : server
+          ? 'went well'
+          : 'all passed';
   return `${at} · ${kind} · ${hosts}, ${result}`;
 }

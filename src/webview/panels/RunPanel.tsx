@@ -8,6 +8,7 @@ import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
 import { evidenceText } from '../../core/run/evidence';
+import { missingWords } from '../../core/run/inventoryCheck';
 import {
   hostOutcomes,
   outcomeCounts,
@@ -210,6 +211,7 @@ function statusOf(
       ? { label: 'failed', tone: 'warn', ...(run.error ? { why: run.error } : {}) }
       : { label: run.error ?? 'failed', tone: 'warn' };
   // AFS-153: a server's pages say went well or failed, not Ansible's exit code.
+  const lacks = run.skippedTargets?.length ? { why: missingWords(run.skippedTargets) } : {};
   if (words === 'server') {
     const { ok, failed } = runVerdict(run);
     if (ok) return { label: 'went well', tone: 'ok' };
@@ -219,7 +221,7 @@ function statusOf(
     if (against)
       return { label: against === 'rejected' ? 'rejected' : 'not decided in time', tone: 'warn' };
     const of = hostsWord(runHosts(run).length);
-    return { label: failed ? `failed · ${failed} of ${of}` : 'failed', tone: 'warn' };
+    return { label: failed ? `failed · ${failed} of ${of}` : 'failed', tone: 'warn', ...lacks };
   }
   if (runPassed(run)) return { label: `passed · exit ${run.rc}`, tone: 'ok' };
   const { ok, failed } = runVerdict(run);
@@ -228,7 +230,7 @@ function statusOf(
     ? ` · ${failedWords(failed, run.summary ? unreachableFailed(run.summary) : 0)}`
     : '';
   const label = run.awx ? `${run.awx.status} · exit ${run.rc}${hosts}` : `exit ${run.rc}${hosts}`;
-  return { label, tone: ok ? 'ok' : 'warn' };
+  return { label, tone: ok ? 'ok' : 'warn', ...lacks };
 }
 
 function OpenRun({ run }: { run: RunView }) {
