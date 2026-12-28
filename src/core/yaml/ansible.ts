@@ -264,12 +264,62 @@ export const uniqueKeys = (a: unknown, b: unknown): boolean =>
   a === b ||
   (isScalar(a) && isScalar(b) && a.value === b.value && !isMergeKey(a) && !isMergeKey(b));
 
-/** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
-export const parseAnsibleValue = (text: string): unknown => parseAnsible(text).toJS();
+/** A key written more than once in one mapping: Ansible warns, and takes the last. */
+export interface RepeatedKey {
+  name: string;
+  /** The last of them, which counts, and those before it. */
+  last: Node;
+  before: Node[];
+}
 
-/** The same as a document, for readers that also need the places in the text. */
-export function parseAnsible(text: string): Document {
-  const doc = parseDocument(afterMark(text), { logLevel: 'error', uniqueKeys });
+/**
+ * R3T6-1: reads a mapping that writes a key twice as Ansible does: the last value counts, at the
+ * place of the first. For a document parsed without `uniqueKeys`; called before the merge keys.
+ */
+export function readRepeatedKeys(doc: Document): RepeatedKey[] {
+  const out: RepeatedKey[] = [];
+  visit(doc, {
+    Map: (_, map) => {
+      const pairs = new Map<string, Pair>();
+      const keys = new Map<string, Node[]>();
+      for (const pair of map.items) {
+        if (!isScalar(pair.key)) return;
+        if (isMergeKey(pair.key)) continue;
+        const id = `${typeof pair.key.value}:${pair.key.value}`;
+        pairs.set(id, pair);
+        const had = keys.get(id);
+        if (had) had.push(pair.key);
+        else keys.set(id, [pair.key]);
+      }
+      if (pairs.size === map.items.length) return;
+      for (const [, nodes] of keys)
+        if (nodes.length > 1)
+          out.push({
+            name: keyText(nodes[0]),
+            last: nodes.at(-1) as Node,
+            before: nodes.slice(0, -1),
+          });
+      // With merge keys, `readMerges` lays the pairs over each other in the same way.
+      if (!map.items.some((p) => isMergeKey(p.key))) merged.set(map, [...pairs.values()]);
+    },
+  });
+  return out;
+}
+
+/** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
+export const parseAnsibleValue = (text: string, repeated = false): unknown =>
+  parseAnsible(text, repeated).toJS();
+
+/**
+ * The same as a document, for readers that also need the places in the text. `repeated`: a file
+ * Ansible reads as it stands, where a key may be written twice (`readRepeatedKeys`).
+ */
+export function parseAnsible(text: string, repeated = false): Document {
+  const doc = parseDocument(afterMark(text), {
+    logLevel: 'error',
+    uniqueKeys: repeated ? false : uniqueKeys,
+  });
+  if (repeated && !doc.errors[0]) readRepeatedKeys(doc);
   if (!doc.errors[0]) readFile(doc, text);
   if (doc.errors[0]) throw doc.errors[0];
   return doc;

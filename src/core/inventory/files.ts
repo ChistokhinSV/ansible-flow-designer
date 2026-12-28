@@ -4,16 +4,19 @@
 // interface.
 import { fileVars, type InventoryFile, inlineVars, isVaultFile, type VarEntry } from './edit';
 import {
+  cfgValue,
   defaultInventory,
   expandRange,
   type FolderIgnores,
   folderIgnores,
   type InventoryProblem,
   ignoredInFolder,
+  iniUndefinedGroups,
   isStatic,
   type OriginEntry,
   OriginIndex,
   readSource,
+  repeatedProblems,
   type SourceKind,
   sourceKind,
 } from './origins';
@@ -202,6 +205,10 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
       sources.push({ path: file, kind: what });
       if (body === undefined) continue;
       const source = readSource(file, body, what);
+      if (what === 'ini' && sources.every((s) => s.kind === 'yaml' || s.kind === 'ini')) {
+        const known = new Set(entries.filter((e) => e.type === 'group').map((e) => e.name));
+        problems.push(...iniUndefinedGroups(file, body, known));
+      }
       for (const e of source.entries) entries.push(e);
       problems.push(...source.problems);
       if (isStatic(what)) texts.push({ path: file, kind: what, text: body });
@@ -231,13 +238,27 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
   for (const p of varPaths)
     if (p.unused)
       problems.push({
+        goesOn: true,
         file: p.path,
         line: 0,
         message: `Ansible does not read ${p.dir ? 'this folder' : 'this file'}: it uses ${p.unused} for ${p.name}`,
       });
   const unread = varPaths.flatMap((p) => p.unread ?? []);
+  for (const f of varFiles)
+    if (!isVaultFile(f.text)) problems.push(...repeatedProblems(f.path, f.text));
+  // R3T6-1: ansible.cfg may ask for an error in place of the warning.
+  if (cfgValue(cfg, 'defaults', 'duplicate_dict_key') === 'error')
+    problems.forEach((p, i) => {
+      if (!p.repeated) return;
+      const { goesOn: _, ...rest } = p;
+      problems[i] = {
+        ...rest,
+        message: `${p.repeated} is written more than once here, and ansible.cfg has Ansible refuse that (duplicate_dict_key = error)`,
+      };
+    });
   if (unread.length)
     problems.push({
+      goesOn: true,
       file: unread[0] as string,
       line: 0,
       message: `${unread.length === 1 ? 'This file was' : `This file and ${unread.length - 1} more variables files were`} not read here (too large, a link, or one of too many files): the variables are not shown, a run uses them`,

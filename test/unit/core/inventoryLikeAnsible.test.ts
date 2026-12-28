@@ -114,6 +114,7 @@ describe('variables files', () => {
     expect(data.problems).toEqual([
       {
         file: 'inv/group_vars/core.yml',
+        goesOn: true,
         line: 0,
         message: 'Ansible does not read this file: it uses inv/group_vars/core for core',
       },
