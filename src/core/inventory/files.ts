@@ -35,6 +35,8 @@ export interface SourceInfo {
   path: string;
   /** `missing`: named but not there. `outside`: not in the repository, so not read. */
   kind: SourceKind | 'missing' | 'outside';
+  /** Why it was not read, though it is there. */
+  unread?: 'vaulted';
 }
 
 /** A file of variables for one host or one group. */
@@ -202,8 +204,10 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
       const body = await fs.read(file);
       // Too large to read: listed by its name, not searched and not edited.
       const what = sourceKind(file, body ?? '');
-      sources.push({ path: file, kind: what });
-      if (body === undefined) continue;
+      // Its hosts are known to a run that has the password, and not here.
+      const vaulted = body !== undefined && isVaultFile(body);
+      sources.push({ path: file, kind: what, ...(vaulted ? { unread: 'vaulted' } : {}) });
+      if (body === undefined || vaulted) continue;
       const source = readSource(file, body, what);
       if (what === 'ini' && sources.every((s) => s.kind === 'yaml' || s.kind === 'ini')) {
         const known = new Set(entries.filter((e) => e.type === 'group').map((e) => e.name));

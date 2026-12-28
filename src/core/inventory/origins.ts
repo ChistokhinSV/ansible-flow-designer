@@ -91,6 +91,9 @@ export function folderIgnores(cfg: string): FolderIgnores {
   return { ...(endings ? { endings } : {}), ...(patterns.length ? { patterns } : {}) };
 }
 
+/** A value of ansible.cfg ends at a blank with `;` behind it: what follows is a comment (`#` is not). */
+const withoutComment = (value: string) => value.replace(/(^|\s);.*$/, '').trim();
+
 /** A key of a section of ansible.cfg. */
 export function cfgValue(cfg: string, section: string, key: string): string | undefined {
   let on = false;
@@ -103,7 +106,7 @@ export function cfgValue(cfg: string, section: string, key: string): string | un
       continue;
     }
     const m = on ? /^([\w]+)\s*[=:]\s*(.*)$/.exec(line) : null;
-    if (m && m[1] === key) return (m[2] as string).trim();
+    if (m && m[1] === key) return withoutComment(m[2] as string);
   }
   return undefined;
 }
@@ -627,7 +630,7 @@ export function defaultInventory(cfg: string): string[] {
     }
     const m = inDefaults ? /^(inventory|hostfile)\s*[=:]\s*(.*)$/.exec(line) : null;
     if (m)
-      return (m[2] as string)
+      return withoutComment(m[2] as string)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);

@@ -166,3 +166,25 @@ it('the agents see notes apart from problems', async () => {
   expect(text).toContain('Notes (Ansible reads on, but not as written)');
   expect(text).not.toContain('Problems (');
 });
+
+describe('an inventory Ansible reads that looked like none', () => {
+  it('is the one ansible.cfg names before a comment', async () => {
+    const files = {
+      'ansible.cfg': '[defaults]\ninventory = lab.ini ; the lab\n',
+      'lab.ini': '[edge]\nfw-01\n',
+    };
+    const data = await readInventory(memoryFs(files), '');
+    expect(data.named).toEqual(['lab.ini']);
+    expect(data.entries.map((e) => e.name)).toContain('fw-01');
+  });
+
+  it('is said to be encrypted, not refused', async () => {
+    const files = { 'lab.ini': '$ANSIBLE_VAULT;1.1;AES256\n6162\n' };
+    const data = await readInventory(memoryFs(files), 'lab.ini');
+    expect(data.problems).toEqual([]);
+    expect(inventoryModel(data).sources[0]).toMatchObject({
+      changeable: false,
+      reason: expect.stringContaining('encrypted with Ansible Vault'),
+    });
+  });
+});
