@@ -957,6 +957,12 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
   );
 }
 
+/** A question that comes up: the focus on its way out, and all of it in sight. */
+const showWhole = (e: HTMLElement | null): void => {
+  e?.querySelector<HTMLElement>('[data-keep-waiting]')?.focus({ preventScroll: true });
+  e?.scrollIntoView?.({ block: 'nearest' });
+};
+
 /**
  * AFD-273: an approval of a run that is not AWX's: how it was decided, by whom, when and why;
  * while it waits, Approve and Reject with a comment where the host lets this person decide.
@@ -979,6 +985,17 @@ function ApprovalDecision({
   // AFD-329: each decision asks once more, as the server's pages do; a rejection says why.
   const [asking, setAsking] = useState<'approved' | 'rejected'>();
   const [error, setError] = useState<string>();
+  // Yes waits a moment: the second tap of a double tap may land on it, and nobody read the question.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (!asking) return;
+    const timer = setTimeout(() => setSettled(true), 600);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  const run = useUi((s) => s.run);
+  const flow = useUi((s) => s.snapshot?.doc?.flow);
+  const of = `"${title}" of ${flow?.name || flow?.key || 'this flow'}${run?.runner ? ` #${run.runner.number}` : ''}${run ? `, a ${run.mode} run` : ''}`;
   const ask = (decision: 'approved' | 'rejected') => {
     if (decision === 'rejected' && !comment.trim()) {
       setError('Say why you reject it: the comment is kept with the run.');
@@ -1042,11 +1059,11 @@ function ApprovalDecision({
         sent ? (
           <p role="status">Sent: {sent}. The run goes on once the server has it.</p>
         ) : asking ? (
-          <div data-approval-confirm={asking}>
+          <div data-approval-confirm={asking} ref={showWhole}>
             <p>
               {asking === 'approved'
-                ? `Approve "${title}"? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
-                : `Reject "${title}"? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'}, not on to the change.`}
+                ? `Approve ${of}? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
+                : `Reject ${of}? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'}, not on to the change.`}
             </p>
             {comment.trim() ? (
               <blockquote data-approval-comment>{comment.trim()}</blockquote>
@@ -1054,10 +1071,15 @@ function ApprovalDecision({
               <p className="muted">No comment.</p>
             )}
             <div className="afd-approval-actions">
-              <button type="button" onClick={() => decide(asking)}>
+              <button type="button" disabled={!settled} onClick={() => decide(asking)}>
                 {asking === 'approved' ? 'Approve' : 'Reject'}
               </button>
-              <button type="button" className="secondary" onClick={() => setAsking(undefined)}>
+              <button
+                type="button"
+                className="secondary"
+                data-keep-waiting
+                onClick={() => setAsking(undefined)}
+              >
                 Keep waiting
               </button>
             </div>
