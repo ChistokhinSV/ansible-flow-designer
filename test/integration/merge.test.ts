@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as vscode from 'vscode';
+import { MERGE_DRIVER } from '../../src/node/flowMerge';
 import { closeAll, openDesigner, testApi } from './helpers';
 
 /** The repository (the bundle runs from out/test/integration). */
@@ -130,7 +131,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
         cwd: top,
         encoding: 'utf8',
       }).trim();
-      assert.equal(driver, 'node .afd/afd-merge.js %O %A %B %P');
+      assert.equal(driver, MERGE_DRIVER);
     } finally {
       if (had === undefined) rmSync(attributes, { force: true });
       else writeFileSync(attributes, had);

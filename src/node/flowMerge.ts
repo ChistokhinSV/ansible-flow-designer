@@ -3,6 +3,7 @@
 // place, it writes the flow with "ours" for each such place, keeps the three versions beside the
 // repository's git folder (never in the work tree), and tells git the file is not merged. The
 // designer reads that state, lets the person choose, and writes the file again.
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFlow } from '../core/flow/document';
@@ -101,7 +102,45 @@ export function mergeFlowTexts(
 // --- setting a repository up (Set Up Flow Merging in Repository)
 
 export const MERGE_ATTRIBUTES = ['*.flow.yaml merge=ansible-flow', '*.flow.yml merge=ansible-flow'];
-export const MERGE_DRIVER = 'node .afd/afd-merge.js %O %A %B %P';
+/** The driver line up to 2.0.0-rc.10; clones that have it get MERGE_DRIVER (renewMergeDriver). */
+export const OLD_MERGE_DRIVER = 'node .afd/afd-merge.js %O %A %B %P';
+/**
+ * R2T7-4: git takes any failure of a driver as "not merged" and keeps our file, without the other
+ * side's changes and without markers. So the line itself (sh, on Windows too) merges the text as
+ * git would where Node.js cannot run the script. Without arguments the script only says how to call
+ * it and exits with 2: nothing else does (no Node.js, no script in this branch, too old a Node.js).
+ */
+export const MERGE_DRIVER = [
+  'node .afd/afd-merge.js 2>/dev/null;',
+  `if test $? = 2; then ${OLD_MERGE_DRIVER};`,
+  'else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2;',
+  'git merge-file -L ours -L base -L theirs %A %O %B; fi',
+].join(' ');
+export const MERGE_NODE = 22;
+
+const execute = (file: string, args: string[], cwd?: string) =>
+  new Promise<{ code: number | string; out: string }>((done) =>
+    execFile(file, args, { cwd, timeout: 15_000, windowsHide: true }, (e, stdout) =>
+      done({ code: e ? (e.code ?? 'killed') : 0, out: stdout.trim() }),
+    ),
+  );
+
+/** Why git could not run the merge driver on this machine, or undefined when it can. */
+export async function mergeDriverProblem(script: string): Promise<string | undefined> {
+  const { code } = await execute('node', [script]);
+  if (code === 2) return undefined;
+  if (code === 'ENOENT') return 'Node.js is not on the path';
+  const { out } = await execute('node', ['--version']);
+  return `Node.js ${out ? `${out} ` : ''}on the path cannot run it`;
+}
+
+/** A clone set up before R2T7-4 gets the line that falls back to a text merge. */
+export async function renewMergeDriver(cwd: string): Promise<boolean> {
+  const key = 'merge.ansible-flow.driver';
+  const { out } = await execute('git', ['config', '--local', '--get', key], cwd);
+  if (out !== OLD_MERGE_DRIVER) return false;
+  return (await execute('git', ['config', '--local', key, MERGE_DRIVER], cwd)).code === 0;
+}
 
 /** `.gitattributes` with the flow lines it lacks, or undefined when it has them all. */
 export function withMergeAttributes(text: string): string | undefined {
