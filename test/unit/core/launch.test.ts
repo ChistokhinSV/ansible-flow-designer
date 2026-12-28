@@ -227,6 +227,24 @@ describe('readFields', () => {
     expect(parseInput('string', 'a\nb\n')).toEqual({ value: 'a\nb\n' });
   });
 
+  it('an empty default, and a value someone emptied, are given empty (R1T2-8)', () => {
+    const inputs = {
+      note: { type: 'string', default: '' },
+      extra: { type: 'list', default: [] },
+      backup: { type: 'string', default: '192.0.2.7' },
+      servers: { type: 'list', default: ['192.0.2.7'] },
+      map: { type: 'dict', default: { a: 1 } },
+      retries: { type: 'integer', default: 3 },
+      comment: { type: 'string' },
+    };
+    const own = launchFields({ flow: { inputs } } as unknown as FlowDocument, {}, false);
+    const emptied = { backup: '', servers: ' ', map: '', retries: '', comment: '' };
+    expect(readFields(own, emptied)).toEqual({
+      // Never given: what started empty and stayed so, and an emptied number.
+      inputs: { note: '', extra: [], backup: '', servers: [], map: {} },
+    });
+  });
+
   it('checkInputs counts the hosts while other fields are empty; only a host list holds it (AFD-91)', () => {
     // Round 2 (S5): devices set, ntp_servers still empty.
     expect(checkInputs(fields, { timezone: 'UTC', devices: 'lab' })).toEqual({

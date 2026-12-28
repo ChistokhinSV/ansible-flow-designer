@@ -124,6 +124,9 @@ host is a setting of its own. By hand:
   field, each with its number of hosts ("lab · 4") and their names in the tooltip; past a dozen
   groups, **N more** shows the rest. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
   dialog says what the field reads as ("2 items: …"). Dicts take `key: value` lines or JSON;
+- a field that starts with a value and is emptied gives the run an empty value (an empty text, list
+  or dict), not the inventory's value of that name. A field that starts empty and stays empty is not
+  given; an emptied number or true/false takes the input's default;
 - the hosts the targets match in the inventory, counted again as you change them, even before
   the other inputs are filled in;
 - **Run as Skeleton**, which generates the code and runs `ansible-playbook --check` in your

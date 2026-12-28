@@ -160,7 +160,9 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   };
   // AFD-300: the inputs as typed, kept by the host as an operation; secrets never are.
   const save = () => {
-    const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
+    const shown = plan.fields.filter(
+      (f) => !f.secret && !(f.required && (texts[f.name] ?? '').trim() === ''),
+    );
     const r = readFields(shown, texts);
     if ('error' in r) {
       setProblem({ field: r.field, text: r.error });

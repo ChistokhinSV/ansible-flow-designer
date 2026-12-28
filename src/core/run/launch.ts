@@ -108,6 +108,12 @@ export function hostNames(text: string): string[] {
     .filter(Boolean);
 }
 
+/** What an emptied field of this type gives the run; a number or a yes/no has no empty value. */
+function emptyValue(type: string | undefined): unknown {
+  if (isText(type)) return '';
+  return type === 'list' ? [] : type === 'dict' ? {} : undefined;
+}
+
 /**
  * What a field's text means for its type (AFD-82: round 1, W10). A host list or a list takes
  * comma-separated items or a JSON list; a dict takes JSON or YAML. Text that does not read as the
@@ -231,6 +237,16 @@ export function readFields(
     const text = texts[f.name] ?? f.text;
     if (!text.trim()) {
       if (f.required) return { error: `${f.name} is required`, field: f.name };
+      // A default that is empty, and a start value someone emptied, are given as that: left out,
+      // the inventory's value of the same name ran in its place. A field that started empty and
+      // stayed so is not given.
+      const empty =
+        f.value !== undefined && !inputText(f.value).trim()
+          ? f.value
+          : f.text.trim() && !f.secret
+            ? emptyValue(f.type)
+            : undefined;
+      if (empty !== undefined) inputs[f.name] = empty;
       continue;
     }
     const r = fieldValue(f, text);
