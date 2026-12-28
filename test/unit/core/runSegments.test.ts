@@ -173,6 +173,23 @@ describe('AFD-272: segments outside AWX', () => {
     expect(done.approvals).toBeUndefined();
   });
 
+  it('asks for no decision when what was carried cannot go on', async () => {
+    const run = host(() =>
+      stats({ ...carried, afd_held: { carried: [], stats: [], hosts: ['made-********'] } }),
+    );
+    let asked = 0;
+    const done = await runSegments(request(), segments, {
+      report: () => undefined,
+      execute: run.execute,
+      decide: async () => {
+        asked++;
+        return { decision: 'approved' };
+      },
+    });
+    expect([run.ran.length, asked, done.state]).toEqual([1, 0, 'error']);
+    expect(done.error).toContain('made-********');
+  });
+
   it('a decision that never comes stops the run', async () => {
     const run = host(() => stats(carried));
     const done = await runSegments(request(), segments, {

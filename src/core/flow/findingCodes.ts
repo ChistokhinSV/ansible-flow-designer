@@ -462,6 +462,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A node with inventory_target uses a port that cannot be routed for the arriving hosts.',
     fix: 'Use ok_hosts, failed_hosts or timeout.',
   },
+  'approval-carries-secret': {
+    meaning:
+      'A step before an approval puts a secret input in an output that a step after the approval reads: a secret is not kept while a run waits, so the run stops before the approval.',
+    fix: 'Give the later step the secret input itself (from: flow.<input>), or make the value after the approval.',
+  },
   'binding-not-in-ee': {
     meaning: 'The bound module or role is not in the execution environment.',
     fix: 'Pick another, or add its collection to the environment.',

@@ -237,6 +237,7 @@ class _Known:
     def __init__(self, exact: set[str] | None = None) -> None:
         self._texts: set[str] = set(exact or ())
         self._re: re.Pattern[str] | None = None
+        self._held: re.Pattern[str] | None = None
         self._dirty = True
 
     def __bool__(self) -> bool:
@@ -255,12 +256,26 @@ class _Known:
         if self._dirty:
             keys = sorted(self._texts, key=len, reverse=True)
             self._re = re.compile("|".join(re.escape(k) for k in keys)) if keys else None
+            # A secret of one to three characters stands in ordinary words too: only by itself.
+            parts = [
+                re.escape(k) if len(k) >= MIN_LEARNED else rf"(?<![^\W_]){re.escape(k)}(?![^\W_])"
+                for k in keys
+            ]
+            # Looked for at every place, so that a short one does not hide the start of a long one.
+            self._held = re.compile("(?=" + "|".join(parts) + ")") if parts else None
             self._dirty = False
         return self._re
 
     def found(self, text: str) -> bool:
         pattern = self._pattern()
         return bool(pattern and pattern.search(text)) or bool(url_passwords(text))
+
+    def holds(self, value: str | int | float) -> bool:
+        """Whether a value that would be kept while a run waits holds a secret."""
+        self._pattern()
+        if not isinstance(value, str):
+            return str(value) in self._texts
+        return bool(self._held and self._held.search(value)) or bool(url_passwords(value))
 
     def scrub(self, text: str) -> str:
         pattern = self._pattern()
@@ -280,6 +295,9 @@ class _Words:
 
     def found(self, text: str) -> bool:
         return any(k.found(text) for k in self._known)
+
+    def holds(self, value: str | int | float) -> bool:
+        return any(k.holds(value) for k in self._known)
 
     def scrub(self, text: str) -> str:
         for k in self._known:
@@ -382,7 +400,14 @@ def _scrub(value: object, known: _Known) -> object:
 
 
 # Never a secret, whatever its text: what an event is, and how its task went.
-FACTS = ("event", "status", "action", "node", "step", "steps", "kind", "command", "reason")
+FACTS = ("event", "status", "action", "node", "step", "steps", "kind", "command", "reason", "id")
+# The keys that hold the names of hosts and groups (in a stats event, `hosts` has them as keys).
+NAME_KEYS = {"host", "hosts", "matched", "on", "group", "groups"}
+# The keys whose values are the run's own, whatever keys are inside them.
+VALUE_KEYS = {"out", "inputs", "custom"}
+# What Ansible names itself, and how the names of the generator's own groups start.
+OWN_NAMES = {"all", "ungrouped", "localhost", "127.0.0.1", "::1"}
+OWN_GROUPS = ("flow_", "afd_")
 # The keys that hold words and values of the run, at any depth of an event.
 WORD_KEYS = {
     "msg", "message", "error", "why", "refused", "task", "out", "value",
@@ -404,9 +429,40 @@ def _scrub_values(value: object, words: _Words) -> object:
     return value
 
 
+HELD = object()
+
+
+def _without_secrets(value: object, words: _Words, at: list, held: list) -> object:
+    """A value without the parts that hold a secret, whose places go to `held`; HELD when nothing
+    is left of it. A part is left out, never masked: the masked text would reach the devices. A
+    list with such an item goes whole, as its other items would change their places."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (str, int, float)):
+        return HELD if words.holds(value) else value
+    if isinstance(value, dict):
+        if any(words.holds(k) for k in value):
+            return HELD
+        out = {}
+        for k, v in value.items():
+            kept = _without_secrets(v, words, [*at, k], held)
+            if kept is HELD:
+                held.append([*at, k])
+            else:
+                out[k] = kept
+        return out
+    if isinstance(value, list):
+        inside: list = []
+        items = [_without_secrets(v, words, [*at, i], inside) for i, v in enumerate(value)]
+        if any(i is HELD for i in items):
+            return HELD
+        held.extend(inside)
+        return items
+    return value
+
+
 def _scrub_words(value: object, words: _Words) -> object:
-    """An event with its words and values scrubbed, and nothing else in it. What the engine
-    carries to the next part of a run (`afd_carried`) stays: masked, it would reach the devices."""
+    """An event with its words and values scrubbed, and nothing else in it."""
     if isinstance(value, list):
         return [_scrub_words(v, words) for v in value]
     if isinstance(value, dict):
@@ -868,6 +924,8 @@ class CallbackModule(CallbackBase):
         # secret-looking names, learned per play and per host before their tasks run.
         self._learner = _Learner(self._secrets)
         self._vm = None
+        # The hosts and groups of the inventory as the run started: names, never secrets.
+        self._names_known: frozenset[str] | None = None
         self._hosts_learned: set[str] = set()
         # AFD-509: which machine each task worked on, and the names one machine has.
         self._play = None
@@ -922,19 +980,95 @@ class CallbackModule(CallbackBase):
             return text
 
     def scrub_event(self, event: object) -> object:
-        if not self._words and "://" not in str(event):
+        carries = isinstance(event, dict) and isinstance(event.get("custom"), dict)
+        if not carries and not self._words and "://" not in str(event):
             return event
         whole = json.loads(json.dumps(event, default=str))
         if not isinstance(whole, dict):
             return _scrub(whole, self._secrets)
         out = _scrub(whole, self._secrets)
         out.update({k: whole[k] for k in FACTS if k in whole})
+        out = _scrub_words(out, self._words)
+        self._put_names_back(whole, out)
         # The name of a routing task holds the port its hosts leave by.
-        kept = {"task": out["task"]} if self._routes(whole) else {}
-        out = {**_scrub_words(out, self._words), **kept}
+        if self._routes(whole):
+            out["task"] = whole["task"]
         name = out.get("name")
         if isinstance(name, str) and not name.endswith("] Outcome"):
             out["name"] = self._words.scrub(name)
+        if isinstance(whole.get("custom"), dict):
+            out["custom"] = self._carry(whole["custom"])
+        return out
+
+    def _name(self, name: object) -> object:
+        """A host or a group. One of the inventory, or of the generated code, is what it is called,
+        whatever secret has the same text: masked, the run would go on with a host that is not
+        there. One made while the run goes (add_host) may be built from a secret."""
+        if not isinstance(name, str) or name in OWN_NAMES or name.startswith(OWN_GROUPS):
+            return name
+        if name in (self._names_known or ()) or not self._secrets.holds(name):
+            return name
+        return self._secrets.scrub(name)
+
+    def _put_names_back(self, whole: dict, out: dict) -> None:
+        for k, v in whole.items():
+            if k in VALUE_KEYS:
+                continue
+            if k in NAME_KEYS and isinstance(v, dict):
+                out[k] = {self._name(n): out[k][n] for n in v}
+            elif k in NAME_KEYS and isinstance(v, list):
+                out[k] = [self._name(n) for n in v]
+            elif k in NAME_KEYS:
+                out[k] = self._name(v)
+            elif isinstance(v, dict):
+                self._put_names_back(v, out[k])
+            elif isinstance(v, list):
+                for was, now in zip(v, out[k], strict=True):
+                    if isinstance(was, dict):
+                        self._put_names_back(was, now)
+
+    def _carry(self, custom: dict) -> dict:
+        """The set_stats data: what the next part of a run after an approval starts with. Real names
+        and values, or none: `afd_held` says what was left out because it holds a secret, and its
+        being there that nothing in the rest was masked."""
+        out: dict[str, object] = {}
+        carried: list = []
+        stats: list = []
+        hosts: set[str] = set()
+
+        def known(host: str) -> bool:
+            shown = self._name(host)
+            if shown != host:
+                hosts.add(str(shown))
+            return shown == host
+
+        for key, value in custom.items():
+            if key in ("afd_summaries", "afd_messages"):
+                out[key] = _scrub_values(value, self._words)
+            elif key == "afd_outputs" and isinstance(value, dict):
+                out[key] = {self._name(h): _scrub_values(v, self._words) for h, v in value.items()}
+            elif key == "afd_hostsets" and isinstance(value, dict):
+                out[key] = {
+                    k: [h for h in v if known(h)] if isinstance(v, list) else v
+                    for k, v in value.items()
+                }
+            elif key == "afd_carried" and isinstance(value, dict):
+                out[key] = {}
+                for host in filter(known, value):
+                    kept = _without_secrets(value[host], self._words, [host], carried)
+                    if kept is not HELD:
+                        out[key][host] = kept
+            elif key in ("afd_gate_empty", "afd_stopped_all"):
+                out[key] = value
+            else:
+                kept = _without_secrets(value, self._words, [], [])
+                # Whole or not at all: nobody is told which part of it is missing.
+                if kept == value:
+                    out[key] = value
+                else:
+                    stats.append(self._words.scrub(key) if self._words.holds(key) else key)
+        if "afd_hostsets" in custom or "afd_carried" in custom:
+            out["afd_held"] = {"carried": carried, "stats": stats, "hosts": sorted(hosts)}
         return out
 
     @staticmethod
@@ -975,6 +1109,11 @@ class CallbackModule(CallbackBase):
         get_vm = getattr(play, "get_variable_manager", None)
         self._vm = get_vm() if callable(get_vm) else None
         self._play = play
+        if self._names_known is None and self._vm is not None:
+            inventory = getattr(self._vm, "_inventory", None)
+            self._names_known = frozenset(
+                str(n) for kind in ("hosts", "groups") for n in getattr(inventory, kind, None) or ()
+            )
         if self._vm is not None and self._places is None:
             usual = (getattr(context, "CLIARGS", None) or {}).get("connection")
             self._places = _Places(self._vm, usual)
@@ -1096,8 +1235,9 @@ class CallbackModule(CallbackBase):
     def _ends(self, status: str, result) -> dict[str, object]:
         """What Ansible does with a result beyond its host. `fatal`: the failure ends the play for
         every host of it, and nothing is reported of the others ("limit": it does when more hosts
-        failed than max_fail_percentage lets, where a lost host does not count). `unchecked`: the check run skipped
-        the task (a command, a module that cannot check), not a condition of its author."""
+        failed than max_fail_percentage lets, where a lost host does not count). `unchecked`: the
+        check run skipped the task (a command, a module that cannot check), not a condition of its
+        author."""
         task = result._task
         if status in ("failed", "unreachable") and not getattr(task, "ignore_errors", None):
             if getattr(task, "any_errors_fatal", None) or getattr(task, "run_once", None):

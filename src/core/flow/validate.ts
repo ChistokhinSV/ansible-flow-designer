@@ -3,6 +3,7 @@
 import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
+import { secretsCarried } from './carried';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
@@ -162,6 +163,7 @@ export function validateFlow(
   checkUndoMissing(model, add);
   checkJoins(model, add);
   checkRunEnd(model, add);
+  checkSecretsCarried(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -254,6 +256,21 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
           : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Take the batches off, or accept this with a reason`,
       path,
       node: node.id,
+    });
+  }
+}
+
+/** A run ends before an approval when a step behind it needs a secret from a step before it. */
+function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, output, input, reader } of secretsCarried(model)) {
+    if (disabledBy(model, node.id) || disabledBy(model, reader.id)) continue;
+    add({
+      code: 'approval-carries-secret',
+      severity: 'warning',
+      message: `${label(node)} puts the secret input ${input} in its output ${output}, and ${label(reader)} reads it after an approval: a secret is not kept while a run waits, so the run stops before the approval. Give ${label(reader)} the secret input itself`,
+      path: model.nodes.get(node.id)?.path ?? [],
+      node: node.id,
+      subject: output,
     });
   }
 }
