@@ -173,6 +173,7 @@ class PlaybookImporter {
   private readonly rescued = new Set<Ulid>();
   /** The later plays that run on hosts of their own, as the note names them. */
   private readonly ownHosts: string[] = [];
+  private readonly rolesWithHandlers = new Set<string>();
   private seq = 0;
   private targets = 'devices';
   private hosts?: string;
@@ -234,6 +235,10 @@ class PlaybookImporter {
     if (this.ownHosts.length)
       this.notes.push(
         `${this.targets} picks the hosts of the first play only. As in the playbook, these run on hosts of their own, whatever you pick: ${this.ownHosts.join(', ')}. One whose hosts are not in the run is passed over: check that the inventory has these names.`,
+      );
+    if (this.rolesWithHandlers.size)
+      this.notes.push(
+        `The handlers of a role run when its step ends, not at the end of the play: ${[...this.rolesWithHandlers].join(', ')}. Check that nothing between the two needs the old order.`,
       );
     if (this.hidden.size)
       this.notes.push(
@@ -1229,6 +1234,7 @@ class PlaybookImporter {
         // AFS-210: the two ways on, with the folder named (runs search the project's top roles/).
         `Role ${r.ref} is in ${r.dir}, which runs do not search: move it to roles/ at the top of the project, or add ${(r.dir ?? '').split('/').slice(0, -1).join('/') || '.'} to roles_path in ansible.cfg.`,
       );
+    if (r.handlers) this.rolesWithHandlers.add(r.ref);
     if (r.dropped.length) this.notes.push(`Role ${r.ref}: ${noPlace(r.dropped)}.`);
     const binding = (extra: Record<string, unknown>, kw: Record<string, unknown>): ImplBinding => ({
       kind: 'role',

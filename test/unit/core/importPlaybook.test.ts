@@ -331,6 +331,17 @@ describe('mappings', () => {
     expect(said[1]).toContain('sudo and su are become');
   });
 
+  it('says that a role runs its handlers when its step ends', async () => {
+    const files = {
+      'p.yml': '- hosts: all\n  gather_facts: false\n  roles: [web, plain]\n',
+      'roles/web/tasks/main.yml': '- ping:\n',
+      'roles/web/handlers/main.yml': '- name: Restart\n  ping:\n',
+      'roles/plain/tasks/main.yml': '- ping:\n',
+    };
+    const { notes } = await load(memory(files), 'p.yml');
+    expect(notes).toEqual([expect.stringContaining('not at the end of the play: web. Check')]);
+  });
+
   it('every key Ansible has for a play and a block is known (R3T5-5)', async () => {
     const base = `name: n
   connection: local

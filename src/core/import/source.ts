@@ -156,6 +156,8 @@ export interface RoleForm {
   /** Variables the role registers or sets (read statically), so later steps can read them. */
   outputs: string[];
   strange?: true;
+  /** It has handlers: they run when its step ends, not when the play does. */
+  handlers?: true;
   dropped: string[];
   origin: Origin;
 }
@@ -786,6 +788,7 @@ interface RoleInfo {
   needs?: { name: string; params: string }[];
   /** `allow_duplicates` in its meta: it runs as often as it is named. */
   often?: boolean;
+  handlers?: true;
 }
 
 class Reader {
@@ -1016,7 +1019,7 @@ class Reader {
     const found = [LOOKUP, LOOKUP_IN].flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
     if (found.length)
       this.notes.push(
-        `${where} reads ${[...new Set(found)].join(', ')} in a lookup. The path starts from the folder of the source there, and the flow runs from another one: write the lookup in the step that needs it, as lookup('file', afd_repo_root ~ '/<path in the repository>').`,
+        `${where} reads ${[...new Set(found)].join(', ')} in a lookup. The path starts from the folder of the source there, and the flow runs from another one: write the same lookup in the step that needs it, with afd_repo_root ~ '/<path in the repository>' for the path.`,
       );
   }
 
@@ -1633,6 +1636,7 @@ class Reader {
       ...(timeout ? { timeout } : {}),
       ...(info.split && !params.tasks_from ? { split: info.split } : {}),
       outputs: info.outputs,
+      ...(info.handlers ? { handlers: true } : {}),
       dropped: left,
       ...(scope.strange ? { strange: true } : {}),
       origin,
@@ -1678,7 +1682,15 @@ class Reader {
       for (const main of ['tasks/main.yml', 'tasks/main.yaml', 'meta/main.yml'])
         if (await exists(this.io, join(c.dir, main))) {
           const onRolesPath = c.onRolesPath || cfgRoles.includes(dirname(c.dir));
-          return { dir: c.dir, onRolesPath, ...(await this.roleTasks(c.dir, name)) };
+          const own = join(c.dir, 'handlers', 'main');
+          const handlers =
+            (await exists(this.io, `${own}.yml`)) || (await exists(this.io, `${own}.yaml`));
+          return {
+            dir: c.dir,
+            onRolesPath,
+            ...(await this.roleTasks(c.dir, name)),
+            ...(handlers ? { handlers } : {}),
+          };
         }
     }
     // A collection role not in the repository is still bound by name: the EE may have it.

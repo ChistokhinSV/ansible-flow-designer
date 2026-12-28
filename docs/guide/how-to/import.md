@@ -111,8 +111,9 @@ ready to run:
   is not there, or is known only at run time. Paths that are found are written from the repository root;
 - `strategy` and `order`: left out;
 - a pause with a prompt that has a `when`: the approval is asked every time;
-- a `lookup` of a file by a relative path: noted. Write it in the step that needs it, as
-  `lookup('file', afd_repo_root ~ '/files/a.txt')`;
+- a `lookup` of a file by a relative path: noted. Write it in the step that needs it, with the path
+  from the repository root: `lookup('file', afd_repo_root ~ '/files/a.txt')`;
+- the handlers of a role: they run when the role's step ends, not at the end of the play;
 - a task whose text has a quote or a template that is not closed: Ansible does not run such a
   playbook. The step has the text as written, to check;
 - a step that notifies a handler and whose `register` a later step uses again: the handler does not
