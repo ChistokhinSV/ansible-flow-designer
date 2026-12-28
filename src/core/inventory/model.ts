@@ -5,8 +5,15 @@
 // Inventory tab shows it. Values are masked by `maskedValue`: a model never holds a vaulted value
 // or one whose name looks like a secret. Static YAML and INI only: the hosts of a dynamic source
 // are known when a run starts, so they are not here.
-import { groupTree, inlineVars, isVaultFile, maskedValue, showValue, written } from './edit';
-import { type InventoryData, type ShownVar, type SourceInfo, targetVars } from './files';
+import { groupTree, isVaultFile, maskedValue, showValue, written } from './edit';
+import {
+  type InventoryData,
+  type ShownVar,
+  type SourceInfo,
+  shownVars,
+  targetVars,
+  varEntry,
+} from './files';
 import {
   expandRange,
   type InventoryProblem,
@@ -78,7 +85,10 @@ export interface ModelHost {
   readOnly?: string;
   /** Why its variables cannot be changed here (a variables file and a folder both). */
   varsReadOnly?: string;
-  /** Absent when the options leave this host's variables out. */
+  /**
+   * In the order Ansible reads them: of one name, the last is the one a run uses. Absent when the
+   * options leave this host's variables out.
+   */
   vars?: ModelVar[];
 }
 
@@ -262,20 +272,21 @@ export function inventoryModel(
       host.readOnly = `From a range: ${origin.range} in ${origin.file}. Its line is not edited; its variables go to host_vars/.`;
     }
     const files = data.varFiles.filter((f) => f.of === 'host' && f.name === name);
-    const inFolder = files.some((f) => f.path.split('/').at(-2) === name);
-    if (inFolder && files.some((f) => f.path.split('/').at(-2) !== name))
+    // One beside the inventory and one at the root: of two in one place Ansible uses one.
+    const inFolder = files.some((f) => varEntry(f) !== f.path);
+    if (inFolder && files.some((f) => varEntry(f) === f.path))
       host.varsReadOnly = `${name} has a host_vars/ file and a folder both: change them as text.`;
     if (wantVars(name)) {
-      const own = targetVars(data, { host: name });
       // What a range line gives the host: shown, but not changed for one host of the range.
-      const fromRange = inlineVars(data.texts, { host: name, ranges: true })
-        .filter((v) => !own.some((o) => o.key === v.key))
-        .map((v) => ({
-          ...v,
-          inline: true,
-          readOnly: `Written on the range line of ${origin?.range ?? 'its range'}: change it as text, or set it in host_vars/ for this host.`,
-        }));
-      host.vars = [...own, ...fromRange].map((v) => {
+      const shown = shownVars(data, { host: name }).map((v) =>
+        v.fromRange
+          ? {
+              ...v,
+              readOnly: `Written on the range line of ${origin?.range ?? 'its range'}: change it as text, or set it in host_vars/ for this host.`,
+            }
+          : v,
+      );
+      host.vars = shown.map((v) => {
         const out = varOf(v, 'host');
         if (host.varsReadOnly && !out.readOnly) out.readOnly = host.varsReadOnly;
         return out;

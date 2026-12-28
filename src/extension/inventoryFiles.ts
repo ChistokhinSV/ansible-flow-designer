@@ -15,6 +15,7 @@ export {
   type ShownVar,
   shownVars,
   targetVars,
+  unreadProblem,
   type VarFile,
   varPlace,
   varRenames,

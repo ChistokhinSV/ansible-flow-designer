@@ -155,7 +155,8 @@ the same rules as the [Inventory view](runs-and-environments.md#edit-the-invento
   dynamic source (an inventory plugin, a script) are not listed.
 - **Changes** are minimal edits of the YAML or INI file that keep comments; a batch applies whole
   or not at all. A new variable goes to `host_vars/` or `group_vars/` when the repository has that
-  folder, else into the inventory file.
+  folder, else into the inventory file. A variable written in several files is changed where the
+  value a run uses is written, or in the `file` the change names.
 - **Read-only:** hosts of a range or of a dynamic source (their variables still go to
   `host_vars/`), vault-encrypted values and files. A host's or group's details name its
   variables files encrypted whole with ansible-vault, without their contents.

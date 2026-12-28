@@ -163,10 +163,10 @@ describe('what a source is', () => {
     expect(sourceKind('hosts.toml', '')).toBe('toml');
   });
 
-  it('a directory inventory skips variables, notes and, as Ansible does, .ini files', () => {
+  it('a directory inventory skips variables and notes, and reads .ini files as Ansible does', () => {
     expect(ignoredInFolder('inventory/hosts.yml')).toBe(false);
     expect(ignoredInFolder('inventory/hosts')).toBe(false);
-    expect(ignoredInFolder('inventory/lab.ini')).toBe(true);
+    expect(ignoredInFolder('inventory/lab.ini')).toBe(false);
     expect(ignoredInFolder('inventory/group_vars/all.yml')).toBe(true);
     expect(ignoredInFolder('inventory/README.md')).toBe(true);
     expect(ignoredInFolder('inventory/.gitkeep')).toBe(true);

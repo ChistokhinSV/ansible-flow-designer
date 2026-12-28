@@ -1295,7 +1295,7 @@ export const TOOL_SPECS: ToolSpec[] = [
               file: {
                 type: 'string',
                 description:
-                  'add_group: the file that holds it, when several inventory files could.',
+                  'add_group: the file that holds it, when several inventory files could. set_var, remove_var: the file whose value is changed, as list shows it, when several write the variable (default: the one a run uses, the last listed).',
               },
               key: { type: 'string', description: 'set_var, remove_var: the variable name.' },
               value: {
