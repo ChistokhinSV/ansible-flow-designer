@@ -69,6 +69,7 @@ describe('the netops repository (site.yml)', () => {
     expect(generated.ok).toBe(true);
     expect(result.counts).toEqual({ steps: 21, implemented: 21, drafts: 0 });
     expect(result.notes).toEqual([
+      expect.stringContaining('run on hosts of their own, whatever you pick: Report (local).'),
       'Imported by name only (vault, prompted or secret-looking): enable_secret, snmp_community. Give them when running.',
     ]);
   });
@@ -98,7 +99,10 @@ describe('the netops repository (site.yml)', () => {
     });
     // Two imported playbooks; the second has two plays, the Report one on its own hosts.
     expect(doc.nodes.map((n) => n.key)).toEqual(['start', 'pre-checks', 'baseline', 'done']);
-    expect(node(doc, 'report').settings).toEqual({ inventory_target: 'local' });
+    expect(node(doc, 'report').settings).toEqual({
+      inventory_target: 'local',
+      target_optional: true,
+    });
     expect(node(doc, 'gather-facts').impl?.ref).toBe('ansible.builtin.gather_facts');
     // Block with rescue and always: subflow, rescue from failed_hosts, one always chain for both
     // paths; hosts that failed are marked first and fail after it (AFD-178).
@@ -249,6 +253,28 @@ describe('mappings', () => {
     for (const key of ['roll-back', 'report'])
       expect(node(share.doc, key).settings).toEqual({ max_fail_percentage: 10 });
     expect(share.notes.join()).toContain('Ansible does not count a failure that is rescued');
+  });
+
+  it('a later play on other hosts may have none in the run, and the notes name its hosts (R3T5-2, R3T5-3)', async () => {
+    const play = (name: string, hosts: string) => `
+- name: ${name}
+  hosts: ${hosts}
+  gather_facts: false
+  tasks:
+    - name: ${name} work
+      command: work
+`;
+    const files = {
+      'p.yml': play('Web', 'web') + play('Database', 'db') + play('Web again', 'web'),
+    };
+    const r = await load(memory(files), 'p.yml');
+    expect(node(check(r).doc, 'database').settings).toEqual({
+      inventory_target: 'db',
+      target_optional: true,
+    });
+    expect(node(r.doc, 'web-again').settings).toBeUndefined();
+    expect(r.notes.join()).toContain('devices picks the hosts of the first play only');
+    expect(r.notes.join()).toContain('Database (db)');
   });
 
   it('turns what has no flow equivalent into drafts with notes', async () => {

@@ -88,6 +88,7 @@ export function nodeDetails(node: FlowNode, ctx: NodeContext): Detail[] {
     'become',
     'credential',
     'inventory_target',
+    'target_optional',
     'execution_environment',
   ] as const)
     add(name, s[name]);

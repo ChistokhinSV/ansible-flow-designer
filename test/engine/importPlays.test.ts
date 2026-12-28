@@ -47,8 +47,11 @@ describe.each(IMAGES)('playbooks and their flows on %s', (image) => {
       expect(book.logs, book.text).toEqual(c.logs);
       expect(flow.logs, flow.text).toEqual(c.flow ?? c.logs);
       const { doc, build } = staged[i] as StagedCase;
+      const summary = summarizeRun(flow.events, build.routes);
+      expect(Object.values(summary.passedOver ?? {})).toEqual(c.over ? [c.over] : []);
+      expect(summary.hosts.sort()).toEqual(Object.keys(c.logs).sort());
       if (!c.said) return;
-      const hosts = hostOutcomes(doc, summarizeRun(flow.events, build.routes));
+      const hosts = hostOutcomes(doc, summary);
       expect(Object.fromEntries(hosts.map((h) => [h.name, outcomeText(h)]))).toEqual(c.said);
     });
   });

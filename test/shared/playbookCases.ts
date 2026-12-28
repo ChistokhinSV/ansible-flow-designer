@@ -5,6 +5,8 @@
 export interface PlaybookCase {
   name: string;
   playbook: string;
+  /** What the flow runs on: the hosts of the first play (default: all). */
+  devices?: string;
   /** More arguments of both runs, such as a limit. */
   args?: string;
   /** Work of the playbook's run that the flow's leaves out on purpose, or adds: the flow's logs. */
@@ -13,6 +15,8 @@ export interface PlaybookCase {
   logs: Record<string, string[]>;
   /** What the run view says of each host of the flow's run. */
   said?: Record<string, string>;
+  /** What the run view says of the play the flow passed over; no play is, without it. */
+  over?: string;
 }
 
 const does = (word: string, more = '') =>
@@ -31,6 +35,21 @@ const window = (keywords: string[], check = "inventory_hostname != 'h2'") =>
   )}`;
 const good = ['apply', 'commit', 'unlock', 'report'];
 const back = ['apply', 'rollback', 'unlock', 'report'];
+
+/** Plays on the web hosts, then on others, then on the web hosts again. */
+const plays = (hosts: string, first = '') =>
+  [
+    ['Web', 'web', 'one'],
+    ['Others', hosts, 'two'],
+    ['Web again', 'web', 'three'],
+  ]
+    .map(
+      ([name, on, word], i) =>
+        `- name: ${name}\n  hosts: "${on}"\n  gather_facts: false\n${i === 1 ? first : ''}  tasks:\n    ${does(word as string)}\n    ${does(`${word}b`)}\n`,
+    )
+    .join('');
+const both = ['one', 'oneb', 'three', 'threeb'];
+const other = ['two', 'twob'];
 
 export const PLAYBOOK_CASES: PlaybookCase[] = [
   {
@@ -54,5 +73,39 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     logs: { h1: back, h2: back, h3: good, h4: good },
     // Each step takes all batches: h3 and h4 had the change when h2 failed its check.
     flow: { h1: back, h2: back, h3: back, h4: back },
+  },
+  {
+    name: 'a play on other hosts runs on them',
+    playbook: plays('db'),
+    devices: 'web',
+    logs: { h1: both, h2: both, h3: other, h4: other },
+  },
+  {
+    name: 'a play whose hosts the limit leaves out is passed over',
+    playbook: plays('db'),
+    devices: 'web',
+    args: '--limit web',
+    logs: { h1: both, h2: both },
+    over: 'Passed over: the hosts of db are left out of this run',
+  },
+  {
+    name: 'a play on a group the inventory does not have is passed over, and named',
+    playbook: plays('dbb'),
+    devices: 'web',
+    logs: { h1: both, h2: both },
+    over: 'Passed over: dbb matches no host in the inventory',
+  },
+  {
+    name: 'a pattern with an exclusion of the hosts that arrive',
+    playbook: plays('all:!web:!h3'),
+    devices: 'web',
+    logs: { h1: both, h2: both, h4: other },
+  },
+  {
+    name: 'a limit that leaves some of the hosts',
+    playbook: plays('db'),
+    devices: 'web',
+    args: '--limit web,h3',
+    logs: { h1: both, h2: both, h3: other },
   },
 ];

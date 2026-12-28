@@ -78,4 +78,7 @@ A task, or a subflow (its inner steps inherit it), can run its work once on anot
 - The step counts only the target's hosts that are in the run: hosts left out by a limit do not
   fail it. When the pattern matches no host, or none of its hosts is left in the run, the arriving
   hosts take `failed_hosts`, and the run says why.
+- **Target may be empty** changes that: the step is then passed over, the hosts go on by `ok_hosts`,
+  and the run marks it _passed over_ with the reason. Use it only where doing nothing is right. The
+  launch check still names a target that matches no host in the inventory.
 - Real-run and AWX confirmations name every target and its host count.

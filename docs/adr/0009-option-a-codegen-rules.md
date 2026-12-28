@@ -195,3 +195,20 @@ imported `any_errors_fatal` around a block with a rescue, where Ansible rolls ev
 - **Batches:** a batch that starts past the limit is `held_back`: it does not do the work, and takes
   the failure way, since earlier steps may have changed its hosts. Ansible starts later batches.
 - **Not covered:** hosts lost as unreachable inside a role are not counted, as before.
+
+## Amendment: a target that may be empty (R3T5-2, 2026-12-28)
+
+An imported play became a subflow on an `inventory_target`, so a play whose hosts a limit leaves out,
+or whose group is not in the inventory, failed the hosts that came from the play before. Ansible
+passes over such a play. A step somebody designed on a target keeps failing: its work was due.
+
+- **Mark:** `settings.target_optional: true` on the step or subflow that has the target. Import sets
+  it on plays with hosts of their own. An older designer or server does not know it, says the
+  setting does nothing, and fails the hosts as before.
+- **How:** two plays go in front. `[key] Title: arriving hosts` puts the hosts in `arrived`;
+  `[key] Title: are its hosts in the run` runs on them and the target, by name. When the target has
+  no host in `ansible_play_hosts_all`, the arriving hosts leave by `ok_hosts` (and `always`) and a
+  debug message says why; else they go in, by the group `target_in_run`.
+- **Hosts lost earlier count as present,** so the step fails: its work was due and was not done.
+- **Said:** the launch check names a target that matches nothing, and the run summary lists
+  `passedOver` with the reason. A step passed over is never proposed as tested.

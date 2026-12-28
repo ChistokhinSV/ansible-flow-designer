@@ -55,7 +55,7 @@ export async function stagePlaybooks(dir: string, cases: PlaybookCase[]): Promis
     const build = optionA.generate(doc, { source: 'site.flow.yaml' });
     if (!build.ok) throw new Error(`${c.name}: ${JSON.stringify(build.findings)}`);
     for (const f of build.files) writeFileSync(join(at, 'flows/site/generated', f.name), f.text);
-    writeFileSync(join(at, 'vars.json'), JSON.stringify({ devices: 'all' }));
+    writeFileSync(join(at, 'vars.json'), JSON.stringify({ devices: c.devices ?? 'all' }));
     out.push({ doc, build, notes: [...read.notes, ...made.notes] });
     const both = (name: string, file: string, more = '') =>
       `mkdir -p ${name}; ANSIBLE_CALLBACKS_ENABLED=afd_events AFD_EVENTS=$PWD/${name}.jsonl ansible-playbook -i inventory.ini ${file} -e out=$PWD/${name} ${more} ${c.args ?? ''} > ${name}.txt 2>&1; echo $? > ${name}.rc`;

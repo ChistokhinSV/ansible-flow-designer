@@ -41,7 +41,13 @@ async function targetFacts(
   return Promise.all(
     targetUses(buildModel(doc)).map(async (u): Promise<TargetUse> => {
       const pattern = resolvePattern(u.target, inputs);
-      const use: TargetUse = { pattern, declared: u.target, nodes: u.nodes, prod: [] };
+      const use: TargetUse = {
+        pattern,
+        declared: u.target,
+        nodes: u.nodes,
+        prod: [],
+        ...(u.optional ? { optional: true } : {}),
+      };
       if (!pattern) return use;
       try {
         const f = await count(pattern);

@@ -2,7 +2,7 @@
 // a subflow without inner steps, with its own target or the nearest enclosing subflow's. Shared by
 // Option A and the real-run confirmation, which names every target a run touches.
 import { type FlowModel, ROOT } from '../flow/model';
-import type { Ulid } from '../flow/types';
+import type { FlowNode, Ulid } from '../flow/types';
 
 export function effectiveTargets(model: FlowModel): Map<Ulid, string> {
   const out = new Map<Ulid, string>();
@@ -22,14 +22,32 @@ export function effectiveTargets(model: FlowModel): Map<Ulid, string> {
   return out;
 }
 
+/** Whether the node passes over its own target when none of it is in the run (R3T5-2). */
+export function mayBeEmpty(node: FlowNode): boolean {
+  return node.settings?.target_optional === true && !!node.settings.inventory_target?.trim();
+}
+
+/** Whether the target a step runs on may be empty: its own, or the subflow's it has it from. */
+function optionalUse(model: FlowModel, id: Ulid): boolean {
+  for (let at = model.nodes.get(id); at; at = model.nodes.get(at.level))
+    if (at.node.settings?.inventory_target?.trim()) return mayBeEmpty(at.node);
+  return false;
+}
+
 /** Each distinct target with the keys of the nodes that run on it, in flow order. */
-export function targetUses(model: FlowModel): { target: string; nodes: string[] }[] {
-  const uses = new Map<string, string[]>();
+export function targetUses(
+  model: FlowModel,
+): { target: string; nodes: string[]; optional?: true }[] {
+  const uses = new Map<string, { target: string; nodes: string[]; optional?: true }>();
   for (const [id, target] of effectiveTargets(model)) {
     const key = model.nodes.get(id)?.node.key ?? id;
-    uses.set(target, [...(uses.get(target) ?? []), key]);
+    const optional = optionalUse(model, id);
+    const at = `${optional}|${target}`;
+    const use = uses.get(at) ?? { target, nodes: [], ...(optional ? { optional } : {}) };
+    use.nodes.push(key);
+    uses.set(at, use);
   }
-  return [...uses].map(([target, nodes]) => ({ target, nodes }));
+  return [...uses.values()];
 }
 
 /**

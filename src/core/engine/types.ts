@@ -166,6 +166,13 @@ export type PlanStep =
       needs: { took?: string[]; any: string[] }[];
     })
   | (StepBase & {
+      /** R3T5-2: the hosts go on by `ports` when none of the pattern's hosts is in the run. */
+      kind: 'gate';
+      pattern: string;
+      /** The group of the hosts that go in. */
+      inside: string;
+    })
+  | (StepBase & {
       kind: 'target';
       /** The inventory_target pattern the work runs on (AFD-14). */
       pattern: string;

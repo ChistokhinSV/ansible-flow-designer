@@ -101,6 +101,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
   const seen = new Set<string>();
   const failures: RunFailure[] = [];
   const problems: Record<Ulid, Record<string, RunProblem>> = {};
+  const passedOver: Record<Ulid, string> = {};
   const add = (group: string | undefined, host: string) => {
     if (!group) return;
     const set = members.get(group) ?? new Set<string>();
@@ -289,6 +290,24 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
           else if (p.failed_hosts) add(p.failed_hosts, h);
         }
         break;
+      case 'gate': {
+        const resolved = resolvePattern(step.pattern, s.inputs ?? {});
+        const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
+        if (!matched)
+          needs.push({
+            code: 'target-pattern',
+            node: step.node,
+            message: `${step.label} runs on ${step.pattern}, a pattern the simulator cannot read`,
+          });
+        // A scenario has no limit: what it does not name is not in its inventory.
+        if (matched && !matched.length)
+          passedOver[step.node] = `Passed over: ${resolved} matches no host in the inventory`;
+        for (const h of hosts) {
+          if (!matched || matched.length) add(step.inside, h);
+          else for (const group of Object.values(p)) add(group, h);
+        }
+        break;
+      }
       case 'target': {
         const resolved = resolvePattern(step.pattern, s.inputs ?? {});
         const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
@@ -373,6 +392,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
       unreachable: [],
       hosts: [...seen].sort(),
       stoppedEarly: aborted && failures.length > 0,
+      ...(Object.keys(passedOver).length ? { passedOver } : {}),
       ...(stoppedAll ? { stoppedAll } : {}),
       timings: {},
       problems,

@@ -17,6 +17,8 @@ import {
 import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
+import { summarizeRun } from '../../../src/core/run/events';
+import { targetLines } from '../../../src/core/run/launch';
 
 const FIXTURE = join(__dirname, '../../fixtures/engine/inventory-target.flow.yaml');
 const base = () => parse(readFileSync(FIXTURE, 'utf8')) as FlowDocument;
@@ -155,6 +157,72 @@ describe('inventory_target in Option A', () => {
     expect(validateFlow(d).findings.filter((f) => f.code === 'inventory-target-ignored')).toEqual([
       expect.objectContaining({ node: decision.id, severity: 'warning' }),
     ]);
+  });
+});
+
+describe('a target that may be empty is passed over (R3T5-2)', () => {
+  const doc = base();
+  for (const key of ['announce', 'maint'])
+    Object.assign(find(doc, key).settings ?? {}, { target_optional: true });
+  const { of, all, out } = plays(doc);
+
+  it('a step and a subflow ask first whether any of their hosts is in the run', () => {
+    for (const key of ['announce', 'maint']) {
+      const [arrive, ask] = of(find(doc, key)).filter((p) => p.hosts);
+      expect(arrive?.tasks).toEqual([
+        {
+          name: `[${key}] arriving`,
+          'ansible.builtin.group_by': { key: `flow_${key}_arrived` },
+        },
+      ]);
+      const route = ask?.tasks?.find((t) => t.name === `[${key}] route the hosts that arrived`);
+      const to = (route?.['ansible.builtin.group_by'] as { key: string } | undefined)?.key;
+      // Ansible's own list of the play: the limit is off it, and hosts lost earlier still count.
+      expect(to).toContain('intersect(ansible_play_hosts_all) | length == 0');
+      expect(to).toContain(`'flow_${key}_ok_hosts' if`);
+      expect(to).toContain(`else 'flow_${key}_target_in_run'`);
+    }
+    const inner = all.find((p) => p.name === '[quiesce] Quiesce the pool: arriving hosts');
+    expect(inner?.hosts).toBe('flow_maint_target_in_run');
+  });
+
+  it('a target without the mark keeps its plays, and failing all is still the rule', () => {
+    const [arrive, work] = of(find(doc, 'drain'));
+    expect(arrive?.hosts).toBe('flow_precheck_ok_hosts');
+    expect(work?.hosts).toBe('{{ lb_group }}');
+  });
+
+  it('the plays are the node’s own in an AWX job too', () => {
+    const map = new Map([['[maint] Maintenance', 'ID']]);
+    const ask = of(find(doc, 'maint')).filter((p) => p.hosts)[1]?.name as string;
+    expect(playNode(new Map([[ask.replace(/: are its hosts.*/, ''), 'ID']]), ask)).toBe('ID');
+    expect(playNode(map, '[maint] Maintenance: are its hosts in the run')).toBe('ID');
+  });
+
+  it('the summary says which steps were passed over and why', () => {
+    const maint = find(doc, 'maint');
+    const msg = 'Passed over: the hosts of lb are left out of this run';
+    const line = {
+      event: 'result',
+      node: maint.id,
+      play: '[maint] Maintenance on the load balancers: are its hosts in the run',
+      task: '[maint] target is not in the run',
+      host: 'h01',
+      status: 'ok',
+      out: { msg },
+    };
+    const s = summarizeRun(`${JSON.stringify(line)}\n`, out.routes);
+    expect(s.passedOver).toEqual({ [maint.id]: msg });
+  });
+
+  it('the launch check still names a target the inventory does not have', () => {
+    const uses = targetUses(buildModel(doc));
+    expect(uses).toContainEqual({ target: 'lb', nodes: ['announce', 'quiesce'], optional: true });
+    const [line] = targetLines([
+      { declared: 'lbb', pattern: 'lbb', nodes: ['maint'], optional: true, count: 0, prod: [] },
+    ]);
+    expect(line).toContain('lbb: matches no host in the inventory');
+    expect(line).toContain('check the name');
   });
 });
 

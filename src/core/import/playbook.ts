@@ -171,6 +171,8 @@ class PlaybookImporter {
   private readonly steps = new Map<Ulid, StepInfo>();
   /** The steps in a block that has a rescue: a failure there is handled, for Ansible none at all. */
   private readonly rescued = new Set<Ulid>();
+  /** The later plays that run on hosts of their own, as the note names them. */
+  private readonly ownHosts: string[] = [];
   private seq = 0;
   private targets = 'devices';
   private hosts?: string;
@@ -228,6 +230,10 @@ class PlaybookImporter {
     if (this.hosts && !/^[\w.-]+([,:][\w.-]+)*$/.test(this.hosts))
       this.notes.push(
         `The first play targets "${this.hosts}", a pattern the flow cannot use as a default: give ${this.targets} when running.`,
+      );
+    if (this.ownHosts.length)
+      this.notes.push(
+        `${this.targets} picks the hosts of the first play only. As in the playbook, these run on hosts of their own, whatever you pick: ${this.ownHosts.join(', ')}. One whose hosts are not in the run is passed over: check that the inventory has these names.`,
       );
     if (this.hidden.size)
       this.notes.push(
@@ -531,7 +537,8 @@ class PlaybookImporter {
   private playTarget(play: PlayForm, level: Level): void {
     const node = level.nodes[level.nodes.length - 1];
     if (!node || play.hosts === this.hosts) return;
-    node.settings = { ...node.settings, inventory_target: play.hosts };
+    node.settings = { ...node.settings, inventory_target: play.hosts, target_optional: true };
+    if (play.hosts !== 'localhost') this.ownHosts.push(`${node.title} (${play.hosts})`);
   }
 
   private imported(entry: ImportPlaybookForm, level: Level): void {

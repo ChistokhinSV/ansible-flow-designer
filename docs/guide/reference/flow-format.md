@@ -91,6 +91,7 @@ How the node runs (play keywords).
 - `credential` (string): AWX credential name (AWX runs only).
 - `execution_environment` (string): AWX execution environment name.
 - `inventory_target` (string): Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards).
+- `target_optional` (boolean): With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it.
 - `tags` (list of string): Extra Ansible tags for the generated play.
 
 ### subflow

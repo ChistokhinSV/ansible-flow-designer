@@ -91,6 +91,7 @@ export const SETTINGS: readonly string[] = [
   'credential',
   'execution_environment',
   'inventory_target',
+  'target_optional',
   'tags',
 ];
 

@@ -2045,6 +2045,10 @@
                             "type": "string",
                             "description": "Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards)."
                           },
+                          "target_optional": {
+                            "type": "boolean",
+                            "description": "With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it."
+                          },
                           "tags": {
                             "type": "array",
                             "items": {
@@ -2777,6 +2781,13 @@
                               "null"
                             ],
                             "description": "Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards)."
+                          },
+                          "target_optional": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it."
                           },
                           "tags": {
                             "type": [

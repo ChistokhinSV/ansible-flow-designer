@@ -120,6 +120,14 @@ export const EXECUTION_SETTINGS: readonly SettingField[] = [
     kind: 'text',
     help: 'Run the work on these hosts (an inventory pattern) instead of the arriving ones; steps inside a subflow inherit it',
   },
+  {
+    key: 'target_optional',
+    group: 'Targeting',
+    label: 'Target may be empty',
+    kind: 'bool',
+    help: 'When none of the inventory target is in the run, go on without the work instead of failing',
+    types: ['task', 'subflow'],
+  },
 ];
 
 /** Steps that run no task of their own: their play takes only these (AFD-71). */
@@ -136,6 +144,7 @@ const LEVEL_KEYS: readonly SettingKey[] = [
   'become',
   'become_user',
   'inventory_target',
+  'target_optional',
   'credential',
 ];
 

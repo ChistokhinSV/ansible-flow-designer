@@ -115,6 +115,11 @@ export interface RunSummary {
   /** Steps whose own target had no host in the run, with what the run said of it (R2T2-1). */
   targetEmpty?: Record<Ulid, string>;
   /**
+   * Steps and subflows passed over because none of their own target was in the run
+   * (`target_optional`), with why. Their hosts went on; no work was done.
+   */
+  passedOver?: Record<Ulid, string>;
+  /**
    * Per step, the hosts a check run skipped a task of it for (a command, a module that cannot
    * check): what a real run would change there is not known. Not a task its `when` left out.
    */
@@ -244,6 +249,7 @@ const TARGET_TASK = /^\[[^\]]*\] target (failed|done)$/;
 const TARGET_FAILED = /_target_(failed|timeout)$/;
 /** The one that says the target has no host in the run. */
 const TARGET_EMPTY = /^\[[^\]]*\] target matched no host$/;
+const PASSED_OVER = /^\[[^\]]*\] target is not in the run$/;
 
 /** AFD-483: one step on one host, as it is put together. */
 interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
@@ -657,6 +663,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   const dropped = new Set<string>();
   const targetFailed: Record<Ulid, Set<string>> = {};
   const targetEmpty: Record<Ulid, string> = {};
+  const passedOver: Record<Ulid, string> = {};
   const unchecked: Record<Ulid, Set<string>> = {};
   /** The generator's own task put the host in a group: the flow sent it on. */
   const routing = (e: Event) => !!e.group && (!!routes[e.group] || isGenerated(e.task ?? ''));
@@ -857,6 +864,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     const at = e.node ?? playNode;
     if (at && e.status === 'ok' && e.out?.msg && TARGET_EMPTY.test(e.task ?? ''))
       targetEmpty[at] = e.out.msg;
+    if (at && e.status === 'ok' && e.out?.msg && PASSED_OVER.test(e.task ?? ''))
+      passedOver[at] = e.out.msg;
     if (e.status === 'unreachable') lost.set(e.host, { play, ...(at ? { at } : {}) });
     // A step of the flow, or the steps a playbook's play belongs to.
     const reads = isGenerated(e.task ?? '') || isFrame(e.action ?? '') || !!e.reads;
@@ -1034,6 +1043,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(wentTo.size && others() ? { others: others() } : {}),
       ...(behind.size ? { dropped: [...behind].sort() } : {}),
       ...(Object.keys(targetEmpty).length ? { targetEmpty } : {}),
+      ...(Object.keys(passedOver).length ? { passedOver } : {}),
       ...(Object.values(targetFailed).some((h) => h.size)
         ? { targetFailed: byStep(targetFailed) }
         : {}),

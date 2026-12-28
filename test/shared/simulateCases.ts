@@ -80,6 +80,14 @@ function withPlaybook(doc: FlowDocument, ...keys: (string | number)[]): FlowDocu
   return copy;
 }
 
+/** A copy whose steps and subflows with a target of their own pass over an empty one (R3T5-2). */
+function withEmptyTargets(doc: FlowDocument): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.settings?.inventory_target) node.settings.target_optional = true;
+  return copy;
+}
+
 /** A random scenario on any flow: its targets input gets the hosts, other inputs a value. */
 function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, string[]>): Run {
   const s = fuzzScenario(doc, seed);
@@ -191,6 +199,16 @@ export function simulateCases(fuzz = 60): Case[] {
     ...(force ? { force } : {}),
   });
   add('target: arrivals pass', target, lb());
+  const optional = withEmptyTargets(target);
+  add('target: may be empty, and is not', optional, lb({ drain: { failed: ['lb-01'] } }));
+  add('target: the steps whose empty target may be are passed over', optional, {
+    inputs: { devices: ['h01', 'h02'], lb_group: 'nowhere' },
+  });
+  add(
+    'target: may be empty, and its hosts fail',
+    optional,
+    lb({ announce: { failed: ['lb-01'] } }),
+  );
   add('target: one of two within the limit', target, lb({ drain: { failed: ['lb-02'] } }));
   add(
     'target: a step that runs once fails on both, over the limit',
