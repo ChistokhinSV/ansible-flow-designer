@@ -105,7 +105,10 @@ flow:
 - A run that waits at an approval (Ansible Flow Server, an AWX workflow) runs in parts. The
   outputs that a step input or a flow output reads are carried past each approval with the hosts,
   so a step after the approval reads a value made before it. They are kept with the run while it
-  waits: do not pass secrets this way.
+  waits, so a value that holds the text of a secret is not among them. When a step after the
+  approval reads such a value, the run stops before the approval and names the step and the output:
+  give that step the secret as an input of its own. A value that is only the same as a secret by
+  chance is treated the same way.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 

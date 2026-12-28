@@ -116,7 +116,8 @@ def forms(secret: str) -> set[str]:
     out |= in_base64(raw)
     out.add(json.dumps(secret, ensure_ascii=False)[1:-1])
     out.add(json.dumps(secret)[1:-1])
-    out.add(urllib.parse.quote(secret, safe=""))
+    # Jinja's urlencode leaves `/` as it is.
+    out.update(urllib.parse.quote(secret, safe=safe) for safe in ("", "/"))
     return {f for f in out if len(f) >= MIN_KNOWN}
 
 

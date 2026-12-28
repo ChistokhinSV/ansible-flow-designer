@@ -244,7 +244,7 @@ def test_what_a_server_hands_over_is_masked_in_words_and_values_only(tmp_path, m
     cb.v2_runner_on_ok(_Result(host, route, {"add_group": "flow_login_failed"}))
     custom = {
         "afd_outputs": {"sw-edge-01": {"seen": env, "pin": 48151623}},
-        "afd_carried": {"sw-edge-01": {"seen": env}},
+        "afd_carried": {"sw-edge-01": {"seen": env, "code": 7}},
     }
     cb.v2_playbook_on_stats(types.SimpleNamespace(processed={}, custom={"_run": custom}))
     failed, routed, stats = _lines(out)
@@ -254,8 +254,9 @@ def test_what_a_server_hands_over_is_masked_in_words_and_values_only(tmp_path, m
     assert (routed["task"], routed["group"]) == ("[login] route failed", "flow_login_failed")
     seen = {"sw-edge-01": {"seen": events.REDACTED, "pin": events.REDACTED}}
     assert stats["custom"]["afd_outputs"] == seen
-    # What the next part of the run starts with goes on as it is.
-    assert stats["custom"]["afd_carried"] == custom["afd_carried"]
+    # What the next part of the run starts with has it neither as it is nor masked, and says so.
+    assert stats["custom"]["afd_carried"] == {"sw-edge-01": {"code": 7}}
+    assert stats["custom"]["afd_held"]["carried"] == [["sw-edge-01", "seen"]]
     cb._display.display(f"ok: {env}")
     assert cb._display.lines[-1] == "ok: ********"
 
@@ -550,3 +551,140 @@ def test_the_callback_and_the_debugger_hide_by_the_same_rule():
 
     assert events.SECRET_NAME.pattern == mask.SECRET_NAME.pattern
     assert events.URL_PASSWORD.pattern == mask.URL_PASSWORD.pattern
+
+
+def _named(tmp_path, monkeypatch, secrets: dict, hosts: list[str]):
+    """A run given these secret inputs, over an inventory with these hosts."""
+    out = tmp_path / "events.jsonl"
+    given = tmp_path / "secrets.json"
+    given.write_text(json.dumps(secrets), encoding="utf-8")
+    monkeypatch.setenv("AFD_EVENTS", str(out))
+    monkeypatch.setenv("AFD_SECRETS_FILE", str(given))
+    for name in ("AFD_VAULT_FILE", "AFD_EXTERNAL_SECRETS_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    cb = events.CallbackModule()
+    cb._display = _Display()
+    cb._guard_display()
+    vm = _VM({h: {"enable_password": "acme"} for h in hosts}, {})
+    vm._inventory = types.SimpleNamespace(
+        hosts=dict.fromkeys(hosts), groups={"all": None, "cisco_edge": None}
+    )
+    cb.v2_playbook_on_play_start(_Play(vm))
+    return cb, out
+
+
+def test_hosts_and_groups_of_the_inventory_keep_their_names_whatever_is_secret(
+    tmp_path, monkeypatch
+):
+    # cisco: a secret input; acme: a password among the host's variables.
+    hosts = ["cisco-sw1", "acme-sw2"]
+    cb, out = _named(tmp_path, monkeypatch, {"key": "cisco"}, hosts)
+    for h in hosts:
+        cb.v2_runner_on_start(_Host(h), _Task("[apply] Apply"))
+    host = _Host("cisco-sw1")
+    cb.v2_runner_on_failed(_Result(host, _Task("Apply"), {"msg": "cisco-sw1 refused cisco"}))
+    route = _Task("[cisco] route ok", "ansible.builtin.group_by")
+    cb.v2_runner_on_ok(_Result(host, route, {"add_group": "flow_cisco_ok_hosts"}))
+    cb.v2_runner_on_ok(_Result(host, _Task("own group"), {"add_group": "cisco_edge"}))
+    # A host made while the run goes may be built from the secret: its name stays masked.
+    made = {"host_name": "made-cisco", "groups": ["cisco_edge", "from_cisco"]}
+    cb.v2_runner_on_ok(_Result(host, _Task("add"), {"add_host": made}))
+    pause = cb.scrub_event(
+        {
+            "event": "pause",
+            "id": "p-cisco",
+            "hosts": hosts,
+            "failed": [{"host": "acme-sw2", "msg": "bad acme"}],
+        }
+    )
+    assert pause == {
+        "event": "pause",
+        "id": "p-cisco",
+        "hosts": hosts,
+        "failed": [{"host": "acme-sw2", "msg": "bad ********"}],
+    }
+    custom = {
+        "afd_hostsets": {"flow_cisco_waiting": [*hosts, "made-cisco"]},
+        "afd_carried": {"cisco-sw1": {"n": 1}, "made-cisco": {"n": 2}},
+        "afd_outputs": {"acme-sw2": {"said": "acme"}},
+        "afd_gate_empty": False,
+    }
+    stats = types.SimpleNamespace(
+        processed=dict.fromkeys(hosts), custom={"_run": custom}, summarize=lambda _h: {"ok": 1}
+    )
+    cb.v2_playbook_on_stats(stats)
+    got = _lines(out)
+    assert [e["host"] for e in got if e["event"] == "host"] == hosts
+    failed, routed, own, added = [e for e in got if e["event"] == "result"]
+    assert (failed["host"], failed["msg"]) == ("cisco-sw1", "********-sw1 refused ********")
+    assert (routed["task"], routed["group"]) == ("[cisco] route ok", "flow_cisco_ok_hosts")
+    assert own["group"] == "cisco_edge"
+    assert added["added"] == {"host": "made-********", "groups": ["cisco_edge", "from_********"]}
+    end = got[-1]
+    assert sorted(end["hosts"]) == sorted(hosts)
+    assert end["custom"] == {
+        "afd_hostsets": {"flow_cisco_waiting": hosts},
+        "afd_carried": {"cisco-sw1": {"n": 1}},
+        "afd_outputs": {"acme-sw2": {"said": "********"}},
+        "afd_gate_empty": False,
+        "afd_held": {"carried": [], "stats": [], "hosts": ["made-********"]},
+    }
+
+
+def test_what_is_carried_over_an_approval_is_real_or_left_out(tmp_path, monkeypatch):
+    key = "Zq7/fict-Community9"
+    cb, out = _named(tmp_path, monkeypatch, {"key": key, "pin": 7, "word": "a"}, ["fw-01"])
+    line = f"snmp-server community {key} ro"
+    result = {
+        "cmd": line,
+        "stdout": "enable password ********",
+        "changed": True,
+        "rc": 7,
+        "items": [{"cmd": line, "stdout": "done 17"}, {"stdout": "cat"}],
+        "lines": ["ok", line],
+        "url": "https://192.0.2.1/?k=Zq7/fict-Community9",
+        "slot": "slot 7 up",
+        "said": "a",
+    }
+    custom = {
+        "afd_hostsets": {"flow_gate_waiting": ["fw-01"]},
+        "afd_carried": {"fw-01": {"build_result": result}},
+        "own_stat": {"line": line, "n": 1},
+        "own_other": "left as it is ********",
+    }
+    cb.v2_playbook_on_stats(types.SimpleNamespace(processed={}, custom={"_run": custom}))
+    text = out.read_text(encoding="utf-8")
+    assert key not in text
+    got = _lines(out)[-1]["custom"]
+    # Stars that a device printed itself are its own words.
+    assert got["afd_carried"]["fw-01"]["build_result"] == {
+        "stdout": "enable password ********",
+        "changed": True,
+        "items": [{"stdout": "done 17"}, {"stdout": "cat"}],
+    }
+    at = ["fw-01", "build_result"]
+    assert sorted(got["afd_held"]["carried"], key=str) == sorted(
+        [
+            [*at, "cmd"],
+            [*at, "rc"],
+            [*at, "items", 0, "cmd"],
+            [*at, "lines"],
+            [*at, "url"],
+            [*at, "slot"],
+            [*at, "said"],
+        ],
+        key=str,
+    )
+    assert got["own_other"] == "left as it is ********"
+    assert "own_stat" not in got
+    assert got["afd_held"]["stats"] == ["own_stat"]
+
+
+def test_a_secret_with_a_slash_is_hidden_as_jinja_writes_it_in_a_url():
+    known = events._Known()
+    known.add("Fict/pass word/9")
+    assert known.scrub("https://h/?p=Fict/pass%20word/9") == "https://h/?p=********"
+    assert known.scrub("https://h/?p=Fict%2Fpass%20word%2F9") == "https://h/?p=********"
+    from afd_lib import mask
+
+    assert "Fict/pass%20word/9" in mask.forms("Fict/pass word/9")

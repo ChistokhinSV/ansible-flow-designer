@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import type { SegmentFile } from '../../core/engine/types';
 import type { Ulid } from '../../core/flow/types';
 import type { RunApproval, RunView } from '../../core/protocol';
+import { vetCarried } from '../../core/run/carry';
 import { type RunSummary, summarizeRun } from '../../core/run/events';
 import type { StepControl } from '../../core/run/step';
 import { withoutBookkeeping } from '../awx/awxWorkflow';
@@ -85,7 +86,9 @@ export function segmentInputs(
   carried: Record<string, unknown>,
   decision?: GateDecision,
 ): Record<string, unknown> {
-  return { ...inputs, ...carried, ...(decision ? { afd_gate_outcome: decision } : {}) };
+  // Shown to people, or said to the runner: no part of the run reads them.
+  const { afd_outputs, afd_summaries, afd_messages, afd_held, ...data } = carried;
+  return { ...inputs, ...data, ...(decision ? { afd_gate_outcome: decision } : {}) };
 }
 
 /** The run as one: the events of its segments in order, summarized with the flow's routes. */
@@ -180,6 +183,21 @@ export async function runSegments(
     if (run.state === 'error' && run.errorCode === 'cancelled') break;
     const outcome = segmentOutcome(current, text);
     if (!current.gate) break;
+    if (outcome.empty || outcome.waiting) {
+      // Before anybody is asked: a value a later step reads cannot be kept while the run waits.
+      const vetted = vetCarried(request.doc, current.name, outcome.carried, outcome.empty);
+      if (vetted.stop) {
+        const stopped: RunView = view({
+          ...run,
+          state: 'error',
+          error: vetted.stop,
+          finishedAt: new Date().toISOString(),
+        });
+        hooks.report(stopped);
+        return stopped;
+      }
+      outcome.carried = vetted.carried;
+    }
     if (outcome.empty) {
       segment = nextSegment(segments, current.name, 'empty');
       inside = undefined;
