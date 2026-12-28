@@ -9,6 +9,7 @@ import { messageProblem } from '../../../src/core/messageCheck';
 import {
   mergeFlowTexts,
   mergeStatePath,
+  notAsChosen,
   readMergeState,
   removeMergeState,
   withMergeAttributes,
@@ -45,6 +46,26 @@ describe('the merge driver (AFD-283)', () => {
       [id]: 'theirs',
     });
     expect(chosen.kind === 'merged' && chosen.text).toContain('title: Check it');
+  });
+
+  // R2T7-5: Finish pressed right after Theirs staged ours, and said the merge was done.
+  it('knows when the file does not have the side that was chosen', () => {
+    const [ours, theirs] = [
+      retitle(BASE, 'Validate', 'Validate it'),
+      retitle(BASE, 'Validate', 'Check it'),
+    ];
+    const first = mergeFlowTexts(BASE, ours, theirs);
+    const id = (first.kind === 'merged' && first.merge.conflicts[0]?.id) as string;
+    const state = { file: 'a', base: BASE, ours, theirs, at: '' };
+    expect(notAsChosen({ ...state, choices: { [id]: 'theirs' } }, ours)).toEqual([
+      'Validate it: Title',
+    ]);
+    expect(notAsChosen({ ...state, choices: { [id]: 'theirs' } }, theirs)).toEqual([]);
+    expect(notAsChosen({ ...state, choices: {} }, theirs)).toEqual(['Validate it: Title']);
+    expect(notAsChosen({ ...state, choices: {} }, ours)).toEqual([]);
+    // Written by hand since: neither side, and other steps changed: the person's.
+    const own = retitle(retitle(BASE, 'Validate', 'Look at it'), 'Backup config', 'Back up');
+    expect(notAsChosen({ ...state, choices: { [id]: 'theirs' } }, own)).toEqual([]);
   });
 
   it('a text that is not a flow goes back to git', () => {

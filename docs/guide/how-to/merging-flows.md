@@ -64,7 +64,8 @@ both versions, and on which line.
 Open the flow: a **Merge** note above the canvas lists each conflict with **Mine** and **Theirs**.
 Picking one changes the flow at once (one undo step each), and a conflict on a step shows the step
 when you click its name. A choice can be changed back. When all is as it should be, **Finish
-merge** marks the file as merged (`git add`); commit to finish the merge.
+merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
+stops and says so when the flow does not have a side you chose, for example after an undo.
 
 The three versions wait in the repository's git folder (`.git/afd-merge/`), never in the work
 tree. A merged flow that breaks a rule neither side broke is also left for you, with the rule

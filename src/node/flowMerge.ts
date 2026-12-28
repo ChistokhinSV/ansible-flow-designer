@@ -99,6 +99,43 @@ export function mergeFlowTexts(
   return { kind: 'merged', text, merge, broken };
 }
 
+/** A flow as its values by place, steps and wires by their IDs. */
+function places(v: unknown, at = '', out = new Map<string, string>()): Map<string, string> {
+  if (v === undefined) return out;
+  const entries: [string, unknown][] | undefined = Array.isArray(v)
+    ? v.length > 0 && v.every((x) => typeof (x as { id?: unknown } | null)?.id === 'string')
+      ? v.map((x) => [(x as { id: string }).id, x])
+      : undefined
+    : v && typeof v === 'object'
+      ? Object.entries(v)
+      : undefined;
+  if (!entries?.length) return out.set(at, JSON.stringify(v));
+  for (const [k, x] of entries) places(x, `${at}/${k}`, out);
+  return out;
+}
+
+/**
+ * R2T7-5: the conflicts whose place in `text` holds the side that was not chosen: an undone
+ * choice, or one that never reached the file. A place written by hand since is the person's.
+ */
+export function notAsChosen(state: MergeState, text: string): string[] {
+  const now = parseFlow(text).doc;
+  const [b, o, t] = [state.base, state.ours, state.theirs].map((x) => parseFlow(x).doc);
+  if (!now || !b || !o || !t) return [];
+  const here = places(now);
+  const merge = (choices: MergeState['choices']) => mergeFlows(b, o, t, choices);
+  const wanted = merge(state.choices);
+  const chosen = places(wanted.doc);
+  return wanted.conflicts.flatMap((c) => {
+    const side = state.choices[c.id] === 'theirs' ? 'ours' : 'theirs';
+    const other = places(merge({ ...state.choices, [c.id]: side }).doc);
+    const apart = [...new Set([...chosen.keys(), ...other.keys()])].filter(
+      (k) => chosen.get(k) !== other.get(k),
+    );
+    return apart.length > 0 && apart.every((k) => here.get(k) === other.get(k)) ? [c.label] : [];
+  });
+}
+
 // --- setting a repository up (Set Up Flow Merging in Repository)
 
 export const MERGE_ATTRIBUTES = ['*.flow.yaml merge=ansible-flow', '*.flow.yml merge=ansible-flow'];

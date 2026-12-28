@@ -100,9 +100,20 @@ describe('AFD-283: flows merge in git by their steps', () => {
     assert.equal((await api.merge(flow))?.conflicts[0]?.chosen, 'theirs');
     await api.mergeChoose(flow, c?.id as string, 'ours');
     assert.ok(doc.getText().includes('  title: Validate it\n'), 'a choice can be taken back');
-    await api.mergeChoose(flow, c?.id as string, 'theirs');
 
-    assert.equal(await api.mergeFinish(flow), true);
+    // R2T7-5: Finish right after a choice, as fast as two clicks: it waits for the choice.
+    // The flow is clean before (as opened, or saved): Finish then saw nothing to save.
+    assert.ok(await doc.save());
+    const [, finished] = await Promise.all([
+      api.mergeChoose(flow, c?.id as string, 'theirs'),
+      api.mergeFinish(flow),
+    ]);
+    assert.equal(finished, true);
+    assert.match(
+      git('show', ':flows/edge-baseline.flow.yaml').stdout,
+      / {2}title: Check it\n/,
+      'what is staged is what was chosen',
+    );
     assert.equal(doc.isDirty, false, 'Finish saves');
     assert.ok(readFileSync(flow.fsPath, 'utf8').includes('  title: Check it\n'));
     assert.equal(

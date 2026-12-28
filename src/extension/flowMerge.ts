@@ -75,6 +75,7 @@ export function choose(w: WaitingMerge, id: string, side: MergeSide): void {
 
 /** The merge is done: its state goes, and git takes the file as merged. */
 export async function finish(w: WaitingMerge): Promise<void> {
-  removeMergeState(w.gitDir, w.file);
+  // The choices stay until git has the file: a failed `git add` can be tried again.
   await git(w.root, ['add', '--', w.file]);
+  removeMergeState(w.gitDir, w.file);
 }
