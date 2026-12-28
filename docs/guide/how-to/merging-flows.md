@@ -55,6 +55,8 @@ A conflict is a place both sides changed differently:
 
 The driver then leaves the file with **your** value at each conflict, with no `<<<<<<<` markers,
 so it is still a flow the designer opens. Git reports the file as conflicted.
+Without the driver git writes the markers into the file: the designer then says that a merge left
+both versions, and on which line.
 
 Open the flow: a **Merge** note above the canvas lists each conflict with **Mine** and **Theirs**.
 Picking one changes the flow at once (one undo step each), and a conflict on a step shows the step
