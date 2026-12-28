@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -109,6 +110,31 @@ def syntax_check(
     }
 
 
+def _unread(inv: Any, loader: Any) -> list[dict[str, str]]:
+    """The inventory files a run would refuse, not read to their end: the same check as the run's
+    own (callback_plugins/afd_inventory.py). A vaulted file is left to the run: its password is
+    asked for then."""
+    from ansible.utils.display import Display
+
+    try:
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "callback_plugins",
+            "afd_inventory.py",
+        )
+        spec = importlib.util.spec_from_file_location("afd_inventory", path)
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        said = list(getattr(Display(), "_warns", None) or [])
+        found = [
+            {"file": check._shown(p), "reason": check.reason_of(p, said)}
+            for p in check.unread_sources(inv, loader)
+        ]
+    except Exception:  # noqa: BLE001 - the run checks again: only the word before it is missing
+        return []
+    return [u for u in found if "vault" not in u["reason"].lower()][:5]
+
+
 def inventory(
     root: str,
     inventory: str | None = None,
@@ -123,9 +149,15 @@ def inventory(
     from ansible import constants as C
     from ansible.inventory.manager import InventoryManager
     from ansible.parsing.dataloader import DataLoader
+    from ansible.utils.display import Display
 
     sources = [inventory] if inventory else C.DEFAULT_HOST_LIST
-    inv = InventoryManager(loader=DataLoader(), sources=sources)
+    loader = DataLoader()
+    # What it warned of before is of another read of these files.
+    warned = getattr(Display(), "_warns", None)
+    if hasattr(warned, "clear"):
+        warned.clear()
+    inv = InventoryManager(loader=loader, sources=sources)
     given = [str(t) for t in (targets or []) if str(t).strip()]
 
     def whole(name: str) -> bool:
@@ -146,6 +178,7 @@ def inventory(
         "count": len(hosts),
         "hosts": [h.name for h in hosts[:50]],
         "unknown": unknown,
+        "unread": _unread(inv, loader),
         # Devices whose name Ansible would read as "all but" (!) or "only those in" (&).
         "misread": [n for n in given if names and n[0] in "!&" and n in inv.hosts],
         "groups": dict(sorted(groups.items())),

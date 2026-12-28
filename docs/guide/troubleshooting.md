@@ -49,6 +49,10 @@ These need an Ansible environment with ansible-core 2.19 or later
 - **"No hosts matched":** the targets you entered are not in the inventory. Check
   `afd.run.inventory`, or enter `localhost` for a first skeleton run (the dialog suggests it when
   the inventory has no groups).
+- **"Ansible could not read the inventory … to its end":** the run did not start, because hosts
+  after the mistake would be left out unnoticed. The message names the file and what Ansible
+  said; the Inventory view shows a mistake in a host range such as `sw[01:04]` at its line. A
+  run started for a host the inventory does not have says so and does not count as passed.
 - **"Runs need an Ansible environment":** nothing runs Ansible yet, typically on native Windows.
   Choose **Set Up Ansible Environment…** on the error (or in the Command Palette).
 - **The module search finds nothing:** the first search reads the collection docs (about 30

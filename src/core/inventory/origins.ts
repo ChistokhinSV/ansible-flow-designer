@@ -276,6 +276,8 @@ export function yamlProblems(
         for (const host of pairsOf(under)) {
           named(host.key, 'host');
           const vars = nodeOf(host.value);
+          const range = rangeProblem(name(host.key));
+          if (range) out.push({ file, line: at(host.key), message: range });
           if (!empty(vars) && !isMap(vars))
             out.push({
               file,
@@ -345,6 +347,8 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
       problem(`${t.split(/\s/)[0]}: a quote on this line does not close, or it ends with a \\`);
       return;
     }
+    const range = rangeProblem(words[0] ?? '');
+    if (range) problem(range);
     const bad = words.slice(1).find((w) => !w.includes('='));
     if (bad !== undefined)
       problem(
@@ -394,33 +398,70 @@ export function sourceEntries(file: string, text: string, kind: SourceKind): Ori
   }
 }
 
-const RANGE = /\[([^\]:]+):([^\]:]+)(?::(\d+))?\]/;
+const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** An IPv6 address with a port: its brackets are no range. */
+const ADDRESS_PORT = /^\[[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*\]:\d+$/i;
+const WHOLE = /^\s*[+-]?\d+\s*$/;
+
+/**
+ * The first range of a host name as Ansible takes it (its `expand_hostname_range`): what stands
+ * for it, or why Ansible refuses it. Undefined: the name has none.
+ */
+function firstRange(
+  pattern: string,
+): { head: string; tail: string; count: number; at: (n: number) => string } | string | undefined {
+  const open = pattern.indexOf('[');
+  if (open < 0 || ADDRESS_PORT.test(pattern)) return undefined;
+  const close = pattern.indexOf(']');
+  if (close < open || pattern.includes('|')) return 'its brackets do not close';
+  const bounds = pattern.slice(open + 1, close).split(':');
+  if (bounds.length !== 2 && bounds.length !== 3)
+    return 'a range is [first:last] or [first:last:step]';
+  const from = bounds[0] || '0';
+  const [, to = '', by = '1'] = bounds;
+  if (!to) return 'it has no last value';
+  const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
+  if (width && width !== to.length) return `${from} and ${to} have different lengths`;
+  const parts = { head: pattern.slice(0, open), tail: pattern.slice(close + 1) };
+  if (!WHOLE.test(by) || Number(by) === 0) return `its step ${by} is not a number above 0`;
+  const step = Number(by);
+  const [a, z] = [LETTERS.indexOf(from), LETTERS.indexOf(to)];
+  if (a >= 0 && z >= 0) {
+    if (a > z) return `${from} comes after ${to}`;
+    const count = step < 0 ? 0 : Math.floor((z - a) / step) + 1;
+    return { ...parts, count, at: (n) => LETTERS[a + n * step] as string };
+  }
+  if (!WHOLE.test(from) || !WHOLE.test(to))
+    return `${from} and ${to} are not two numbers or letters`;
+  const [first, last] = [Number(from), Number(to)];
+  const count = Math.max(0, Math.floor((last - first) / step) + 1);
+  return { ...parts, count, at: (n) => String(first + n * step).padStart(width, '0') };
+}
+
+/**
+ * Why Ansible does not take a host's name for its range; undefined when it does. Ansible stops reading the file there: the hosts written after it are left out.
+ */
+export function rangeProblem(pattern: string): string | undefined {
+  const range = firstRange(pattern);
+  if (range === undefined) return undefined;
+  if (typeof range === 'string')
+    return `${pattern}: Ansible does not read this range (${range}) and stops there, without the hosts after it. Write it like sw[01:04]`;
+  if (!range.count) return undefined;
+  const next = rangeProblem(`${range.head}${range.at(0)}${range.tail}`);
+  return next && `${pattern}${next.slice(next.indexOf(': '))}`;
+}
 
 /**
  * The names a host range stands for (`sw[01:10]`, `db-[a:c]`, with a step), 2000 at most; a plain
  * name is itself. Undefined when the range does not read.
  */
 export function expandRange(pattern: string): string[] | undefined {
-  const m = RANGE.exec(pattern);
-  if (!m) return [pattern];
-  const [whole, from, to, stepText] = m as unknown as [string, string, string, string | undefined];
-  const step = stepText ? Number(stepText) : 1;
-  if (step < 1) return undefined;
-  const head = pattern.slice(0, m.index);
-  const tail = pattern.slice(m.index + whole.length);
-  const middles: string[] = [];
-  if (/^\d+$/.test(from) && /^\d+$/.test(to)) {
-    // A leading zero keeps the width (01, 02, … 10).
-    const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
-    for (let n = Number(from); n <= Number(to) && middles.length <= 2000; n += step)
-      middles.push(String(n).padStart(width, '0'));
-  } else if (/^[A-Za-z]$/.test(from) && /^[A-Za-z]$/.test(to)) {
-    for (let c = from.charCodeAt(0); c <= to.charCodeAt(0); c += step)
-      middles.push(String.fromCharCode(c));
-  } else return undefined;
+  const range = firstRange(pattern);
+  if (range === undefined) return [pattern];
+  if (typeof range === 'string' || range.count > 2000) return undefined;
   const out: string[] = [];
-  for (const middle of middles) {
-    const rest = expandRange(`${head}${middle}${tail}`);
+  for (let n = 0; n < range.count; n++) {
+    const rest = expandRange(`${range.head}${range.at(n)}${range.tail}`);
     if (!rest) return undefined;
     out.push(...rest);
     if (out.length > 2000) return undefined;

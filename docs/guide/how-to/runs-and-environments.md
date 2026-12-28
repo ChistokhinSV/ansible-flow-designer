@@ -293,7 +293,8 @@ words, what the run touches:
 - how many hosts match the targets, and hosts missing from the inventory;
 - groups whose names look like production.
 
-**Run for Real** in the dialog runs with no further question. Just before it starts, the run
+**Run for Real** in the dialog waits until the hosts of what you typed are read, then runs with no
+further question. Just before it starts, the run
 counts the hosts again: when the inventory answers differently from what the dialog showed, nothing
 runs, and the dialog opens again with the new facts. From the Command Palette the same facts come
 as a confirmation.

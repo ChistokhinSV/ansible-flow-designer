@@ -25,6 +25,7 @@ import {
   retryWarning,
 } from '../run/debug';
 import { runsForReal } from '../run/impact';
+import { missingWords } from '../run/inventoryCheck';
 import { type LaunchFacts, parseInput } from '../run/launch';
 import {
   hostOutcomes,
@@ -884,6 +885,7 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
   if (view.partial?.line) lines.push(`Part of the flow: ${view.partial.line}`);
   if (ctx.stoppedBecause) lines.push(ctx.stoppedBecause);
   else if (view.error) lines.push(view.error);
+  if (view.skippedTargets?.length) lines.push(missingWords(view.skippedTargets));
   if (view.state === 'running' && view.step?.running && !paused && !stopping)
     lines.push(`Running ${stepPath(model, view.step.running.node)}…`);
   if (paused) {

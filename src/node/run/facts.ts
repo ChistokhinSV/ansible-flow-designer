@@ -4,6 +4,7 @@ import { resolvePattern, targetUses } from '../../core/engine/targets';
 import { buildModel } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RepositoryConfig } from '../../core/run/command';
+import { unreadWords } from '../../core/run/inventoryCheck';
 import { type LaunchFacts, type TargetUse, targetsOf } from '../../core/run/launch';
 import { groupHosts, type InventoryTree } from '../../core/view/inventoryTree';
 import { TIMEOUTS } from '../timeouts';
@@ -21,6 +22,8 @@ interface InventoryFacts {
   count: number;
   hosts: string[];
   unknown: string[];
+  /** Inventory files Ansible could not read to their end: the run would not start. */
+  unread?: { file: string; reason: string }[];
   /** Devices of the list whose name Ansible reads as an exclusion or an intersection. */
   misread?: string[];
   prod_groups: string[];
@@ -78,6 +81,7 @@ export async function launchFacts(
       error: `The Ansible environment (${probe.label}) did not answer: ${(e as Error).message}`,
     };
   }
+  if (found.unread?.length) return { ok: false, error: unreadWords(found.unread) };
   const misread = found.misread?.[0];
   if (misread !== undefined)
     return {

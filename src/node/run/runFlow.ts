@@ -22,6 +22,8 @@ import {
 } from '../../core/run/command';
 import type { Environment } from '../../core/run/environment';
 import { createSummarizer, type RunSummary, summarizeRun } from '../../core/run/events';
+import { inventorySaid, unreadWords, WANTED_FILE } from '../../core/run/inventoryCheck';
+import { targetsOf } from '../../core/run/launch';
 import { launchVarsJson, launchVarsProblem } from '../../core/run/launchVars';
 import { reasonOf } from '../../core/run/reason';
 import { redactLine, redactPlain, redactText, secretValues } from '../../core/run/redact';
@@ -94,6 +96,11 @@ export interface RunFlowRequest {
   callbacks?: RepositoryConfig;
   /** AFD-341: record each step's input values (default); false turns it off for this run. */
   recordInputs?: boolean;
+  /**
+   * The hosts and groups the run is started for (default: its targets input's): those the
+   * inventory does not have are named in the result, which is then no success.
+   */
+  wanted?: string[];
   /** AFD-244: the run is of a part of the flow; its code is in a folder of its own. */
   partial?: RunView['partial'];
   /** AFD-451: generated files the run uses as edited by hand and kept with a reason. */
@@ -204,6 +211,8 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   const secrets = Object.keys(secret).length > 0;
   const vars = launchVarsJson(doc, plain, 2);
   await writeFile(join(runDir, 'vars.json'), vars, 'utf8');
+  const wanted = JSON.stringify(request.wanted ?? targetsOf(doc, request.inputs));
+  await writeFile(join(runDir, WANTED_FILE), wanted, 'utf8');
   await pruneRuns(request.storage, doc.flow.id, request.keepRuns ?? KEEP_RUNS).catch(
     () => undefined,
   );
@@ -217,7 +226,9 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
         { root: request.root, probe: request.probeDir },
         request.syncAlso ?? [],
         !!request.commit,
-      )) ?? (await putRunFile(remote, runDir, 'vars.json', vars));
+      )) ??
+      (await putRunFile(remote, runDir, 'vars.json', vars)) ??
+      (await putRunFile(remote, runDir, WANTED_FILE, wanted));
     if (failed) return fail(failed);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
@@ -258,6 +269,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
       secrets,
       hasConfig: existsSync(join(request.root, 'ansible.cfg')),
       callbacks: request.callbacks,
+      wanted: WANTED_FILE,
       ...(request.recordInputs === false ? { recordInputs: false } : {}),
       ...(request.step
         ? {
@@ -490,21 +502,26 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   if (step) delete step.paused;
   hooks.finished?.({ stopped: stopped || !!stepStopped, rc, events: !!text.trim(), summary });
   const reason = redactPlain(why.reason(), hidden);
+  const { unread, missing } = inventorySaid(text);
   const done: RunView = {
     ...running,
-    state: rc === undefined || stopped || stepStopped ? 'error' : 'done',
+    state: rc === undefined || stopped || stepStopped || unread.length ? 'error' : 'done',
     finishedAt: new Date().toISOString(),
     rc,
-    summary,
+    // Nothing of the flow ran: there is no result to show.
+    ...(unread.length ? {} : { summary }),
+    ...(missing.length ? { skippedTargets: missing } : {}),
     error: stepStopped
       ? stoppedLine(stepStopped, title, request.step?.timeoutS ?? 0)
       : stopped
         ? 'Stopped by the user'
-        : rc === undefined
-          ? 'The run could not be started'
-          : text
-            ? undefined
-            : `The run produced no events${reason ? `: ${reason}` : ''}`,
+        : unread.length
+          ? `Not started: ${unreadWords(unread)}`
+          : rc === undefined
+            ? 'The run could not be started'
+            : text
+              ? undefined
+              : `The run produced no events${reason ? `: ${reason}` : ''}`,
     ...(stopped || stepStopped ? { errorCode: 'cancelled' as const } : {}),
     ...(stoppedAt ? { stoppedAt } : {}),
     ...(step ? { step } : {}),

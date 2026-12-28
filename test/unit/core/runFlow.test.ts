@@ -22,6 +22,7 @@ import type { Environment } from '../../../src/core/run/environment';
 import { summarizeRun } from '../../../src/core/run/events';
 import { reasonOf } from '../../../src/core/run/reason';
 import { redactPlain } from '../../../src/core/run/redact';
+import { runPassed, runVerdict } from '../../../src/core/run/view';
 import { auditFile } from '../../../src/node/run/audit';
 import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
@@ -427,4 +428,53 @@ describe('AFD-271: startProcess', () => {
       if (pid && processAlive(pid)) process.kill(pid, 'SIGKILL');
     }
   }, 15000);
+});
+
+describe('a run whose inventory lacks hosts', () => {
+  const said = (event: object) => `${JSON.stringify({ event: 'inventory', ...event })}\n`;
+
+  it('asks for the check, with the names the run is started for', async () => {
+    const host = writesEvents(events);
+    const req = request();
+    await runFlow(req, { report: () => undefined, execute: host.execute });
+    expect(host.seen.env?.ANSIBLE_CALLBACKS_ENABLED).toMatch(/afd_events,afd_inventory$/);
+    expect(JSON.parse(readFileSync(host.seen.env?.AFD_WANTED as string, 'utf8'))).toEqual([
+      'h01',
+      'h02',
+    ]);
+  });
+
+  it('did not start when Ansible could not read it to its end, and says the file and why', async () => {
+    const unread = [{ file: 'hosts.yml', reason: 'host range must be begin:end' }];
+    const host = writesEvents(said({ unread }), 4);
+    const done = await runFlow(request(), { report: () => undefined, execute: host.execute });
+    expect(done.state).toBe('error');
+    expect(done.error).toBe(
+      'Not started: Ansible could not read the inventory hosts.yml to its end, so hosts may be missing from it: host range must be begin:end',
+    );
+    expect(done.summary).toBeUndefined();
+  });
+
+  it('did not go well when a host it was started for is not there, though Ansible ends with 0', async () => {
+    const all = writesEvents(events);
+    const fine = await runFlow(request({ mode: 'real' }), {
+      report: () => undefined,
+      execute: all.execute,
+    });
+    const host = writesEvents(said({ missing: ['h99'] }) + events);
+    const done = await runFlow(request({ mode: 'real' }), {
+      report: () => undefined,
+      execute: host.execute,
+    });
+    expect(fine.skippedTargets).toBeUndefined();
+    expect(done).toMatchObject({ rc: 0, skippedTargets: ['h99'] });
+    const clean = { ...done.summary, outcome: {}, failures: [], stoppedEarly: false } as never;
+    const quiet = {
+      ...done,
+      summary: { ...(clean as object), dropped: [], hosts: ['h01'] },
+    } as never;
+    expect(runVerdict({ ...(quiet as RunView), skippedTargets: undefined } as never).ok).toBe(true);
+    expect(runVerdict(quiet).ok).toBe(false);
+    expect(runPassed(quiet)).toBe(false);
+  });
 });

@@ -121,6 +121,11 @@ export interface RunView {
    */
   stoppedAt?: Ulid;
   /**
+   * Hosts and groups the run was started for that its inventory does not have: nothing ran there,
+   * so the run did not go well whatever Ansible's exit code says.
+   */
+  skippedTargets?: string[];
+  /**
    * AFD-346 (ADR-0039): a step-by-step run: where it waits now (still `running`), which hosts wait
    * there, the pause points, and where it was stopped.
    */
