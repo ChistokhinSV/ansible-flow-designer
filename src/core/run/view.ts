@@ -179,7 +179,7 @@ export function runVerdict(run: RunView): { ok: boolean; failed: number } {
   // Ansible ends with 0 where a playbook ignored that a host is gone: it did not go well there.
   const failed = s ? Object.keys(s.outcome).length + s.failures.length + lostOnly(s).length : 0;
   const early = s?.stoppedEarly || !!s?.dropped?.length;
-  return { ok: run.rc === 0 && failed === 0 && !early, failed };
+  return { ok: run.rc === 0 && failed === 0 && !early && !run.skippedTargets?.length, failed };
 }
 
 /** The run passed: real (not check mode), exit 0, every host routed and no failed outcome. */
@@ -194,6 +194,7 @@ export function runPassed(run: RunView | null): boolean {
     !s.stoppedEarly &&
     s.failures.length === 0 &&
     lostOnly(s).length === 0 &&
+    !run.skippedTargets?.length &&
     !s.dropped?.length &&
     Object.keys(s.outcome).length === 0
   );

@@ -318,6 +318,11 @@ export interface RunRequest {
    * failure.
    */
   step?: { timeoutS: number; inside?: string; debug?: boolean };
+  /**
+   * The run ends before its first play when Ansible could not read its inventory to the end (our
+   * callback afd_inventory), and says which names of this file in runDir the inventory lacks.
+   */
+  wanted?: string;
 }
 
 /**
@@ -374,13 +379,17 @@ function runEnv(
   root: string,
   config: Pick<
     RunRequest,
-    'hasConfig' | 'emptyConfig' | 'callbacks' | 'eventsDir' | 'recordInputs' | 'step'
+    'hasConfig' | 'emptyConfig' | 'callbacks' | 'eventsDir' | 'recordInputs' | 'step' | 'wanted'
   >,
 ) {
   const ours = join(probeDir, 'callback_plugins');
   // AFD-141: these variables replace ansible.cfg's values, so the repository's go first.
   const theirs = config.emptyConfig ? undefined : config.callbacks;
-  const enabled = [...(theirs?.enabled ?? []).filter((n) => CALLBACK_NAME.test(n)), 'afd_events'];
+  const enabled = [
+    ...(theirs?.enabled ?? []).filter((n) => CALLBACK_NAME.test(n)),
+    'afd_events',
+    ...(config.wanted ? ['afd_inventory'] : []),
+  ];
   const plugins = [...(theirs?.paths ?? []).filter(pluginPath), ours];
   const env: Record<string, string> = {
     ANSIBLE_CALLBACK_PLUGINS: [...new Set(plugins)].join(':'),
@@ -389,6 +398,7 @@ function runEnv(
     ANSIBLE_HOST_PATTERN_MISMATCH: 'ignore',
     ANSIBLE_FORCE_COLOR: '1',
   };
+  if (config.wanted) env.AFD_WANTED = join(runDir, config.wanted);
   if (config.recordInputs === false) env.AFD_RECORD_INPUTS = '0';
   if (config.step) {
     env.ANSIBLE_STRATEGY = 'afd_step';

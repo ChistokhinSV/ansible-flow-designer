@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { parseFlow } from '../../core/flow/document';
 import type { Notice, NoticeLevel, RunView } from '../../core/protocol';
 import { impactLines, impactOf } from '../../core/run/impact';
+import { missingWords } from '../../core/run/inventoryCheck';
 import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stepRefusal } from '../../core/run/step';
 import { runVerdict } from '../../core/run/view';
@@ -476,7 +477,7 @@ async function announceRun(run: RunView): Promise<void> {
         : 'Run';
   const text = s?.stoppedEarly
     ? `${what} stopped early (exit ${run.rc}): see the ${run.awx || run.runner ? 'job output' : 'terminal'}`
-    : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed`;
+    : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed${run.skippedTargets?.length ? `. ${missingWords(run.skippedTargets)}` : ''}`;
   const show = run.awx ? 'Open in AWX' : run.runner ? 'Open on Server' : 'Show Terminal';
   const pick = await (ok
     ? vscode.window.showInformationMessage(text, show)
