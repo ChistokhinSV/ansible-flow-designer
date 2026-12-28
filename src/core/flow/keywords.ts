@@ -112,8 +112,7 @@ const ROLE_PART = /^(tasks|vars|defaults|handlers)_from$/;
  */
 export function bindingPlace(key: string, part = 'impl'): string | undefined {
   if (SETTINGS.includes(key)) return `settings.${key}`;
-  if (ROLE_PART.test(key))
-    return `a module binding of ansible.builtin.include_role with params name and ${key}`;
+  if (ROLE_PART.test(key)) return `${part}.params.${key}, beside the role's variables`;
   const place = strayPlace(key);
   return part === 'undo' ? place?.replace(/\bimpl\b/g, part) : place;
 }

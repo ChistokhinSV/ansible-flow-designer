@@ -108,7 +108,7 @@ describe('fields of a binding or a contract nothing reads', () => {
     ['tags', 'settings.tags', 'warning'],
     ['timeout', 'settings.timeout', 'warning'],
     ['args', 'impl.params'],
-    ['tasks_from', 'ansible.builtin.include_role'],
+    ['tasks_from', 'impl.params.tasks_from'],
   ])('%s beside params is said with its place', (key, place, severity = 'error') => {
     // R3T7-2: an error only where the step would run otherwise than written, unseen.
     const [found] = taskWith({ impl: { ...ping, [key]: 'x' } });
