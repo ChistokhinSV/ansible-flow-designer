@@ -41,7 +41,7 @@ They are warnings, and errors once `runtime.kind` is `awx_workflow`. The runtime
 - the gate's play puts its arriving hosts into `flow_<gate>_waiting`;
 - the last play (localhost) publishes `set_stats` `afd_hostsets` (each of those groups with its hosts) and `afd_gate_empty`. It then fails the job when nobody waits, which takes AWX's failure edge to `finish`;
 - a continuation starts with an `add_host` loop that restores `afd_hostsets`. Next, a `[gate] Title: route` play runs on the waiting hosts and routes them to the gate's `approved` or `rejected` group;
-- the start edge is not followed in continuations, and a node never runs twice for the same hosts.
+- the start edge is not followed in continuations, and a node never runs twice for the same arriving hosts. A step that works once for all of them (`inventory_target`, `run_once`) does so in each segment that has it: holding hosts the approval is not about until the decision would stop them for nothing. The validator says it (`once-per-part`).
 
 **An approval beside another branch.** The rule above holds only while a host is in one place. A parallel (or a step's `always` port) before the gate sends a host two ways: it waits at the gate and goes on by the other branch, to a step the gate leads to as well. Before 2.0 such a step ran before the decision and again after it, and an "all" join behind the approval let nobody on. Now, where a fork leads to the gate (`FlowPaths.beside`):
 - the steps on both sides of the gate that the other branch reaches are **held**: in the gate's segment their plays leave out the hosts that wait (`!flow_<gate>_held`, a group only that segment fills, so shared level files can name it), and both continuations run them, whatever the decision;

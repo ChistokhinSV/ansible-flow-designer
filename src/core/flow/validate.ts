@@ -35,7 +35,7 @@ import { isAsShared } from './refs';
 import { rollingObstacles } from './rolling';
 import type { SchemaIssue } from './schema';
 import { scriptCheck } from './script';
-import { planSegments } from './segments';
+import { oncePerPart, planSegments } from './segments';
 import { hasStatus, runtimeKind, statusFor } from './status';
 import type { FlowDocument, FlowNode, PortRef, Ulid } from './types';
 import { comparesWholeResult } from './until';
@@ -1370,6 +1370,15 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
       path: p.node ? (model.nodes.get(p.node)?.path ?? []) : ['nodes'],
       node: p.node,
     });
+  for (const { node, gate, by } of oncePerPart(model, plan))
+    if (!disabledBy(model, node.id) && !disabledBy(model, gate.id))
+      add({
+        code: 'once-per-part',
+        severity: 'warning',
+        message: `${label(node)} can run twice: ${by} does its work once for the hosts that arrive together, and some hosts come to it before ${label(gate)} is decided and some after. Give each side a step of its own, or accept this with a reason when a second run does no harm`,
+        path: model.nodes.get(node.id)?.path ?? [],
+        node: node.id,
+      });
   if (v2 && runtime)
     add({
       code: 'runtime-kind',

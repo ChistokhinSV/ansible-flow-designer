@@ -114,6 +114,11 @@ it until the decision, and then go through once. Hosts that do not wait are not 
 `rejected` an **any** join still lets hosts on that came by the other branch; an **all** join does
 not.
 
+**Steps that work once:** a step with an **Inventory target**, or with `run_once`, does its work once
+for the hosts that arrive together. When some hosts reach it without the approval and others only
+after the decision, a run that waits does the work twice: once for each part. Problems says so
+(`once-per-part`). A local run that approves by itself does it once.
+
 Approvals inside subflows, or two that could wait at once, cannot become segments, for AWX or for
 a runner that waits for a person. The validator says why (`awx-segments`); they still run locally.
 

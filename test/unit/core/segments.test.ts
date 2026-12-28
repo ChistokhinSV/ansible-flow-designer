@@ -311,6 +311,37 @@ describe('an approval beside another branch', () => {
         };
       }),
     }) as unknown as FlowDocument;
+  it('says of a step that works once that it does so on both sides (R2T1-6)', () => {
+    const sides = (ticket: object, wires: string[] = []) => {
+      const doc = flow(
+        [
+          node('split', 'decision', { condition: 'big' }),
+          node('approve', 'approval'),
+          node('ticket', 'task', ticket),
+        ],
+        [
+          'start ok_hosts split',
+          'split true approve',
+          ...(wires.length ? wires : ['split false ticket']),
+          'approve approved ticket',
+          'approve rejected failed',
+          'ticket ok_hosts done',
+          'ticket failed_hosts failed',
+        ],
+      );
+      return validateFlow(doc).findings.filter((f) => f.code === 'once-per-part');
+    };
+    const impl = { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } };
+    const [said] = sides({ impl, settings: { inventory_target: 'desk' } });
+    expect(said).toMatchObject({ severity: 'warning', node: id('ticket') });
+    expect(said?.message).toContain('inventory_target');
+    expect(sides({ impl: { ...impl, keywords: { run_once: true } } })).toHaveLength(1);
+    // Work per host is done once per host; and all through the approval is one part.
+    expect(sides({ impl })).toEqual([]);
+    const all = sides({ impl, settings: { inventory_target: 'desk' } }, ['split false approve']);
+    expect(all).toEqual([]);
+  });
+
   const joined = (mode: string, upgrade: FlowNode = node('upgrade')) =>
     flow(
       [

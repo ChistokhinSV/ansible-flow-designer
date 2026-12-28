@@ -443,6 +443,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included.',
     fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
   },
+  'once-per-part': {
+    meaning:
+      'A step with an inventory_target or run_once can be reached both before an approval is decided and after it. A run that waits for the decision does its work once in each part.',
+    fix: 'Give each side a step of its own, bring all hosts through the approval, or accept it with a reason when a second run does no harm.',
+  },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',
     fix: 'Remove a wire; retries use apply_pattern retry.',

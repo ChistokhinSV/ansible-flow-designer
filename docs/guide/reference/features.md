@@ -131,7 +131,7 @@ Everything Ansible Flow Designer does, in one list. New here? Start with [Tutori
   - **Approvals:** a flow with top-level approvals runs in AWX as a workflow.
     - _Set Up AWX Template_ creates a job template per segment playbook (`generated/<key>.seg_<segment>.yml`, written on save) and the workflow `AFD · <flow key>`: the segments, an approval node at each gate (timeout from `settings.timeout`), and a finish path for when nobody reaches a gate.
     - Approving continues with the hosts waiting at the gate. Denying or a timeout sends them to `rejected`.
-    - Hosts are failed only in the last segment, and a node on both sides of a gate runs once per host.
+    - Hosts are failed only in the last segment, and a node on both sides of a gate runs once per host. One with an `inventory_target` or `run_once` does its work once in each part (`once-per-part`).
     - In Run mode the approval node shows waiting, approved, denied or timed out, with a link to decide it in AWX.
     - Approvals inside subflows, or two waiting at once, run only locally and as skeletons (auto-approved); the validator says why.
   - **Local runs** approve by themselves; the extra var `afd_approvals` takes another outcome per approval, by key path: `-e '{"afd_approvals": {"change-approval": "rejected"}}'`. A value the approval has no port for stops the run with an error. The generated playbook's header names the approvals.
