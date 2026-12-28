@@ -36,6 +36,7 @@ import {
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
 import { askToStop, takeLock } from '../../node/run/lock';
+import { unansweredPrompt } from '../../node/run/prompts';
 import {
   LIVE_MS,
   runFlow as runGenerated,
@@ -224,6 +225,9 @@ export async function runFlow(
   }
   const inputs = await collectInputs(doc, options.inputs, deps.state, options.mode === 'check');
   if (!inputs) return fail(CANCELLED, 'cancelled');
+
+  const unanswered = await unansweredPrompt(modelOf(runDoc), folder.uri.fsPath, inputs);
+  if (unanswered) return fail(unanswered);
 
   const config = vscode.workspace.getConfiguration('afd', document.uri);
   const inventory = config.get<string>('run.inventory', '') || undefined;

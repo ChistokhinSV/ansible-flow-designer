@@ -132,6 +132,9 @@ host is a setting of its own. By hand:
 - **Run as Skeleton**, which generates the code and runs `ansible-playbook --check` in your
   environment. Escape or Cancel closes the dialog.
 
+A playbook step whose playbook has a `vars_prompt` without a default needs a flow input of that name:
+nobody can answer the prompt in a run, so without a value the run does not start and says which one.
+
 From the Command Palette (**Ansible Flow: Run as Skeleton**), or with no designer open, the run
 asks for each input in an input box instead. When some step changes hosts in a check run too, or it
 is not known whether it does, a question names those steps before the run starts.
