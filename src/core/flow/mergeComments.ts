@@ -110,8 +110,16 @@ function matches(a: Line[], b: Line[]): number[] {
   return out;
 }
 
-/** Three texts that say one flow, line by line; `careful`: only comments are taken from theirs. */
-function mergeLines(base: Line[], ours: Line[], theirs: Line[], careful: boolean): Line[] {
+/**
+ * Three texts line by line. Where both sides wrote on the same lines, `clash` says what stands
+ * there; `careful` asks it wherever theirs wrote. Undefined as soon as it has no answer.
+ */
+function mergeLines(
+  [base, ours, theirs]: Line[][],
+  clash: (base: Line[], ours: Line[], theirs: Line[]) => Line[] | undefined,
+  careful = false,
+): Line[] | undefined {
+  if (!base || !ours || !theirs) return undefined;
   const [inOurs, inTheirs] = [matches(base, ours), matches(base, theirs)];
   const out: Line[] = [];
   let [b, o, t] = [0, 0, 0];
@@ -120,17 +128,42 @@ function mergeLines(base: Line[], ours: Line[], theirs: Line[], careful: boolean
     const [oi, ti] = last ? [ours.length, theirs.length] : [inOurs[i] ?? -1, inTheirs[i] ?? -1];
     if (oi < 0 || ti < 0) continue;
     const [bs, os, ts] = [base.slice(b, i), ours.slice(o, oi), theirs.slice(t, ti)];
-    if (sameLines(bs, ts) || sameLines(os, ts)) out.push(...os);
-    else if (!careful && sameLines(bs, os)) out.push(...ts);
-    else out.push(...withComments(bs, os, ts));
+    const lines =
+      sameLines(bs, ts) || sameLines(os, ts)
+        ? os
+        : !careful && sameLines(bs, os)
+          ? ts
+          : clash(bs, os, ts);
+    if (!lines) return undefined;
+    out.push(...lines);
     if (!last) out.push(ours[oi] as Line);
     [b, o, t] = [i + 1, oi + 1, ti + 1];
   }
   return out;
 }
 
+/** The lines as a text: ours's as they are, others with ours's line ends. */
+function joined(lines: Line[], ours: Line[], text: string): string {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const own = new Set(ours);
+  return lines
+    .map((l, i) => {
+      const last = i === lines.length - 1;
+      if (own.has(l) && (l.raw !== l.key || last)) return l.raw;
+      return last && !/\n$/.test(text) ? l.key : `${l.key}${eol}`;
+    })
+    .join('');
+}
+
 /** `doc`, merged of the three texts, written over ours with what both sides wrote around it. */
 export function writeMerge(base: string, ours: string, theirs: string, doc: FlowDocument): string {
+  // Written on different lines, as most merges are: the lines alone say it, without an edit.
+  const plain = [base, ours, theirs].map(linesOf);
+  const apart = mergeLines(plain, () => undefined);
+  if (apart) {
+    const merged = joined(apart, plain[1] ?? [], ours);
+    if (saysSame(merged, doc)) return merged;
+  }
   const text = writeMergedFlow(ours, doc);
   let sides: Line[][];
   try {
@@ -139,19 +172,10 @@ export function writeMerge(base: string, ours: string, theirs: string, doc: Flow
     // A text that takes no edit (an anchor in the way): ours as it is; the caller lists the rest.
     return text;
   }
-  const [b, o, t] = sides as [Line[], Line[], Line[]];
-  if (sameLines(b, t)) return text;
-  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
   for (const careful of [false, true]) {
-    const lines = mergeLines(b, o, t, careful);
-    const own = new Set(o);
-    const merged = lines
-      .map((l, i) => {
-        if (own.has(l) && (l.raw !== l.key || i === lines.length - 1)) return l.raw;
-        return i === lines.length - 1 && !/\n$/.test(text) ? l.key : `${l.key}${eol}`;
-      })
-      .join('');
-    if (saysSame(merged, doc)) return merged;
+    const lines = mergeLines(sides, withComments, careful);
+    const merged = lines && joined(lines, sides[1] ?? [], text);
+    if (merged !== undefined && saysSame(merged, doc)) return merged;
   }
   return text;
 }
