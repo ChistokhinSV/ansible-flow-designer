@@ -296,7 +296,8 @@ function asItem(text: string): string {
   return text
     .split('\n')
     .map((line) => {
-      if (blank(line)) return line;
+      // A comment line may be the text of a script: it moves with the rest.
+      if (first ? blank(line) : !line) return line;
       const lead = first ? '- ' : '  ';
       first = false;
       return lead + line;

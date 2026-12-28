@@ -434,52 +434,113 @@ function taskKeywords(
 
 // ---- module arguments ----------------------------------------------------------------------------
 
-/** `src=a dest="b c" mode=0644` → {src, dest, mode}; quotes and `{{ }}` keep their spaces. */
-export function parseKv(text: string): { args: Record<string, string>; rest: string } {
-  const args: Record<string, string> = {};
-  const rest: string[] = [];
-  const tokens: string[] = [];
-  let cur = '';
+const JINJA = [
+  ['{{', '}}'],
+  ['{%', '%}'],
+  ['{#', '#}'],
+] as const;
+
+/**
+ * The words of a free-form text as Ansible's split_args has them: a word keeps its quotes and the
+ * line break or further spaces after it, and a quoted text or a template is one word. Undefined when
+ * a quote or a template is not closed: Ansible does not run such a playbook.
+ */
+export function splitArgs(text: string): string[] | undefined {
+  const words: string[] = [];
+  if (!text) return words;
+  const depth = [0, 0, 0];
   let quote = '';
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] as string;
-    if (quote) {
-      cur += c;
-      if (c === quote && text[i - 1] !== '\\') quote = '';
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      cur += c;
-    } else if (text.startsWith('{{', i) || text.startsWith('{%', i)) {
-      depth++;
-      cur += text.slice(i, i + 2);
-      i++;
-    } else if ((text.startsWith('}}', i) || text.startsWith('%}', i)) && depth > 0) {
-      depth--;
-      cur += text.slice(i, i + 2);
-      i++;
-    } else if (/\s/.test(c) && depth === 0) {
-      if (cur) tokens.push(cur);
-      cur = '';
-    } else cur += c;
-  }
-  if (cur) tokens.push(cur);
-  // Ansible's parse_kv drops the quotes and decodes escapes (`content="done\n"` ends in a newline).
-  const ESC: Record<string, string> = { n: '\n', t: '\t', r: '\r', '\\': '\\', '"': '"', "'": "'" };
-  const unquote = (s: string) =>
-    (/^(["']).*\1$/s.test(s) ? s.slice(1, -1) : s).replace(
-      /\\([ntr\\"'])/g,
-      (_, c: string) => ESC[c] ?? c,
-    );
-  for (const t of tokens) {
-    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(t);
-    if (m?.[1]) args[m[1]] = unquote(m[2] ?? '');
-    else rest.push(t);
-  }
-  return { args, rest: rest.join(' ') };
+  const append = (s: string) => {
+    if (!words.length) words.push('');
+    words[words.length - 1] += s;
+  };
+  const lines = text.split('\n');
+  lines.forEach((line, n) => {
+    let joined = false;
+    for (const [i, token] of line.split(' ').entries()) {
+      if (!token && i) {
+        append(' ');
+        continue;
+      }
+      if (token === '\\' && !quote) {
+        joined = true;
+        continue;
+      }
+      const inside = !!quote || depth.some(Boolean);
+      for (let c = 0; c < token.length; c++) {
+        const ch = token[c] as string;
+        if ((ch !== '"' && ch !== "'") || token[c - 1] === '\\') continue;
+        if (!quote) quote = ch;
+        else if (quote === ch) quote = '';
+      }
+      JINJA.forEach(([open, close], k) => {
+        const by = token.split(open).length - token.split(close).length;
+        depth[k] = Math.max(0, (depth[k] as number) + by);
+      });
+      if (inside) append((i ? ' ' : '') + token);
+      else if (token) words.push(token);
+    }
+    if (n < lines.length - 1 && !joined) append('\n');
+  });
+  return quote || depth.some(Boolean) ? undefined : words;
 }
 
-/** Modules whose arguments are a command line, and the options Ansible takes out of it. */
+/** Ansible's _decode_escapes; `\N{name}` stays as written (it needs the names of all characters). */
+const decodeEscapes = (s: string) =>
+  s.replace(
+    /\\(?:U([\da-fA-F]{8})|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([\\'"abfnrtv]))/g,
+    (all, u8?: string, u4?: string, x2?: string, c = '') => {
+      const at = 'abfnrtv'.indexOf(c);
+      const code = c ? [7, 8, 12, 10, 13, 9, 11][at] : Number.parseInt(u8 ?? u4 ?? x2 ?? '', 16);
+      if (code === undefined) return c;
+      return code > 0x10ffff ? all : String.fromCodePoint(code);
+    },
+  );
+
+/** Options Ansible takes out of a command line; every other `k=v` in it is part of the command. */
+const FREE_OPTIONS = new Set([
+  'chdir',
+  'creates',
+  'removes',
+  'executable',
+  'stdin',
+  'warn',
+  'stdin_add_newline',
+  'strip_empty_ends',
+]);
+
+/**
+ * Ansible's parse_kv: `src=a dest="b c"` → {src, dest}, and what is no `k=v` as `rest`, with its
+ * line breaks, spaces and quotes. `command`: only the options of a command line are taken out.
+ */
+export function parseKv(
+  text: string,
+  command = false,
+): { args: Record<string, string>; rest: string } {
+  const args: Record<string, string> = {};
+  const words = splitArgs(text);
+  if (!words) return { args, rest: text };
+  let rest = '';
+  const keep = (word: string) => {
+    rest += (rest && !rest.endsWith('\n') ? ' ' : '') + word;
+  };
+  for (const word of words) {
+    const x = decodeEscapes(word);
+    // The first `=` that no backslash stands before; one at the very start is no option.
+    const at = x.search(/[^\\]=/) + 1;
+    const name = x.slice(0, at);
+    if (!x.includes('=')) keep(word);
+    else if (!at) keep(x.replaceAll('\\=', '='));
+    else if (command && !FREE_OPTIONS.has(name)) keep(word);
+    else {
+      const v = x.slice(at + 1).trim();
+      args[name.trim()] = /^(["']).*\1$/s.test(v) && v.at(-2) !== '\\' ? v.slice(1, -1) : v;
+    }
+  }
+  return { args, rest };
+}
+
+/** Modules whose arguments are a command line, and the parameter that holds it. */
 const FREE_FORM: Record<string, string> = {
   command: 'cmd',
   shell: 'cmd',
@@ -488,7 +549,6 @@ const FREE_FORM: Record<string, string> = {
   win_command: '_raw_params',
   win_shell: '_raw_params',
 };
-const FREE_OPTIONS = new Set(['chdir', 'creates', 'removes', 'executable', 'stdin', 'warn']);
 
 const FILE_MODES =
   /^(ansible\.(builtin|legacy)\.)?(assemble|blockinfile|copy|file|get_url|lineinfile|replace|template|unarchive)$/;
@@ -504,20 +564,13 @@ export function moduleArgs(
   if (isMapping(value)) params = toValue(value) as Record<string, unknown>;
   else if (typeof value === 'string' && value.trim()) {
     const free = FREE_FORM[short];
-    if (free) {
-      const { args, rest } = parseKv(value);
-      const options = Object.fromEntries(Object.entries(args).filter(([k]) => FREE_OPTIONS.has(k)));
-      const kept = Object.entries(args)
-        .filter(([k]) => !FREE_OPTIONS.has(k))
-        .map(([k, v]) => `${k}=${v}`);
-      params = { [free]: [rest, ...kept].filter(Boolean).join(' '), ...options };
-    } else if (short === 'include_vars') params = { file: value.trim() };
-    else {
-      const { args, rest } = parseKv(value);
-      params = rest ? { ...args, _raw_params: rest } : args;
-    }
+    const { args, rest } = parseKv(value, !!free);
+    const line = free ?? (short === 'include_vars' ? 'file' : '_raw_params');
+    params = rest ? { [line]: free ? rest : rest.trim(), ...args } : args;
   }
-  if (isMapping(extra)) params = { ...params, ...(toValue(extra) as Record<string, unknown>) };
+  // What the text itself says wins over `args`.
+  if (isMapping(extra)) params = { ...params, ...(toValue(extra) as object), ...params };
+  else if (templated(extra)) params = { ...params, _variable_params: extra };
   // AFD-496: `mode: 0600` is the number 384 to Ansible. These modules take the text '0600' for the
   // same, and that is what a reader knows.
   if (FILE_MODES.test(module))
@@ -534,13 +587,17 @@ export function moduleOf(
   for (const key of ['action', 'local_action'] as const) {
     const a = raw[key];
     if (a === undefined) continue;
-    if (typeof a === 'string') {
-      const [module = '', ...rest] = a.trim().split(/\s+/);
-      return { module, value: rest.join(' '), local: key === 'local_action' };
-    }
+    const local = key === 'local_action';
+    const split = (text: string) => {
+      const [module = '', ...rest] = splitArgs(text) ?? text.trim().split(/ (.*)/s, 2);
+      return { module: module.trim(), value: rest.join(' ') };
+    };
+    if (typeof a === 'string') return { ...split(a), local };
     if (isMapping(a) && typeof a.module === 'string') {
-      const { module, ...rest } = a;
-      return { module: module as string, value: rest, local: key === 'local_action' };
+      const { module: named, args, ...rest } = a;
+      const { module, value } = split(named as string);
+      const own = isMapping(args) ? args : typeof args === 'string' ? parseKv(args).args : {};
+      return { module, value: { ...rest, ...moduleArgs(module, value, undefined), ...own }, local };
     }
   }
   const keys = Object.keys(raw).filter((k) => !isTaskKey(k));
@@ -961,7 +1018,8 @@ class Reader {
     const spec = LOCAL_FILES[short];
     if (!spec || asBool(params.remote_src)) return [];
     let written = params[spec.param];
-    if (short === 'script' && typeof written === 'string') written = written.trim().split(/\s+/)[0];
+    if (short === 'script' && typeof written === 'string')
+      written = /^\s*(?:(["'])(.*?)\1|(\S+))/s.exec(written)?.slice(2).find(Boolean);
     if (typeof written !== 'string' || !written || isTemplated(written) || written.startsWith('/'))
       return [];
     // AFD-293: a role's task file finds templates/ and files/ in the role's folder first.
@@ -970,6 +1028,10 @@ class Reader {
     const candidates = bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
     for (const path of candidates)
       if (await this.beside(path)) return [{ param: spec.param, written, path }];
+    if (typeof found.value === 'string' && !splitArgs(found.value))
+      this.notes.push(
+        `${place(origin)}: a quote or a template in the text of ${found.module} is not closed, so Ansible does not run the source. The step has the text as it is written: check it.`,
+      );
     return [{ param: spec.param, written }];
   }
 
@@ -1012,9 +1074,8 @@ class Reader {
     /** import_tasks: static; include_tasks (and the old include): dynamic (AFD-149). */
     isStatic = false,
   ): Promise<IncludeForm> {
-    const args = isMapping(value) ? (toValue(value) as Record<string, unknown>) : {};
-    const target =
-      typeof value === 'string' ? value.trim() : String(args.file ?? args._raw_params ?? '');
+    const args = moduleArgs('include_tasks', value, raw.args);
+    const target = String(args.file ?? args._raw_params ?? '').trim();
     // AFD-527: what the play, the blocks and `apply` hand to the tasks of a file not read in.
     const apply = !isStatic && isMapping(args.apply) ? (args.apply as PlainMap) : undefined;
     const handed = narrow({ ...EMPTY_SCOPE, become: scope.become }, apply ?? {}, 'block');
@@ -1300,8 +1361,9 @@ class Reader {
             unread.push(...own.unread);
           }
           if (ROLE_INCLUDES.has(short)) unread.push(`the roles ${role} runs`);
-          if (short === 'set_fact' && isMapping(m?.value))
-            for (const k of Object.keys(m.value)) if (k !== 'cacheable') outputs.add(k);
+          if (m && short === 'set_fact')
+            for (const k of Object.keys(moduleArgs(m.module, m.value, t.args)))
+              if (k !== 'cacheable') outputs.add(k);
           const target = INCLUDES.has(short)
             ? typeof m?.value === 'string'
               ? m.value

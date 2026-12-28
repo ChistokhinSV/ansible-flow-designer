@@ -393,3 +393,22 @@ describe('a role saved from its flow (AFD-495)', () => {
     }
   });
 });
+
+describe('a command line in a saved role', () => {
+  const command = (cmd: string) =>
+    save((doc) => {
+      const step = [...walkNodes(doc.nodes)].find((n) => n.impl?.params?.creates === '/tmp/x');
+      if (step?.impl) step.impl.params = { ...step.impl.params, cmd };
+    }).main;
+
+  it('stays the text of the task, lines and assignments included', () => {
+    expect(command('# first\nA=1 run  --x=2\n')).toContain(
+      '- shell: |\n    # first\n    A=1 run  --x=2\n  args:\n',
+    );
+  });
+
+  it('becomes a parameter when Ansible could not read it as text', () => {
+    expect(command("echo it's")).toMatch(/- shell:\n {4}cmd: "?echo it's/);
+    expect(command('pwd chdir=/var')).toMatch(/- shell:\n {4}cmd: "?pwd chdir=\/var/);
+  });
+});

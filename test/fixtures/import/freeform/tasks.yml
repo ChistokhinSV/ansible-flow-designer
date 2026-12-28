@@ -1,0 +1,155 @@
+# Free-form texts (one per task). ansible.json holds what the ModuleArgsParser of ansible-core 2.19
+# and 2.21 (the same) makes of each; freeForm.test.ts checks that the import gives the module that.
+- shell: |
+    # drain first
+    echo drained >> /tmp/f
+- shell: |
+    set -e
+    echo a
+    echo b
+- shell: TAG=blue sh -c 'echo "tag is $TAG"'
+- shell: echo a=1 >> /tmp/f && echo done
+- shell: |
+    if [ -f /etc/passwd ]; then
+        echo yes
+    else
+        echo no
+    fi
+- shell: |
+    for i in 1 2 3; do
+      echo "i=$i"
+    done
+    X=5
+    echo "x=$X   spaced"
+- shell: ./check.sh --all chdir=/opt creates=/tmp/x
+- command: chdir=/tmp ls -la
+- command: 'touch "/tmp/a file" creates="/tmp/a file"'
+- command: "rm -f /tmp/x removes='/tmp/x'"
+- shell: cat stdin="hello world"
+- shell: cat stdin="line one\nline two" stdin_add_newline=no
+- shell: "echo $0 executable=/bin/bash"
+- shell: echo hi strip_empty_ends=false
+- shell: >
+    echo one
+    two   three
+- shell: >-
+    echo folded
+    creates=/tmp/none
+- shell: |
+    cat <<'EOT' > /tmp/out
+    a = 1
+      b=2
+
+    [section]
+    c="3"
+    EOT
+- shell: |
+    echo one \
+      two \
+      three
+- shell: |
+    echo first
+    echo second
+    creates=/tmp/none
+    echo third
+- shell: "awk -F= '{print $1}' /etc/os-release"
+- shell: 'grep a\=b /tmp/f'
+- shell: 'grep -c "a\=b c" /tmp/f'
+- shell: '=x echo'
+- shell: '[ a == a ] && echo same'
+- shell: "printf 'a\\tb\\n'"
+- shell: 'echo "\x41=1" \u0042=2'
+- shell: 'echo x stdin="\x41\u0042\U00000043\a\v\\n"'
+- shell: 'echo x stdin="tail\"quote"'
+- shell: 'echo x stdin=''it is "ok"'''
+- shell: 'echo x stdin="unfinished\"'
+- shell: "echo {{ msg | default('a b=c') }} chdir={{ dir | default('/tmp') }}"
+- shell: "echo {{ a }}={{ b }}"
+- shell: "{% if x is defined %}echo x=1{% else %}echo y chdir=/tmp{% endif %}"
+- shell: "echo a {# a comment creates=/x #} b"
+- shell: "{{ whole }}"
+- shell: "echo  two   spaces    creates=/tmp/none   more "
+- shell: "  echo leading"
+- shell: "echo\ttabbed\tchdir=/tmp"
+- shell: "echo a chdir=/one chdir=/two"
+- shell: "echo CREATES=/x Creates=/y"
+- command: echo hi
+  args:
+    chdir: /tmp
+    creates: /tmp/none
+- command: echo hi chdir=/tmp
+  args:
+    chdir: /var
+- command: chdir=/tmp
+  args:
+    argv: [ls, "-l"]
+- shell:
+    cmd: |
+      # as a map
+      echo a=1
+    chdir: /tmp
+- action: shell echo hi there chdir=/tmp
+- action: "shell echo 'a  b'   k=v"
+- action: |
+    shell echo one
+    echo two=2
+      echo three
+- action:
+    module: shell echo in module k=v chdir=/tmp
+    executable: /bin/bash
+- action:
+    module: copy
+    args:
+      src: a
+      dest: b
+- action:
+    module: command
+    args: chdir=/tmp
+    argv: [ls]
+- local_action: command echo "local one" creates=/tmp/none
+- local_action: "shell X=1; echo $X"
+- local_action:
+    module: debug
+    msg: hi
+- action: copy src=a dest="b c" mode=0644
+- action: ping
+- raw: "show version k=v executable=/bin/sh"
+- raw: |
+    # comment
+    uptime
+- script: files/run.sh --opt=1 'two words' creates=/tmp/none
+- script: '"files/my run.sh" a=1 chdir=/tmp'
+- win_shell: "Get-Item C:\\temp; $x=1 chdir=C:\\temp"
+- win_command: "whoami /all creates=C:\\none"
+- ansible.builtin.shell: |
+    # fqcn
+    A=1; echo $A
+- ansible.legacy.command: echo a=1 chdir=/tmp
+- ansible.windows.win_shell: "echo a=1 creates=C:\\x"
+- copy: src=a.j2 dest="/tmp/x y" content="done\n"
+- copy: |
+    src=a
+    dest="b c"
+    mode=0600
+- debug: msg="{{ x | default('b c') }}"
+- debug: msg='it''s = fine'
+- debug: msg=a\=b
+- debug: 'msg="a \"b\" c"'
+- lineinfile: path=/etc/x line="a = b" regexp='^a\s*='
+- lineinfile: "path=/etc/x regexp='^\\s*#?a=' line='a=1'"
+- set_fact: a=1 b="x y" c={{ d }}
+- include_vars: "vars/my file.yml"
+- include_vars: file=a.yml name=stuff
+- include_vars: a.yml name=stuff
+- file: "{{ file_args }}"
+- service: name=web state=restarted
+  args:
+    enabled: true
+    state: stopped
+- group_by: key=os_{{ ansible_os_family }}
+- shell: "echo it's"
+- shell: |
+    # don't stop
+    echo a
+- shell: "echo {{ a"
+- debug: "msg=\"open"

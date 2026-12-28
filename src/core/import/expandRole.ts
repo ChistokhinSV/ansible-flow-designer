@@ -96,7 +96,7 @@ export function nested(text: string | undefined, indent: string): string {
     .replace(/^﻿/, '')
     .split(/\r?\n/)
     .filter((l) => !/^(---|\.\.\.)\s*$/.test(l) && !l.startsWith('%'));
-  return lines.map((l) => (l.trim() ? indent + l : l)).join('\n');
+  return lines.map((l) => (l ? indent + l : l)).join('\n');
 }
 
 const readText = async (io: SourceIO, base: string) =>
