@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { parseFlow } from '../core/flow/document';
 import { type FlowMerge, type MergeSide, mergeFlows } from '../core/flow/merge';
-import { writeMergedFlow } from '../core/flow/mergeText';
+import { type LostComment, lostComments, writeMerge } from '../core/flow/mergeComments';
 import type { FlowDocument } from '../core/flow/types';
 import { validateFlow } from '../core/flow/validate';
 
@@ -59,16 +59,17 @@ export type Merged =
       merge: FlowMerge;
       /** Errors in the merged flow that neither side had: a person looks before it is taken. */
       broken: string[];
+      /** Comments of either side that found no place in it (what they stood at is gone). */
+      lost: LostComment[];
     };
 
 const errorsOf = (doc: FlowDocument) =>
-  new Set(
-    validateFlow(doc)
-      .findings.filter((f) => f.severity === 'error')
-      .map((f) => f.message),
-  );
+  validateFlow(doc).findings.filter((f) => f.severity === 'error');
 
-/** Merges three versions of a flow file's text, with `choices` made so far. */
+/**
+ * Merges three versions of a flow file's text, with `choices` made so far. Comments and formatting
+ * of both sides stay. A text only one side touched is taken as it is, byte for byte.
+ */
 export function mergeFlowTexts(
   base: string,
   ours: string,
@@ -84,19 +85,34 @@ export function mergeFlowTexts(
     FlowDocument,
     FlowDocument,
   ];
+  if (ours === theirs || theirs === base || ours === base) {
+    const [text, doc] = theirs === base ? [ours, o] : [theirs, t];
+    return { kind: 'merged', text, merge: { doc, conflicts: [] }, broken: [], lost: [] };
+  }
   const merge = mergeFlows(b, o, t, choices);
   let text: string;
   try {
-    text = writeMergedFlow(ours, merge.doc);
+    text = writeMerge(base, ours, theirs, merge.doc);
   } catch (e) {
     return {
       kind: 'not-flows',
       why: `the merged flow could not be written: ${(e as Error).message}`,
     };
   }
-  const had = new Set([...errorsOf(o), ...errorsOf(t)]);
-  const broken = [...errorsOf(merge.doc)].filter((m) => !had.has(m));
-  return { kind: 'merged', text, merge, broken };
+  // An error is the same one when a title in its words was changed by the other side.
+  const had = [...errorsOf(o), ...errorsOf(t)];
+  const known = new Set(had.map((f) => f.message));
+  const places = new Set(had.flatMap((f) => (f.node ? [`${f.code}|${f.node}`] : [])));
+  const broken = errorsOf(merge.doc)
+    .filter((f) => !known.has(f.message) && !places.has(`${f.code}|${f.node}`))
+    .map((f) => f.message);
+  return {
+    kind: 'merged',
+    text,
+    merge,
+    broken: [...new Set(broken)],
+    lost: lostComments(base, ours, theirs, text),
+  };
 }
 
 /** A flow as its values by place, steps and wires by their IDs. */

@@ -74,7 +74,14 @@ import { CMD } from './commands/ids';
 import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
 import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
-import { choose, finish, mergeView, type WaitingMerge, waitingMerge } from './flowMerge';
+import {
+  choose,
+  finish,
+  mergeView,
+  missingComments,
+  type WaitingMerge,
+  waitingMerge,
+} from './flowMerge';
 import { authorName } from './gitHead';
 import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
@@ -1949,8 +1956,9 @@ export class FlowSession implements vscode.Disposable {
     }
     this.merge = undefined;
     this.broadcast({ type: 'mergeConflicts', merge: null });
+    const missing = missingComments(w, this.document.getText());
     void vscode.window.showInformationMessage(
-      `${w.file} is merged (git add); commit to finish the merge.`,
+      `${w.file} is merged (git add); commit to finish the merge.${missing.length ? ` Comments not in it: ${missing.join('; ')}` : ''}`,
     );
     return true;
   }

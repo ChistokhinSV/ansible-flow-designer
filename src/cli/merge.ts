@@ -12,6 +12,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { lostWords } from '../core/flow/mergeComments';
 import { mergeFlowTexts, removeMergeState, writeMergeState } from '../node/flowMerge';
 
 const [basePath, oursPath, theirsPath, named] = process.argv.slice(2);
@@ -55,6 +56,10 @@ const gitDir = (() => {
   }
 })();
 const { conflicts } = merged.merge;
+for (const l of merged.lost)
+  console.error(
+    `${file}: a comment is not in the merged flow, what it stood at is gone or was replaced: ${lostWords(l)}`,
+  );
 if (!conflicts.length && !merged.broken.length) {
   if (gitDir) removeMergeState(gitDir, file);
   process.exit(0);

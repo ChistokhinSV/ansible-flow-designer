@@ -118,17 +118,17 @@ export function sharedAround(doc: FlowDocument, level: string): FlowNode | undef
 /**
  * A fresh copy of a subflow's inner level and contract: every inner node, wire and annotation gets
  * a new ID, wires, the boundary and inner layouts follow, tested evidence and decisions stay behind
- * (the copy has not run here).
+ * (the copy has not run here). `mint` is given the source's ID of the thing it names.
  */
 export function copySubflow(
   source: FlowNode,
-  mint: () => Ulid,
+  mint: (old?: string) => Ulid,
 ): Pick<FlowNode, 'subflow' | 'inputs' | 'outputs' | 'intent' | 'settings' | 'ports' | 'purpose'> {
   const ids = new Map<string, Ulid>();
   const idOf = (old: string) => {
     let id = ids.get(old);
     if (!id) {
-      id = mint();
+      id = mint(old);
       ids.set(old, id);
     }
     return id;
@@ -138,7 +138,7 @@ export function copySubflow(
     const nodes = (b.nodes ?? []).filter(Boolean).map(node);
     const edges = (b.edges ?? []).filter(Boolean).map(
       (e): Edge => ({
-        id: mint(),
+        id: mint(e.id),
         from: { node: idOf(e.from.node), port: e.from.port },
         to: { node: idOf(e.to.node), port: e.to.port },
       }),
@@ -148,7 +148,7 @@ export function copySubflow(
     // AFD-64: the level's annotations come along, tied ones to the copies of their nodes.
     const annotations = (b.annotations ?? []).filter(Boolean).map((a) => ({
       ...structuredClone(a),
-      id: mint(),
+      id: mint(a.id),
       ...(a.on ? { on: idOf(a.on) } : {}),
     }));
     if (annotations.length) out.annotations = annotations;

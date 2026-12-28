@@ -21,7 +21,7 @@ export function applyEdits(text: string, edits: readonly TextEdit[]): string {
   return out;
 }
 
-function splitLines(text: string): string[] {
+export function splitLines(text: string): string[] {
   const lines: string[] = [];
   let start = 0;
   for (let i = 0; i < text.length; i++) {
@@ -96,7 +96,7 @@ function trimEdit(start: number, oldText: string, newText: string): TextEdit {
  * middle, and each round keeps its V as a small typed window (the diagonals the backtrack reads)
  * instead of a copy of a Map. A Tidy Up of 500 nodes held about 2M Map entries before.
  */
-function myers(a: string[], b: string[]): string[] {
+export function myers(a: string[], b: string[]): string[] {
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;

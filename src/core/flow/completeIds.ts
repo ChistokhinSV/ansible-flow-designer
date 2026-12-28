@@ -276,8 +276,8 @@ function analyse(
   return { gaps, fixes };
 }
 
-/** A ULID-shaped ID derived from a seed: the same seed gives the same ID (display only). */
-function stableId(seed: string): string {
+/** A ULID-shaped ID derived from a seed: the same seed gives the same ID. */
+export function stableId(seed: string): string {
   const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;

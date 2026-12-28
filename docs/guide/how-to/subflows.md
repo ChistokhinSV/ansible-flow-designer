@@ -149,7 +149,7 @@ here, pinned to that flow's version (format 2):
 
 - When the source flow has a newer version, the copy shows a problem with **Update Shared Subflow**:
   it copies the subflow again (its steps start untested: they have not run here). Saving the source
-  is enough for open flows to notice.
+  is enough for open flows to notice. A step that is in both versions stays the same step.
 - Update takes the steps, the outputs and the inputs' types and defaults from the source. What belongs
   to this flow stays: the copy's title, wires, settings (such as Inventory target), purpose, note on
   what it does, whether it is disabled, where its inputs come from, and a value you gave an input

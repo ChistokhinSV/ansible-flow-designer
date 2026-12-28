@@ -44,8 +44,10 @@ same step. Then, field by field:
   a step's settings, inputs and binding parameters are merged a few levels deep).
 - Positions never conflict: yours win.
 - The flow's version moves past both when both moved it.
-- The file keeps your comments and formatting: the merge is written over your version with the
-  fewest edits.
+- The file keeps the comments and formatting of both sides. Where both changed the same comment,
+  both comments are there. A comment on something the other side removed cannot stay: git's output
+  and the message after **Finish merge** name it.
+- A copy of a shared subflow that both sides updated to the same version is one copy.
 
 ## Conflicts
 
@@ -54,6 +56,8 @@ A conflict is a place both sides changed differently:
 - the same field of the same step (both retitled it),
 - a step removed on one side and changed or wired on the other,
 - two wires from one output port,
+- a copy of a shared subflow that each side updated to another version, or that one side updated and
+  the other edited or unlinked: one conflict for the whole copy,
 - a different flow format on each side (upgrade both first).
 
 The driver then leaves the file with **your** value at each conflict, with no `<<<<<<<` markers,

@@ -20,6 +20,7 @@ import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { annotationValue, nextAnnotationKey, TIE_OFFSET } from './annotations';
 import { levelTaken, openOnPurpose, portKey, untakenFailPorts } from './bubbling';
 import { inheritedSettings, parseClip } from './clipboard';
+import { stableId } from './completeIds';
 import { enclosing, liftOf, readerLevel, resolveFrom } from './dataRefs';
 import {
   acceptedAll,
@@ -3169,13 +3170,34 @@ function dissolveSubflow(
 
 // ---- shared subflows (AFD-60) -------------------------------------------------------------
 
-/** A checked copy of a shared subflow's source, with new ids. */
-function readCopy(ctx: CommandContext, source: FlowNode, commit?: string) {
+/**
+ * A checked copy of a shared subflow's source. Its inner IDs follow from the copy's own ID and the
+ * source's: two people who update one copy apart get the same steps, and a step that is in both
+ * versions stays the same step (R3T5-6: random ones made a merge keep both sides' steps).
+ */
+function readCopy(st: State, ctx: CommandContext, copyId: Ulid, source: FlowNode, commit?: string) {
   if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit))
     throw new CommandError('bad-ref', `"${commit}" is not a commit`);
   if (source.type !== 'subflow' || !source.subflow?.nodes?.length)
     throw new CommandError('bad-type', `${source.title} is not a subflow with steps`);
-  return copySubflow(source, ctx.newId);
+  const taken = new Set<string>();
+  const add = (n: FlowNode) => {
+    if (!n) return;
+    taken.add(n.id);
+    if (n.id !== copyId) level(n.subflow);
+  };
+  const level = (b?: Partial<SubflowBody>) => {
+    for (const x of [...(b?.edges ?? []), ...(b?.annotations ?? [])]) if (x) taken.add(x.id);
+    for (const n of b?.nodes ?? []) add(n);
+  };
+  level(st.doc);
+  return copySubflow(source, (old) => {
+    const id = old ? stableId(`${copyId}|${old}`) : undefined;
+    // Steps once of this copy can live elsewhere (unlinked, moved out).
+    const use = id && !taken.has(id) ? id : ctx.newId();
+    taken.add(use);
+    return use;
+  });
 }
 
 function addReference(
@@ -3192,7 +3214,7 @@ function addReference(
     title: cmd.source.title,
     key: cmd.source.key,
   });
-  const copy = readCopy(ctx, cmd.source, cmd.commit);
+  const copy = readCopy(state(tx), ctx, id, cmd.source, cmd.commit);
   const { path } = nodeAt(state(tx), id);
   for (const k of ['intent', 'purpose', 'ports', 'inputs', 'outputs', 'settings'] as const)
     setField(tx, path, k, (copy[k] ?? null) as YamlValue, NODE_ORDER);
@@ -3219,7 +3241,7 @@ function updateReference(
   const st = state(tx);
   const { node, path, level } = nodeAt(st, cmd.id);
   if (!node.ref) throw new CommandError('not-shared', `${node.title} is not a shared subflow`);
-  const copy = readCopy(ctx, cmd.source, cmd.commit);
+  const copy = readCopy(st, ctx, node.id, cmd.source, cmd.commit);
   const now = `version ${cmd.version}`;
   const changed = !isAsShared(node, node.ref.design);
   // Its fingerprint is the source's: a value kept from here still counts as changed next time.

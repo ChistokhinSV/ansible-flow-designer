@@ -11,6 +11,7 @@
 // conflict: ours wins. Rules a merge could break on its own are conflicts too: a step one side
 // removed and the other changed or wired, and two wires on one output port.
 import { withIds } from './completeIds';
+import { settleCopies } from './mergeCopies';
 import { ROOT } from './model';
 import { canonical } from './semantic';
 import type {
@@ -286,9 +287,13 @@ export function mergeFlows(
     });
     return { doc: side === 'ours' ? oursDoc : theirsDoc, conflicts: m.conflicts };
   }
-  const base = flatten(withIds(baseDoc));
-  const ours = flatten(withIds(oursDoc));
-  const theirs = flatten(withIds(theirsDoc));
+  const settled = settleCopies(
+    { base: withIds(baseDoc), ours: withIds(oursDoc), theirs: withIds(theirsDoc) },
+    (c) => m.conflict(c),
+  );
+  const base = flatten(settled.base);
+  const ours = flatten(settled.ours);
+  const theirs = flatten(settled.theirs);
   const titleOf = (id: Ulid) =>
     (ours.nodes.get(id) ?? theirs.nodes.get(id) ?? base.nodes.get(id))?.own.title ?? id;
 
@@ -334,6 +339,9 @@ export function mergeFlows(
     return [...new Set([...out, ...base[key].keys()])];
   };
   const nodes = new Map<Ulid, FlatNode>();
+  // What stands inside a subflow one side removed goes or stays with it: one conflict, one answer
+  // (the subflow's own, as something inside it changed).
+  const removed = new Map<Ulid, boolean>();
   for (const id of order('nodes')) {
     const b = base.nodes.get(id);
     const o = ours.nodes.get(id);
@@ -342,6 +350,13 @@ export function mergeFlows(
     if (b && (!o || !t)) {
       // One side removed it: gone, unless the other side changed it meanwhile.
       const kept = (o ?? t) as FlatNode;
+      const goesWith = removed.get(kept.level);
+      if (goesWith !== undefined) {
+        removed.set(id, goesWith);
+        if (goesWith) nodes.set(id, kept);
+        continue;
+      }
+      removed.set(id, false);
       if (!touched(o ? ours : theirs, id)) continue;
       const side = m.conflict({
         id: `node:${id}`,
@@ -351,7 +366,9 @@ export function mergeFlows(
         ours: o ? 'changed' : 'removed',
         theirs: o ? 'removed' : 'changed',
       });
-      if ((side === 'ours') === !!o) nodes.set(id, kept);
+      if ((side === 'ours') !== !!o) continue;
+      removed.set(id, true);
+      nodes.set(id, kept);
       continue;
     }
     if (!o || !t) {
@@ -427,7 +444,9 @@ export function mergeFlows(
     if (!o && !t) continue;
     if (b && (!o || !t)) {
       const kept = (o ?? t) as FlatEdge;
-      if (same(kept, b)) continue;
+      const goesWith = removed.get(kept.level);
+      if (goesWith) edges.set(id, { ...kept, from: o ? 'ours' : 'theirs' });
+      if (goesWith !== undefined || same(kept, b)) continue;
       // Removed on one side, rewired on the other.
       const side = m.conflict({
         id: `wire:${id}`,
@@ -506,7 +525,9 @@ export function mergeFlows(
     if (!o && !t) continue;
     if (b && (!o || !t)) {
       const kept = (o ?? t) as FlatAnnotation;
-      if (same(kept, b)) continue;
+      const goesWith = removed.get(kept.level);
+      if (goesWith) annotations.set(id, kept);
+      if (goesWith !== undefined || same(kept, b)) continue;
       const side = m.conflict({
         id: `note:${id}`,
         kind: 'removed',
