@@ -284,7 +284,12 @@ export function inventoryModel(
               ...v,
               readOnly: `Written on the range line of ${origin?.range ?? 'its range'}: change it as text, or set it in host_vars/ for this host.`,
             }
-          : v,
+          : v.inName
+            ? {
+                ...v,
+                readOnly: `The port in the name it is written with (${v.inName}): change it as text.`,
+              }
+            : v,
       );
       host.vars = shown.map((v) => {
         const out = varOf(v, 'host');

@@ -217,6 +217,10 @@ The view and the inventory's files stay together:
   the hosts come from elsewhere, so they have no line to open). A folder inventory shows the files
   Ansible reads from it, `.ini` files too; as Ansible does, it skips `.cfg` files, notes and
   backups there (`inventory_ignore_extensions` in `ansible.cfg` changes which).
+- **Names** are those Ansible gives: `sw-01:2222` and `"sw-01"` in a file are the host `sw-01`, and
+  the port shows as its `ansible_port`. A rename keeps the port. A name YAML reads as a number, a
+  date or yes and no (`10:`) is an error in Problems: Ansible refuses the file until it stands in
+  quotes (`"10":`).
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
