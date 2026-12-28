@@ -489,7 +489,13 @@ describe('a default that holds a template (AFD-428)', () => {
     // Inside a list or a map too; plain values as before.
     expect(defaultExpr(['{{ gw }}', 'eth0', 2])).toBe("[(gw), 'eth0', 2]");
     expect(defaultExpr({ image: '{{ img }}', keep: true })).toBe("{'image': (img), 'keep': true}");
-    expect(defaultExpr("it's")).toBe("'it\\'s'");
+    expect(defaultExpr("it's")).toBe(`"it's"`);
+    // R2T5-13: Ansible keeps backslashes inside {{ }} as written, so none escapes anything.
+    expect(defaultExpr('C:\\temp\\new')).toBe("'C:\\temp\\new'");
+    expect(defaultExpr('C:\\')).toBe("('C:' ~ '%c' % 92)");
+    expect(defaultExpr(`it's "so"`)).toBe(`('it' ~ "'s " ~ '"so"')`);
+    expect(defaultExpr('a\r\nb')).toBe("('a' ~ '%c' % 13 ~ '\nb')");
+    expect(defaultExpr('')).toBe("''");
     // A block or a comment cannot be an expression: it stays the text it was.
     expect(defaultExpr('{% if x %}a{% endif %}{{ y }}')).toBe("'{% if x %}a{% endif %}{{ y }}'");
   });
