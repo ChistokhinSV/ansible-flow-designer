@@ -206,6 +206,18 @@ export function parsedPreview(type: string | undefined, text: string): string {
   return exactJson(r.value);
 }
 
+/**
+ * Whether the spaces round a one-line text go as it is read: said at the field, since they can be
+ * meant (a banner). A text that started with such spaces, or has several lines, keeps them.
+ */
+export const losesSpaces = (field: { type?: string; text: string }, text: string): boolean =>
+  (field.type === undefined || field.type === 'string' || field.type === 'any') &&
+  !!text.trim() &&
+  text !== text.trim() &&
+  text !== field.text &&
+  !(text + field.text).includes('\n') &&
+  field.text === field.text.trim();
+
 /** What a field's text stands for: its own value while it is as it was, else as its type reads. */
 function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput> {
   const { value } = f;
