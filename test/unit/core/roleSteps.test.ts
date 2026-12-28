@@ -234,6 +234,61 @@ describe('role and task file steps', () => {
       expect(p.hosts).not.toContain('localhost');
   });
 
+  it('a host its role ended is known in a subflow another branch has left (R2T1-3)', () => {
+    const inner = (first: string) => {
+      const doc = flow(
+        {
+          split: { type: first } as Partial<FlowNode>,
+          a: module,
+          b: { impl: role, ports: ['always'] } as unknown as Partial<FlowNode>,
+          unlock: module,
+          work: {
+            type: 'subflow',
+            subflow: { nodes: [], edges: [], boundary: { outputs: {} } },
+          } as unknown as Partial<FlowNode>,
+          verify: module,
+        },
+        [
+          'start.ok_hosts>work',
+          'work.ok_hosts>verify',
+          'work.failed_hosts>failed',
+          'verify.ok_hosts>done',
+          'verify.failed_hosts>failed',
+          ...(first === 'parallel'
+            ? ['split.branch_1>a', 'split.branch_2>b']
+            : ['split.ok_hosts>a', 'a.ok_hosts>b']),
+          'b.always>unlock',
+        ],
+      );
+      const inside = ['split', 'a', 'b', 'unlock'];
+      const ids = new Set(doc.nodes.filter((n) => inside.includes(n.key)).map((n) => n.id));
+      const of = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
+      const work = doc.nodes.find((n) => n.key === 'work') as FlowNode;
+      const ok = (key: string) => ({ node: of(key), port: 'ok_hosts' });
+      work.subflow = {
+        nodes: doc.nodes.filter((n) => ids.has(n.id)),
+        edges: doc.edges.filter((e) => ids.has(e.from.node)),
+        boundary: {
+          in: of('split'),
+          outputs: { ok_hosts: [...(first === 'parallel' ? [ok('a')] : []), ok('b'), ok('unlock')] },
+        },
+      };
+      doc.nodes = doc.nodes.filter((n) => !ids.has(n.id));
+      doc.edges = doc.edges.filter((e) => !ids.has(e.from.node));
+      return build(doc);
+    };
+    const both = inner('parallel');
+    const [block] = both.play('[b] b').tasks.filter((t) => t.block);
+    expect((block as unknown as { always: Task[] }).always.at(-1)).toEqual({
+      name: '[b] keep that the host came through',
+      'ansible.builtin.group_by': { key: 'flow_work__b_took' },
+    });
+    for (const t of both.play('[b] b: hosts its code ended').tasks.slice(-2))
+      expect(t.when).toContain("inventory_hostname not in (groups['flow_work__b_took'] ");
+    // One way only: the group of its port says it, and the code stays as it was.
+    expect(inner('task').files.map((f) => f.text).join('')).not.toContain('_took');
+  });
+
   it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
     const ends = (doc: FlowDocument) =>
       validateFlow(doc).findings.filter((f) => f.code === 'step-can-end-run');

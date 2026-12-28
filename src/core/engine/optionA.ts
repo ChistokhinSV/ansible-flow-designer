@@ -736,7 +736,7 @@ class Generator {
           parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
-      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended');
+      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
       if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
       for (const part of parts) {
         const name = this.group(path, node.key, part);
@@ -946,7 +946,10 @@ class Generator {
     const next = edges.find((e) => e.from.node === node.id && e.from.port === 'ok_hosts');
     const last = next ? this.model.nodes.get(next.to.node)?.node.type === 'end' : !ctx.parent;
     const { always, ...ports } = this.routedPorts(node);
-    const taken = [...new Set(Object.values(ports))].map((g) => `groups['${g}'] | default([])`);
+    const took = this.tookGroup(ctx, node);
+    const taken = (took ? [took] : [...new Set(Object.values(ports))]).map(
+      (g) => `groups['${g}'] | default([])`,
+    );
     // Not in ansible_play_hosts: an unreachable host (`goOnLate` lets it into the play again).
     const when = allOf(
       arrived,
@@ -968,6 +971,24 @@ class Generator {
       ...(always ? [{ ...route(node, 'always', always), when }] : []),
       { ...route(node, last ? 'ok_hosts' : 'ended', group), when },
     ];
+  }
+
+  /**
+   * R2T1-3: the group that says a host came through a role or task file step, where the groups of
+   * its ports cannot: a port that leaves the subflow fills the subflow's group, and a host on two
+   * branches at once (a parallel, an `always` port) may be in it by the other one.
+   */
+  private tookGroup(ctx: LevelCtx, node: FlowNode): string | undefined {
+    if (!ctx.parent || !this.hidden(node)) return undefined;
+    const leaves = Object.entries(this.routedPorts(node)).some(
+      ([port, group]) => port !== 'always' && group !== this.group(ctx.path, node.key, port),
+    );
+    const twoWays = [...this.model.nodes.values()].some(
+      ({ node: n }) =>
+        n.type === 'parallel' ||
+        (n.id !== node.id && portsFor(n).some((p) => p.name === 'always')),
+    );
+    return leaves && twoWays ? this.group(ctx.path, node.key, 'took') : undefined;
   }
 
   /** The play behind a step (or a rolling subflow) for the hosts its code ended. */
@@ -1849,7 +1870,19 @@ class Generator {
       block: [body, ...extra, ...this.captures(node), okRoute, ...countUnreachable],
       rescue,
     };
-    if (enabled.has('always')) block.always = [route(node, 'always', on('always'))];
+    const took = this.tookGroup(ctx, node);
+    const always: Out[] = [
+      ...(enabled.has('always') ? [route(node, 'always', on('always'))] : []),
+      ...(took
+        ? [
+            {
+              name: `[${node.key}] keep that the host came through`,
+              'ansible.builtin.group_by': { key: took },
+            },
+          ]
+        : []),
+    ];
+    if (always.length) block.always = always;
     const tasks: Out[] = [...this.recordInputs(node), block];
 
     if (typeof limit === 'number' && failedHere) {
