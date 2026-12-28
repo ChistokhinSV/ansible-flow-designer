@@ -8,7 +8,8 @@
 //                  A check that changed the host itself counts among those things (AFD-509)
 //   none expected  nothing that may change it ran or started for it: in a check, a module or role
 //                  step only reports what it would change; in a real run, every task that ran
-//                  reported no change and belongs to a module whose report says so
+//                  reported no change and belongs to a module whose report says so. Not in a check
+//                  that skipped a task there (a command, a module that cannot check)
 //   unknown        anything else: a step of unknown effect ran (playbook, script, shell, command,
 //                  raw, a task whose change is decided by changed_when), a step reported a change,
 //                  failed or lost the host, the run stopped inside one, a rollback ran and nothing
@@ -50,6 +51,8 @@ export function hostEffects(
       .map(({ node }) => node.id);
   const change = marked('verifies_change');
   const recovery = marked('verifies_recovery');
+  // A check that skipped a task learned nothing of what it does there.
+  const unchecked = new Set(Object.values(summary.unchecked ?? {}).flat());
   return (o) => {
     const host = o.name;
     if (o.rolledBack && o.recovery !== 'verified') return 'unknown';
@@ -75,7 +78,8 @@ export function hostEffects(
       const answered =
         !passed.length &&
         recovery.some((v) => work.verifies(v, host, Number.NEGATIVE_INFINITY, 'answers'));
-      return all.length || (recovered && !answered) ? 'verified' : 'none expected';
+      if (all.length || (recovered && !answered)) return 'verified';
+      return unchecked.has(host) ? 'unknown' : 'none expected';
     }
     const since = lastOf(changes);
     return passed.some((v) => work.verifies(v, host, since)) ? 'verified' : 'unknown';

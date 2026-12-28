@@ -1,0 +1,29 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.03}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.07}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.09}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.1}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "test", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.55}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "test", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.64}
+{"event": "result", "status": "failed", "host": "fw-02", "task": "test", "action": "ansible.builtin.shell", "node": null, "msg": "non-zero return code", "changed": true, "rc": 1, "out": {"msg": "non-zero return code"}, "ignored": null, "ts": 1.64}
+{"event": "result", "status": "failed", "host": "fw-02", "task": "ansible.builtin.fail", "action": "ansible.builtin.fail", "node": null, "msg": "undone", "changed": false, "out": {"msg": "undone"}, "ignored": null, "ts": 1.71}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "tidy", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 2.74}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "tidy", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 2.82}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "tidy", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 2.87}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "tidied", "ts": 2.94}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "tidied", "ts": 2.95}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "tidied", "ts": 2.95}
+{"event": "play", "name": "[run] run: route", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 2.97}
+{"event": "host", "host": "fw-01", "node": null, "ts": 2.98}
+{"event": "host", "host": "fw-03", "node": null, "ts": 2.99}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 3.02}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 3.03}
+{"event": "play", "name": "[verify] verify", "node": "01JW0000000000000000000002", "ts": 3.06}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000002", "ts": 3.07}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000002", "ts": 3.08}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[verify] verify", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 4.2}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[verify] verify", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 4.21}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[verify] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_verify_ok_hosts", "ts": 4.34}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[verify] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_verify_ok_hosts", "ts": 4.34}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 4.35}
+{"event": "stats", "hosts": {"fw-01": {"ok": 6, "failures": 0, "unreachable": 0, "changed": 6, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 2, "failures": 1, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 1, "ignored": 0}, "fw-03": {"ok": 6, "failures": 0, "unreachable": 0, "changed": 6, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 4.35}

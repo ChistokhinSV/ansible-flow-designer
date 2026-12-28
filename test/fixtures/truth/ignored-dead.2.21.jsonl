@@ -1,0 +1,23 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.05}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.09}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.13}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.14}
+{"event": "result", "status": "unreachable", "host": "fw-02", "task": "i1", "action": "ansible.builtin.shell", "node": null, "msg": "Task failed: Failed to connect to the host: Connection timed out", "changed": false, "out": {"msg": "Task failed: Failed to connect to the host: Connection timed out"}, "ts": 0.21}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "i1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.44}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "i1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.47}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "ansible.builtin.debug", "action": "ansible.builtin.debug", "node": null, "changed": false, "out": {"msg": "on the controller"}, "ts": 1.54}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "ansible.builtin.debug", "action": "ansible.builtin.debug", "node": null, "changed": false, "out": {"msg": "on the controller"}, "ts": 1.56}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "ansible.builtin.debug", "action": "ansible.builtin.debug", "node": null, "changed": false, "out": {"msg": "on the controller"}, "ts": 1.57}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "seen", "ts": 1.75}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "seen", "ts": 1.75}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "ansible.builtin.group_by", "action": "ansible.builtin.group_by", "node": null, "group": "seen", "ts": 1.76}
+{"event": "play", "name": "[run] run: route", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 1.79}
+{"event": "host", "host": "fw-01", "node": null, "ts": 1.83}
+{"event": "host", "host": "fw-02", "node": null, "ts": 1.86}
+{"event": "host", "host": "fw-03", "node": null, "ts": 1.89}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 1.96}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 2.07}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 2.08}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 2.09}
+{"event": "stats", "hosts": {"fw-01": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 3, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 1}, "fw-03": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 3, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 2.1}

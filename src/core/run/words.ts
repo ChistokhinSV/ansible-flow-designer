@@ -32,6 +32,16 @@ export function lostHosts(summary: FailedOf): Set<string> {
   return lost;
 }
 
+/** The hosts lost at a step no fail port took on: they are in neither `outcome` nor `failures`. */
+export function lostOnly(summary: FailedOf): string[] {
+  const counted = new Set([
+    ...Object.keys(summary.outcome),
+    ...summary.failures.map((f) => f.host),
+  ]);
+  // The runs of an older server may not name them.
+  return (summary.unreachable ?? []).filter((h) => !counted.has(h));
+}
+
 /**
  * AFD-402: of a run's failures as `runVerdict` counts them (its outcome and failures), those of
  * hosts that could not be reached.
@@ -39,6 +49,7 @@ export function lostHosts(summary: FailedOf): Set<string> {
 export function unreachableFailed(summary: FailedOf): number {
   const lost = lostHosts(summary);
   return (
+    lostOnly(summary).length +
     Object.keys(summary.outcome).filter((h) => lost.has(h)).length +
     summary.failures.filter((f) => lost.has(f.host)).length
   );

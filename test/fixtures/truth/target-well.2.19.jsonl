@@ -1,0 +1,40 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "[drain] drain: arriving hosts", "node": "01JW0000000000000000000001", "ts": 0.04}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000001", "ts": 0.07}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000001", "ts": 0.1}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000001", "ts": 0.12}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[drain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_arriving", "ts": 0.16}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[drain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_arriving", "ts": 0.16}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[drain] arriving", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_arriving", "ts": 0.17}
+{"event": "play", "name": "[drain] drain", "node": "01JW0000000000000000000001", "ts": 0.18}
+{"event": "result", "status": "skipped", "host": "sw-edge-01", "task": "[drain] no host arrived", "action": "ansible.builtin.meta", "node": "01JW0000000000000000000001", "ts": 0.2}
+{"event": "host", "host": "sw-edge-01", "node": "01JW0000000000000000000001", "ts": 0.2}
+{"event": "host", "host": "sw-edge-02", "node": "01JW0000000000000000000001", "ts": 0.22}
+{"event": "result", "status": "ok", "host": "sw-edge-02", "task": "[drain] drain", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "changed": true, "rc": 0, "ts": 2.19}
+{"event": "result", "status": "ok", "host": "sw-edge-01", "task": "[drain] drain", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000001", "changed": true, "rc": 0, "ts": 2.34}
+{"event": "result", "status": "ok", "host": "sw-edge-01", "task": "[drain] target done", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_target_done", "ts": 2.38}
+{"event": "result", "status": "ok", "host": "sw-edge-02", "task": "[drain] target done", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_target_done", "ts": 2.39}
+{"event": "play", "name": "[drain] drain: route", "node": "01JW0000000000000000000001", "ts": 2.4}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000001", "ts": 2.41}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[drain] target matched no host", "action": "ansible.builtin.debug", "node": "01JW0000000000000000000001", "changed": false, "ts": 2.53}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[drain] target hosts that did not finish", "action": "ansible.builtin.debug", "node": "01JW0000000000000000000001", "changed": false, "ts": 2.61}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000001", "ts": 2.64}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000001", "ts": 2.65}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[drain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000001", "changed": false, "ts": 2.7}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[drain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000001", "changed": false, "ts": 2.71}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "[drain] failure from the target", "action": "ansible.builtin.set_fact", "node": "01JW0000000000000000000001", "changed": false, "ts": 2.72}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[drain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_ok_hosts", "ts": 2.86}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[drain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_ok_hosts", "ts": 2.86}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[drain] route ok_hosts, failed_hosts", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_drain_ok_hosts", "ts": 2.87}
+{"event": "play", "name": "[apply] apply", "node": "01JW0000000000000000000002", "ts": 2.87}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000002", "ts": 2.93}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000002", "ts": 2.95}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000002", "ts": 2.96}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 4.21}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 4.31}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[apply] apply", "action": "ansible.builtin.shell", "node": "01JW0000000000000000000002", "changed": true, "rc": 0, "ts": 4.66}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_apply_ok_hosts", "ts": 4.78}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_apply_ok_hosts", "ts": 4.78}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[apply] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000002", "group": "flow_apply_ok_hosts", "ts": 4.78}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 4.79}
+{"event": "stats", "hosts": {"fw-01": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 4, "skipped": 3, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 4, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 4, "failures": 0, "unreachable": 0, "changed": 4, "skipped": 1, "rescued": 0, "ignored": 0}, "sw-edge-01": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 0}, "sw-edge-02": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 4.79}

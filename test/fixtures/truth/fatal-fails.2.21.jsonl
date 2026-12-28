@@ -1,0 +1,12 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.09}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.15}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.18}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.19}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.38}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.52}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.62}
+{"event": "result", "status": "failed", "host": "fw-02", "task": "a2", "action": "ansible.builtin.shell", "node": null, "fatal": true, "msg": "The command exited with a non-zero return code.", "changed": true, "rc": 1, "out": {"msg": "The command exited with a non-zero return code."}, "ignored": false, "ts": 2.66}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "a2", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 2.7}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "a2", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 2.98}
+{"event": "stats", "hosts": {"fw-01": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 1, "failures": 1, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 2, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 3.0}
