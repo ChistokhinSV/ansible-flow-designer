@@ -1,4 +1,5 @@
 // Values written into Jinja expressions, for the engine and for commands that write one.
+import { tags } from './jinja';
 
 /**
  * A text as a Jinja expression that gives exactly it, for use inside `{{ }}` (R2T5-13). Ansible
@@ -41,20 +42,30 @@ export function jinjaValue(value: unknown): string {
  * `seed_hosts: "{{ groups['lab'] }}"`, an image name with `{{ version }}` in it) is written as the
  * expression it stands for: as a quoted text it was never rendered, since Ansible does not template
  * the result of an expression again. A whole template keeps its value's type; text around
- * templates is joined. Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
+ * templates is joined; the marks of `{{- x -}}` take the space beside them, and are no part of the
+ * expression (R3T1-4: `- x` was minus x). Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
  */
 export function defaultExpr(value: unknown): string {
   if (typeof value === 'string') {
     if (!value.includes('{{') || /\{[%#]/.test(value)) return jinjaValue(value);
     const parts: string[] = [];
     let at = 0;
-    for (const m of value.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
-      if (m.index > at) parts.push(jinjaValue(value.slice(at, m.index)));
-      parts.push(`(${(m[1] ?? '').trim()})`);
-      at = m.index + m[0].length;
+    let cut = false;
+    const text = (to: number, trim: boolean) => {
+      let between = value.slice(at, to);
+      if (cut) between = between.trimStart();
+      if (trim) between = between.trimEnd();
+      if (between) parts.push(jinjaValue(between));
+    };
+    const found = tags(value);
+    if (!found.length) return jinjaValue(value);
+    for (const tag of found) {
+      text(tag.start, tag.body.startsWith('-'));
+      parts.push(`(${tag.body.replace(/^[-+]|-$/g, '').trim()})`);
+      at = tag.end;
+      cut = tag.body.endsWith('-');
     }
-    if (!parts.length) return jinjaValue(value);
-    if (at < value.length) parts.push(jinjaValue(value.slice(at)));
+    text(value.length, false);
     return parts.length === 1 ? (parts[0] as string) : `(${parts.join(' ~ ')})`;
   }
   if (Array.isArray(value)) return `[${value.map(defaultExpr).join(', ')}]`;

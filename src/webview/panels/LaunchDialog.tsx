@@ -13,6 +13,7 @@ import {
   inputText,
   type LaunchField,
   type LaunchPlan,
+  losesSpaces,
   parsedPreview,
   readFields,
   realRunLines,
@@ -583,6 +584,7 @@ function Field({
           // AFD-95: the input's description (W9) first, then what the text reads as.
           [
             field.description,
+            losesSpaces(field, text) ? 'Runs without the spaces around it' : '',
             field.secret
               ? 'Typed hidden; not remembered.'
               : preview ||

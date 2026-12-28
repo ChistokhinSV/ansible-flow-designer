@@ -12,6 +12,54 @@ export type Segment = { text: string } | { ref: string; raw: string };
 const SIMPLE = /^\{\{-?\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*-?\}\}$/;
 const EXPRESSION = /\{\{[\s\S]*?\}\}/g;
 
+/** A string literal, with what its backslashes escape. */
+const STRING = /'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*"/sy;
+
+/** Where the string literal at `at` ends; `at` when none starts there or it is never closed. */
+function stringEnd(text: string, at: number): number {
+  STRING.lastIndex = at;
+  return at + (STRING.exec(text)?.[0].length ?? 0);
+}
+
+/**
+ * Where the expression from `at` on is closed by `close`, as Jinja reads it (R3T1-4): not inside a
+ * string or a bracket. A text Jinja would refuse ends at the first `close`; -1 when there is none.
+ */
+function closing(text: string, at: number, close: string): number {
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    const end = stringEnd(text, i);
+    const ch = text[i] as string;
+    if (end > i) i = end - 1;
+    else if (!depth && text.startsWith(close, i)) return i;
+    else if ('([{'.includes(ch)) depth++;
+    else if (depth && ')]}'.includes(ch)) depth--;
+  }
+  return text.indexOf(close, at);
+}
+
+/** One `{{ … }}` or `{% … %}` of a text: its place, and what it holds between the marks. */
+export interface Tag {
+  start: number;
+  end: number;
+  statement: boolean;
+  body: string;
+}
+
+export function tags(text: string): Tag[] {
+  const out: Tag[] = [];
+  const open = /\{[{%]/g;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const statement = m[0] === '{%';
+    const start = m.index;
+    const at = closing(text, start + 2, statement ? '%}' : '}}');
+    if (at < 0) continue;
+    out.push({ start, end: at + 2, statement, body: text.slice(start + 2, at) });
+    open.lastIndex = at + 2;
+  }
+  return out;
+}
+
 /** Text and chip segments of a parameter value; complex expressions stay text. */
 export function segments(value: string): Segment[] {
   const out: Segment[] = [];
@@ -64,8 +112,8 @@ function identifiers(body: string): Token[] {
   while (i < body.length) {
     const ch = body[i] ?? '';
     if (ch === "'" || ch === '"') {
-      const end = body.indexOf(ch, i + 1);
-      i = end < 0 ? body.length : end + 1;
+      const end = stringEnd(body, i);
+      i = end > i ? end : body.length;
       prev = 'str';
       continue;
     }
@@ -89,8 +137,6 @@ function identifiers(body: string): Token[] {
   return out;
 }
 
-/** `{{ … }}` or `{% … %}` (AFD-183: statements read and bind names too); comments are skipped. */
-const TAG = /\{\{([\s\S]*?)\}\}|\{%-?([\s\S]*?)-?%\}/g;
 const COMMENT = /\{#[\s\S]*?#\}/g;
 const NAME = /[A-Za-z_][A-Za-z0-9_]*/g;
 
@@ -100,7 +146,7 @@ const NAME = /[A-Za-z_][A-Za-z0-9_]*/g;
  * set values are reads. Other statements (endfor, else, filter, raw) read nothing.
  */
 function statement(body: string): { reads: Token[]; binds: string[] } {
-  const head = /^\s*([a-z_]+)\b/.exec(body);
+  const head = /^[-+]?\s*([a-z_]+)\b/.exec(body);
   if (!head) return { reads: [], binds: [] };
   const word = head[1] as string;
   const restAt = head[0].length;
@@ -149,12 +195,13 @@ function statement(body: string): { reads: Token[]; binds: string[] } {
 export function parseRefs(value: string): string[] {
   const names: string[] = [];
   const bound = new Set<string>();
-  for (const m of value.replaceAll(COMMENT, '').matchAll(TAG)) {
-    if (m[1] !== undefined) {
-      for (const t of identifiers(m[1])) if (!names.includes(t.name)) names.push(t.name);
+  for (const tag of tags(value.replaceAll(COMMENT, ''))) {
+    if (!tag.statement) {
+      for (const t of identifiers(tag.body)) if (!names.includes(t.name)) names.push(t.name);
       continue;
     }
-    const s = statement(m[2] ?? '');
+    // AFD-183: statements read and bind names too.
+    const s = statement(tag.body);
     for (const b of s.binds) bound.add(b);
     for (const t of s.reads) if (!names.includes(t.name)) names.push(t.name);
   }
@@ -176,17 +223,17 @@ export function renameRef(value: string, from: string, to: string): string {
     }
     return out + body.slice(at);
   };
+  const found = tags(value);
   // A name the template binds itself (a loop variable, a set) is its own: nothing to rename.
-  for (const m of value.matchAll(TAG))
-    if (m[2] !== undefined && statement(m[2]).binds.includes(from)) return value;
-  return value.replaceAll(TAG, (tag, expr: string | undefined, stmt: string | undefined) => {
-    if (expr !== undefined) return `{{${rename(expr, identifiers(expr))}}}`;
-    const body = stmt ?? '';
-    const s = statement(body);
-    const open = tag.startsWith('{%-') ? '{%-' : '{%';
-    const close = tag.endsWith('-%}') ? '-%}' : '%}';
-    return `${open}${rename(body, s.reads)}${close}`;
-  });
+  if (found.some((t) => t.statement && statement(t.body).binds.includes(from))) return value;
+  let out = '';
+  let at = 0;
+  for (const t of found) {
+    const reads = t.statement ? statement(t.body).reads : identifiers(t.body);
+    out += value.slice(at, t.start + 2) + rename(t.body, reads);
+    at = t.end - 2;
+  }
+  return out + value.slice(at);
 }
 
 /**
@@ -209,7 +256,7 @@ export function singleRef(value: unknown): string | undefined {
  * template; without, every read of `from` in the whole text is renamed.
  */
 export function renameExprRef(value: string, from: string, to: string): string {
-  if (value.includes('{{')) return renameRef(value, from, to);
+  if (stringless(value).includes('{{')) return renameRef(value, from, to);
   let out = '';
   let at = 0;
   for (const t of identifiers(value)) {
@@ -246,33 +293,66 @@ export function refsIn(value: unknown): string[] {
 export function exprRefs(value: unknown): string[] {
   const names = new Set<string>();
   mapStrings(value, (s) => {
-    const found = s.includes('{{') ? parseRefs(s) : identifiers(s).map((t) => t.name);
+    const found = stringless(s).includes('{{') ? parseRefs(s) : identifiers(s).map((t) => t.name);
     for (const n of found) names.add(n);
     return s;
   });
   return [...names];
 }
 
-/** A decision condition wrapped whole in `{{ }}`: the expression inside it, else undefined. */
-const WRAPPED = /^\{\{(?![\s\S]*\{\{)([\s\S]*?)\}\}$/;
+/** What is inside a text that is one whole `{{ }}`, without its whitespace marks; else undefined. */
+export function unwrapped(text: string): string | undefined {
+  const [tag, more] = tags(text);
+  return tag && !more && !tag.statement && tag.start === 0 && tag.end === text.length
+    ? tag.body.replace(/^[-+]|-$/g, '').trim()
+    : undefined;
+}
 
 /**
- * A decision condition as the generator writes it into `{{ ... if not (COND) ... }}` (AFD-146):
- * a condition written whole as `{{ x == 1 }}` loses the braces, which would otherwise nest and
- * fail to parse, and line breaks become spaces. Runs of spaces stay: they can be inside a string.
+ * An expression as the debugger takes it, bare, from one typed with or without braces. Inside
+ * `{{ }}` Ansible keeps the backslashes of a string as they are written; in a bare expression, as
+ * in a `when:`, they escape (R3T1-1).
+ */
+export const bareExpr = (text: string): string =>
+  unwrapped(text.trim())?.replaceAll('\\', '\\\\') ?? text.trim();
+
+/**
+ * A decision condition as the generator writes it into an `if` (AFD-146): a condition written whole
+ * as `{{ x == 1 }}` loses the braces, which would otherwise nest and fail to parse, and line breaks
+ * become spaces, but not those in a string. Runs of spaces stay.
  */
 export function conditionExpr(condition: string): string {
-  const text = condition.trim();
-  const inner = WRAPPED.exec(text)?.[1] ?? text;
-  return inner.replaceAll(/\r\n|[\r\n]/g, ' ').trim();
+  const text = unwrapped(condition.trim()) ?? condition.trim();
+  return outsideStrings(text, (s) => s.replaceAll(/\r\n|[\r\n]/g, ' ')).trim();
 }
+
+/** The text with `fn` applied to what is not in a string literal, and `inside` to each literal. */
+function outsideStrings(
+  text: string,
+  fn: (s: string) => string,
+  inside = (s: string): string => s,
+): string {
+  let out = '';
+  let at = 0;
+  for (let i = 0; i < text.length; i++) {
+    const end = stringEnd(text, i);
+    if (end === i) continue;
+    out += fn(text.slice(at, i)) + inside(text.slice(i, end));
+    at = end;
+    i = end - 1;
+  }
+  return out + fn(text.slice(at));
+}
+
+/** An expression with its string literals emptied: what is left is its own syntax. */
+const stringless = (text: string): string => outsideStrings(text, String, () => "''");
 
 /**
  * Whether a condition can give a text: a bare value (`maintenance`, `x | default('no')`), not a
  * comparison or a test. Each side of `and`, `or` can be the result, and either way of an `if`.
  */
 export function conditionMayBeText(condition: string): boolean {
-  const text = conditionExpr(condition).replaceAll(/'[^']*'|"[^"]*"/g, "''");
+  const text = stringless(conditionExpr(condition));
   if (/\sif\s/.test(text)) return true;
   return text
     .split(/\s(?:and|or)\s/)
@@ -286,4 +366,4 @@ export function conditionMayBeText(condition: string): boolean {
 
 /** Whether a condition still holds Jinja delimiters once a whole `{{ }}` wrapper is taken off. */
 export const conditionHasBraces = (condition: string): boolean =>
-  /\{\{|\}\}|\{%|%\}/.test(conditionExpr(condition));
+  /\{\{|\}\}|\{%|%\}/.test(stringless(conditionExpr(condition)));

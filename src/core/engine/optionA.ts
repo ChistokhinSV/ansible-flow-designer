@@ -22,7 +22,7 @@ import { portAccepted } from '../flow/decisions';
 import { limitIsHandled } from '../flow/failLimit';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
-import { conditionExpr, conditionMayBeText } from '../flow/jinja';
+import { conditionExpr, conditionMayBeText, unwrapped } from '../flow/jinja';
 import { FlowPaths, runsPlaybook } from '../flow/joins';
 import { isIncludeTasks, othersWait, runsHiddenTasks } from '../flow/lastHosts';
 import { localFileOf } from '../flow/localFiles';
@@ -2248,7 +2248,16 @@ class Generator {
     }
     return [
       {
-        block: [choose(node, choices, { group: yes, port: 'true' })],
+        // Ansible doubles the backslashes of a string in `{{ }}`, and not in a `when:` or in `{% %}`
+        // (R3T1-1): there `'\n'` is a line break. A condition written in braces gets what it asks for.
+        block: [
+          choose(
+            node,
+            choices,
+            { group: yes, port: 'true' },
+            expr.includes('\\') && unwrapped(condition) === undefined,
+          ),
+        ],
         rescue: [
           {
             name: `[${node.key}] condition could not be evaluated`,
@@ -2777,21 +2786,29 @@ function route(node: FlowNode, port: string, group: string): OutMap {
   return { name: `[${node.key}] route ${port}`, 'ansible.builtin.group_by': { key: group } };
 }
 
-/** A group_by whose key picks the first matching choice, else the fallback port's group. */
+/**
+ * A group_by whose key picks the first matching choice, else the fallback port's group; with
+ * `statement`, by `{% if %}`, which reads the tests as a `when:` does.
+ */
 function choose(
   node: FlowNode,
   choices: Choice[],
   fallback: { group: string; port: string },
+  statement = false,
 ): OutMap {
   if (choices.length === 0) return route(node, fallback.port, fallback.group);
-  const expr = choices.reduceRight(
-    (rest, c) => `'${c.group}' if ${c.test} else ${rest}`,
-    `'${fallback.group}'`,
-  );
+  const expr = statement
+    ? choices.map((c, i) => `{% ${i ? 'elif' : 'if'} ${c.test} %}${c.group}`).join('')
+    : choices.reduceRight(
+        (rest, c) => `'${c.group}' if ${c.test} else ${rest}`,
+        `'${fallback.group}'`,
+      );
   const ports = [fallback.port, ...choices.map((c) => c.port)];
   return {
     name: `[${node.key}] route ${[...new Set(ports)].join(', ')}`,
-    'ansible.builtin.group_by': { key: `{{ ${expr} }}` },
+    'ansible.builtin.group_by': {
+      key: statement ? `${expr}{% else %}${fallback.group}{% endif %}` : `{{ ${expr} }}`,
+    },
   };
 }
 

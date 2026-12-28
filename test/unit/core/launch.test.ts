@@ -8,6 +8,7 @@ import {
   inventoryLine,
   type LaunchFacts,
   launchFields,
+  losesSpaces,
   parsedPreview,
   parseInput,
   readFields,
@@ -224,6 +225,11 @@ describe('readFields', () => {
     });
     // Typed on one line, spaces round a text are not meant; several lines are kept whole.
     expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    // The field says so (R3T1-7), only where it is so.
+    const typed = { type: 'string', text: '' };
+    expect(losesSpaces(typed, ' a ')).toBe(true);
+    expect([' ', 'a b', ' a\nb '].map((t) => losesSpaces(typed, t))).toEqual([false, false, false]);
+    expect(losesSpaces({ type: 'string', text: ' lead' }, ' b ')).toBe(false);
     expect(parseInput('string', 'a\nb\n')).toEqual({ value: 'a\nb\n' });
   });
 

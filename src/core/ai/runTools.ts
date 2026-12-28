@@ -11,6 +11,7 @@
 import { scriptOutputSource } from '../engine/binding';
 import { pausableNode } from '../flow/canvasMenu';
 import { disabledBy } from '../flow/disabled';
+import { bareExpr } from '../flow/jinja';
 import type { FlowModel } from '../flow/model';
 import { fieldSecret, flowInputSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument, Ulid } from '../flow/types';
@@ -24,6 +25,7 @@ import {
   reasonLine,
   retryWarning,
 } from '../run/debug';
+import { exactJson, isKept } from '../run/exactNumbers';
 import { runsForReal } from '../run/impact';
 import { missingWords } from '../run/inventoryCheck';
 import { type LaunchFacts, parseInput } from '../run/launch';
@@ -389,12 +391,12 @@ export function readInspect(
     args.count = Math.min((input.count as number | undefined) ?? 100, RUN_LIMITS.varsRows);
   if (has(input, 'expr')) {
     if (typeof input.expr !== 'string') return { error: 'expr is a Jinja expression' };
-    args.expr = input.expr.replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, '');
+    args.expr = bareExpr(input.expr);
   }
   if (has(input, 'exprs')) {
     if (!Array.isArray(input.exprs) || input.exprs.some((e) => typeof e !== 'string'))
       return { error: 'exprs is a list of Jinja expressions' };
-    args.exprs = (input.exprs as string[]).map((e) => e.replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, ''));
+    args.exprs = (input.exprs as string[]).map(bareExpr);
   }
   if ((op === 'scopes' || op === 'vars' || op === 'facts' || op === 'eval') && !args.host)
     return { error: `${op} needs host: one of the hosts waiting at the pause` };
@@ -441,7 +443,9 @@ export function agentInputs(
         const r = parseInput('host_list', JSON.stringify(v));
         if ('error' in r) problems.push(`${name}: expected ${r.error}`);
         else inputs[name] = r.value;
-      } else inputs[name] = v;
+      } else if (typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v))
+        problems.push(`${name}: a number this long is not exact as JSON: give it as text`);
+      else inputs[name] = v;
       continue;
     }
     if (field?.default !== undefined) {
@@ -757,7 +761,7 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
   lines.push(`Environment: ${p.environment ?? `none (${p.environmentError ?? 'not set'})`}`);
   if (p.inventory) lines.push(`Inventory: ${p.inventory}`);
   const shown = Object.entries(p.inputs).map(
-    ([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`,
+    ([k, v]) => `${k}=${typeof v === 'string' && !isKept(v) ? v : exactJson(v)}`,
   );
   lines.push(`Inputs: ${shown.length ? shown.join(', ') : 'none'}`);
   if (f) {

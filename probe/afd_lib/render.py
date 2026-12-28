@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import resource
 import select
 import signal
@@ -31,6 +32,7 @@ LOOKUP_ALLOW = {
     "nested", "together", "cartesian",
 }  # fmt: skip
 LOOKUP_CALLS = {"lookup", "query", "q"}
+STRINGS = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", re.S)
 FILTER_DENY = {"vault", "unvault"}
 
 
@@ -49,7 +51,8 @@ def precheck(expr: str, environment, where: str = "Evaluate") -> str | None:
         return "Nothing to evaluate"
     if len(expr) > EXPR_LIMIT:
         return f"The expression is longer than {EXPR_LIMIT} characters"
-    if any(m in expr for m in ("{{", "}}", "{%", "%}", "{#", "#}")):
+    # Outside its strings: `'}}' in line` is an expression, and Ansible reads it as one.
+    if re.search(r"\{[{%#]|[}%#]\}", STRINGS.sub("''", expr)):
         return "Write an expression without {{ }} or {% %}"
     unclosed = not_closed(expr)
     if unclosed:
@@ -177,6 +180,12 @@ def block_lookups() -> None:
 
 def trusted(text: str) -> object:
     return TrustedAsTemplate().tag(text) if TAGS else text
+
+
+def evaluated(templar, expr: str) -> object:
+    """The value of a bare expression as a `when:`, an `until:` or a decision reads it: `'\\n'` is a
+    line break there. Ansible doubles the backslashes of the strings unless told not to."""
+    return templar.evaluate_expression(trusted(expr), escape_backslashes=False)
 
 
 def _vm_bytes() -> int:

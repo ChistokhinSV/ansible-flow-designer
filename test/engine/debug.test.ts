@@ -208,6 +208,18 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   okHostname: ['eval', { host: 'h01', expr: 'inventory_hostname | upper' }],
   okPlainFilter: ['eval', { host: 'h02', expr: 'site_tier | reverse | join' }],
   refusedUnderscore: ['eval', { host: 'h01', expr: '_x | default(1)' }],
+  // R3T1-1: as a decision and a `when:` read them.
+  readsAsWhen: [
+    'watch',
+    {
+      hosts: ['h01'],
+      exprs: [
+        String.raw`('a' ~ '\n' ~ 'b').split('\n') | length`,
+        String.raw`'17.9' is match('^\\d+')`,
+        "'}}' in 'a }} b'",
+      ],
+    },
+  ],
   evalUnclosed: ['eval', { host: 'h01', expr: 'foo(' }],
   evalUnquoted: ['eval', { host: 'h01', expr: "'abc | upper" }],
   leakWatch: ['watch', { exprs: ['vault_secret | reverse | join', 'db_password | length'] }],
@@ -773,6 +785,7 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     // Plain words, not Jinja's parser terms.
     expect(a('evalLookup')?.error).toMatch(/lookups are not allowed in Evaluate/);
     // AFD-379: an expression not finished is an error, not a refusal.
+    expect(a('readsAsWhen')?.results?.map((r) => r.value)).toEqual([2, true, true]);
     expect(a('evalUnclosed')).toMatchObject({ error: 'A bracket (() is not closed' });
     expect(a('evalUnclosed')?.refused).toBeUndefined();
     expect(a('evalUnquoted')?.error).toBe("A quote (') is not closed");

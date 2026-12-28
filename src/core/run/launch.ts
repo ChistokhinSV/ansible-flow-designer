@@ -6,7 +6,8 @@ import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { defaultInventory } from '../inventory/origins';
 import { listTerms } from '../scenario/hostPattern';
-import { parseAnsibleValue } from '../yaml/ansible';
+import { parseAnsibleExact } from '../yaml/ansible';
+import { exactJson, exactNumber, isKept, parseExact, shownNumbers } from './exactNumbers';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
 
@@ -39,6 +40,7 @@ export function inputText(value: unknown, type?: string): string {
     const plain = value.every(
       (v) =>
         typeof v === 'string' &&
+        !isKept(v) &&
         v !== '' &&
         v === v.trim() &&
         !v.includes(',') &&
@@ -46,10 +48,10 @@ export function inputText(value: unknown, type?: string): string {
     );
     return !value.length || (plain && !value[0].startsWith('['))
       ? value.join(', ')
-      : JSON.stringify(value);
+      : exactJson(value);
   }
-  if (value !== null && typeof value === 'object') return JSON.stringify(value);
-  return value === undefined ? '' : String(value);
+  if (value !== null && typeof value === 'object') return exactJson(value);
+  return value === undefined ? '' : String(shownNumbers(value));
 }
 
 const isText = (type: string | undefined): boolean =>
@@ -155,7 +157,7 @@ export function parseInput(
           };
     }
     case 'integer':
-      return /^-?[0-9]+$/.test(t) ? { value: Number(t) } : { error: 'a whole number' };
+      return /^-?[0-9]+$/.test(t) ? { value: exactNumber(t) } : { error: 'a whole number' };
     case 'boolean':
       if (/^(true|yes|1)$/i.test(t)) return { value: true };
       if (/^(false|no|0)$/i.test(t)) return { value: false };
@@ -163,7 +165,7 @@ export function parseInput(
     case 'list': {
       if (t.startsWith('[')) {
         try {
-          const v = JSON.parse(t);
+          const v = parseExact(t);
           return Array.isArray(v) ? { value: v } : { error: 'a list' };
         } catch {
           return { error: 'a JSON list, or items separated by commas' };
@@ -179,7 +181,7 @@ export function parseInput(
     case 'dict': {
       if (!t) return { value: {} };
       try {
-        const v = t.startsWith('{') ? JSON.parse(t) : parseAnsibleValue(t);
+        const v = t.startsWith('{') ? parseExact(t) : parseAnsibleExact(t, exactNumber);
         return v && typeof v === 'object' && !Array.isArray(v)
           ? { value: v }
           : { error: 'key: value pairs, as YAML or JSON' };
@@ -200,15 +202,27 @@ export function parsedPreview(type: string | undefined, text: string): string {
   if (Array.isArray(r.value))
     return r.value.length === 0
       ? 'An empty list'
-      : `${r.value.length} item${r.value.length === 1 ? '' : 's'}: ${r.value.map((v) => JSON.stringify(v)).join(', ')}`;
-  return JSON.stringify(r.value);
+      : `${r.value.length} item${r.value.length === 1 ? '' : 's'}: ${r.value.map((v) => exactJson(v)).join(', ')}`;
+  return exactJson(r.value);
 }
+
+/**
+ * Whether the spaces round a one-line text go as it is read: said at the field, since they can be
+ * meant (a banner). A text that started with such spaces, or has several lines, keeps them.
+ */
+export const losesSpaces = (field: { type?: string; text: string }, text: string): boolean =>
+  (field.type === undefined || field.type === 'string' || field.type === 'any') &&
+  !!text.trim() &&
+  text !== text.trim() &&
+  text !== field.text &&
+  !(text + field.text).includes('\n') &&
+  field.text === field.text.trim();
 
 /** What a field's text stands for: its own value while it is as it was, else as its type reads. */
 function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput> {
   const { value } = f;
   if (value === undefined) return parseInput(f.type, text);
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && !isKept(value)) {
     if (text === value) return { value };
     // Its spaces and lines count, so those typed in their place do too.
     if (isText(f.type) && (value !== value.trim() || value.includes('\n'))) return { value: text };
@@ -218,9 +232,9 @@ function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput>
   // An input of any kind: a number typed over a number is one, as is a list or a map.
   if (f.type === undefined || f.type === 'any') {
     try {
-      const v: unknown = JSON.parse(text);
-      if (v && value && typeof v === typeof value && Array.isArray(v) === Array.isArray(value))
-        return { value: v };
+      const v = parseExact(text);
+      const kind = (x: unknown) => (isKept(x) ? 'number' : Array.isArray(x) ? 'list' : typeof x);
+      if (v && value && kind(v) === kind(value)) return { value: v };
     } catch {
       // Text, then.
     }

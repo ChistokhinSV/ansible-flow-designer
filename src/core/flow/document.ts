@@ -1,5 +1,6 @@
 // Flow text → parsed YAML + plain data, and YAML paths → source ranges for diagnostics.
 import { isMap, isSeq, type Node } from 'yaml';
+import { changedNumbers } from '../yaml/ansible';
 import { locate, type Path, parseYaml, type YamlError, type YamlFile } from '../yaml/parse';
 import type { FlowDocument } from './types';
 
@@ -42,6 +43,10 @@ export function containsItself(value: unknown): boolean {
 export const SELF_ALIAS =
   'A YAML alias here names something that contains it, so the flow would never end: write the part out instead';
 
+/** The numbers of a flow that its file writes otherwise, `17.0`: its data cannot say so. */
+const written = new WeakMap<object, ReturnType<typeof changedNumbers>>();
+export const numbersWritten = (doc: FlowDocument) => written.get(doc) ?? [];
+
 /** Same as parseFlow for text that is already parsed (e.g. the result of a command). */
 export function flowFromFile(file: YamlFile): ParsedFlow {
   if (file.errors.length > 0) return { file, errors: file.errors };
@@ -56,6 +61,8 @@ export function flowFromFile(file: YamlFile): ParsedFlow {
     return { file, errors: [{ message: 'A flow document must be a YAML mapping', offset: 0 }] };
   }
   if (containsItself(data)) return { file, errors: [{ message: SELF_ALIAS, offset: 0 }] };
+  const numbers = changedNumbers(file.doc);
+  if (numbers.length) written.set(data, numbers);
   return { file, doc: data as FlowDocument, errors: [] };
 }
 

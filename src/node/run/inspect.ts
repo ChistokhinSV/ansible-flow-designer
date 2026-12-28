@@ -9,6 +9,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { parseExact, shownNumbers } from '../../core/run/exactNumbers';
 import { askCommand, relayCommand } from '../../core/run/ssh';
 import { answerFile, type InspectAnswer, requestFile } from '../../core/run/step';
 import { run } from '../ssh/exec';
@@ -46,7 +47,7 @@ export function localInspector(runDir: string, waitMs = ANSWER_MS): Inspector {
         try {
           const text = await readFile(answer, 'utf8');
           await unlink(answer).catch(() => undefined);
-          return JSON.parse(text) as InspectAnswer;
+          return shownNumbers(parseExact(text)) as InspectAnswer;
         } catch {
           await sleep(POLL_MS);
         }
@@ -60,7 +61,7 @@ export function localInspector(runDir: string, waitMs = ANSWER_MS): Inspector {
 
 function parse(text: string): InspectAnswer {
   try {
-    const a = JSON.parse(text) as unknown;
+    const a = shownNumbers(parseExact(text));
     return a && typeof a === 'object' ? (a as InspectAnswer) : noAnswer;
   } catch {
     return noAnswer;

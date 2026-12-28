@@ -10,6 +10,7 @@ import { fromRegister, outputVar, registerName, registersResult } from './dataNa
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
+import { numbersWritten } from './document';
 import { durationSeconds } from './duration';
 import { factSetter, factSource, setFactNames } from './facts';
 import { comesBack, limitIsHandled } from './failLimit';
@@ -181,6 +182,7 @@ export function validateFlow(
   checkAnnotations(model, add);
   checkVarNames(model, add);
   checkFlowOutputs(model, add);
+  checkNumbers(doc, add);
 
   const carries = portCarries(model);
   for (const open of openFailPorts(model)) {
@@ -311,6 +313,25 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
   }
 }
 
+/** A number the flow cannot hold as it is written: the device would get 17 for 17.0. */
+function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
+  for (const { path, written } of numbersWritten(doc)) {
+    let node: FlowNode | undefined;
+    let at: unknown = doc;
+    for (const [i, key] of path.entries()) {
+      at = (at as Record<string | number, unknown> | undefined)?.[key];
+      if (path[i - 1] === 'nodes') node = at as FlowNode;
+    }
+    add({
+      code: 'number-changes',
+      severity: 'warning',
+      message: `${node ? `${label(node)}: ${path.at(-1)}` : path.slice(-2).join('.')} is written ${written}, and a run gets the number ${String(at)}. Write "${written}" in quotes to give it as it stands, as a text`,
+      path,
+      ...(node?.id ? { node: node.id } : {}),
+    });
+  }
+}
+
 const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
 
 /**
@@ -318,7 +339,7 @@ const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
  * the value: a run that waits there goes on without it. Says so in place of "not an input".
  */
 function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding) => void): void {
-  const { lost, facts } = readsLostAtApproval(model);
+  const { lost, facts, groups } = readsLostAtApproval(model);
   for (const f of findings) {
     const reader = f.node ? model.nodes.get(f.node)?.node : undefined;
     const at =
@@ -341,6 +362,16 @@ function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding)
         path,
         node: node.id,
         subject: at.name,
+      });
+    const made = groups(node);
+    if (made)
+      add({
+        code: 'groups-lost-at-approval',
+        severity: 'warning',
+        message: `${label(node)} uses "${made.name}", which ${label(made.maker)} adds to the inventory before ${label(made.gate)}: a run that waits there goes on without it, so no host is in that group. Make the group again after ${label(made.gate)}, or decide on an output`,
+        path,
+        node: node.id,
+        subject: made.name,
       });
   }
 }

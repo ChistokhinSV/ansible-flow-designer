@@ -7,7 +7,7 @@ import { resolveFrom, upstreamNodes } from './dataRefs';
 import { disabledBy } from './disabled';
 import { setFactNames } from './facts';
 import { flowOutputExpr } from './flowOutputs';
-import { singleRef } from './jinja';
+import { singleRef, tags } from './jinja';
 import { runsHiddenTasks } from './lastHosts';
 import { type FlowModel, ROOT } from './model';
 import { flowInputSecret } from './secretInput';
@@ -64,7 +64,8 @@ const BARE = /^(condition|until|when|that|failed_when|changed_when|var|loop|with
 function expressions(value: unknown, bare = false): string[] {
   if (typeof value === 'string') {
     if (!/\{[{%]/.test(value)) return bare ? [value] : [];
-    return value.match(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g) ?? [value];
+    const found = tags(value).map((t) => value.slice(t.start, t.end));
+    return found.length ? found : [value];
   }
   if (Array.isArray(value)) return value.flatMap((v) => expressions(v, bare));
   if (value && typeof value === 'object')
@@ -173,7 +174,7 @@ export const overlaps = (a: readonly unknown[], b: readonly unknown[]): boolean 
 /** The variables an expression puts into its text as they are: `key {{ snmp_key }} ro`. */
 function plainRefs(value: unknown): string[] {
   if (typeof value !== 'string') return [];
-  return (value.match(/\{\{[\s\S]*?\}\}/g) ?? []).flatMap((t) => singleRef(t) ?? []);
+  return tags(value).flatMap((t) => singleRef(value.slice(t.start, t.end)) ?? []);
 }
 
 export interface SecretCarried {
@@ -252,6 +253,52 @@ const FACTS =
   /\b(ansible_facts|ansible_(?:net_\w+|distribution\w*|os_family|kernel\w*|hostname|fqdn|nodename|default_ipv[46]|all_ipv[46]_addresses|architecture|machine|processor\w*|mem(?:total|free)_mb|memory_mb|mounts|devices|interfaces|date_time|pkg_mgr|service_mgr|selinux|virtualization_\w+|product_\w+|uptime_seconds))\b/;
 
 /**
+ * The groups group_by makes and the groups and hosts add_host adds, by name: R3T1-3. Where part of a
+ * name is known only in a run (`os_{{ … }}`), what stands round it tells the name; nothing round it
+ * tells none (`open`).
+ */
+function groupsMade(n: FlowNode): { is: (name: string) => boolean; open: boolean } | undefined {
+  const module = /(?:^|\.)(group_by|add_host)$/.exec(n.impl?.ref ?? '')?.[1];
+  if (n.impl?.kind !== 'module' || !module) return undefined;
+  const p = n.impl.params ?? {};
+  const given =
+    module === 'group_by'
+      ? [p.key]
+      : [p.groups, p.group, p.groupname, p.name, p.hostname, p.host].flatMap((v) =>
+          typeof v === 'string' && !v.includes('{{') ? v.split(',') : v,
+        );
+  const names = given.flatMap((v) => (typeof v === 'string' && v.trim() ? [v.trim()] : []));
+  const known = names.flatMap((name) => {
+    const around: string[] = [];
+    let at = 0;
+    for (const t of tags(name)) {
+      around.push(name.slice(at, t.start));
+      at = t.end;
+    }
+    around.push(name.slice(at));
+    if (!around.join('').trim()) return [];
+    // group_by writes a blank in a name as a dash.
+    const text = around.map((s) =>
+      (module === 'group_by' ? s.replaceAll(' ', '-') : s).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'),
+    );
+    return [new RegExp(`^${text.join('.+')}$`)];
+  });
+  return { is: (name) => known.some((re) => re.test(name)), open: known.length < names.length };
+}
+
+/** The groups and hosts a step names: in `groups`, `group_names`, `hostvars`, or as its target. */
+function groupsRead(n: FlowNode): string[] {
+  const out = jinjaOf(n)
+    .filter((t) => /\b(?:groups|group_names|hostvars)\b/.test(t))
+    .flatMap((t) => [...t.matchAll(/\bgroups\.(?!get\b)(\w+)|'([^']+)'|"([^"]+)"/g)])
+    .map((m) => m[1] ?? m[2] ?? m[3] ?? '');
+  const target = n.settings?.inventory_target;
+  if (typeof target === 'string' && !target.includes('{{'))
+    out.push(...target.split(/[,:]/).map((s) => s.trim().replace(/^[&!]/, '')));
+  return out.filter(Boolean);
+}
+
+/**
  * A part of a run behind an approval is a run of its own: it has only the values that some input or
  * flow output reads (`carriedVars` of the generator). Tells who made a value that a step reads by
  * its bare name and that is gone there. Only what is certain: nothing in that part may set it.
@@ -259,9 +306,10 @@ const FACTS =
 export function readsLostAtApproval(model: FlowModel): {
   lost: (reader: FlowNode, name: string) => LostRead | undefined;
   facts: (reader: FlowNode) => (LostRead & { name: string }) | undefined;
+  groups: (reader: FlowNode) => (LostRead & { name: string }) | undefined;
 } {
   const segments = planSegments(model)?.segments ?? [];
-  const none = { lost: () => undefined, facts: () => undefined };
+  const none = { lost: () => undefined, facts: () => undefined, groups: () => undefined };
   if (!segments.some((s) => s.gate && s.nodes.size)) return none;
   const carried = new Set<string>();
   for (const { node, level } of model.nodes.values())
@@ -331,6 +379,14 @@ export function readsLostAtApproval(model: FlowModel): {
       const name = FACTS.exec(jinjaOf(reader).join('\n'))?.[1];
       const at = name ? find(reader, gathers, (n) => gathers(n) || hidden(n)) : undefined;
       return at && name ? { ...at, name } : undefined;
+    },
+    groups: (reader) => {
+      for (const name of new Set(groupsRead(reader))) {
+        const makes = (n: FlowNode) => !!groupsMade(n)?.is(name);
+        const at = find(reader, makes, (n) => makes(n) || !!groupsMade(n)?.open || hidden(n));
+        if (at) return { ...at, name };
+      }
+      return undefined;
     },
   };
 }

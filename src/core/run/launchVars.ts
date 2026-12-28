@@ -4,6 +4,7 @@
 // step read the input. A text marked `__ansible_unsafe` in the JSON is never rendered, wherever it
 // is passed on to: a parameter, a condition, a loop, a fact, another host. Pure.
 import type { FlowDocument } from '../flow/types';
+import { exactJson, isKept } from './exactNumbers';
 import { inputText } from './launch';
 
 /** Keys Ansible reads as an instruction when it loads JSON, not as a key of the value. */
@@ -14,6 +15,7 @@ const WORD = /^(true|false)$/i;
 
 /** The value with every text in it marked as data. Keys are never rendered. */
 function asData(value: unknown): unknown {
+  if (isKept(value)) return value;
   if (typeof value === 'string') return WORD.test(value) ? value : { __ansible_unsafe: value };
   if (Array.isArray(value)) return value.map(asData);
   if (value && typeof value === 'object')
@@ -57,21 +59,14 @@ export function launchVars(
 
 /**
  * `launchVars` as the JSON Ansible loads. AFD-512: Python's JSON has words for `.inf` and `.nan`,
- * where JavaScript's writes null for both.
+ * where JavaScript's writes null for both. A number kept as its text is one again here.
  */
 export function launchVarsJson(
   doc: Pick<FlowDocument, 'flow'>,
   values: Record<string, unknown>,
   indent?: number,
 ): string {
-  const mark = (word: string) => `\u0000${word}`;
-  const json = JSON.stringify(
-    launchVars(doc, values),
-    (_, v) =>
-      typeof v !== 'number' || Number.isFinite(v) ? v : mark(Number.isNaN(v) ? 'NaN' : String(v)),
-    indent,
-  );
-  return json.replace(/"\\u0000(NaN|-?Infinity)"/g, '$1');
+  return exactJson(launchVars(doc, values), indent);
 }
 
 /**
