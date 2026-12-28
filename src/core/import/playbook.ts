@@ -583,7 +583,7 @@ class PlaybookImporter {
       notified: new Map(),
     };
     for (const f of play.varsFiles) {
-      if (!f.path && this.opts.pasted) {
+      if (!f.path && !f.several && this.opts.pasted) {
         const node = this.module(level, {
           title: `Load ${basename(f.file)}`,
           intent: `Load the variables of ${f.file}`,

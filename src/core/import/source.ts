@@ -72,6 +72,8 @@ export interface LocalFile {
 export interface VarsFile {
   file: string;
   path?: string;
+  /** `file` names several, of which Ansible takes the first it finds; none is known to be there. */
+  several?: boolean;
   /** Top-level variable names in it (none when encrypted or missing). */
   keys: string[];
 }
@@ -356,8 +358,6 @@ const asInt = (v: unknown): number | undefined =>
 const asIntOrTemplate = (v: unknown): number | string | undefined =>
   asInt(v) ?? (templated(v) ? v.trim() : undefined);
 
-/** A block's or play's own keys added to what its parent handed down. */
-function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
 const last = (name: string) => name.split('.').pop();
 
@@ -403,6 +403,8 @@ export function mergeKeywords(
   return out;
 }
 
+/** A block's or play's own keys added to what its parent handed down. */
+function narrow(parent: Scope, raw: PlainMap, own: 'block' | 'play'): Scope {
   const keywords: Record<string, unknown> = {};
   // A play's vars become flow inputs; a block's vars reach its tasks.
   for (const k of INHERITED)
@@ -464,9 +466,9 @@ function taskKeywords(
     else if (isAllowedKeyword(k)) own[k] = toValue(v);
     else dropped.push(k);
   }
+  const keywords = overKeywords(scope.keywords, own);
   const when = [...scope.when, ...(raw.when !== undefined ? [raw.when] : [])]
     .flatMap((w) => (Array.isArray(w) ? w : [w]))
-  const keywords = overKeywords(scope.keywords, own);
     .map((w) => toValue(w as Plain));
   if (when.length === 1) keywords.when = when[0];
   else if (when.length > 1) keywords.when = when;
@@ -646,6 +648,10 @@ export function moduleOf(
   return { module: keys[0], value: raw[keys[0]], local: false };
 }
 
+/** A lookup that reads a local file by a relative path (`lookup('file', 'files/a.txt')`). */
+const LOOKUP =
+  /\b(?:lookup|query|q)\(\s*\\?["'](?:ansible\.builtin\.)?(?:file|template|unvault|fileglob)\\?["']\s*,\s*\\?["']([^"'\\{}/][^"'\\{}]*)/g;
+
 const INCLUDES = new Set(['include_tasks', 'import_tasks', 'include']);
 
 const ROLE_INCLUDES = new Set(['include_role', 'import_role']);
@@ -784,6 +790,8 @@ class Reader {
     this.unread = [];
     this.roleVars = {};
     const scope = narrow(EMPTY_SCOPE, raw, 'play');
+    const { vars, environment, module_defaults } = raw;
+    this.lookups([vars, environment, module_defaults], `${place(origin)}: the play`);
     const dropped = ['strategy', 'order', 'force_handlers'].filter((k) => raw[k] !== undefined);
     const gather = asBool(raw.gather_facts);
     const gatherParams: Record<string, unknown> = {};
@@ -830,6 +838,15 @@ class Reader {
     form.unread = [...new Set(this.unread)];
     form.roleVars = this.roleVars;
     return form;
+  }
+
+  /** A lookup with a relative path starts from another folder in the flow, and its file is missing. */
+  private lookups(value: unknown, where: string): void {
+    const found = [...JSON.stringify(value ?? null).matchAll(LOOKUP)].map((m) => m[1]);
+    if (found.length)
+      this.notes.push(
+        `${where} reads ${[...new Set(found)].join(', ')} in a lookup. The path starts from the folder of the source there, and the flow runs from another one: write the lookup in the step that needs it, as lookup('file', afd_repo_root ~ '/<path in the repository>').`,
+      );
   }
 
   /** Notes the `vars` and loop names of a task, block or include. */
@@ -940,6 +957,8 @@ class Reader {
     const origin = { path: file, line: lineOf(raw) };
     const name = typeof raw.name === 'string' ? raw.name : '';
     this.varsOf(raw, origin);
+    const { block: _b, rescue: _r, always: _a, ...rest } = raw;
+    this.lookups(rest, `${place(origin)}: ${name || 'a task'}`);
     if (Array.isArray(raw.block)) {
       const inner = narrow(scope, raw, 'block');
       const list = async (key: string) =>
@@ -1008,6 +1027,10 @@ class Reader {
       return { kind: 'meta', name, action: String(found.value ?? '').trim(), keywords, origin };
     }
     const params = moduleArgs(found.module, found.value, raw.args);
+    if (typeof found.value === 'string' && !splitArgs(found.value))
+      this.notes.push(
+        `${place(origin)}: a quote or a template in the text of ${found.module} is not closed, so Ansible does not run the source. The step has the text as it is written: check it.`,
+      );
     const own = await this.setsOf(raw, found.module, found.value, dir, origin);
     this.sets.push(...own.sets);
     this.unread.push(...own.unread);
@@ -1027,10 +1050,6 @@ class Reader {
       tags,
       ...(become !== undefined ? { become } : {}),
       ...(asIntOrTemplate(raw.timeout) ? { timeout: asIntOrTemplate(raw.timeout) } : {}),
-    if (typeof found.value === 'string' && !splitArgs(found.value))
-      this.notes.push(
-        `${place(origin)}: a quote or a template in the text of ${found.module} is not closed, so Ansible does not run the source. The step has the text as it is written: check it.`,
-      );
       ...(asIntOrTemplate(raw.retries) !== undefined
         ? { retries: asIntOrTemplate(raw.retries) }
         : {}),
@@ -1079,15 +1098,24 @@ class Reader {
   private async varsFiles(value: Plain | undefined, dir: string): Promise<VarsFile[]> {
     const out: VarsFile[] = [];
     for (const entry of Array.isArray(value) ? value : []) {
-      const file = Array.isArray(entry) ? entry[0] : entry;
-      if (typeof file !== 'string') continue;
-      if (isTemplated(file) || file.startsWith('/')) {
+      // A list in the list: the first of its files that is there.
+      const names = (Array.isArray(entry) ? entry : [entry]).filter((f) => typeof f === 'string');
+      if (!names.length) continue;
+      let file = names.join(' or ');
+      let path: string | undefined;
+      for (const name of names) {
+        if (isTemplated(name) || name.startsWith('/')) break;
+        if (!(await this.beside(join(dir, name)))) continue;
+        file = name;
+        path = join(dir, name);
+        break;
+      }
+      if (!path && names.some((f) => isTemplated(f) || f.startsWith('/'))) {
         this.unread.push(`vars file ${file}`);
-        out.push({ file, keys: [] });
+        out.push({ file, keys: [], ...(names.length > 1 ? { several: true } : {}) });
         continue;
       }
-      const path = join(dir, file);
-      const data = (await this.beside(path)) ? await this.readYaml(path) : undefined;
+      const data = path ? await this.readYaml(path) : undefined;
       if (isMapping(data))
         for (const name of Object.keys(data))
           this.sets.push({ name, kind: 'host', by: `vars file ${path}` });
@@ -1095,6 +1123,7 @@ class Reader {
       out.push({
         file,
         ...(data !== undefined ? { path } : {}),
+        ...(!path && names.length > 1 ? { several: true } : {}),
         keys: isMapping(data) ? Object.keys(data) : [],
       });
     }

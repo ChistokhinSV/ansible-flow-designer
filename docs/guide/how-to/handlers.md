@@ -61,6 +61,7 @@ topics, commas between; **Notifies** takes keys and topics alike.
 Playbook handlers become handler steps after the tasks (and at each `meta: flush_handlers`), and the
 tasks that notified them name them in **Notifies**. A handler whose notifying tasks are inside a
 block (a subflow, another level) keeps the generated `when` instead, since links stay on one level.
+A handler that notifies others does so in the flow too.
 
 ## See also
 

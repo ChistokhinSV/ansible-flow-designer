@@ -12,6 +12,7 @@ import {
   type ScalarTag,
   visit,
 } from 'yaml';
+import { jinjaLiteral } from '../engine/util';
 import {
   ansibleScalar,
   INT,
@@ -88,14 +89,15 @@ export interface PlainMap {
 }
 
 const vault: ScalarTag = { tag: '!vault', resolve: () => VAULT as unknown as string };
-const unsafe: ScalarTag = { tag: '!unsafe', resolve: (s: string) => s };
+// A flow has no such tag: the text is written so that a template gives it back as it is.
+const unsafe: ScalarTag = { tag: '!unsafe', resolve: jinjaLiteral };
 
 /** A file that is encrypted as a whole (ansible-vault encrypt): nothing in it can be read. */
 export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIBLE_VAULT;');
 
 /**
  * Parses one YAML document the way Ansible reads it: `!vault` values become VAULT (the ciphertext is
- * dropped), `!unsafe` is a plain string, merge keys apply, every mapping remembers its line, and
+ * dropped), `!unsafe` is a text whose braces are written as text, merge keys apply, every mapping remembers its line, and
  * unquoted values are what YAML 1.1 makes of them (AFD-496: `0600` is 384, `no` is false).
  * `inexact`: what plain data cannot hold as Ansible does, in words with its line.
  */
@@ -113,6 +115,15 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
   const at = (node: Node) => `line ${lineCounter.linePos(node.range?.[0] ?? 0).line}`;
   const saw = (node: Node, what: string) => inexact.push(`${at(node)}: ${what}`);
   visit(doc, {
+    Collection: (_key, node) => {
+      if (node.tag !== unsafe.tag) return;
+      visit(node, {
+        Scalar: (key, inner) => {
+          if (key !== 'key' && inner.tag !== unsafe.tag && typeof inner.value === 'string')
+            inner.value = jinjaLiteral(inner.value);
+        },
+      });
+    },
     Scalar: (key, node) => {
       if (!isPlainScalar(node)) return;
       const value = ansibleScalar(node.source);
