@@ -571,7 +571,8 @@ and the new message below.
 
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
-only where the person looking may decide.
+only where the person looking may decide. While it waits, an optional `notHere` (`name`, `words`,
+`reason`) lists the run's hosts that did not get to it, and the card names them.
 
 An approval's optional `evidence` (`ApprovalEvidence`) is how the run compares with the earlier
 check of its operation, as Ansible Flow Server keeps it: `state`, `version`, and `checkRun` with

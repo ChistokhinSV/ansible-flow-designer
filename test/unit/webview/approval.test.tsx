@@ -72,6 +72,27 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('AWX approvals in Run mode', () => {
+  it('names the hosts that did not get to the approval, when the host says (R3T6-4)', () => {
+    const { awx: _awx, ...view } = run('waiting');
+    act(() => {
+      useUi.getState().setRun({
+        ...view,
+        approvals: {
+          [id('gate')]: {
+            status: 'waiting',
+            mayDecide: true,
+            hosts: ['h01'],
+            notHere: [{ name: 'h02', words: 'unreachable at Check', reason: 'No route to host' }],
+          },
+        },
+      } as RunView);
+    });
+    render(<NodeRunPanel id={id('gate')} />);
+    expect(document.querySelector('[data-approval-not-here]')?.textContent).toBe(
+      '1 host did not get here:h02: unreachable at Check (No route to host)',
+    );
+  });
+
   it('the approval node waits for its AWX decision; the top bar says so', () => {
     render(
       <ReactFlowProvider>

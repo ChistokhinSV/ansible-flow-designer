@@ -208,6 +208,11 @@ export interface RunApproval {
   deciders?: string[];
   /** AFD-329: the hosts waiting at it, while it waits (they have not left it yet). */
   hosts?: string[];
+  /**
+   * The run's hosts that did not get to it, while it waits: what became of each in the host's words
+   * ("unreachable at Precheck"), and why, when the host knows.
+   */
+  notHere?: { name: string; words: string; reason?: string }[];
   /** AFD-329: the step each decision sends the waiting hosts to, by its title. */
   next?: { approved?: string; rejected?: string; timeout?: string };
   /**
