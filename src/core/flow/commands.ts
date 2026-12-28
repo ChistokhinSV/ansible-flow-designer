@@ -8,6 +8,7 @@ import {
   deleteKey,
   deleteKeys,
   insertItem,
+  itemSource,
   type OpResult,
   removeItem,
   removeItems,
@@ -1570,10 +1571,24 @@ function removeIndexes(
   seqPath: Path,
   indexes: number[],
   length: number,
+  moved: readonly number[] = [],
 ): ((f: YamlFile) => OpResult)[] {
   if (indexes.length === 0) return [];
   if (indexes.length === length) return [(f) => setIn(f, seqPath, [])];
-  return [(f) => removeItems(f, seqPath, indexes)];
+  return [(f) => removeItems(f, seqPath, indexes, moved)];
+}
+
+/** The items of a list a predicate picks, as the file writes them: they move with their comments. */
+function written<T>(
+  file: YamlFile,
+  path: Path,
+  items: readonly T[],
+  pick: (item: T) => boolean,
+  value: (item: T) => YamlValue,
+): YamlValue[] {
+  return items.flatMap((item, i) =>
+    item && pick(item) ? [itemSource(file, path, i, value(item))] : [],
+  );
 }
 
 /**
@@ -2715,7 +2730,6 @@ function extractSubflow(
     addExit(exitFor.get(e.id) ?? exitPort(e.from.port), { node: e.from.node, port: e.from.port });
   for (const x of enclosing) addExit(exitPort(x.ref.port), x.ref);
 
-  const docNodes = level.nodes.filter((n) => n && picked.has(n.id));
   const item: Record<string, YamlValue> = { id, key, type: 'subflow', title: cmd.title };
   // As far along as its least advanced work step; "specified" needs a contract of its own. Format 2
   // settles it from its steps right after (settleStatuses, AFD-50).
@@ -2733,21 +2747,36 @@ function extractSubflow(
   if (lifted.size > 0)
     item.outputs = Object.fromEntries([...lifted.values()].map((l) => [l.name, contract(l.field)]));
   const body: Record<string, YamlValue> = {
-    nodes: docNodes as unknown as YamlValue,
+    nodes: written(
+      tx.current,
+      level.nodesPath,
+      level.nodes,
+      (n) => picked.has(n.id),
+      (n) => n as unknown as YamlValue,
+    ),
   };
   if (inner.length > 0)
-    body.edges = inner.map((e) => ({
-      id: e.id,
-      from: { node: e.from.node, port: e.from.port },
-      to: { node: e.to.node, port: e.to.port },
-    }));
+    body.edges = written(
+      tx.current,
+      level.edgesPath,
+      level.edges,
+      (e) => inner.includes(e),
+      wireValue,
+    );
   // AFD-64: the Notes on the extracted nodes and the annotations picked with them go inside,
   // where they stood (positions are in canvas pixels on every level).
   const withThem = new Set(cmd.annotations ?? []);
   const moving = level.annotations.filter(
     (a) => a && (a.on ? picked.has(a.on) : withThem.has(a.id)),
   );
-  if (moving.length > 0) body.annotations = moving.map((a) => annotationValue(a));
+  if (moving.length > 0)
+    body.annotations = written(
+      tx.current,
+      level.annotationsPath,
+      level.annotations,
+      (a) => moving.includes(a),
+      annotationValue,
+    );
   const b: Record<string, YamlValue> = { in: entry };
   if (Object.keys(outputs).length > 0)
     b.outputs = Object.fromEntries(
@@ -2767,7 +2796,7 @@ function extractSubflow(
   // (a merged exit keeps its first wire), the enclosing boundary, the rewritten references.
   const ops: Op[] = [];
   const nodeIdx = level.nodes.map((n, i) => (n && picked.has(n.id) ? i : -1)).filter((i) => i >= 0);
-  ops.push(...removeIndexes(level.nodesPath, nodeIdx, level.nodes.length));
+  ops.push(...removeIndexes(level.nodesPath, nodeIdx, level.nodes.length, nodeIdx));
   const keptExit = new Set<string>();
   const dropEdge = new Set(inner.map((e) => e.id));
   for (const e of outgoing) {
@@ -2778,8 +2807,15 @@ function extractSubflow(
   const edgeIdx = level.edges
     .map((e, i) => (e && dropEdge.has(e.id) ? i : -1))
     .filter((i) => i >= 0);
-  ops.push(...removeIndexes(level.edgesPath, edgeIdx, level.edges.length));
-  ops.push(...removeAnnotationOps(level, new Set(moving.map((a) => a.id))));
+  ops.push(
+    ...removeIndexes(
+      level.edgesPath,
+      edgeIdx,
+      level.edges.length,
+      edgeIdx.filter((i) => inner.includes(level.edges[i] as (typeof inner)[number])),
+    ),
+  );
+  ops.push(...removeAnnotationOps(level, new Set(moving.map((a) => a.id)), true));
   level.edges.forEach((e, i) => {
     if (!e || dropEdge.has(e.id)) return;
     const path = [...level.edgesPath, i];
@@ -2840,6 +2876,14 @@ function unfedValue(
   if (dflt === undefined) return expr === name ? undefined : `{{ ${expr} }}`;
   const own = expr === name ? `hostvars[inventory_hostname]['${name}']` : expr;
   return `{{ ${own} | default(${defaultExpr(dflt)}) }}`;
+}
+
+function wireValue(e: Level['edges'][number]): YamlValue {
+  return {
+    id: e.id,
+    from: { node: e.from.node, port: e.from.port },
+    to: { node: e.to.node, port: e.to.port },
+  };
 }
 
 /** A node as YAML, its keys in the order the designer writes them. */
@@ -2951,16 +2995,24 @@ function dissolveSubflow(
 
   // Wires: into the subflow go to its entry; out of it, from each inner port it stood for.
   const parentNode = level.parent ? st.model.nodes.get(level.parent)?.node : undefined;
-  const added: Record<string, YamlValue>[] = [];
+  const added: YamlValue[] = [];
   for (const e of outgoing)
     for (const src of sourcesOf(e.from.port)) added.push(edgeItem(ctx, src, e.to));
-  for (const e of inner.edges)
-    if (e?.id)
-      added.push({
-        id: e.id,
-        from: { node: e.from.node, port: e.from.port },
-        to: { node: e.to.node, port: e.to.port },
-      });
+  added.push(...written(tx.current, inner.edgesPath, inner.edges, (e) => !!e.id, wireValue));
+  const innerNotes = written(
+    tx.current,
+    inner.annotationsPath,
+    inner.annotations,
+    (a) => !!a.id,
+    annotationValue,
+  );
+  const stepItems = written(
+    tx.current,
+    inner.nodesPath,
+    sub.subflow?.nodes ?? [],
+    (n) => !!n.id,
+    orderedNode,
+  );
   const unwired = outgoing.filter((e) => sourcesOf(e.from.port).length === 0);
   const ops: Op[] = [];
   const dropIdx = level.edges
@@ -3010,29 +3062,22 @@ function dissolveSubflow(
   // What the steps took from the subflow around them goes with them: without its Inventory target
   // they would run on every arriving host, and those of a disabled subflow would run at all.
   const passed = inheritedSettings(st.doc, [sub]);
-  const movedUp = steps.map((n): FlowNode => {
-    const works = n.type === 'task' || n.type === 'subflow';
-    const settings = works ? { ...passed, ...(n.settings ?? {}) } : n.settings;
-    return {
-      ...n,
-      ...(sub.disabled && canDisable(n) ? { disabled: true } : {}),
-      ...(settings && Object.keys(settings).length ? { settings } : {}),
-    };
-  });
-
-  // The steps where the subflow was, the new wires, the inner notes.
   const subAt = (lv: Level) => lv.nodes.findIndex((n) => n?.id === sub.id);
   let lv = levelOf(state(tx), levelId);
   const at = subAt(lv);
+  // The steps where the subflow was, as they are written, the new wires, the inner notes.
+  tx.applyAll(stepItems.map((item) => (f) => insertItem(f, lv.nodesPath, at + 1, item)));
   tx.apply((f) => removeItem(f, lv.nodesPath, at));
-  movedUp.forEach((n, i) => {
-    lv = levelOf(state(tx), levelId);
-    const value = orderedNode(n);
-    tx.apply((f) =>
-      lv.nodes.length === 0
-        ? setIn(f, lv.nodesPath, [value])
-        : insertItem(f, lv.nodesPath, at + i, value),
-    );
+  steps.forEach((n, i) => {
+    const path = [...lv.nodesPath, at + i];
+    if (sub.disabled && canDisable(n) && !n.disabled)
+      setField(tx, path, 'disabled', true, NODE_ORDER);
+    if (n.type !== 'task' && n.type !== 'subflow') return;
+    const more = Object.entries(passed).filter(([k]) => !(k in (n.settings ?? {})));
+    if (!more.length) return;
+    if (n.settings && Object.keys(n.settings).length)
+      for (const [k, v] of more) setField(tx, [...path, 'settings'], k, v as YamlValue, []);
+    else setField(tx, path, 'settings', Object.fromEntries(more) as YamlValue, NODE_ORDER);
   });
   for (const e of added) {
     lv = levelOf(state(tx), levelId);
@@ -3042,9 +3087,8 @@ function dissolveSubflow(
         : insertItem(f, lv.edgesPath, lv.edges.length, e),
     );
   }
-  for (const a of inner.annotations.filter((x) => x?.id)) {
+  for (const value of innerNotes) {
     lv = levelOf(state(tx), levelId);
-    const value = annotationValue(a);
     tx.apply((f) =>
       lv.annotations.length === 0
         ? setIn(f, lv.annotationsPath, [value])
@@ -3383,14 +3427,14 @@ function collapseRole(tx: YamlTransaction, cmd: Extract<FlowCommand, { kind: 'co
 // ---- annotations (AFD-64) -------------------------------------------------------------------
 
 /** Ops removing annotations of one level against one parse; the key goes with the last one. */
-function removeAnnotationOps(level: Level, ids: ReadonlySet<string>): Op[] {
+function removeAnnotationOps(level: Level, ids: ReadonlySet<string>, moved = false): Op[] {
   const idx = level.annotations.map((a, i) => (a && ids.has(a.id) ? i : -1)).filter((i) => i >= 0);
   if (idx.length === 0) return [];
   if (idx.length === level.annotations.length) {
     const base = level.annotationsPath.slice(0, -1);
     return [(f) => deleteKey(f, base, 'annotations')];
   }
-  return [(f) => removeItems(f, level.annotationsPath, idx)];
+  return [(f) => removeItems(f, level.annotationsPath, idx, moved ? idx : [])];
 }
 
 /** Removes annotations level by level; how many were there. */

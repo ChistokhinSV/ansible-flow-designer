@@ -69,7 +69,8 @@ A message says what needs a look:
   others are listed.
 - **Vaulted values** are never copied. Each becomes a flow input to give when the flow runs.
 - **Passwords in plain text** are copied, and named so that you can take them out before you save.
-- **Handlers** that were not copied: the `notify` is left out.
+- **Handlers** that were not copied: the `notify` is left out. One notified by a templated name
+  (`restart {{ svc }}`) does not run in the flow; the message names the handler it may mean.
 - **Roles** are found by name in the repository; a role that is not there is named: add it to `roles/`,
   or bind the step to another.
 
