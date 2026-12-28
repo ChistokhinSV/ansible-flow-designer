@@ -354,6 +354,11 @@ describe('role and task file steps', () => {
     );
     expect(routes.flow_change_ended).toMatchObject({ port: 'ended' });
     expect(names(play('[edge] Outcome').tasks)).toContain('[change] ended by its own code');
+    // R2T1-9: a tagged step may have been skipped by its tag; the message does not only blame it.
+    const said = (d: FlowDocument) => JSON.stringify(build(d).play('[edge] Outcome').tasks);
+    expect(said(doc)).not.toContain('--skip-tags');
+    (doc.nodes.find((n) => n.key === 'change') as FlowNode).settings = { tags: ['chg'] };
+    expect(said(doc)).toContain('or --skip-tags left the step out');
     const last = build(changed(role)).play('[verify] verify: hosts its code ended');
     expect(last.tasks.at(-1)).toMatchObject({
       'ansible.builtin.group_by': { key: 'flow_verify_ok_hosts' },

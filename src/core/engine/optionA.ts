@@ -967,11 +967,13 @@ class Generator {
     if (!last) {
       group = this.group(ctx.path, node.key, 'ended');
       this.routes[group] = { node: node.id, port: 'ended' };
+      // R2T1-9: by its own tag the step can be left out, and its hosts then took no port either.
+      const skipped = node.settings?.tags?.length ? ', or --skip-tags left the step out' : '';
       this.outcome.push({
         order: this.order,
         groups: [group],
         name: `[${node.key}] ended by its own code`,
-        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch), so no later step ran for it`,
+        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${skipped}, so no later step ran for it`,
       });
     }
     return [
