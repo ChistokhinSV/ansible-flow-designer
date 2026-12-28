@@ -43,9 +43,12 @@ export type InventoryOp =
    * (absent: the top level); `to`: the parent it goes under (absent: the top level).
    */
   | { op: 'move_group'; group: string; from?: string; to?: string }
-  /** A variable written in the inventory file itself, on a host or in a group's variables. */
-  | { op: 'set_var'; host?: string; group?: string; key: string; value: unknown }
-  | { op: 'remove_var'; host?: string; group?: string; key: string };
+  /**
+   * A variable written in the inventory file itself, on a host or in a group's variables. `file`:
+   * in that inventory file; without it, where the value Ansible uses is written.
+   */
+  | { op: 'set_var'; host?: string; group?: string; key: string; value: unknown; file?: string }
+  | { op: 'remove_var'; host?: string; group?: string; key: string; file?: string };
 
 export type InventoryEdit =
   | { ok: true; files: InventoryFile[] }
@@ -374,7 +377,7 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
             }
           : undefined;
       if (op.group) {
-        const at = lines.findIndex(
+        const at = lines.findLastIndex(
           (l) => l.group === op.group && l.section === 'vars' && l.name === op.key,
         );
         const old = lines[at]?.raw;
@@ -395,16 +398,16 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
       const at = iniHostsWritten(lines, host);
       if (!at.length)
         return rangeError(host) ?? { error: `${host} is not written in ${file.path}` };
-      // A host's variables are the same on each of its lines: written on the first that has it,
-      // else on its first line.
+      // A host's variables are the same on each of its lines, and the last one that writes it
+      // counts: changed there, else added on its first line.
       let done = false;
-      for (const i of at) {
+      for (const i of [...at].reverse()) {
         const l = lines[i] as IniLine;
         const comment = hostComment(l.raw);
         const body = comment ? l.raw.slice(0, -comment.length) : l.raw;
         const indent = /^\s*/.exec(body)?.[0] ?? '';
         const words = iniWords(body.trim().slice(host.length));
-        const found = words.findIndex((w) => w.startsWith(`${op.key}=`));
+        const found = words.findLastIndex((w) => w.startsWith(`${op.key}=`));
         if (found < 0) continue;
         const refused = overList((words[found] as string).slice(op.key.length + 1));
         if (refused) return refused;
@@ -438,7 +441,14 @@ interface YamlGroup {
   path: Path;
   /** The group as data: its `hosts`, `children`, `vars`. */
   value: Record<string, unknown> | null;
+  /** When Ansible reads its `vars` and its `hosts`, among all the groups': a later one wins. */
+  varsTurn: number;
+  hostsTurn: number;
 }
+
+/** The place read last: its value of a variable is the one Ansible uses. */
+const lastBy = (groups: YamlGroup[], turn: 'varsTurn' | 'hostsTurn'): YamlGroup | undefined =>
+  groups.reduce<YamlGroup | undefined>((a, b) => (a && a[turn] > b[turn] ? a : b), undefined);
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -448,12 +458,24 @@ const yamlGroups = (text: string): YamlGroup[] => groupsOf(parseAnsibleValue(tex
 
 function groupsOf(data: unknown): YamlGroup[] {
   const out: YamlGroup[] = [];
+  let turn = 0;
   const walk = (groups: unknown, at: Path, depth: number) => {
     if (!isObject(groups) || depth > 32) return;
     for (const [name, value] of Object.entries(groups)) {
       const path = [...at, name];
-      out.push({ name, path, value: isObject(value) ? value : null });
-      if (isObject(value)) walk(value.children, [...path, 'children'], depth + 1);
+      const group = {
+        name,
+        path,
+        value: isObject(value) ? value : null,
+        varsTurn: 0,
+        hostsTurn: 0,
+      };
+      out.push(group);
+      // Ansible reads a group's parts in the order they are written.
+      for (const part of Object.keys(group.value ?? {}))
+        if (part === 'vars') group.varsTurn = ++turn;
+        else if (part === 'hosts') group.hostsTurn = ++turn;
+        else if (part === 'children') walk(group.value?.children, [...path, 'children'], depth + 1);
     }
   };
   walk(data, [], 0);
@@ -657,7 +679,13 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
       let now: unknown;
       let who: string;
       if (op.group) {
-        const g = named(op.group)[0];
+        const at = named(op.group);
+        // Where the variable is written already, else the group's first place.
+        const g =
+          lastBy(
+            at.filter((x) => isObject(x.value?.vars) && Object.hasOwn(x.value.vars, op.key)),
+            'varsTurn',
+          ) ?? at[0];
         if (!g) return { error: `The group ${op.group} is not written in ${file.path}` };
         mapPath = [...g.path, 'vars'];
         now = g.value?.vars;
@@ -673,10 +701,13 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
           return rangeError(host) ?? { error: `${host} is not written in ${file.path}` };
         // Where the variable is written already, else the host's first place.
         const g =
-          at.find((x) => {
-            const vars = hostsOf(x)?.[host];
-            return isObject(vars) && op.key in vars;
-          }) ?? (at[0] as YamlGroup);
+          lastBy(
+            at.filter((x) => {
+              const vars = hostsOf(x)?.[host];
+              return isObject(vars) && Object.hasOwn(vars, op.key);
+            }),
+            'hostsTurn',
+          ) ?? (at[0] as YamlGroup);
         mapPath = [...g.path, 'hosts', host];
         now = hostsOf(g)?.[host];
         who = host;
@@ -784,6 +815,11 @@ export function groupTree(
       // A file that does not read adds no groups; Ansible says what is wrong with it.
     }
   for (const [name, g] of out) if (name !== 'all' && g.parents.size === 0) g.parents.add('all');
+  // Written before the first section too, a host of another group is not one of `ungrouped`.
+  const loose = out.get('ungrouped');
+  if (loose)
+    for (const [name, g] of out)
+      if (name !== 'all' && name !== 'ungrouped') for (const h of g.hosts) loose.hosts.delete(h);
   return out;
 }
 
@@ -930,12 +966,18 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
       const bad = varNameProblem(op.key);
       if (bad) return fail(bad);
       if (!op.host === !op.group) return fail('A variable is a host’s or a group’s: name one');
-      const holders = op.group ? withGroup(op.group) : withHost(op.host as string);
-      // Where it is written already, else the first file that writes the host or the group.
-      const has = holders.filter((f) => inlineVars([f], op).some((v) => v.key === op.key));
-      const targets = first(has.length ? has : holders);
+      const holders = (op.group ? withGroup(op.group) : withHost(op.host as string)).filter(
+        (f) => op.file === undefined || f.path === op.file,
+      );
+      // Where it is written already (the last file counts, as Ansible reads them), else the first
+      // file that writes the host or the group.
+      const target = { host: op.host, group: op.group };
+      const has = holders.filter((f) => inlineVars([f], target).some((v) => v.key === op.key));
+      const targets = has.length ? has.slice(-1) : first(holders);
       if (!targets.length)
-        return fail(`${op.group ?? op.host} is not written in a file of this inventory`);
+        return fail(
+          `${op.group ?? op.host} is not written in ${op.file ?? 'a file of this inventory'}`,
+        );
       return apply(targets, op);
     }
   }
@@ -954,6 +996,8 @@ export interface VarEntry {
   file: string;
   /** Zero-based line. */
   line: number;
+  /** Written on the line of a host range the host is one of. */
+  range?: true;
 }
 
 /** Zero-based line of an offset. The line starts are found once: a large file has many keys. */
@@ -1012,12 +1056,13 @@ function mapVars({ file, lineOf }: VarText, node: unknown): VarEntry[] {
   return out;
 }
 
-/** The host names that ranges stand for, each with the first key that names it. */
-function rangeMembers(names: Iterable<string>): Map<string, string> {
-  const out = new Map<string, string>();
+/** The host names that ranges stand for, each with the keys that name it, in order. */
+function rangeMembers(names: Iterable<string>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   for (const name of names)
     if (name.includes('['))
-      for (const one of expandRange(name) ?? []) if (!out.has(one)) out.set(one, name);
+      for (const one of expandRange(name) ?? [])
+        if (one !== name) out.set(one, [...(out.get(one) ?? []), name]);
   return out;
 }
 
@@ -1025,7 +1070,9 @@ function rangeMembers(names: Iterable<string>): Map<string, string> {
 interface GroupHosts {
   /** Host key as written, to its variables. */
   nodes: Map<string, unknown>;
-  members: Map<string, string>;
+  members: Map<string, string[]>;
+  /** The keys, each with its place in the order written. */
+  order: Map<string, number>;
 }
 
 /**
@@ -1059,6 +1106,13 @@ class ParsedFile {
     return this.read.groups;
   }
 
+  private byHosts?: YamlGroup[];
+  /** The groups that write hosts, as Ansible reads their hosts. */
+  get hostGroups(): YamlGroup[] {
+    this.byHosts ??= this.groups.filter(hostsOf).sort((a, b) => a.hostsTurn - b.hostsTurn);
+    return this.byHosts;
+  }
+
   groupVars(g: YamlGroup): VarEntry[] {
     const { vars } = this.read;
     return mapVars(vars, nodeAt(vars, [...g.path, 'vars']));
@@ -1076,11 +1130,22 @@ class ParsedFile {
         const key = (pair.key as { value?: unknown } | null)?.value;
         if (typeof key === 'string' && !nodes.has(key)) nodes.set(key, pair.value);
       }
-      hosts = { nodes, members: rangeMembers(Object.keys(written)) };
+      const names = Object.keys(written);
+      hosts = {
+        nodes,
+        members: rangeMembers(names),
+        order: new Map(names.map((n, i) => [n, i])),
+      };
       this.hosts.set(g, hosts);
     }
-    const key = Object.hasOwn(written, host) ? host : ranges ? hosts.members.get(host) : undefined;
-    return key === undefined ? [] : mapVars(vars, hosts.nodes.get(key));
+    const { nodes, members, order } = hosts;
+    const keys = [
+      ...(Object.hasOwn(written, host) ? [host] : []),
+      ...((ranges && members.get(host)) || []),
+    ].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    return keys.flatMap((key) =>
+      mapVars(vars, nodes.get(key)).map((v) => (key === host ? v : { ...v, range: true as const })),
+    );
   }
 
   get iniIndex(): IniIndex {
@@ -1147,7 +1212,10 @@ function iniRead(word: string, onHost: boolean): Pick<VarEntry, 'value' | 'raw'>
   return { value: s, raw: word };
 }
 
-/** The variables written in the inventory files themselves for a host or a group. */
+/**
+ * The variables written in the inventory files themselves for a host or a group. Written twice, a
+ * variable is the one Ansible uses: the last it reads (the files in order, a group's parts in order).
+ */
 export function inlineVars(
   files: readonly InventoryFile[],
   /**
@@ -1160,11 +1228,11 @@ export function inlineVars(
   const { host, group, under } = target;
   const ranges = !!target.ranges;
   const out: VarEntry[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const push = (v: VarEntry) => {
-    if (seen.has(v.key)) return;
-    seen.add(v.key);
-    out.push(v);
+    const at = seen.get(v.key);
+    if (at === undefined) seen.set(v.key, out.push(v) - 1);
+    else out[at] = v;
   };
   for (const file of files) {
     const parsed = parsedFile(file);
@@ -1175,11 +1243,14 @@ export function inlineVars(
       } catch {
         continue;
       }
-      for (const g of groups) {
-        if (group && g.name === group) for (const v of parsed.groupVars(g)) push(v);
-        if (host && (!under || g.name === under))
-          for (const v of parsed.hostVars(g, host, ranges)) push(v);
-      }
+      if (group)
+        for (const g of groups
+          .filter((x) => x.name === group)
+          .sort((a, b) => a.varsTurn - b.varsTurn))
+          for (const v of parsed.groupVars(g)) push(v);
+      if (host)
+        for (const g of parsed.hostGroups)
+          if (!under || g.name === under) for (const v of parsed.hostVars(g, host, ranges)) push(v);
     } else if (file.kind === 'ini') {
       const { lines, groupVars, hosts, members } = parsed.iniIndex;
       for (const i of (group && groupVars.get(group)) || []) {
@@ -1207,6 +1278,7 @@ export function inlineVars(
               ...iniRead(word.slice(eq + 1), true),
               file: file.path,
               line: i,
+              ...(l.name === host ? {} : { range: true as const }),
             });
         }
       }

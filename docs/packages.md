@@ -639,7 +639,9 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   right under it, `hostLines` as written, `hostCount` with the groups under it), the hosts with
   the groups they are written under, the variables of each with the file and zero-based line
   (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
-  `hostVars: false` or a list of names leaves other hosts' variables out.
+  `hostVars: false` or a list of names leaves other hosts' variables out. Variables are in the
+  order Ansible reads them: of one name, the last is the one a run uses. `problems` also names
+  variables files that Ansible does not read, or that `fs` did not give.
 - **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
   one whose name matches `password|passwd|secret|token|key` (or has a word such as `pass`, `pwd`, `psk`, `community`) reads "(hidden: the name looks like a
   secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
@@ -649,7 +651,9 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   have it looked into (without it, only the name and `vaulted` count). `deepMaskedValue(value)`
   returns `{ value, changed }`: the value with each secret inside it masked, for a host that
   wants to show the rest.
-- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`)
+- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`;
+  `set_var` and `remove_var` with `file`: the variable's `file` from the model, for the change of
+  one row; without it, the value a run uses is changed)
   and applies them all on the files in memory, or none: `{error}` names the op and why, and
   `choose` lists the files a new group could go to. Comments, order and layout of the files stay.
   It writes nothing.

@@ -207,7 +207,8 @@ The view and the inventory's files stay together:
 - **Sources**, at the top, lists the files the inventory is read from and what each is: YAML or INI
   (static: the hosts are written there), or dynamic (an inventory plugin's configuration, a script:
   the hosts come from elsewhere, so they have no line to open). A folder inventory shows the files
-  Ansible reads from it; as Ansible does, it skips `.ini` and `.cfg` files there.
+  Ansible reads from it, `.ini` files too; as Ansible does, it skips `.cfg` files, notes and
+  backups there (`inventory_ignore_extensions` in `ansible.cfg` changes which).
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
@@ -241,7 +242,11 @@ saved, and the view reads it again.
   also when you type `120` over it: to make it a number, change it in the file. Over a yes or no,
   `no` is false. A host of a range also shows the variables
   written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
-  `host_vars/` for that host.
+  `host_vars/` for that host. A variable written in several places shows once for the inventory
+  files, as the value Ansible reads last, and once for each variables file; the last one listed is
+  what a run uses. **Edit Value…** and **Delete…** change the file of the row you picked.
+- **A variables file Ansible does not read**, such as `group_vars/core.yml` beside a folder
+  `group_vars/core/`, is named at the top of the view; its variables are not listed.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that
   folder, into the inventory file otherwise; when the host or group already has variables in both,
   you are asked. An INI line holds simple values only: a list or a mapping goes to a variables file.
