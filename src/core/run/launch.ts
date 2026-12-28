@@ -5,6 +5,7 @@
 import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { defaultInventory } from '../inventory/origins';
+import { listTerms } from '../scenario/hostPattern';
 import { parseAnsibleValue } from '../yaml/ansible';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
@@ -141,14 +142,14 @@ export function parseInput(
           : [];
         // A device named "core 01" is one name here: nothing cuts it.
         return Array.isArray(v) && names.every((n) => n && !/[,\n]/.test(n))
-          ? { value: names }
+          ? { value: listTerms(names) }
           : { error: 'a JSON list of names, or names separated by commas' };
       }
       const names = hostNames(t);
       // "core 01" is one device or two names: read as two, it ran on the group core.
       const two = names.find((n) => /\s/.test(n));
       return two === undefined
-        ? { value: names }
+        ? { value: listTerms(names) }
         : {
             error: `names separated by commas (one name with a blank in it: ${JSON.stringify([two])})`,
           };

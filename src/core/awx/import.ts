@@ -27,6 +27,7 @@ import { flatPlays, importPlaybook } from '../import/playbook';
 import type { ImportResult } from '../import/result';
 import { cleanVars, isSecret } from '../import/secrets';
 import type { PlaybookForm } from '../import/source';
+import { patternTerms } from '../scenario/hostPattern';
 import { edgeKey, idleEdges, type Result, runsMore } from './convergence';
 import type { SurveyQuestion, WorkflowNodeSource, WorkflowSource } from './workflow';
 
@@ -152,7 +153,7 @@ class Importer {
         ...(src.limit
           ? {
               default: /^[\w.-]+([,:][\w.-]+)*$/.test(src.limit)
-                ? src.limit.split(/[,:]/)
+                ? patternTerms(src.limit)
                 : // "web db" is two names to AWX; kept as one item it would be one device.
                   !src.limit.includes(',') && /\s/.test(src.limit)
                   ? patternWords(src.limit)

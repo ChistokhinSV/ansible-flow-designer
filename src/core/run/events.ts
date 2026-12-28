@@ -800,6 +800,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       return;
     }
     if (e.event !== 'result' || !e.host) return;
+    // A meta task is for the play: its one skipped result names whichever host is first, also the
+    // localhost that only keeps a role step's play going (R1T8-4).
+    if (e.status === 'skipped' && /(^|\.)meta$/.test(e.action ?? '')) return;
     clock(e.ts);
     alive(e.host);
     if (!outcomePlay) note(e, e.host);
@@ -971,6 +974,16 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           .filter(([, h]) => h.size)
           .map(([k, h]) => [k, [...h].sort()]),
       );
+    // R1T8-4: the flow has an outcome play and the run ended without it: a play lost every host as
+    // unreachable, whatever the other hosts still had before them. A segment that carries its hosts
+    // to the next one leaves that play to the last.
+    const cutOff =
+      !partial &&
+      finished &&
+      !sawOutcome &&
+      gone.size > 0 &&
+      !playName.endsWith(': carry host sets') &&
+      Object.values(routes).some((r) => r.fails !== undefined);
     const sorted = (from: RunSummary['nodes']) => {
       const byNode: RunSummary['nodes'] = {};
       for (const [node, ports] of Object.entries(from))
@@ -989,7 +1002,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       stoppedEarly:
         !partial &&
         !sawOutcome &&
-        (done.length > 0 || (gone.size > 0 && [...hosts].some((h) => !gone.has(h)))),
+        (done.length > 0 || cutOff || (gone.size > 0 && [...hosts].some((h) => !gone.has(h)))),
       timings: Object.fromEntries(Object.entries(timings).map(([k, t]) => [k, { ...t }])),
       ...(Object.keys(waited).length ? { waited: { ...waited } } : {}),
       problems: Object.fromEntries(

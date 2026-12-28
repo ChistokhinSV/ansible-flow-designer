@@ -1,0 +1,297 @@
+// Round 1 of the truth tests (T8): what the generated code does where Ansible loses hosts. Host
+// patterns behind a comma (R1T8-1), a failed include (R1T8-2), a step that loses all its hosts
+// (R1T8-4), a failing handler (R1T8-5), end_host in a role (R1T8-11), group names (R1T8-12).
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { playNode, playNodes } from '../../../src/core/awx/events';
+import { optionA } from '../../../src/core/engine/optionA';
+import type { Edge, FlowDocument, FlowNode } from '../../../src/core/flow/types';
+import { validateFlow } from '../../../src/core/flow/validate';
+import { summarizeRun } from '../../../src/core/run/events';
+import { parseInput } from '../../../src/core/run/launch';
+import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
+import { isGenerated } from '../../../src/core/run/work';
+import { matchHosts } from '../../../src/core/scenario/hostPattern';
+
+type Task = Record<string, unknown> & { name?: string; block?: Task[]; rescue?: Task[] };
+interface Play {
+  name: string;
+  hosts: string | string[];
+  tasks: Task[];
+}
+
+const id = (n: number) => `01KZ00000000000000000000${String(n).padStart(2, '0')}`;
+const module = { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } };
+const role = { kind: 'role', ref: 'verify' };
+const playbook = { kind: 'playbook', ref: 'playbooks/verify.yml' };
+
+/** A flow of tasks: `steps` name each task's binding, `wires` read `from.port>to`. */
+function flow(
+  steps: Record<string, Partial<FlowNode> | typeof module | typeof role>,
+  wires: string[],
+): FlowDocument {
+  const nodes = [
+    { key: 'start', type: 'start' },
+    ...Object.entries(steps).map(([key, s]) => ({
+      key,
+      type: 'task',
+      status: 'implemented',
+      ...structuredClone('kind' in s ? { impl: s } : s),
+    })),
+    { key: 'done', type: 'end', outcome: 'success' },
+    { key: 'failed', type: 'end', outcome: 'failed' },
+  ].map((n, i) => ({ id: id(i), title: n.key, ...n })) as FlowNode[];
+  const of = (key: string) => nodes.find((n) => n.key === key)?.id as string;
+  const edges = wires.map((w, i) => {
+    const [, from = '', port = '', to = ''] = /^(.+)\.(.+)>(.+)$/.exec(w) ?? [];
+    return {
+      id: id(50 + i),
+      from: { node: of(from), port },
+      to: { node: of(to), port: 'in' },
+    };
+  }) as Edge[];
+  return {
+    schema_version: 2,
+    flow: {
+      id: id(99),
+      key: 'edge',
+      name: 'edge',
+      version: 1,
+      inputs: { devices: { type: 'host_list', required: true, targets: true } },
+    },
+    nodes,
+    edges,
+  } as FlowDocument;
+}
+
+function build(doc: FlowDocument) {
+  const r = optionA.generate(doc, { source: 'edge.flow.yaml' });
+  expect(r.ok, JSON.stringify(r.findings)).toBe(true);
+  const plays = r.files.flatMap((f) => parse(f.text) as Play[]);
+  return { ...r, plays, play: (name: string) => plays.find((p) => p.name === name) as Play };
+}
+const names = (tasks: Task[] | undefined) => (tasks ?? []).map((t) => t.name);
+
+/** change, then verify (`step`), and a rollback for the failures of both. */
+const changed = (step: Partial<FlowNode> | typeof role) =>
+  flow({ change: module, verify: step, rollback: module }, [
+    'start.ok_hosts>change',
+    'change.ok_hosts>verify',
+    'change.failed_hosts>rollback',
+    'verify.ok_hosts>done',
+    'verify.failed_hosts>rollback',
+    'rollback.ok_hosts>failed',
+    'rollback.failed_hosts>failed',
+  ]);
+
+describe('host patterns (R1T8-1)', () => {
+  const START = "{{ devices if devices is string else devices | join(',') }}";
+  const steps = (o: Partial<FlowNode>) =>
+    flow(
+      { precheck: { impl: module, ...o } as Partial<FlowNode>, repair: module, upgrade: module },
+      [
+        'start.ok_hosts>precheck',
+        'precheck.ok_hosts>upgrade',
+        'precheck.failed_hosts>repair',
+        'repair.ok_hosts>upgrade',
+        'repair.failed_hosts>failed',
+        'upgrade.ok_hosts>done',
+        'upgrade.failed_hosts>failed',
+      ],
+    );
+
+  it('the start pattern is never joined to a group: behind a comma Ansible reads no colon', () => {
+    expect(build(steps({ disabled: true })).play('[upgrade] upgrade').hosts).toBe(START);
+    expect(build(steps({})).play('[upgrade] upgrade').hosts).toBe(
+      'flow_precheck_ok_hosts:flow_repair_ok_hosts',
+    );
+  });
+
+  it('reads a pattern as Ansible splits it', () => {
+    const inv = { hosts: ['h1', 'h2', '2001:db8::1'], groups: { web: ['h1', 'h2'] } };
+    expect(matchHosts('h1,h2:web', inv)).toEqual(['h1']);
+    expect(matchHosts('web:!h2', inv)).toEqual(['h1']);
+    expect(matchHosts('2001:db8::1', inv)).toEqual(['2001:db8::1']);
+  });
+
+  it('splits an entry of a host list, so its exclusion holds beside other entries', () => {
+    expect(parseInput('host_list', 'web:!h2, db')).toEqual({ value: ['web', '!h2', 'db'] });
+    expect(parseInput('host_list', '["web:!h2", "2001:db8::1"]')).toEqual({
+      value: ['web', '!h2', '2001:db8::1'],
+    });
+    expect(parseInput('host_list', 'web[0:2], db')).toEqual({ value: ['web[0:2]', 'db'] });
+    expect(parseInput('host_list', 'web:!h2')).toEqual({ value: ['web:!h2'] });
+  });
+});
+
+describe('role and task file steps', () => {
+  const files = { kind: 'module', ref: 'ansible.builtin.include_tasks', params: { file: 'a.yml' } };
+
+  it.each([
+    ['a role', role],
+    ['a task file', files],
+  ])('%s: its handlers run and its failures are taken back inside the step', (_, impl) => {
+    const play = build(changed(impl)).play('[verify] verify');
+    const [block] = play.tasks.filter((t) => t.block);
+    // R1T8-5: before the host takes ok_hosts, inside the block whose rescue routes a failure.
+    const order = names(block?.block);
+    expect(order[1]).toBe('[verify] run the handlers it notified');
+    expect(order[2]).toMatch(/^\[verify\] route ok_hosts/);
+    // R1T8-2: after the failure is kept, and only while every host out of the play failed here.
+    const last = block?.rescue?.at(-1);
+    expect(last?.['ansible.builtin.meta']).toBe('clear_host_errors');
+    expect(last?.when).toContain("reject('equalto', 'verify') | list | length == 0");
+    expect(names(block?.rescue).at(-2)).toBe('[verify] keep the failure');
+    // The run view shows none of the generator's own tasks as the step's work.
+    const own = play.tasks.flatMap((t) => [...(t.block ?? [t]), ...(t.rescue ?? [])]);
+    expect(names(own).filter((n) => n && !isGenerated(n))).toEqual([block?.block?.[0]?.name]);
+  });
+
+  it('a module step stays as it was', () => {
+    const { files: out } = build(changed(module as never));
+    expect(out[0]?.text).not.toMatch(/clear_host_errors|flush_handlers|localhost|_ended/);
+  });
+
+  it('localhost keeps the play from losing every host while others wait (R1T8-4)', () => {
+    const play = build(changed(role)).play('[verify] verify');
+    expect(play.hosts).toEqual(['flow_change_ok_hosts', 'localhost']);
+    expect(play.tasks[0]).toMatchObject({
+      'ansible.builtin.meta': 'end_host',
+      when: "inventory_hostname == 'localhost' and 'localhost' not in ((groups['flow_change_ok_hosts'] | default([])))",
+    });
+    // Nobody waits, or batches it would change the size of.
+    const line = flow({ change: module, verify: role }, [
+      'start.ok_hosts>change',
+      'change.ok_hosts>verify',
+      'change.failed_hosts>failed',
+      'verify.ok_hosts>done',
+      'verify.failed_hosts>failed',
+    ]);
+    expect(build(line).play('[verify] verify').hosts).toBe('flow_change_ok_hosts');
+    const serial = changed({ impl: role, settings: { serial: 1 } } as Partial<FlowNode>);
+    expect(build(serial).play('[verify] verify').hosts).toBe('flow_change_ok_hosts');
+  });
+
+  it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
+    const ends = (doc: FlowDocument) =>
+      validateFlow(doc).findings.filter((f) => f.code === 'step-can-end-run');
+    expect(ends(changed(playbook as never))).toHaveLength(1);
+    expect(
+      ends(changed({ impl: role, settings: { serial: 1 } } as Partial<FlowNode>)),
+    ).toHaveLength(1);
+    expect(ends(changed(role))).toEqual([]);
+    expect(ends(flow({ verify: playbook as never }, ['start.ok_hosts>verify']))).toEqual([]);
+  });
+
+  it('a host the role ends itself fails by name, unless no step follows (R1T8-11)', () => {
+    const doc = flow({ change: role, verify: module }, [
+      'start.ok_hosts>change',
+      'change.ok_hosts>verify',
+      'change.failed_hosts>failed',
+      'verify.ok_hosts>done',
+      'verify.failed_hosts>failed',
+    ]);
+    const { play, routes } = build(doc);
+    expect(play('[change] change: hosts its code ended').tasks.at(-1)).toMatchObject({
+      'ansible.builtin.group_by': { key: 'flow_change_ended' },
+    });
+    // AWX's events name a play and no node.
+    expect(playNode(playNodes(doc), '[change] change: hosts its code ended')).toBe(
+      doc.nodes.find((n) => n.key === 'change')?.id,
+    );
+    expect(routes.flow_change_ended).toMatchObject({ port: 'ended' });
+    expect(names(play('[edge] Outcome').tasks)).toContain('[change] ended by its own code');
+    const last = build(changed(role)).play('[verify] verify: hosts its code ended');
+    expect(last.tasks.at(-1)).toMatchObject({
+      'ansible.builtin.group_by': { key: 'flow_verify_ok_hosts' },
+    });
+  });
+});
+
+describe('what a run says of such hosts', () => {
+  const log = (events: Record<string, unknown>[]) =>
+    events.map((e, i) => JSON.stringify({ ts: i, ...e })).join('\n');
+  const doc = changed(playbook as never);
+  const { routes } = build(doc);
+  const node = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
+  const play = (key: string) => ({ event: 'play', name: `[${key}] ${key}`, node: node(key) });
+  const routed = (host: string, key: string, port: string) => ({
+    event: 'result',
+    status: 'ok',
+    host,
+    node: node(key),
+    task: `[${key}] route ${port}`,
+    action: 'ansible.builtin.group_by',
+    group: `flow_${key}_${port}`,
+  });
+
+  it('a run cut off by its last hosts: the others stopped before their rollback', () => {
+    const s = summarizeRun(
+      log([
+        play('change'),
+        routed('h1', 'change', 'failed_hosts'),
+        routed('h2', 'change', 'ok_hosts'),
+        play('verify'),
+        { event: 'result', status: 'unreachable', host: 'h2', task: 'ping', node: node('verify') },
+        { event: 'stats' },
+      ]),
+      routes,
+    );
+    expect(s.stoppedEarly).toBe(true);
+    const h1 = hostOutcomes(doc, s).find((h) => h.name === 'h1');
+    expect(h1 && outcomeText(h1)).toBe('stopped before rollback');
+    expect(h1?.ok).toBe(false);
+  });
+
+  it('the localhost that only keeps a play going is no host of the run', () => {
+    const s = summarizeRun(
+      log([
+        play('verify'),
+        {
+          event: 'result',
+          status: 'skipped',
+          host: 'localhost',
+          node: node('verify'),
+          task: '[verify] its failed hosts go on by their port',
+          action: 'ansible.builtin.meta',
+        },
+        { event: 'stats' },
+      ]),
+      routes,
+    );
+    expect(s.hosts).toEqual([]);
+  });
+});
+
+describe('group names (R1T8-12)', () => {
+  const keys = (a: string, b: string) => {
+    const doc = flow(
+      {
+        [a]: {
+          impl: module,
+          settings: { inventory_target: 'ctl', timeout: '9s' },
+          ports: ['timeout'],
+        },
+        [b]: { impl: module, settings: { timeout: '9s' }, ports: ['timeout'] },
+      } as never,
+      [`start.ok_hosts>${a}`, `${a}.ok_hosts>${b}`, `${b}.ok_hosts>done`],
+    );
+    return { doc, ...build(doc) };
+  };
+
+  it('two steps never fill one group', () => {
+    const { doc, files } = keys('x', 'x-target');
+    const text = files[0]?.text ?? '';
+    // `x` marks its target's timeouts in the name `x-target` gave its own timeout port.
+    expect(text).not.toMatch(/\bflow_x_target_timeout\b/);
+    const own = new Set(
+      text.match(/flow_x_target_[0-9a-f]{6}_timeout|flow_x_[0-9a-f]{6}_target_timeout/g),
+    );
+    expect(own.size).toBe(2);
+    expect(optionA.generate(doc, { source: 'edge.flow.yaml' }).files[0]?.text).toBe(text);
+  });
+
+  it('other names stay as they are', () => {
+    expect(keys('x', 'y').files[0]?.text).not.toMatch(/flow_[xy]_[0-9a-f]{6}_/);
+  });
+});

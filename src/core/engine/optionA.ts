@@ -16,11 +16,13 @@ import {
   outputVar,
   registerName,
 } from '../flow/dataNames';
+import { enclosing } from '../flow/dataRefs';
 import { portAccepted } from '../flow/decisions';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr, conditionMayBeText } from '../flow/jinja';
 import { FlowPaths } from '../flow/joins';
+import { isIncludeTasks, othersWait, runsHiddenTasks } from '../flow/lastHosts';
 import { localFileOf } from '../flow/localFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
 import { notifiersOf, reportsChange } from '../flow/notify';
@@ -35,7 +37,6 @@ import { plainText } from '../view/markdown';
 import {
   bindingTask,
   inputVars,
-  isIncludeTasks,
   jinjaValue,
   runOnceFailure,
   runsOnce,
@@ -151,6 +152,8 @@ class Generator {
   private readonly reads = new Map<Ulid, Set<string>>();
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
+  /** R1T8-12: group names two steps would share: each then takes a name of its own. */
+  private readonly clashes: Set<string>;
   /** Steps whose work depends on which host comes first; empty: the code keeps no order. */
   private readonly ordered: ReadonlySet<Ulid>;
 
@@ -164,6 +167,7 @@ class Generator {
     this.model = buildModel(doc);
     this.overrides = effectiveTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
+    this.clashes = this.sharedNames();
     this.ordered = opts.stubAll ? new Set() : this.orderedSteps();
   }
 
@@ -190,10 +194,18 @@ class Generator {
    * A play's hosts: without those of a run an end stopped (AFD-460), and for a step that needs it
    * in the run's order. The groups stay in the pattern beside the order, and the last term keeps
    * only their hosts, so the play has the same hosts whatever ORDER_GROUP holds. `not`: those that
-   * wait at an approval this step must not overtake.
+   * wait at an approval this step must not overtake. `keep`: localhost is in the play too, never
+   * beside the order, whose last term would take it out again.
    */
-  private pattern(hosts: string, node?: Ulid, not: readonly string[] = []): Out {
-    const terms = [...(this.orderedTerms(hosts, node) ?? [hosts]), ...not];
+  private pattern(
+    hosts: string,
+    { node, not = [], keep = false }: { node?: Ulid; not?: readonly string[]; keep?: boolean } = {},
+  ): Out {
+    const terms = [
+      ...(this.orderedTerms(hosts, node) ?? [hosts]),
+      ...(keep ? [KEEPER] : []),
+      ...not,
+    ];
     if (this.stops) terms.push(`!${STOP_GROUP}`);
     return terms.length > 1 ? flow(terms) : hosts;
   }
@@ -698,7 +710,40 @@ class Generator {
   }
 
   private group(path: string[], key: string, port: string): string {
-    return `flow_${[...path, key].map(groupPart).join('__')}_${groupPart(port)}`;
+    const step = `flow_${[...path, key].map(groupPart).join('__')}`;
+    const name = `${step}_${groupPart(port)}`;
+    // The port stays last: the debugger reads it there.
+    return this.clashes?.has(name)
+      ? `${step}_${checksum([...path, key].join('/')).slice(-6)}_${groupPart(port)}`
+      : name;
+  }
+
+  /**
+   * R1T8-12: `-` and `_` are one character in a group name, so step `x` (its `target_timeout`) and
+   * step `x-target` (its `timeout`) would fill one group, and each host of it take both ways.
+   */
+  private sharedNames(): Set<string> {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const { node, level } of this.model.nodes.values()) {
+      const path = enclosing(this.model, level)
+        .reverse()
+        .map((n) => n.key);
+      const settings = node.settings ?? {};
+      const parts = new Set(portsFor(node).flatMap((p) => (p.direction === 'out' ? p.name : [])));
+      if (this.overrides.has(node.id))
+        for (const p of ['arriving', 'target_done', 'target_failed', 'target_timeout'])
+          parts.add(p);
+      if (node.type === 'approval') parts.add('waiting').add('held');
+      if (node.type === 'decision') parts.add('condition_error');
+      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended');
+      if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
+      for (const part of parts) {
+        const name = this.group(path, node.key, part);
+        (seen.has(name) ? twice : seen).add(name);
+      }
+    }
+    return twice;
   }
 
   /**
@@ -773,7 +818,11 @@ class Generator {
     }
     if (ctx.parent && ctx.parent.node.subflow?.boundary?.in === node.id) out.push(ctx.entry);
     this.readsOf(ctx, node.id, out);
-    return [...new Set(out)];
+    // R1T8-1: the hosts of every group came from the start pattern, so it alone names them all. It
+    // cannot be joined to a group: Ansible splits text with a comma on commas only (`h1,h2:group`
+    // loses h2), and a pattern of only exclusions stops meaning "all but".
+    const start = out.find((h) => h.startsWith('{{'));
+    return start ? [start] : [...new Set(out)];
   }
 
   // ---- levels ----------------------------------------------------------------------------------
@@ -843,17 +892,108 @@ class Generator {
         this.stopAfter(file.chunks, ctx, node, edges);
         continue;
       }
-      const play = this.play(ctx, node, hosts, edges);
+      const keep = this.keeps(node, hosts);
+      const at = { node: node.id, not: this.held(ctx, node), keep };
+      const play = this.play(ctx, node, hosts, edges, keep);
+      play.tasks = [...this.keeping(node, hosts, keep), ...(play.tasks as Out[])];
+      const left = this.endedPlay(ctx, node, hosts, keep, [this.endedTasks(ctx, node, edges)]);
       file.chunks.push({
         node: node.id,
-        lines: writeBlock(
-          [{ ...play, hosts: this.pattern(play.hosts as string, node.id, this.held(ctx, node)) }],
-          0,
-        ),
+        lines: [
+          ...writeBlock([{ ...play, hosts: this.pattern(play.hosts as string, at) }], 0),
+          ...(left ? ['', ...writeBlock([left], 0)] : []),
+        ],
       });
       this.stopAfter(file.chunks, ctx, node, edges);
     }
     return true;
+  }
+
+  /** Whether the step runs a role or a task file for real (not as a stub). */
+  private hidden(node: FlowNode): boolean {
+    return !this.opts.stubAll && runsHiddenTasks(node.impl);
+  }
+
+  /**
+   * R1T8-4: whether localhost joins the step's play so that it never loses every host (`keeper`):
+   * where other hosts wait for a later step. Not with batches, whose size it would change, nor
+   * with max_fail_percentage, which counts the play's hosts and means the run to stop.
+   */
+  private keeps(node: FlowNode, hosts: string[]): boolean {
+    return (
+      this.hidden(node) &&
+      // Nor for a step that runs once or reads the play's hosts (and all batches).
+      !hostOrderMatters(node) &&
+      node.settings?.max_fail_percentage === undefined &&
+      // On the start pattern every host of the run is in the play: nobody waits elsewhere.
+      !hosts.some((h) => h.startsWith('{{')) &&
+      othersWait(this.model, node.id)
+    );
+  }
+
+  private keeping(node: FlowNode, hosts: string[], keep: boolean): Out[] {
+    const here = hosts.flatMap((h) => h.split(':')).map((g) => `(groups['${g}'] | default([]))`);
+    return keep ? [keeper(node, here.join(' + '))] : [];
+  }
+
+  /**
+   * R1T8-11: the hosts a role or task file ended itself (`meta: end_host`, end_play, end_batch)
+   * took no port: they stop in the outcome play, by name. Where no step follows there is nothing
+   * they miss, and they go on to the end. `arrived`: in a rolling play, who came to the step.
+   */
+  private endedTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[], arrived?: string): Out[] {
+    if (!this.hidden(node)) return [];
+    const next = edges.find((e) => e.from.node === node.id && e.from.port === 'ok_hosts');
+    const last = next ? this.model.nodes.get(next.to.node)?.node.type === 'end' : !ctx.parent;
+    const { always, ...ports } = this.routedPorts(node);
+    const taken = [...new Set(Object.values(ports))].map((g) => `groups['${g}'] | default([])`);
+    // Not in ansible_play_hosts: an unreachable host (`goOnLate` lets it into the play again).
+    const when = allOf(
+      arrived,
+      'inventory_hostname in ansible_play_hosts',
+      `inventory_hostname not in (${taken.join(' + ')})`,
+    );
+    let group = this.target(ctx, node, 'ok_hosts');
+    if (!last) {
+      group = this.group(ctx.path, node.key, 'ended');
+      this.routes[group] = { node: node.id, port: 'ended' };
+      this.outcome.push({
+        order: this.order,
+        groups: [group],
+        name: `[${node.key}] ended by its own code`,
+        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch), so no later step ran for it`,
+      });
+    }
+    return [
+      ...(always ? [{ ...route(node, 'always', always), when }] : []),
+      { ...route(node, last ? 'ok_hosts' : 'ended', group), when },
+    ];
+  }
+
+  /** The play behind a step (or a rolling subflow) for the hosts its code ended. */
+  private endedPlay(
+    ctx: LevelCtx,
+    node: FlowNode,
+    hosts: string[],
+    keep: boolean,
+    tasks: Out[][],
+  ): OutMap | undefined {
+    const all = tasks.flat();
+    if (!all.length) return undefined;
+    // Not behind a rolling subflow, whose steps each say theirs in the play itself.
+    if (!node.subflow?.nodes?.length)
+      all.unshift(
+        goOnLate(node, [...ctx.path, node.key].join('/')),
+        ...this.keeping(node, hosts, keep),
+      );
+    return {
+      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: hosts its code ended`,
+      hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node), keep }),
+      gather_facts: false,
+      tags: flow([`node_${node.id}`]),
+      vars: { flow_node_id: node.id },
+      tasks: all,
+    };
   }
 
   private stopAfter(chunks: Chunk[], ctx: LevelCtx, node: FlowNode, edges: Edge[]): void {
@@ -937,6 +1077,7 @@ class Generator {
       return false;
     }
     const blocks: Out[] = [];
+    const ended: Out[][] = [];
     this.rollingSub = sub.id;
     for (const node of order) {
       this.order++;
@@ -960,6 +1101,9 @@ class Generator {
       for (const t of this.noteLines(node.id)) blocks.push(comment(t));
       // Every host of the play enters at the entry; the others arrive through their groups.
       const groups = hosts.filter((h) => h !== ctx.entry);
+      const arrived = hosts.includes(ctx.entry)
+        ? undefined
+        : `inventory_hostname in (${groups.map((g) => `groups['${g}'] | default([])`).join(' + ')})`;
       blocks.push({
         name: play.name,
         block: play.tasks,
@@ -968,13 +1112,17 @@ class Generator {
         become_user: play.become_user,
         tags: play.tags,
         when: allOf(
-          hosts.includes(ctx.entry)
-            ? undefined
-            : `inventory_hostname in (${groups.map((g) => `groups['${g}'] | default([])`).join(' + ')})`,
+          arrived,
           // AFD-460: the play's hosts were fixed when it started: each step asks again.
           this.stops ? GOING : undefined,
         ),
       });
+      ended.push(
+        this.endedTasks(ctx, node, edges, arrived).map((t) => ({
+          ...(t as OutMap),
+          vars: { flow_node_id: node.id },
+        })),
+      );
       for (const { end, group, mark, task } of this.stopTasks(ctx, node, edges)) {
         blocks.push({
           ...mark,
@@ -991,6 +1139,7 @@ class Generator {
       }
     }
     this.rollingSub = undefined;
+    const left = this.endedPlay(ctx, sub, [ctx.entry], false, ended);
     this.files.push({
       ctx,
       chunks: [
@@ -1000,13 +1149,14 @@ class Generator {
             [
               {
                 name: `[${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: rolling, ${batch} at a time`,
-                hosts: this.pattern(ctx.entry, sub.id, this.held(ctx, sub)),
+                hosts: this.pattern(ctx.entry, { node: sub.id, not: this.held(ctx, sub) }),
                 gather_facts: false,
                 serial: batch,
                 tags: flow([`node_${sub.id}`]),
                 vars: { flow_node_id: sub.id },
                 tasks: blocks,
               },
+              ...(left ? [left] : []),
             ],
             0,
           ),
@@ -1092,7 +1242,7 @@ class Generator {
     const plays: Out[] = [
       {
         name: `${title}: arriving hosts`,
-        hosts: this.pattern(hosts.join(':'), undefined, this.held(ctx, node)),
+        hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
         gather_facts: false,
         tags: flow([tag]),
         vars: { flow_node_id: node.id },
@@ -1146,7 +1296,10 @@ class Generator {
       }
       const timeout = timeoutValue(settings.timeout);
       const reg = registerName(node, impl);
-      const extra: Out[] = [];
+      const hidden = this.hidden(node);
+      // R1T8-4: the arriving hosts wait for the result, also when the target loses every host.
+      const keep = hidden && settings.serial === undefined && target !== KEEPER;
+      const extra: Out[] = hidden ? [handlersNow(node)] : [];
       let body: OutMap;
       if (impl && kind !== 'todo') {
         body = bindingTask(node, impl, timeout);
@@ -1181,7 +1334,7 @@ class Generator {
         : '(ansible_failed_result.timedout | default(false))';
       plays.push({
         name: title,
-        hosts: target,
+        hosts: keep ? flow([target, KEEPER]) : target,
         gather_facts: false,
         serial: settings.serial,
         ...this.privilege(node),
@@ -1189,6 +1342,17 @@ class Generator {
         vars,
         tasks: [
           guard,
+          ...(keep
+            ? [
+                {
+                  ...keeper(
+                    node,
+                    "query('ansible.builtin.inventory_hostnames', afd_target_pattern)",
+                  ),
+                  vars: { afd_target_pattern: target },
+                },
+              ]
+            : []),
           ...this.recordInputs(node),
           {
             block: [body, ...extra, ...this.captures(node), finished],
@@ -1206,6 +1370,7 @@ class Generator {
                 [...ctx.path, node.key].join('/'),
                 kind !== 'todo' && sharesRunOnceFailure(impl) ? reg : undefined,
               ),
+              ...(hidden ? [goOn(node, [...ctx.path, node.key].join('/'), keep)] : []),
             ],
           },
         ],
@@ -1428,7 +1593,7 @@ class Generator {
           },
           {
             name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
-            hosts: this.pattern(pattern, undefined, not),
+            hosts: this.pattern(pattern, { not }),
             gather_facts: false,
             tags: flow([tag]),
             tasks: [
@@ -1442,7 +1607,13 @@ class Generator {
     ];
   }
 
-  private play(ctx: LevelCtx, node: FlowNode, hosts: string[], edges: Edge[]): OutMap {
+  private play(
+    ctx: LevelCtx,
+    node: FlowNode,
+    hosts: string[],
+    edges: Edge[],
+    keep = false,
+  ): OutMap {
     const tag = `node_${node.id}`;
     const vars: OutMap = {
       flow_node_id: node.id,
@@ -1490,7 +1661,7 @@ class Generator {
         tasks = this.joinTasks(ctx, node, edges);
         break;
       default:
-        tasks = this.taskTasks(ctx, node);
+        tasks = this.taskTasks(ctx, node, keep);
     }
     this.record(ctx, node, hosts, edges);
     return {
@@ -1565,7 +1736,7 @@ class Generator {
     return task ? [task] : [];
   }
 
-  private taskTasks(ctx: LevelCtx, node: FlowNode): Out[] {
+  private taskTasks(ctx: LevelCtx, node: FlowNode, keep = false): Out[] {
     const enabled = new Set(portsFor(node).map((p) => p.name));
     const impl = node.impl?.ref ? node.impl : undefined;
     const kind =
@@ -1579,7 +1750,8 @@ class Generator {
     const on = (port: string) => this.target(ctx, node, port);
 
     let body: OutMap;
-    const extra: Out[] = [];
+    const hidden = this.hidden(node);
+    const extra: Out[] = hidden ? [handlersNow(node)] : [];
     const runOnce = kind !== 'todo' && sharesRunOnceFailure(impl);
     if (kind !== 'todo' && impl) {
       body = bindingTask(node, impl, timeout);
@@ -1661,6 +1833,7 @@ class Generator {
       ...counted,
       choose(node, failChoices, { group: on('failed_hosts'), port: 'failed_hosts' }),
       failureRecord(node, [...ctx.path, node.key].join('/'), runOnce ? reg : undefined),
+      ...(hidden ? [goOn(node, [...ctx.path, node.key].join('/'), keep)] : []),
     ];
     const countUnreachable: Out[] =
       failedHere && unreachableHere
@@ -2254,6 +2427,57 @@ function failureRecord(node: FlowNode, keyPath: string, shared?: string): OutMap
     },
     ignore_errors: true,
   };
+}
+
+/** The host that keeps a play from losing all of its hosts: Ansible always has it. */
+const KEEPER = 'localhost';
+
+/**
+ * R1T8-4: Ansible ends the run when every host of a play is lost, and an unreachable host takes no
+ * rescue. localhost is in the play and leaves it before the step's work, so it takes part in
+ * nothing, and the play still has not lost all its hosts. `here`: the step's own hosts, one of
+ * which it may be.
+ */
+function keeper(node: FlowNode, here: string): OutMap {
+  return {
+    name: `[${node.key}] the run goes on when the step loses all its hosts`,
+    'ansible.builtin.meta': 'end_host',
+    when: `inventory_hostname == '${KEEPER}' and '${KEEPER}' not in (${here})`,
+  };
+}
+
+/** R1T8-5: handlers run at a play's end otherwise, when the host has long taken ok_hosts. */
+function handlersNow(node: FlowNode): OutMap {
+  return {
+    name: `[${node.key}] run the handlers it notified`,
+    'ansible.builtin.meta': 'flush_handlers',
+  };
+}
+
+/**
+ * R1T8-2: after a failed include (or a failure any_errors_fatal shares) Ansible runs the rescue
+ * and still keeps the host out of every later play, so its fail port led nowhere. This takes that
+ * back, for the hosts of this play at once: not while one of them is unreachable, whose tasks
+ * would go on where the connection was lost.
+ */
+function goOn(node: FlowNode, keyPath: string, keep = false): OutMap {
+  return {
+    name: `[${node.key}] its failed hosts go on by their port`,
+    'ansible.builtin.meta': 'clear_host_errors',
+    when: `${gone(keep)} | reject('equalto', '${keyPath}') | list | length == 0`,
+  };
+}
+
+/** The step each host failed at that is out of the play; the keeper left it without a failure. */
+const gone = (keep: boolean) =>
+  `ansible_play_hosts_all | difference(ansible_play_hosts${keep ? ` + ['${KEEPER}']` : ''}) | map('extract', hostvars) | map(attribute='afd_failed_node', default='')`;
+
+/**
+ * The same in the play behind the step, for hosts `goOn` left out because another one was
+ * unreachable: here no work is left for that one, and it is in no group a later play runs on.
+ */
+function goOnLate(node: FlowNode, keyPath: string): OutMap {
+  return { ...goOn(node, keyPath), when: `'${keyPath}' in (${gone(false)} | list)` };
 }
 
 function route(node: FlowNode, port: string, group: string): OutMap {

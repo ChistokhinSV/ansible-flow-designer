@@ -11,6 +11,7 @@
 // - registered and set variables become outputs, and the steps that read them get inputs.
 // A failure nothing handles stays open: Ansible stops that host there too. Secrets are imported by
 // name only.
+
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { groupPart, registerName, registersResult } from '../flow/dataNames';
@@ -29,6 +30,7 @@ import type {
 } from '../flow/types';
 import { bareParams, MAGIC_VARS } from '../flow/validate';
 import { walkNodes } from '../flow/walk';
+import { patternTerms } from '../scenario/hostPattern';
 import { shortName } from './builtins';
 import { fromRoot, localize, readsPlaybookDir } from './paths';
 import { basename, dirname } from './read';
@@ -208,7 +210,7 @@ class PlaybookImporter {
         required: true,
         targets: true,
         ...(this.hosts && /^[\w.-]+([,:][\w.-]+)*$/.test(this.hosts)
-          ? { default: this.hosts.split(/[,:]/) }
+          ? { default: patternTerms(this.hosts) }
           : {}),
       },
       ...this.inputs,

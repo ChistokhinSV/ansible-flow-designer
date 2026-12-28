@@ -270,4 +270,10 @@ they fail the run (or the enclosing subflow's `unreachable` port, when it has on
 not count this, since nearly every step would be listed; enable `unreachable` on the steps where
 you want to handle it.
 
+Ansible ends a run when a play loses every host it has. A role or task file step keeps the run going
+for the hosts of other branches: `localhost` is in its play and leaves before the work, so you see
+it in the output and in `ansible_play_hosts_all`. With a `--limit` that leaves `localhost` out, with
+batches, and for a playbook step this is not possible: the run fails there, the hosts it never got
+to are shown as stopped, and Problems says so beforehand (`step-can-end-run`).
+
 See also: [control flow](control-flow.md), [problem codes](../reference/problems.md).

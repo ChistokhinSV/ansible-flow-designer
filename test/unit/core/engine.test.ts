@@ -60,8 +60,11 @@ describe('plays', () => {
       const levels = [doc.nodes, ...doc.nodes.map((n) => n.subflow?.nodes ?? [])];
       for (const node of levels.flat()) {
         if (node.type === 'start' || node.type === 'end') continue;
-        const mine = plays.filter((p) =>
-          (p.tags as string[] | undefined)?.includes(`node_${node.id}`),
+        // A step that runs a role has one more behind it, for the hosts the role ended itself.
+        const mine = plays.filter(
+          (p) =>
+            (p.tags as string[] | undefined)?.includes(`node_${node.id}`) &&
+            !String(p.name).endsWith(': hosts its code ended'),
         );
         // A node with an inventory_target (AFD-14) has three: arriving hosts, the work, route.
         const override = !!node.settings?.inventory_target && !node.subflow?.nodes?.length;
@@ -98,6 +101,7 @@ describe('plays', () => {
       '[precheck] Pre-checks',
       '[backup-config] Backup config',
       '[push-baseline] Push baseline',
+      '[push-baseline] Push baseline: hosts its code ended',
       '[validate] Validate',
       '[rollback] Rollback',
       '[edge-baseline] Outcome',
@@ -106,7 +110,7 @@ describe('plays', () => {
     expect(plays[0]?.hosts).toBe(
       "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}",
     );
-    expect(plays[4]?.hosts).toBe('flow_push_baseline_failed_hosts');
+    expect(plays[5]?.hosts).toBe('flow_push_baseline_failed_hosts');
   });
 
   it('every task node rescues; open and decided ports fail in the outcome play with the reason', () => {

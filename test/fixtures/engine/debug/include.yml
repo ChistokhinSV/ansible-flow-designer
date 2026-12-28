@@ -1,0 +1,24 @@
+---
+# A role step as the generator writes it (R1T8-2, R1T8-4): localhost keeps the play going and
+# leaves it first; the rescue takes on a failed include and lets the host go on.
+- name: "[prep] Prepare data"
+  hosts: [devices, localhost]
+  gather_facts: false
+  vars:
+    flow_node_id: n-prep
+  tasks:
+    - name: "[prep] the run goes on when the step loses all its hosts"
+      ansible.builtin.meta: end_host
+      when: inventory_hostname == 'localhost'
+    - block:
+        - name: "[prep] include the tasks"
+          ansible.builtin.include_tasks: no_such_tasks_here.yml
+          when: inventory_hostname == 'h02'
+      rescue:
+        - name: "[prep] keep the failure"
+          ansible.builtin.set_fact:
+            afd_failed_result: "{{ ansible_failed_result | default({}) }}"
+            afd_failed_task: "{{ ansible_failed_task.name | default('') }}"
+            afd_failed_node: prep
+        - name: "[prep] its failed hosts go on by their port"
+          ansible.builtin.meta: clear_host_errors

@@ -315,7 +315,20 @@ def _events_size(path: str) -> int:
         return 0
 
 
+# The generator's keeper (optionA KEEPER): in a role step's play so that the play never loses every
+# host, and gone from it before the step's work. It waits at no pause and fails nothing.
+KEEPER = "localhost"
+
+
 class StrategyModule(LinearStrategy):
+    def _afd_keeper(self, play) -> bool:
+        """Whether localhost is in the play only to keep it going, not as a host of the step."""
+        hosts = play.hosts
+        if not isinstance(hosts, (list, tuple)) or KEEPER not in hosts:
+            return False
+        own = self._inventory.get_hosts([h for h in hosts if h != KEEPER])
+        return all(h.name != KEEPER for h in own)
+
     def _afd_state(self) -> _State:
         state = getattr(self._tqm, "_afd_step", None)
         if state is None:
@@ -335,7 +348,8 @@ class StrategyModule(LinearStrategy):
         # The first play of a step only: a step's arriving and route plays go on with it.
         if node and node != state.last_node and state.control:
             self._set_hosts_cache(play)
-            hosts = list(self.get_hosts_left(iterator))
+            keeper = self._afd_keeper(play)
+            hosts = [h for h in self.get_hosts_left(iterator) if not (keeper and h.name == KEEPER)]
             # A play no host reaches is not where a step starts for anyone.
             if hosts:
                 state.last_node = node
@@ -489,6 +503,7 @@ class StrategyModule(LinearStrategy):
                 "facts": {k: facts.get(h.name, {}).get(k, _MISSING) for k in FAIL_FACTS},
             }
             for h in hosts
+            if not (h.name == KEEPER and self._afd_keeper(play))
         }
 
     def _afd_failed(self, before: dict, filters: dict, events: str = "", offset: int = 0):
@@ -503,8 +518,10 @@ class StrategyModule(LinearStrategy):
         for name, snap in before.items():
             hf = facts.get(name, {})
             node_fact = hf.get("afd_failed_node", _MISSING)
+            # A failed include is counted as a failure though the step's rescue took it on.
             rescued = (
-                stats.rescued.get(name, 0) > snap["rescued"]
+                stats.rescued.get(name, 0) + stats.failures.get(name, 0)
+                > snap["rescued"] + snap["failures"]
                 and node_fact is not _MISSING
                 and node_fact is not snap["facts"]["afd_failed_node"]
             )

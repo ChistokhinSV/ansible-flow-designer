@@ -306,6 +306,13 @@ const SCENARIOS: Scenario[] = [
     decide: (p) => answer('continue', [], p.id),
   },
   {
+    name: 'include: a failed include the step took on',
+    playbook: 'include.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: { ...startControl(false), failures },
+    decide: (p) => answer('continue', [], p.id),
+  },
+  {
     name: 'retry: a second failure pauses again, then continue',
     flow: EDGE,
     vars: EDGE_VARS,
@@ -857,6 +864,16 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(fail?.failed?.[0]?.msg).toMatch(/no_such_role_here/);
     expect(fail?.retryRefused).toMatch(/^Ansible took the failed host out of the run/);
     expect(o.out).toMatch(/h02: \[prep\] include the role: .*no_such_role_here/);
+  });
+
+  it('pauses for a failed include the step took on, without the localhost in its play', () => {
+    const o = get('include: a failed include the step took on');
+    const fail = o.pauses.find((p) => p.kind === 'failure');
+    expect(fail?.failed?.map((f) => f.host)).toEqual(['h02']);
+    expect(fail?.failed?.[0]?.msg).toMatch(/no_such_tasks_here/);
+    expect(fail?.retryRefused).toBeUndefined();
+    expect(fail?.hosts).toContain('h01');
+    expect(fail?.hosts).not.toContain('localhost');
   });
 
   it('retry runs the step again for the failed hosts; a second failure pauses again', () => {
