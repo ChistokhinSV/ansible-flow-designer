@@ -743,6 +743,7 @@ class Generator {
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
       if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
+      if (settings.rolling !== undefined) parts.add('through').add('unreached');
       if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
       for (const part of parts) {
         const name = this.group(path, node.key, part);
@@ -996,6 +997,33 @@ class Generator {
     return leaves && twoWays ? this.group(ctx.path, node.key, 'took') : undefined;
   }
 
+  /**
+   * R2T1-8: `meta: end_play` in a role ends a rolling play for every host: the batches to come
+   * never start, and a host of this batch that was elsewhere in the subflow goes no further. Who
+   * is not at the play's last task, and was not at the step that ended it, stops by name too.
+   */
+  private unreached(ctx: LevelCtx, sub: FlowNode, blocks: Out[], ended: Out[]): Out[] {
+    const up = ctx.path.slice(0, -1);
+    const through = this.group(up, sub.key, 'through');
+    const group = this.group(up, sub.key, 'unreached');
+    const by = { 'ansible.builtin.group_by': { key: through } };
+    blocks.push({ name: `[${sub.key}] keep that the host came through`, ...by });
+    this.routes[group] = { node: sub.id, port: 'unreached' };
+    this.outcome.push({
+      order: this.order,
+      groups: [group],
+      name: `[${sub.key}] stopped before its end`,
+      msg: `Stopped in [${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: the code of a step in it ended the play for others too (meta end_play or end_batch), so the steps left there did not run for this host`,
+    });
+    const known = ended.map((t) => (t as Record<string, OutMap>)['ansible.builtin.group_by']?.key);
+    const taken = [through, ...new Set(known)].map((g) => `groups['${g}'] | default([])`);
+    const when = allOf(
+      'inventory_hostname in ansible_play_hosts',
+      `inventory_hostname not in (${taken.join(' + ')})`,
+    );
+    return [{ ...route(sub, 'unreached', group), when }];
+  }
+
   /** The play behind a step (or a rolling subflow) for the hosts its code ended. */
   private endedPlay(
     ctx: LevelCtx,
@@ -1165,6 +1193,7 @@ class Generator {
       }
     }
     this.rollingSub = undefined;
+    if (ended.some((t) => t.length)) ended.push(this.unreached(ctx, sub, blocks, ended.flat()));
     const left = this.endedPlay(ctx, sub, [ctx.entry], false, ended);
     this.files.push({
       ctx,

@@ -223,7 +223,8 @@ notifies does not run. The validator says so. Put such a check in its own module
 A role's handlers run at the end of its step, so a handler that fails sends the host to
 `failed_hosts`. A host the role ends itself (`meta: end_host`, `end_play` or `end_batch`) takes no
 port but `always`: it stops there and counts as failed, unless no step follows. In a rolling subflow
-the steps on `always` do not run for it: its batch has gone on without it. This also holds for a task
+the steps on `always` do not run for it: its batch has gone on without it.
+`end_play` there also ends the batches to come: their hosts show as stopped, and the run fails. This also holds for a task
 file (`include_tasks`).
 
 See also: [Code mode](code-mode.md) for design vs code drift,

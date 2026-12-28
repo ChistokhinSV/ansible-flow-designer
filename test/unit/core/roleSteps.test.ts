@@ -396,6 +396,62 @@ describe('what a run says of such hosts', () => {
     expect(h1?.ok).toBe(false);
   });
 
+  it('hosts a rolling play never came to, because a role ended it, are stopped (R2T1-8)', () => {
+    const roll = (impl: typeof role | typeof module) => {
+      const inner = { id: id(30), key: 'upgrade', type: 'task', title: 'upgrade', impl };
+      const d = flow({ roll: { type: 'subflow', settings: { rolling: 1 } }, verify: module }, [
+        'start.ok_hosts>roll',
+        'roll.ok_hosts>verify',
+        'verify.ok_hosts>done',
+      ]);
+      const sub = d.nodes.find((n) => n.key === 'roll') as FlowNode;
+      sub.subflow = {
+        nodes: [inner],
+        edges: [],
+        boundary: { in: id(30), out: { ok_hosts: { node: id(30), port: 'ok_hosts' } } },
+      } as never;
+      return d;
+    };
+    const d = roll(role);
+    const made = build(d);
+    const rolling = made.play('[roll] roll: rolling, 1 at a time');
+    const mark = rolling.tasks.at(-1) as Task;
+    expect(mark['ansible.builtin.group_by']).toEqual({ key: 'flow_roll_through' });
+    expect(mark.when).toBeUndefined();
+    expect(isGenerated(mark.name as string)).toBe(true);
+    const last = made.play('[roll] roll: hosts its code ended').tasks.at(-1);
+    expect(last?.['ansible.builtin.group_by']).toEqual({ key: 'flow_roll_unreached' });
+    expect(last?.when).toContain("groups['flow_roll_through']");
+    // Steps bound to modules cannot end the play: nothing to ask.
+    expect(names(build(roll(module)).plays.flatMap((p) => p.tasks ?? [])).join()).not.toMatch(
+      /through/,
+    );
+
+    const at = d.nodes.find((n) => n.key === 'roll')?.id as string;
+    const put = (host: string, node: string, port: string, group: string) => ({
+      ...{ event: 'result', status: 'ok', host, node, group, task: `[roll] route ${port}` },
+      action: 'ansible.builtin.group_by',
+    });
+    const fail = { event: 'result', status: 'failed', task: '[roll] stopped before its end' };
+    const s = summarizeRun(
+      log([
+        { event: 'play', name: '[roll] roll: rolling, 1 at a time', node: at },
+        put('h1', id(30), 'ended', 'flow_roll__upgrade_ended'),
+        put('h2', at, 'unreached', 'flow_roll_unreached'),
+        { event: 'play', name: '[edge] Outcome', node: null },
+        { ...fail, host: 'h1', msg: 'Stopped at upgrade' },
+        { ...fail, host: 'h2', msg: 'Stopped in roll' },
+        { event: 'stats' },
+      ]),
+      made.routes,
+    );
+    const said = hostOutcomes(d, s).map((h) => [h.name, outcomeText(h), h.ok]);
+    expect(said).toEqual([
+      ['h1', 'failed at roll', false],
+      ['h2', 'stopped before roll', false],
+    ]);
+  });
+
   it('the localhost that only keeps a play going is no host of the run', () => {
     const s = summarizeRun(
       log([
