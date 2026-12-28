@@ -55,6 +55,9 @@ unquoted value there means what it means in a playbook. Ansible follows YAML 1.1
 The canvas, the diffs and the generated code show the value Ansible gets. What the designer writes
 is quoted where it needs to be. The default of a `string` input is always text.
 
+A whole number written with a point is the one thing a flow cannot hold: `version: 17.0` is given to
+the run as 17, and a warning says so. Write `"17.0"` where the `.0` matters, as in a version.
+
 Anchors and merge keys work as in a playbook, anywhere in the file:
 
 ```yaml

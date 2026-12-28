@@ -5,6 +5,7 @@ import type { Route } from '../engine/types';
 import { isFailPort } from '../flow/ports';
 import type { Ulid } from '../flow/types';
 import { SECRET } from '../import/secrets';
+import { parseExact, shownNumbers } from './exactNumbers';
 import {
   answersFrom,
   isAside,
@@ -716,7 +717,10 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (!line.trim()) return;
     let e: Event;
     try {
-      e = JSON.parse(line) as Event;
+      // Values people read: as Ansible has them, 17.0 and not 17.
+      e = (
+        /"(?:custom|inputs)"/.test(line) ? shownNumbers(parseExact(line)) : JSON.parse(line)
+      ) as Event;
     } catch {
       return;
     }

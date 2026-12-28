@@ -3,6 +3,7 @@
 // extension storage, read into the designer). The words and values inside each event lose them;
 // keys, structure and the names of hosts stay, so the line stays JSON and says who it is about.
 import type { RunSummary } from './events';
+import { exactJson, isKept, parseExact, shownNumbers } from './exactNumbers';
 
 export const REDACTED = '********';
 
@@ -21,13 +22,14 @@ function leaves(value: unknown, out: Set<string>): void {
 /** The text forms a secret input can take in output: strings as they are, others as JSON. */
 export function secretValues(secret: Record<string, unknown>): string[] {
   const out = new Set<string>();
-  for (const v of Object.values(secret)) {
+  for (const value of Object.values(secret)) {
+    const v = isKept(value) ? shownNumbers(value) : value;
     if (v === undefined || v === null || v === '') continue;
     if (typeof v === 'string') out.add(v);
     else {
-      out.add(JSON.stringify(v));
+      out.add(exactJson(v));
       if (typeof v === 'number' || typeof v === 'boolean') out.add(String(v));
-      if (typeof v === 'object') leaves(v, out);
+      if (typeof v === 'object') leaves(shownNumbers(v), out);
     }
   }
   // Longest first: a secret that contains another is replaced whole.
@@ -99,7 +101,7 @@ function scrubEvent(e: unknown, secrets: readonly string[]): unknown {
 export function redactLine(line: string, secrets: readonly string[]): string {
   if (secrets.length === 0 || !line.trim()) return line;
   try {
-    return JSON.stringify(scrubEvent(JSON.parse(line), secrets));
+    return exactJson(scrubEvent(parseExact(line) as Fields, secrets));
   } catch {
     return '';
   }

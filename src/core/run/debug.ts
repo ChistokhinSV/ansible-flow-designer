@@ -296,7 +296,9 @@ export function entryText(
   if (e.type === 'masked') return maskedText(e.masked);
   if (e.type === 'dict') return keysText(e.count ?? 0);
   if (e.type === 'list') return itemsText(e.count ?? 0);
-  const text = valueText(e.value);
+  // A number JavaScript would change comes as its text (17.0).
+  const number = e.type === 'int' || e.type === 'float';
+  const text = number ? String(e.value) : valueText(e.value);
   // The note goes first: VS Code shortens a long value's line, which hid a note at its end.
   return e.cut ? `(cut at 64 KB: ${e.cut} characters in all) ${text} …` : text;
 }

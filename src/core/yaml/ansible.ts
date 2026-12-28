@@ -7,6 +7,7 @@ import {
   type Document,
   isAlias,
   isMap,
+  isPair,
   isScalar,
   isSeq,
   type Node,
@@ -208,12 +209,39 @@ export function readMergeKeys(doc: Document, text: string): void {
   });
 }
 
+/** The values of a flow file that Ansible reads as 17.0 and JavaScript as 17 (R3T1-2). */
+const changed = new WeakMap<Document, Set<unknown>>();
+
+/** Where those stand in the file, and how they are written there. */
+export function changedNumbers(doc: Document): { path: (string | number)[]; written: string }[] {
+  const nodes = changed.get(doc);
+  const out: { path: (string | number)[]; written: string }[] = [];
+  if (!nodes) return out;
+  visit(doc, {
+    Scalar: (at, node, up) => {
+      if (!nodes.has(node)) return;
+      const path = up.flatMap((n, i): (string | number)[] =>
+        isPair(n)
+          ? [keyText(n.key)]
+          : isSeq(n)
+            ? [(n.items as unknown[]).indexOf(up[i + 1] ?? node)]
+            : [],
+      );
+      if (at !== 'key') out.push({ path, written: (node as { source: string }).source });
+    },
+  });
+  return out;
+}
+
 /** Gives every unquoted value under `node` the value Ansible reads. Keys stay as they are. */
 export function readAsAnsible(node: unknown, doc: Document, seen = new Set<unknown>()): void {
   if (!node || seen.has(node)) return;
   seen.add(node);
-  if (isPlainScalar(node)) node.value = ansibleScalar(node.source);
-  else if (isMap(node)) for (const p of node.items) readAsAnsible(p.value, doc, seen);
+  if (isPlainScalar(node)) {
+    node.value = ansibleScalar(node.source);
+    if (Number.isInteger(node.value) && FLOAT.test(node.source))
+      changed.set(doc, (changed.get(doc) ?? new Set()).add(node));
+  } else if (isMap(node)) for (const p of node.items) readAsAnsible(p.value, doc, seen);
   else if (isSeq(node)) for (const item of node.items) readAsAnsible(item, doc, seen);
   else if (isAlias(node)) readAsAnsible(targetOf(node, doc), doc, seen);
 }
@@ -246,6 +274,15 @@ export function readFlowValues(doc: Document, text: string): void {
       const contract = key === 'default' && (upper === 'inputs' || upper === 'outputs');
       if (binding || (contract && !TEXT_TYPES.has(String(node.get('type')))))
         readAsAnsible(p.value, doc, seen);
+      // A text input's 17.0, 1.10 or 007 is that text, not the number YAML makes of it.
+      else if (
+        contract &&
+        node.get('type') === 'string' &&
+        isPlainScalar(p.value) &&
+        typeof p.value.value === 'number' &&
+        String(p.value.value) !== p.value.source
+      )
+        p.value.value = p.value.source;
       else walk(p.value as Node | null, key, up);
     }
   };
@@ -266,6 +303,24 @@ export const uniqueKeys = (a: unknown, b: unknown): boolean =>
 
 /** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
 export const parseAnsibleValue = (text: string): unknown => parseAnsible(text).toJS();
+
+/**
+ * The same for a value handed on to Ansible: `exact` gives a number by its text where JavaScript
+ * has no such number (17.0, a whole number of 18 digits).
+ */
+export function parseAnsibleExact(text: string, exact: (text: string) => unknown): unknown {
+  const doc = parseAnsible(text);
+  visit(doc, {
+    Scalar: (place, node) => {
+      if (place === 'key' || !isPlainScalar(node)) return;
+      const { source, value } = node;
+      const whole = Number.isInteger(value);
+      if (whole && !INT.test(source)) node.value = exact(`${BigInt(value as number)}.0`);
+      else if (typeof value === 'string' && INT.test(source)) node.value = exact(value);
+    },
+  });
+  return doc.toJS();
+}
 
 /** The same as a document, for readers that also need the places in the text. */
 export function parseAnsible(text: string): Document {

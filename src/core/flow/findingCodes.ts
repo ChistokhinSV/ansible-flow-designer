@@ -497,6 +497,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A node with inventory_target uses a port that cannot be routed for the arriving hosts.',
     fix: 'Use ok_hosts, failed_hosts or timeout.',
   },
+  'number-changes': {
+    meaning:
+      'A parameter or a default is written as a whole number with a point (17.0). The flow holds it as 17, so a version or an image name made of it loses the ".0".',
+    fix: 'Write it in quotes ("17.0"): it is then given as that text. Where only the number counts, write 17.',
+  },
   'value-lost-at-approval': {
     meaning:
       'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',

@@ -12,6 +12,7 @@ import type {
   AwxPage,
   TemplateSpec,
 } from '../../core/awx/types';
+import { exactJson } from '../../core/run/exactNumbers';
 import { TIMEOUTS } from '../timeouts';
 
 const PAGE = 200;
@@ -101,7 +102,7 @@ export class AwxClient {
         ),
       );
     const lib = url.protocol === 'https:' ? https : http;
-    const data = body === undefined ? undefined : JSON.stringify(body);
+    const data = body === undefined ? undefined : exactJson(body);
     return new Promise<T>((resolve, reject) => {
       const req = lib.request(
         url,

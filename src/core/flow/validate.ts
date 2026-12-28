@@ -10,6 +10,7 @@ import { fromRegister, outputVar, registerName, registersResult } from './dataNa
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
+import { numbersWritten } from './document';
 import { durationSeconds } from './duration';
 import { factSetter, factSource, setFactNames } from './facts';
 import { comesBack, limitIsHandled } from './failLimit';
@@ -181,6 +182,7 @@ export function validateFlow(
   checkAnnotations(model, add);
   checkVarNames(model, add);
   checkFlowOutputs(model, add);
+  checkNumbers(doc, add);
 
   const carries = portCarries(model);
   for (const open of openFailPorts(model)) {
@@ -307,6 +309,25 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
           : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Take the batches off, or accept this with a reason`,
       path,
       node: node.id,
+    });
+  }
+}
+
+/** A number the flow cannot hold as it is written: the device would get 17 for 17.0. */
+function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
+  for (const { path, written } of numbersWritten(doc)) {
+    let node: FlowNode | undefined;
+    let at: unknown = doc;
+    for (const [i, key] of path.entries()) {
+      at = (at as Record<string | number, unknown> | undefined)?.[key];
+      if (path[i - 1] === 'nodes') node = at as FlowNode;
+    }
+    add({
+      code: 'number-changes',
+      severity: 'warning',
+      message: `${node ? `${label(node)}: ${path.at(-1)}` : path.slice(-2).join('.')} is written ${written}, and a run gets the number ${String(at)}. Write "${written}" in quotes to give it as it stands, as a text`,
+      path,
+      ...(node?.id ? { node: node.id } : {}),
     });
   }
 }

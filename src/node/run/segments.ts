@@ -20,6 +20,7 @@ import type { Ulid } from '../../core/flow/types';
 import type { RunApproval, RunView } from '../../core/protocol';
 import { vetCarried } from '../../core/run/carry';
 import { type RunSummary, summarizeRun } from '../../core/run/events';
+import { parseExact } from '../../core/run/exactNumbers';
 import type { StepControl } from '../../core/run/step';
 import { withoutBookkeeping } from '../awx/awxWorkflow';
 import { runsDir } from './pastRuns';
@@ -50,7 +51,8 @@ export function segmentOutcome(segment: SegmentFile, events: string): SegmentOut
   for (const line of events.split('\n')) {
     if (!line.includes('"stats"')) continue;
     try {
-      const e = JSON.parse(line) as { event?: string; custom?: Record<string, unknown> };
+      // R3T1-2: 17.0 and an ID of 18 digits must reach the next part as they are.
+      const e = parseExact(line) as { event?: string; custom?: Record<string, unknown> };
       if (e.event === 'stats' && e.custom) carried = e.custom;
     } catch {}
   }

@@ -35,6 +35,6 @@ export const CONDITIONS: [condition: string, holds: boolean][] = [
   // Without a backslash.
   [r`'%}' in percent`, true],
   [r`percent is search('}}')`, true],
-  [r`'{{' in percent`, false],
+  [r`'}}' in ver`, false],
   [r`ver is version('17.10', '<')`, true],
 ];
