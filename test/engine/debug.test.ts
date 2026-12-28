@@ -122,6 +122,38 @@ const cont =
     answer('continue', points, p.id);
 const failures = { failed: true };
 
+/** Each reads a masked value through templates; one watch request holds them all, some twice. */
+const AGAIN = [
+  'tpl_vault',
+  'tpl_vault[1:]',
+  'tpl_vault | reverse | join',
+  'tpl_vault | list',
+  'tpl_vault | length',
+  "tpl_vault == 'a-guess'",
+  'tpl_vault_far[1:]',
+  'tpl_vault_far[2:]',
+  'tpl_name[1:]',
+  'tpl_name | length',
+  'tpl_cred[1:]',
+  'tpl_cred | length',
+  'tpl_ext[1:]',
+  'tpl_ext | length',
+  'tpl_lookup[1:]',
+  'tpl_lookup | length',
+  'tpl_lookup_dyn[1:]',
+  'tpl_other[1:]',
+  'tpl_other[2:]',
+  'tpl_loop_b[1:]',
+  'tpl_loop_a[1:]',
+  'ansible_become_password[1:]',
+  "hostvars['h02'].tpl_vault[1:]",
+  "hostvars['h02'].tpl_vault | length",
+  "hostvars['h01'].shadowed[1:]",
+  "hostvars['h01'].shadowed | length",
+  'chain_25[1:]',
+  'chain_25 | length',
+];
+
 /** Requests at the mask playbook's second pause (before n-check), kept by name for the tests. */
 const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   scopes: ['scopes', { host: 'h01' }],
@@ -179,6 +211,18 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   evalUnclosed: ['eval', { host: 'h01', expr: 'foo(' }],
   evalUnquoted: ['eval', { host: 'h01', expr: "'abc | upper" }],
   leakWatch: ['watch', { exprs: ['vault_secret | reverse | join', 'db_password | length'] }],
+  // R2T7-1: the same question again, and others that read the same templates.
+  again: ['watch', { hosts: ['h01', 'h02'], exprs: AGAIN }],
+  againError: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
+  againErrorTwice: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
+  hiddenError: ['eval', { host: 'h01', expr: "('Fict-Vault' ~ '-9Kq2') | extract({})" }],
+  againPlain: [
+    'watch',
+    {
+      hosts: ['h01'],
+      exprs: ['tpl_plain', 'tpl_plain | length', 'tpl_lookup_plain', 'shadowed | upper'],
+    },
+  ],
   nobody: ['scopes', { host: 'h99' }],
 };
 
@@ -199,7 +243,23 @@ const HITS: PointSpec[] = [
   { node: idOf(EDGE, 'validate'), hits: 10, log: '{{ inventory_hostname }} {{ missing_var.x }}' },
 ];
 
+// R2T7-1: templates that read a secret, in a condition and more than once in a log message.
+const TPL_POINTS: PointSpec[] = [
+  { node: 'n-prep', condition: "tpl_vault_far[0] == 'F' or tpl_vault[0] == 'F'" },
+  {
+    node: 'n-check',
+    log: '{{ inventory_hostname }} {{ tpl_vault }} {{ tpl_vault[1:] }} {{ tpl_vault | length }} {{ tpl_cred[1:] }} {{ tpl_plain }}',
+  },
+];
+
 const SCENARIOS: Scenario[] = [
+  {
+    name: 'templates of secrets in a condition and a log message',
+    playbook: 'mask.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: startControl(false, TPL_POINTS),
+    decide: cont(TPL_POINTS),
+  },
   {
     name: 'mask: variables, facts, evaluate and watch at a pause, secrets masked',
     playbook: 'mask.yml',
@@ -588,6 +648,7 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     });
     const inputs = scopes.find((s) => s.id === 'inputs')?.vars ?? [];
     expect(inputs.map((v) => v.name).sort()).toEqual([
+      'shadowed',
       'step_input_secret_password',
       'step_input_vlan',
     ]);
@@ -720,6 +781,36 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(rows).toHaveLength(6);
     expect(rows.every((r) => r.type === 'masked')).toBe(true);
     expect(leaks(JSON.stringify([...answers.values()]))).toEqual([]);
+  });
+
+  it('judges every question from a clean start: a template asked about again stays masked', () => {
+    const rows = a('again')?.results ?? [];
+    expect(rows).toHaveLength(AGAIN.length * 2);
+    expect(rows.filter((r) => r.type !== 'masked')).toEqual([]);
+    for (const k of ['againError', 'againErrorTwice'])
+      expect(a(k)).toMatchObject({ type: 'masked', masked: 'vault' });
+    // An error that quotes a known secret is masked too.
+    expect(a('hiddenError')?.error).toBeTruthy();
+    expect(a('hiddenError')?.error).not.toContain('9Kq2');
+    expect((a('againPlain')?.results ?? []).map((r) => r.value)).toEqual([
+      '192.0.2.250',
+      11,
+      'none',
+      'PLAIN',
+    ]);
+  });
+
+  it('templates of secrets in a condition and a log message are masked each time', () => {
+    const o = get('templates of secrets in a condition and a log message');
+    expect(o.pauses).toEqual([]);
+    const logs = stepState(o.events).logs ?? [];
+    const cond = logs.filter((l) => l.source === 'condition');
+    expect(cond.map((l) => l.host).sort()).toEqual(['h01', 'h02', 'h03']);
+    expect(cond.every((l) => /reads a masked value/.test(l.error ?? ''))).toBe(true);
+    const lines = logs.filter((l) => l.node === 'n-check').map((l) => l.message);
+    expect(lines.sort()).toEqual(
+      ['h01', 'h02', 'h03'].map((h) => `${h} ******** ******** ******** ******** 192.0.2.250`),
+    );
   });
 
   it('answers a request for another pause as gone; a plain run pauses as in 1.1', () => {

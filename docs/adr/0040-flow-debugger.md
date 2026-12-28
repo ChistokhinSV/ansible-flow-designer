@@ -93,6 +93,10 @@ never with its length. Five checks, which together masked every case in the spik
    catches derived copies, because filters (b64encode, to_json, regex_replace, `~`) drop the tags.
 
 The one leak we accept and document: a plain secret under a harmless name that appears in no list.
+
+What an expression reads is judged anew for each question (each row of a watch, each `{{ }}` of a
+log message): nothing met by an earlier question counts as "not masked".
+
 The page and VS Code show the mask's reason, and the server's `hide()` still runs on output as a
 second layer.
 

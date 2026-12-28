@@ -129,6 +129,9 @@ Every pause holds all hosts, wherever it comes from.
   (`creds.user`) is shown. `hostvars[...]` and `vars[...]` count too: a name made of written
   parts (`vars['db' ~ '_password']`) is that variable, with its reason; with a host or a name
   chosen at run time (`hostvars[inventory_hostname].x`), the value is checked on every host.
+  What a task made from a part of a secret and stored under another name (a fact with
+  `password[0:4]` or its hash) is a value of its own, which the debugger cannot tell from others:
+  give such a fact a secret-looking name.
 - The Debug Console also shows the reason of each pause and the lines log points write.
 
 **Continue** (F5), **Step Over** (F10, runs the step and pauses before the next) and **Stop**

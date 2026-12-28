@@ -129,6 +129,8 @@ def check_template(
     for name in ast.find_all(nodes.Name):
         if name.name in LOOKUP_CALLS:
             return f"{name.name}: {lookups}"
+    for _tag in ast.find_all((nodes.Include, nodes.Import, nodes.FromImport, nodes.Extends)):
+        return f"include, import and extends are not allowed in {where}: they read files"
     for f in ast.find_all(nodes.Filter):
         if _short(f.name) in FILTER_DENY:
             return f"The {f.name} filter is not allowed in {where}"
