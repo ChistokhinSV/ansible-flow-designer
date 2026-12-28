@@ -32,6 +32,7 @@ import { applyEdits } from '../core/yaml/edits';
 import { type LayoutDirection, layoutLevel, shownPositions } from '../node/autoLayout';
 import { canvasDirection, environmentSettings, runInventory } from '../node/env/userSettings';
 import { withFileLock } from '../node/fileLock';
+import { limitedReplace } from '../node/limitedReplace';
 
 const MAX_BYTES = SOURCE_MAX_BYTES;
 const SKIP = new Set(SKIP_DIRS);
@@ -673,6 +674,7 @@ export class FsFlowIO implements FlowIO {
     };
     return {
       newId: this.newId,
+      replacer: limitedReplace,
       author: async () => (await git(root() ?? '.', ['config', 'user.name']))?.trim() || undefined,
       layout: async (level) => layoutLevel(level, await dir()),
       positions: async (model) => shownPositions(model, await dir()),

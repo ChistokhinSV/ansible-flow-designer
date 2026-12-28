@@ -250,6 +250,11 @@ export interface OpsContext {
   positions?: (model: FlowModel) => Promise<{ stored: Layout; auto: Record<Ulid, Position> }>;
   /** AFD-293: the repository's files (the role expand_role reads); absent where there are none. */
   source?: () => Promise<SourceIO | undefined>;
+  /**
+   * R2T7-7: replacements of one op within a time limit; undefined once it is over. A regular
+   * expression can run without end, which only the host can stop.
+   */
+  replacer?: () => (text: string, find: RegExp, replace: string) => string | undefined;
 }
 
 export interface OpsResult {
@@ -293,6 +298,7 @@ function replaceText(
   st: State,
   op: Extract<Op, { op: 'replace_text' }>,
   notes: string[],
+  replacer: OpsContext['replacer'],
 ): FlowCommand[] {
   if (!op.find) throw new RefError('find is empty');
   let re: RegExp | undefined;
@@ -302,7 +308,17 @@ function replaceText(
     } catch (e) {
       throw new RefError(`find is not a regular expression: ${(e as Error).message}`);
     }
-  const swap = (s: string) => (re ? s.replace(re, op.replace) : s.split(op.find).join(op.replace));
+  const limited = re && replacer?.();
+  const swap = (s: string) => {
+    if (!re) return s.split(op.find).join(op.replace);
+    if (!limited) return s.replace(re, op.replace);
+    const out = limited(s, re, op.replace);
+    if (out === undefined)
+      throw new RefError(
+        `find took too long and was stopped; nothing was changed. Write it without a repeat inside a repeat, such as (a+)+, or name fewer steps with nodes`,
+      );
+    return out;
+  };
   const scope = op.level ? subflowOf(st, op.level) : undefined;
   const within = (id: Ulid) => {
     for (
@@ -919,7 +935,7 @@ async function commandsOf(
       // AFD-191: no change to the flow; flow_edit writes generated/ after the batch.
       return [];
     case 'replace_text':
-      return replaceText(st, op, notes);
+      return replaceText(st, op, notes, ctx.replacer);
     case 'move': {
       const entries = Object.entries(op.nodes ?? {});
       const notes = Object.entries(op.annotations ?? {});

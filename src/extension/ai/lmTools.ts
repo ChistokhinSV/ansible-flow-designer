@@ -23,6 +23,7 @@ import { inventoryPath } from '../../core/view/inventorySources';
 import { diffEdits } from '../../core/yaml/edits';
 import { layoutLevel, shownPositions } from '../../node/autoLayout';
 import { sameKeyFindings } from '../../node/flowSiblings';
+import { limitedReplace } from '../../node/limitedReplace';
 import { repoFileFindings } from '../../node/repoFiles';
 import { generatedDir, generateFlow, rootFromGenerated } from '../codegen';
 import { CMD } from '../commands/ids';
@@ -365,6 +366,7 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
     ops(path) {
       return {
         newId: deps.newId,
+        replacer: limitedReplace,
         author: async () => {
           try {
             return await authorName(await resolve(path));

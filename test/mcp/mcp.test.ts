@@ -140,6 +140,27 @@ describe('MCP server', () => {
     expect((parse(disk()) as FlowDocument).flow.version).toBe(4);
   });
 
+  it('R2T7-7: an expression that backtracks without end is stopped, and the server goes on', async () => {
+    const path = 'flows/slow/slow.flow.yaml';
+    await call('flow_new', { path, name: 'Slow' });
+    const impl = {
+      kind: 'module',
+      ref: 'ansible.builtin.debug',
+      params: { msg: `${'a'.repeat(40)}!` },
+    };
+    await call('flow_edit', { path, ops: [{ op: 'add_node', type: 'task', title: 'Say', impl }] });
+    const replace = (find: string) =>
+      call('flow_edit', {
+        path,
+        ops: [{ op: 'replace_text', find, regex: true, replace: '<$1>' }],
+      });
+    const slow = await replace('(a+)+$');
+    expect(slow).toMatchObject({ isError: true, text: expect.stringContaining('took too long') });
+    expect((await replace('(a+)!')).isError).toBe(false);
+    expect(readFileSync(join(repo, path), 'utf8')).toContain(`<${'a'.repeat(40)}>`);
+    rmSync(join(repo, 'flows/slow'), { recursive: true });
+  });
+
   it('R2T7-6: two flows with one key say that they write one generated file', async () => {
     const make = (at: string) =>
       call('flow_new', { path: `flows/pair/${at}.flow.yaml`, name: 'Pair', key: 'pair' });
