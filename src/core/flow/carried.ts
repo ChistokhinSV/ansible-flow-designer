@@ -3,8 +3,12 @@
 // must not be, and its masked text must not take its place: these lists say which step would miss it
 // (run/carry, and the check of a flow that plainly does this).
 import { outputVar, registerName, registersResult } from './dataNames';
-import { resolveFrom } from './dataRefs';
+import { resolveFrom, upstreamNodes } from './dataRefs';
+import { disabledBy } from './disabled';
+import { setFactNames } from './facts';
+import { flowOutputExpr } from './flowOutputs';
 import { singleRef } from './jinja';
+import { runsHiddenTasks } from './lastHosts';
 import { type FlowModel, ROOT } from './model';
 import { flowInputSecret } from './secretInput';
 import { planSegments, type Segment } from './segments';
@@ -228,4 +232,112 @@ export function secretsCarried(model: FlowModel): SecretCarried[] {
     if (reader && !again) out.push({ node, output, input, reader });
   }
   return out;
+}
+
+export interface LostRead {
+  /** The step before the approval that makes the value. */
+  maker: FlowNode;
+  gate: FlowNode;
+}
+
+/** The node on the top level that a node is, or is inside. */
+function topOf(model: FlowModel, id: Ulid): Ulid {
+  const up = model.nodes.get(id)?.level;
+  return !up || up === ROOT ? id : topOf(model, up);
+}
+
+const FACTS_MODULE = /(^|\.)(setup|gather_facts|(?!set_)\w+_facts)$/;
+/** What gathering gives, by the names it is read by; not the names of a connection or of a play. */
+const FACTS =
+  /\b(ansible_facts|ansible_(?:net_\w+|distribution\w*|os_family|kernel\w*|hostname|fqdn|nodename|default_ipv[46]|all_ipv[46]_addresses|architecture|machine|processor\w*|mem(?:total|free)_mb|memory_mb|mounts|devices|interfaces|date_time|pkg_mgr|service_mgr|selinux|virtualization_\w+|product_\w+|uptime_seconds))\b/;
+
+/**
+ * A part of a run behind an approval is a run of its own: it has only the values that some input or
+ * flow output reads (`carriedVars` of the generator). Tells who made a value that a step reads by
+ * its bare name and that is gone there. Only what is certain: nothing in that part may set it.
+ */
+export function readsLostAtApproval(model: FlowModel): {
+  lost: (reader: FlowNode, name: string) => LostRead | undefined;
+  facts: (reader: FlowNode) => (LostRead & { name: string }) | undefined;
+} {
+  const segments = planSegments(model)?.segments ?? [];
+  const none = { lost: () => undefined, facts: () => undefined };
+  if (!segments.some((s) => s.gate && s.nodes.size)) return none;
+  const carried = new Set<string>();
+  for (const { node, level } of model.nodes.values())
+    for (const field of Object.values(node.inputs ?? {})) {
+      // A file written by hand may hold anything here.
+      const from = typeof field?.from === 'string' ? field.from.trim() : undefined;
+      const src = from ? place(model, node, level, from) : undefined;
+      if (src?.host) carried.add(src.name);
+    }
+  for (const field of Object.values(model.doc.flow?.outputs ?? {})) {
+    const name = /^\w+/.exec(flowOutputExpr(model, field?.from) ?? '')?.[0];
+    if (name) carried.add(name);
+  }
+  const all = [...model.nodes.values()].map((e) => ({
+    node: e.node,
+    top: topOf(model, e.node.id),
+  }));
+  const byName = new Map(segments.map((s) => [s.name, s]));
+  /** The nearest maker before the reader, when a part the reader is in has none of its own. */
+  const find = (
+    reader: FlowNode,
+    makes: (n: FlowNode) => boolean,
+    may: (n: FlowNode) => boolean,
+  ): LostRead | undefined => {
+    const top = topOf(model, reader.id);
+    if (disabledBy(model, reader.id)) return undefined;
+    let before: FlowNode[] | undefined;
+    for (const seg of segments) {
+      if (!seg.parent || !seg.nodes.has(top)) continue;
+      if (all.some((n) => seg.nodes.has(n.top) && n.node !== reader && may(n.node))) continue;
+      before ??= upstreamNodes(model, reader.id);
+      for (let up = byName.get(seg.parent); up; up = byName.get(up.parent ?? '')) {
+        const { gate: at, nodes } = up;
+        const gate = at ? model.nodes.get(at)?.node : undefined;
+        if (!gate || disabledBy(model, gate.id)) continue;
+        for (const n of before) {
+          if (!nodes.has(topOf(model, n.id))) continue;
+          const maker = all.find((m) => makes(m.node) && isIn(model, m.node.id, n.id))?.node;
+          if (maker && !disabledBy(model, maker.id)) return { maker, gate };
+        }
+      }
+    }
+    return undefined;
+  };
+  const sets = (name: string) => (n: FlowNode) =>
+    n.type === 'task' &&
+    ((registersResult(n.impl) && registerName(n) === name) ||
+      setFactNames(n.impl).includes(name) ||
+      !!n.outputs?.[name]);
+  // A step that notifies keeps whether it changed something, for its handler.
+  const quiet = (n: FlowNode) => !n.notify?.length;
+  const hidden = (n: FlowNode) =>
+    runsHiddenTasks(n.impl) ||
+    n.impl?.kind === 'playbook' ||
+    /include_vars$/.test(n.impl?.ref ?? '');
+  const gathers = (n: FlowNode) => n.impl?.kind === 'module' && FACTS_MODULE.test(n.impl.ref);
+  return {
+    lost: (reader, name) =>
+      carried.has(name)
+        ? undefined
+        : find(
+            reader,
+            (n) => sets(name)(n) && quiet(n),
+            (n) => sets(name)(n) || hidden(n),
+          ),
+    facts: (reader) => {
+      const name = FACTS.exec(jinjaOf(reader).join('\n'))?.[1];
+      const at = name ? find(reader, gathers, (n) => gathers(n) || hidden(n)) : undefined;
+      return at && name ? { ...at, name } : undefined;
+    },
+  };
+}
+
+/** Whether a node is the other one, or inside it at any depth. */
+function isIn(model: FlowModel, id: Ulid, outer: Ulid): boolean {
+  for (let at: Ulid | undefined = id; at && at !== ROOT; at = model.nodes.get(at)?.level)
+    if (at === outer) return true;
+  return false;
 }

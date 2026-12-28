@@ -79,7 +79,7 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 
 How the node runs (play keywords).
 
-- `max_fail_percentage` (number): Fail the whole node when more than this share of hosts fail.
+- `max_fail_percentage` (number): Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step.
 - `serial` (string | integer): Batch size or percentage for rolling execution.
 - `rolling` (string | integer): Subflows: hosts per batch (a number, or a percentage like 25%) through every step inside, one batch after another. The steps run in one play with this serial; a step that needs plays of its own (a subflow, approval, parallel, join, playbook binding, inventory_target, or its own serial or max_fail_percentage) stops it (rolling-unsupported).
 - `timeout` (string): Limit for one try, e.g. 300, 30s or 5m; a try that runs over ends the step, and its hosts leave through the timeout port. On a step it may be given at run time as a Jinja template of whole seconds, e.g. "{{ drain_limit }}" reading a node input; an approval's timeout is always a duration.
@@ -91,6 +91,7 @@ How the node runs (play keywords).
 - `credential` (string): AWX credential name (AWX runs only).
 - `execution_environment` (string): AWX execution environment name.
 - `inventory_target` (string): Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards).
+- `target_optional` (boolean): With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it.
 - `tags` (list of string): Extra Ansible tags for the generated play.
 
 ### subflow

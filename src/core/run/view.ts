@@ -214,6 +214,8 @@ export function testedCandidates(doc: FlowDocument, run: RunView | null): Ulid[]
     .filter(
       (n) =>
         n.status === 'implemented' &&
+        // Its hosts went by: nothing of it ran.
+        !s.passedOver?.[n.id] &&
         (nodePorts(s, n.id) || s.timings?.[n.id]) &&
         (!now || run.design?.[n.id] === now[n.id]),
     )

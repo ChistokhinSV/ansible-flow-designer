@@ -106,6 +106,8 @@ describe('notes', () => {
     const said = notes.filter((n) => n.includes('in a lookup'));
     expect(said).toHaveLength(2);
     expect(said[0]).toContain('files/a.txt');
+    // The advice fits any lookup, a fileglob too.
+    expect(said[0]).not.toContain("lookup('file'");
     expect(said[1]).toContain('b.j2');
     expect(said[1]).not.toContain('/etc/x');
   });

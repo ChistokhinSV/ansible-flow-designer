@@ -4,7 +4,7 @@ import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
 import { DisabledStepError, withoutDisabled } from './bypass';
-import { secretsCarried } from './carried';
+import { readsLostAtApproval, secretsCarried } from './carried';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
@@ -12,6 +12,7 @@ import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
 import { durationSeconds } from './duration';
 import { factSetter, factSource, setFactNames } from './facts';
+import { comesBack, limitIsHandled } from './failLimit';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
 import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
@@ -170,6 +171,7 @@ export function validateFlow(
   checkUnreachableRollback(model, add);
   checkRecoveryVerified(model, add);
   checkUndoMissing(model, add);
+  checkLostReads(model, findings, add);
   checkJoins(model, add);
   checkRunEnd(model, add);
   checkSecretsCarried(model, add);
@@ -309,6 +311,40 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
   }
 }
 
+const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
+
+/**
+ * A step reads a value by its bare name, and an approval lies between it and the step that makes
+ * the value: a run that waits there goes on without it. Says so in place of "not an input".
+ */
+function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding) => void): void {
+  const { lost, facts } = readsLostAtApproval(model);
+  for (const f of findings) {
+    const reader = f.node ? model.nodes.get(f.node)?.node : undefined;
+    const at =
+      reader && f.subject && UNKNOWN_READ.test(f.code) && !model.doc.flow?.inputs?.[f.subject]
+        ? lost(reader, f.subject)
+        : undefined;
+    if (!reader || !at) continue;
+    f.code = 'value-lost-at-approval';
+    f.severity = 'warning';
+    f.brief = `Uses ${f.subject}, which "${at.maker.title}" makes before the approval "${at.gate.title}". A run that waits there goes on without it.`;
+    f.message = `${label(reader)} reads "${f.subject}", which ${label(at.maker)} makes before ${label(at.gate)}: a run that waits there goes on without it, so the name is undefined there (a fallback, where there is one, is used). Make it an output of ${label(at.maker)} and an input of ${label(reader)}: inputs are carried past an approval`;
+  }
+  for (const { node, path } of model.nodes.values()) {
+    const at = facts(node);
+    if (at)
+      add({
+        code: 'facts-lost-at-approval',
+        severity: 'warning',
+        message: `${label(node)} reads ${at.name}, which ${label(at.maker)} gathers before ${label(at.gate)}: a run that waits there goes on without gathered facts, unless Ansible keeps a fact cache. Gather them again after ${label(at.gate)}`,
+        path,
+        node: node.id,
+        subject: at.name,
+      });
+  }
+}
+
 /** A run ends before an approval when a step behind it needs a secret from a step before it. */
 function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, output, input, reader } of secretsCarried(model)) {
@@ -325,29 +361,24 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 }
 
 /**
- * R2T2-9: past max_fail_percentage Ansible ends the run at the step, so nothing wired to its fail
- * ports runs, a rollback above all. On a target of its own the arriving hosts do take the port.
+ * R3T5-1: past max_fail_percentage a run stops at the step only where its failure leads nowhere.
+ * Where it is handled every host takes that way, so by a way that comes back the change goes on for
+ * hosts the limit was to stop. An any_errors_fatal of a playbook does the same there.
  */
 function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, level, path } of model.nodes.values()) {
     const limit = node.settings?.max_fail_percentage;
-    if (typeof limit !== 'number' || limit >= 100 || disabledBy(model, node.id)) continue;
-    if (node.type !== 'task' || node.impl?.kind === 'playbook') continue;
+    if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
+      continue;
+    if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
     if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
       continue;
-    const wire = model.levels
-      .get(level)
-      ?.edges.find(
-        (e) =>
-          e?.from?.node === node.id &&
-          isFailPort(e.from.port) &&
-          !['end', undefined].includes(model.nodes.get(e.to?.node)?.node.type),
-      );
-    if (!wire) continue;
+    const back = comesBack(model, node.id);
+    if (!back) continue;
     add({
-      code: 'fail-limit-skips-steps',
+      code: 'fail-limit-goes-on',
       severity: 'warning',
-      message: `When more than ${limit}% of the hosts fail at ${label(node)}, the run stops there for every host: ${label(model.nodes.get(wire.to.node)?.node)}, wired to its ${wire.from.port}, does not run. Take max_fail_percentage off where failed hosts must be rolled back, or accept this with a reason`,
+      message: `When more than ${limit}% of the hosts fail at ${label(node)}, every host of it takes failed_hosts, and by it comes to ${label(back)}, where the run goes on as after a success. End that way before ${label(back)} where too many failures must stop the run, or accept this with a reason`,
       path: [...path, 'settings', 'max_fail_percentage'],
       node: node.id,
     });

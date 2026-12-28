@@ -159,6 +159,27 @@ describe('the scenario simulator (AFD-114)', () => {
     );
   });
 
+  it('past max_fail_percentage every host takes a failure way that is handled (R3T5-1)', () => {
+    const doc = structuredClone(LEVELS);
+    const node = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
+    doc.edges?.push({
+      id: '01JCR2E0000000000000000099',
+      from: { node: node('gate'), port: 'failed_hosts' },
+      to: { node: node('handle'), port: 'in' },
+    });
+    const hosts = ['h01', 'h02', 'h03', 'h04', 'h05'];
+    const sim = (failed: string[]) =>
+      simulateRun(doc, { inputs: { devices: hosts }, force: { gate: { failed } } }).summary;
+    expect(sim(['h01', 'h02'])?.nodes[node('handle')]?.ok_hosts).toEqual(['h01', 'h02']);
+    const over = sim(['h01', 'h02', 'h03']);
+    expect(over?.stoppedEarly).toBe(false);
+    expect(over?.nodes[node('gate')]).toEqual({ failed_hosts: hosts });
+    expect(over?.nodes[node('handle')]?.ok_hosts).toEqual(hosts);
+    expect(over?.problems?.[node('gate')]?.h05?.task).toBe(
+      '[gate] max_fail_percentage 40 exceeded',
+    );
+  });
+
   it('takes ports in the order the generated code tests them', () => {
     const { ports: p, summary } = ports(PORTS, {
       inputs: { devices: ['h01', 'h02', 'h03', 'h04', 'h05', 'h06', 'h07', 'h08'] },

@@ -32,7 +32,7 @@ side by side.
 | one play                                                                         | its steps on the top level                                                                                                                                                                                    |
 | several plays, `import_playbook`                                                 | a subflow each                                                                                                                                                                                                |
 | the first play's `hosts`                                                         | the default of the `devices` input (the hosts the flow runs on)                                                                                                                                               |
-| a later play on other hosts                                                      | its subflow runs on them (_Inventory target_)                                                                                                                                                                 |
+| a later play on other hosts                                                      | its subflow runs on them (_Inventory target_), whatever `devices` you pick; when none of them is in the run it is passed over, as in Ansible                                                                  |
 | `gather_facts` (on by default)                                                   | a _Gather facts_ step                                                                                                                                                                                         |
 | a task                                                                           | a step bound to its module, with its parameters; `when`, `loop`, `ignore_errors` and the like stay as [task keywords](binding-and-catalog.md#task-keywords)                                                   |
 | `register`, `set_fact`, `vars_files`                                             | outputs; the steps that read them get inputs (`from:`)                                                                                                                                                        |
@@ -90,8 +90,15 @@ ready to run:
   paths in the file as `{{ afd_repo_root | default(playbook_dir) }}/…`, which works from the
   playbook and from the flow;
 - `meta` tasks other than `flush_handlers`, `noop` and the end ones: a draft step;
+- a key Ansible does not know (`whne`, `sudo`), or one a block cannot have (`loop`): Ansible refuses
+  such a file. The note names the key and where it is, and the step, or each step of the block, is
+  switched off, since without the key it may run where it should not. Correct the file and import
+  again. For a key of a play (`seriel`) there is only the note;
 - a module with an unknown short name: a step bound as the playbook writes it (implemented in a
   format 2 flow, since its status follows the binding), to check;
+- play `any_errors_fatal` around a block with a rescue: when one host fails, all hosts take the rescue
+  and the always steps, as in the playbook. A `max_fail_percentage` is not set on the steps of such a
+  block: Ansible does not count a failure that a rescue takes, so only the failed hosts roll back;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step. The playbook
   takes a batch of hosts through all steps before the next and stops when a batch fails; in the flow
   a step that fails no longer keeps the steps before it from the other hosts. A `serial` with
@@ -104,8 +111,9 @@ ready to run:
   is not there, or is known only at run time. Paths that are found are written from the repository root;
 - `strategy` and `order`: left out;
 - a pause with a prompt that has a `when`: the approval is asked every time;
-- a `lookup` of a file by a relative path: noted. Write it in the step that needs it, as
-  `lookup('file', afd_repo_root ~ '/files/a.txt')`;
+- a `lookup` of a file by a relative path: noted. Write it in the step that needs it, with the path
+  from the repository root: `lookup('file', afd_repo_root ~ '/files/a.txt')`;
+- the handlers of a role: they run when the role's step ends, not at the end of the play;
 - a task whose text has a quote or a template that is not closed: Ansible does not run such a
   playbook. The step has the text as written, to check;
 - a step that notifies a handler and whose `register` a later step uses again: the handler does not

@@ -84,6 +84,8 @@ export interface NodeSettings {
   credential?: string;
   execution_environment?: string;
   inventory_target?: string;
+  /** Pass over the step or subflow when none of its inventory_target is in the run. */
+  target_optional?: boolean;
   tags?: string[];
 }
 

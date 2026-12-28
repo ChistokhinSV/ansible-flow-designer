@@ -487,6 +487,7 @@ function RunLine({ node }: { node: FlowNode }) {
   const paused = usePausedHere(node.id);
   // AFS-205: a subflow on this level stopped inside reads stopped, not "not reached".
   const stoppedInside = useStoppedInside(node.id);
+  const passedOver = shown?.summary?.passedOver?.[node.id];
   // ADR-0040 §7 (AFD-372): a failure pause: how many hosts failed the step it waits after.
   // AFD-380: an unreachable host reads unreachable, as in the failure bar, not failed.
   const failedHere = useUi((s) => {
@@ -572,6 +573,12 @@ function RunLine({ node }: { node: FlowNode }) {
       </div>
     );
   }
+  if (passedOver)
+    return (
+      <div className="afd-node-run tone-neutral" title={passedOver}>
+        passed over · {r.hosts} host{r.hosts === 1 ? '' : 's'}
+      </div>
+    );
   const parts = [`${r.hosts} host${r.hosts === 1 ? '' : 's'}`];
   // AFD-379: of the failed hosts, those that could not be reached are counted apart.
   const unreachable = r.unreachable ?? 0;

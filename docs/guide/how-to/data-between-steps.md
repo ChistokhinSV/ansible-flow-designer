@@ -109,6 +109,9 @@ flow:
   approval reads such a value, the run stops before the approval and names the step and the output:
   give that step the secret as an input of its own. A value that is only the same as a secret by
   chance is treated the same way.
+- A value read by its bare name (a registered result, a `set_fact` value) and gathered facts are not
+  carried. Problems names a step that reads one after the approval: declare the value as an output
+  and an input (**Add as input**), or gather the facts again after the approval.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 

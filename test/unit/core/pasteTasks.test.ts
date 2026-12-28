@@ -285,6 +285,27 @@ describe('plays', () => {
       cisco.ios.ios_config: {save_when: always}
 `;
 
+  it('a decision gets the play vars its condition reads, and those they read (R3T5-7)', async () => {
+    const { nodes } = await paste(`- hosts: edge_switches
+  gather_facts: false
+  vars: {train: "17.9", target_version: "{{ train }}.4"}
+  tasks:
+    - name: Version
+      command: show version
+      register: ver
+    - meta: end_host
+      when: ver.stdout == target_version
+    - include_tasks: b.yml
+`);
+    const play = nodes[0] as FlowNode;
+    const gate = play.subflow?.nodes?.find((n) => n.type === 'decision') as FlowNode;
+    expect(gate.inputs).toMatchObject({
+      ver: { from: 'version.ver' },
+      target_version: { from: `${play.key}.target_version` },
+      train: { from: `${play.key}.train` },
+    });
+  });
+
   it('a play is one subflow, its vars the inputs of the subflow, its handlers linked', async () => {
     const { doc, nodes, notes, text } = await paste(PLAY);
     expect(nodes).toHaveLength(1);

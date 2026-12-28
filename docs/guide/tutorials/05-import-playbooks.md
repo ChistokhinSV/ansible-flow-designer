@@ -40,8 +40,9 @@ Right-click `site.yml` in the Explorer → **Import Ansible Playbooks…**
 2. Keep the key `site`.
 
 The new flow `flows/site/site.flow.yaml` opens in the designer. The message counts **20 steps, 20
-implemented**. **Show notes** says one thing: `enable_secret` is imported by name only (it was a
-prompt), so you give it when you run.
+implemented**. **Show notes** says two things: `enable_secret` is imported by name only (it was a
+prompt), so you give it when you run; and the report play runs on its own hosts (`local`), whatever
+devices you pick.
 
 > Right-click a folder instead (or run the command from the Command Palette) and the import lists
 > the folder's playbooks. The top-level ones (`site.yml`, `rollback.yml`) are selected; each one you

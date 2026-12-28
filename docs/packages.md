@@ -835,7 +835,8 @@ const lines = hostOutcomes(doc, view.summary, {
   `dropped`: hosts it gave up on because of another host (`any_errors_fatal`, a `run_once` task
   that failed, a failure percentage); they are `stopped` in their step. `targetFailed`: per step
   with a target of its own, the target's hosts it failed on; they are `failed` at that step, also
-  when the flow handled it. `unchecked`: per step, the hosts a check skipped a task for (a command,
+  when the flow handled it. `passedOver`: per step whose own target had no host in the run and may
+  be empty, why; its hosts went on and no work was done. `unchecked`: per step, the hosts a check skipped a task for (a command,
   a module that cannot check); they are `went well`, never `not changed`, with an unknown effect.
 - A failure a playbook rescued or cleared itself is in no `failures`. A host lost at a task with
   `ignore_unreachable` is in `unreachable` until a task on the host itself goes well again, and

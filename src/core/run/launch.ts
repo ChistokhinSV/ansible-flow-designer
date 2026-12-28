@@ -353,6 +353,8 @@ export interface TargetUse {
   pattern?: string;
   declared: string;
   nodes: string[];
+  /** Those steps are passed over when none of it is in the run (`target_optional`). */
+  optional?: true;
   count?: number;
   prod: string[];
 }
@@ -378,7 +380,9 @@ export function targetLines(uses: TargetUse[]): string[] {
       u.count === undefined
         ? 'resolved at run time'
         : u.count === 0
-          ? 'matches no host, so those nodes fail every arriving host'
+          ? u.optional
+            ? 'matches no host in the inventory, so those nodes are passed over (check the name)'
+            : 'matches no host, so those nodes fail every arriving host'
           : hostsWord(u.count);
     return `Also on inventory_target ${u.pattern ?? u.declared}: ${hosts} (${where})`;
   });

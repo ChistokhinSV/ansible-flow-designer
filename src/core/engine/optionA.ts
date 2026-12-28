@@ -19,6 +19,7 @@ import {
 } from '../flow/dataNames';
 import { enclosing } from '../flow/dataRefs';
 import { portAccepted } from '../flow/decisions';
+import { limitIsHandled } from '../flow/failLimit';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr, conditionMayBeText } from '../flow/jinja';
@@ -48,7 +49,7 @@ import {
   stubFacts,
 } from './binding';
 import { recordInputsTask } from './recordInputs';
-import { effectiveTargets } from './targets';
+import { effectiveTargets, mayBeEmpty } from './targets';
 import type {
   Engine,
   GeneratedFile,
@@ -740,11 +741,13 @@ class Generator {
           'target_timeout',
         ])
           parts.add(p);
+      if (mayBeEmpty(node)) parts.add('arrived').add('target_in_run');
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
       if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
       if (settings.rolling !== undefined) parts.add('through').add('unreached');
       if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
+      if (limitIsHandled(this.model, node)) parts.add('passed').add('passed_same').add('held_back');
       for (const part of parts) {
         const name = this.group(path, node.key, part);
         (seen.has(name) ? twice : seen).add(name);
@@ -883,7 +886,9 @@ class Generator {
       const over = this.overrides.get(node.id);
       if (over) {
         // A blank line between the node's plays; a comment stays with the play it describes.
-        const plays = this.overridePlays(ctx, node, hosts, over);
+        const gate = mayBeEmpty(node) ? this.targetGate(ctx, node, hosts) : [];
+        const at = gate.length ? [this.insideOf(ctx, node)] : hosts;
+        const plays = [...gate, ...this.overridePlays(ctx, node, at, over)];
         file.chunks.push({
           node: node.id,
           lines: plays.flatMap((p, i) => [
@@ -903,12 +908,15 @@ class Generator {
       const at = { node: node.id, not: this.held(ctx, node), keep };
       const play = this.play(ctx, node, hosts, edges, keep);
       play.tasks = [...this.keeping(node, hosts, keep), ...(play.tasks as Out[])];
-      const left = this.endedPlay(ctx, node, hosts, keep, [this.endedTasks(ctx, node, edges)]);
+      const more = [
+        this.limitPlay(ctx, node, hosts),
+        this.endedPlay(ctx, node, hosts, keep, [this.endedTasks(ctx, node, edges)]),
+      ];
       file.chunks.push({
         node: node.id,
         lines: [
           ...writeBlock([{ ...play, hosts: this.pattern(play.hosts as string, at) }], 0),
-          ...(left ? ['', ...writeBlock([left], 0)] : []),
+          ...more.flatMap((p) => (p ? ['', ...writeBlock([p], 0)] : [])),
         ],
       });
       this.stopAfter(file.chunks, ctx, node, edges);
@@ -1052,6 +1060,85 @@ class Generator {
     };
   }
 
+  /** What is asked of max_fail_percentage: the hosts the step failed, and whether they are too many. */
+  private limitOf(ctx: LevelCtx, node: FlowNode) {
+    const limit = node.settings?.max_fail_percentage;
+    if (typeof limit !== 'number') return undefined;
+    const failedHere = this.group(ctx.path, node.key, 'failed_here');
+    const count = `groups['${failedHere}'] | default([]) | length`;
+    return {
+      limit,
+      failedHere,
+      count,
+      over: `(${count}) * 100 > ${limit} * (ansible_play_hosts_all | length)`,
+    };
+  }
+
+  /**
+   * R3T5-1: past max_fail_percentage the whole step has failed. Where its failure is handled, the
+   * hosts it did not fail wait for the count (all batches included) and then take the same way as
+   * the failed ones; Ansible does so with any_errors_fatal around a rescue. In a play of its own,
+   * so that a retry of the failed hosts at a pause is counted.
+   */
+  private limitPlay(ctx: LevelCtx, node: FlowNode, hosts: string[]): OutMap | undefined {
+    const asked = this.limitOf(ctx, node);
+    if (!asked || runsPlaybook(node) || !limitIsHandled(this.model, node)) return undefined;
+    const own = (part: string) => `groups['${this.group(ctx.path, node.key, part)}'] | default([])`;
+    const enabled = new Set(portsFor(node).map((p) => p.name));
+    const same = enabled.has('unchanged');
+    const batches = node.settings?.serial !== undefined;
+    const waiting = [
+      own('passed'),
+      ...(same ? [own('passed_same')] : []),
+      ...(batches ? [own('held_back')] : []),
+    ];
+    const isHeld = `inventory_hostname in ${own('held_back')}`;
+    const always: Out[] =
+      batches && enabled.has('always')
+        ? [{ ...route(node, 'always', this.target(ctx, node, 'always')), when: isHeld }]
+        : [];
+    return {
+      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
+      hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
+      gather_facts: false,
+      tags: flow([`node_${node.id}`]),
+      vars: { flow_node_id: node.id },
+      tasks: [
+        {
+          name: `[${node.key}] route the hosts it did not fail`,
+          when: `inventory_hostname in ${waiting.length > 1 ? waiting.map((g) => `(${g})`).join(' + ') : waiting[0]}`,
+          block: [
+            {
+              name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
+              'ansible.builtin.fail': {
+                msg: `{{ ${asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed at [${node.key}], more than max_fail_percentage ${asked.limit} allows: every host of the step goes on as failed`,
+              },
+              when: batches ? `(${asked.over}) or ${isHeld}` : asked.over,
+            },
+            choose(
+              node,
+              same
+                ? [
+                    {
+                      test: `inventory_hostname in ${own('passed_same')}`,
+                      group: this.target(ctx, node, 'unchanged'),
+                      port: 'unchanged',
+                    },
+                  ]
+                : [],
+              { group: this.target(ctx, node, 'ok_hosts'), port: 'ok_hosts' },
+            ),
+          ],
+          rescue: [
+            route(node, 'failed_hosts', this.target(ctx, node, 'failed_hosts')),
+            failureRecord(node, [...ctx.path, node.key].join('/')),
+            ...always,
+          ],
+        },
+      ],
+    };
+  }
+
   private stopAfter(chunks: Chunk[], ctx: LevelCtx, node: FlowNode, edges: Edge[]): void {
     const lines = this.stopPlays(ctx, node, edges);
     if (lines.length) chunks.push({ lines });
@@ -1080,8 +1167,11 @@ class Generator {
       if (this.segment.bare.has(node.id)) chunk.lines = nothing;
       return true;
     }
-    const inner: LevelCtx = { level, path, file, entry: hosts.join(':'), parent: { node, ctx } };
     const rolling = node.settings?.rolling;
+    const gated = rolling === undefined && mayBeEmpty(node);
+    const gate = gated ? this.targetGate(ctx, node, hosts) : [];
+    const entry = gated ? this.insideOf(ctx, node) : hosts.join(':');
+    const inner: LevelCtx = { level, path, file, entry, parent: { node, ctx } };
     if (rolling === undefined) {
       const at = this.files.length;
       const ok = this.level(inner);
@@ -1092,6 +1182,11 @@ class Generator {
         this.bare.add(node.id);
         chunk.lines = nothing;
       }
+      // In the level's own file, which the runs that wait at an approval import too.
+      if (ok && plays && gated)
+        this.files[at]?.chunks.unshift({
+          lines: gate.flatMap((p, i) => [...(i ? [''] : []), ...writeBlock([p], 0)]),
+        });
       return ok;
     }
     const obstacles = rollingObstacles(this.model, node).map((o) => `${o.node.title}: ${o.why}`);
@@ -1255,6 +1350,77 @@ class Generator {
   }
 
   // ---- inventory_target (AFD-14) -------------------------------------------------------------
+
+  /** The group of the hosts that go into a step whose target may be empty (`targetGate`). */
+  private insideOf(ctx: LevelCtx, node: FlowNode): string {
+    return this.group(ctx.path, node.key, 'target_in_run');
+  }
+
+  /**
+   * R3T5-2: Ansible passes over a play none of whose hosts is in the run: a limit left them out, or
+   * the inventory has none. Here the arriving hosts then leave by ok_hosts and no step runs. A
+   * target whose hosts were lost earlier still counts: its work was due, so the step fails.
+   */
+  private targetGate(ctx: LevelCtx, node: FlowNode, hosts: string[]): Out[] {
+    const target = node.settings?.inventory_target?.trim() as string;
+    const title = `[${node.key}] ${jinjaLiteral(oneLine(node.title))}`;
+    const arrived = this.group(ctx.path, node.key, 'arrived');
+    const inside = this.insideOf(ctx, node);
+    const always = portsFor(node).some((p) => p.name === 'always');
+    const ports = {
+      ok_hosts: this.target(ctx, node, 'ok_hosts'),
+      ...(always ? { always: this.target(ctx, node, 'always') } : {}),
+    };
+    const found = "query('ansible.builtin.inventory_hostnames', afd_target_pattern)";
+    const none = `${found} | intersect(ansible_play_hosts_all) | length == 0`;
+    const isHere = `inventory_hostname in groups['${arrived}']`;
+    if (this.planning)
+      this.steps.push({
+        ...this.stepBase(ctx, node, hosts),
+        kind: 'gate',
+        ports,
+        pattern: target,
+        inside,
+      });
+    return [
+      {
+        name: `${title}: arriving hosts`,
+        hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
+        gather_facts: false,
+        tags: flow([`node_${node.id}`]),
+        vars: { flow_node_id: node.id },
+        tasks: [{ name: `[${node.key}] arriving`, 'ansible.builtin.group_by': { key: arrived } }],
+      },
+      {
+        name: `${title}: are its hosts in the run`,
+        // By name: a pattern's exclusions would take hosts that arrived out too.
+        hosts: `{{ (groups['${arrived}'] + ${found}) | unique | join(',') ~ ',' if groups['${arrived}'] | default([]) else 'afd_no_hosts' }}`,
+        gather_facts: false,
+        tags: flow([`node_${node.id}`]),
+        vars: { flow_node_id: node.id, afd_target_pattern: target },
+        tasks: [
+          {
+            name: `[${node.key}] target is not in the run`,
+            'ansible.builtin.debug': {
+              msg: `Passed over: {{ 'the hosts of ' ~ afd_target_pattern ~ ' are left out of this run' if ${found} else afd_target_pattern ~ ' matches no host in the inventory' }}`,
+            },
+            when: none,
+            run_once: true,
+          },
+          {
+            name: `[${node.key}] route the hosts that arrived`,
+            'ansible.builtin.group_by': {
+              key: `{{ '${ports.ok_hosts}' if ${none} else '${inside}' }}`,
+            },
+            when: isHere,
+          },
+          ...(ports.always
+            ? [{ ...route(node, 'always', ports.always), when: `${isHere} and ${none}` }]
+            : []),
+        ],
+      },
+    ];
+  }
 
   /**
    * A node that runs on its inventory_target (AFD-14): the arriving hosts are marked, the binding
@@ -1616,7 +1782,14 @@ class Generator {
           kind: 'task',
           todo: `TODO: ${oneLine(node.intent || node.title)}`,
           // AFD-144: the hosts this step fails, as the generated code counts them.
-          ...(typeof limit === 'number' && !runsPlaybook(node) ? { maxFail: { limit } } : {}),
+          ...(typeof limit === 'number' && !runsPlaybook(node)
+            ? {
+                maxFail: {
+                  limit,
+                  ...(limitIsHandled(this.model, node) ? { handled: true as const } : {}),
+                },
+              }
+            : {}),
           ...(runsPlaybook(node) ? { playbook: true as const } : {}),
           ...(runsOnce(impl) ? { once: { failure: sharesRunOnceFailure(impl) } } : {}),
         });
@@ -1882,7 +2055,23 @@ class Generator {
         if (enabled.has(port))
           okChoices.push({ test: simOn([port], runsOnce(impl)), group: on(port), port });
     }
-    const okRoute = choose(node, okChoices, { group: on('ok_hosts'), port: 'ok_hosts' });
+    // R3T5-1: they wait in groups of their own until the step's failures are counted (limitPlay).
+    const asked = this.limitOf(ctx, node);
+    const later = !!asked && limitIsHandled(this.model, node);
+    const wait = (part: string) => this.group(ctx.path, node.key, part);
+    on('ok_hosts');
+    const okRoute = later
+      ? {
+          ...choose(
+            node,
+            okChoices.map((c) =>
+              c.port === 'unchanged' ? { ...c, group: wait('passed_same') } : c,
+            ),
+            { group: wait('passed'), port: 'ok_hosts' },
+          ),
+          name: `[${node.key}] keep the hosts it did not fail until all are counted`,
+        }
+      : choose(node, okChoices, { group: on('ok_hosts'), port: 'ok_hosts' });
 
     const failChoices: Choice[] = [];
     if (enabled.has('timeout')) {
@@ -1896,9 +2085,7 @@ class Generator {
     }
     // AFD-144: max_fail_percentage counts the hosts this step failed, in a group of its own. The
     // port groups can be a parent subflow's, which already hold the hosts other steps failed.
-    const limit = node.settings?.max_fail_percentage;
-    const failedHere =
-      typeof limit === 'number' ? this.group(ctx.path, node.key, 'failed_here') : undefined;
+    const failedHere = asked?.failedHere;
     const unreachableHere = okChoices.find((c) => c.port === 'unreachable');
     const counted: Out[] = failedHere
       ? [
@@ -1948,17 +2135,23 @@ class Generator {
     ];
     if (always.length) block.always = always;
     const tasks: Out[] = [...this.recordInputs(node), block];
-
-    if (typeof limit === 'number' && failedHere) {
-      const count = `groups['${failedHere}'] | default([]) | length`;
-      tasks.push({
-        name: `[${node.key}] max_fail_percentage ${limit} exceeded`,
-        'ansible.builtin.fail': {
-          msg: `Flow stopped at [${node.key}]: {{ ${count} }} of {{ ansible_play_hosts_all | length }} hosts failed`,
-        },
-        when: `(${count}) * 100 > ${limit} * (ansible_play_hosts_all | length)`,
+    if (later && node.settings?.serial !== undefined) {
+      // The batches behind too many failures do not start the work.
+      const back = wait('held_back');
+      tasks.unshift({
+        name: `[${node.key}] keep this batch from the work after too many failures`,
+        'ansible.builtin.group_by': { key: back },
+        when: asked.over,
       });
-    }
+      block.when = `inventory_hostname not in groups['${back}'] | default([])`;
+    } else if (asked && !later)
+      tasks.push({
+        name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
+        'ansible.builtin.fail': {
+          msg: `Flow stopped at [${node.key}]: {{ ${asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed`,
+        },
+        when: asked.over,
+      });
     return tasks;
   }
 
@@ -2253,7 +2446,10 @@ class Generator {
       level,
       path,
       file: `${this.doc.flow.key}.${path.join('.')}.yml`,
-      entry: this.sources(ctx, parent.node, above.edges).join(':'),
+      entry:
+        mayBeEmpty(parent.node) && parent.node.settings?.rolling === undefined
+          ? this.insideOf(ctx, parent.node)
+          : this.sources(ctx, parent.node, above.edges).join(':'),
       parent: { node: parent.node, ctx },
     };
   }

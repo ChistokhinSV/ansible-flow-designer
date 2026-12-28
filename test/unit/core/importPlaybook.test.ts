@@ -69,6 +69,7 @@ describe('the netops repository (site.yml)', () => {
     expect(generated.ok).toBe(true);
     expect(result.counts).toEqual({ steps: 21, implemented: 21, drafts: 0 });
     expect(result.notes).toEqual([
+      expect.stringContaining('run on hosts of their own, whatever you pick: Report (local).'),
       'Imported by name only (vault, prompted or secret-looking): enable_secret, snmp_community. Give them when running.',
     ]);
   });
@@ -98,7 +99,10 @@ describe('the netops repository (site.yml)', () => {
     });
     // Two imported playbooks; the second has two plays, the Report one on its own hosts.
     expect(doc.nodes.map((n) => n.key)).toEqual(['start', 'pre-checks', 'baseline', 'done']);
-    expect(node(doc, 'report').settings).toEqual({ inventory_target: 'local' });
+    expect(node(doc, 'report').settings).toEqual({
+      inventory_target: 'local',
+      target_optional: true,
+    });
     expect(node(doc, 'gather-facts').impl?.ref).toBe('ansible.builtin.gather_facts');
     // Block with rescue and always: subflow, rescue from failed_hosts, one always chain for both
     // paths; hosts that failed are marked first and fail after it (AFD-178).
@@ -222,6 +226,184 @@ describe('mappings', () => {
     expect(r.notes.join()).toContain(
       'Play "P": serial and max_fail_percentage now apply to each of its steps, not to the play as a whole (any_errors_fatal became max_fail_percentage 0). The playbook took one batch of hosts through all its steps before the next',
     );
+  });
+
+  it('any_errors_fatal sends every host into the rescue, a share of failed hosts does not (R3T5-1)', async () => {
+    const window = (keyword: string) => `
+- name: Change window
+  hosts: all
+  gather_facts: false
+  ${keyword}
+  tasks:
+    - name: Change
+      block:
+        - name: Apply
+          command: apply
+      rescue:
+        - name: Roll back
+          command: undo
+    - name: Report
+      command: report
+`;
+    const all = await load(memory({ 'p.yml': window('any_errors_fatal: true') }), 'p.yml');
+    expect(node(check(all).doc, 'apply').settings).toEqual({ max_fail_percentage: 0 });
+    expect(all.notes.join()).toContain('all hosts take the rescue, as in the playbook');
+    const share = await load(memory({ 'p.yml': window('max_fail_percentage: 10') }), 'p.yml');
+    expect(node(check(share).doc, 'apply').settings).toBeUndefined();
+    for (const key of ['roll-back', 'report'])
+      expect(node(share.doc, key).settings).toEqual({ max_fail_percentage: 10 });
+    expect(share.notes.join()).toContain('Ansible does not count a failure that is rescued');
+  });
+
+  it('a later play on other hosts may have none in the run, and the notes name its hosts (R3T5-2, R3T5-3)', async () => {
+    const play = (name: string, hosts: string) => `
+- name: ${name}
+  hosts: ${hosts}
+  gather_facts: false
+  tasks:
+    - name: ${name} work
+      command: work
+`;
+    const files = {
+      'p.yml': play('Web', 'web') + play('Database', 'db') + play('Web again', 'web'),
+    };
+    const r = await load(memory(files), 'p.yml');
+    expect(node(check(r).doc, 'database').settings).toEqual({
+      inventory_target: 'db',
+      target_optional: true,
+    });
+    expect(node(r.doc, 'web-again').settings).toBeUndefined();
+    expect(r.notes.join()).toContain('devices picks the hosts of the first play only');
+    expect(r.notes.join()).toContain('Database (db)');
+  });
+
+  it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {
+    const r = await load(
+      memory({
+        'p.yml': `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Reload
+      whne: false
+      shell: echo reload
+    - name: Old
+      ping:
+      sudo: yes
+    - name: Fine
+      ping:
+    - name: Guarded
+      block:
+        - name: Inside
+          ping:
+      loop: [1, 2]
+    - include_tasks: a.yml
+      whenn: x
+    - import_role: {name: r}
+      whn: x
+- name: All at once
+  hosts: all
+  seriel: 1
+  gather_facts: false
+  tasks:
+    - name: Hit
+      ping:
+`,
+        'a.yml': '- name: Read in\n  ping:\n- name: Second\n  ping:\n',
+        'roles/r/tasks/main.yml': '- ping:\n',
+      }),
+      'p.yml',
+    );
+    const { doc } = check(r);
+    expect(node(doc, 'reload').impl?.ref).toBe('ansible.builtin.shell');
+    for (const key of ['reload', 'old', 'inside', 'read-in', 'second', 'r'])
+      expect([key, node(doc, key).disabled]).toEqual([key, true]);
+    for (const key of ['fine', 'hit']) expect(node(doc, key).disabled).toBeUndefined();
+    const said = r.notes.filter((n) => n.includes('Ansible does not know there'));
+    expect(said.map((n) => /^p\.yml:\d+: (.*?) has (\w+),/.exec(n)?.slice(1))).toEqual([
+      ['Reload', 'whne'],
+      ['Old', 'sudo'],
+      ['Guarded', 'loop'],
+      ['a task', 'whenn'],
+      ['a task', 'whn'],
+      ['the play', 'seriel'],
+    ]);
+    expect(said[1]).toContain('sudo and su are become');
+  });
+
+  it('says that a role runs its handlers when its step ends', async () => {
+    const files = {
+      'p.yml': '- hosts: all\n  gather_facts: false\n  roles: [web, plain]\n',
+      'roles/web/tasks/main.yml': '- ping:\n',
+      'roles/web/handlers/main.yml': '- name: Restart\n  ping:\n',
+      'roles/plain/tasks/main.yml': '- ping:\n',
+    };
+    const { notes } = await load(memory(files), 'p.yml');
+    expect(notes).toEqual([expect.stringContaining('not at the end of the play: web. Check')]);
+  });
+
+  it('every key Ansible has for a play and a block is known (R3T5-5)', async () => {
+    const base = `name: n
+  connection: local
+  port: 22
+  remote_user: ops
+  vars: {}
+  module_defaults: {}
+  environment: {}
+  no_log: false
+  run_once: false
+  ignore_errors: false
+  ignore_unreachable: false
+  check_mode: false
+  diff: false
+  any_errors_fatal: false
+  throttle: 1
+  timeout: 9
+  debugger: never
+  become: false
+  become_method: sudo
+  become_user: root
+  become_flags: ''
+  become_exe: sudo
+  tags: []
+  collections: []
+`;
+    const r = await load(
+      memory({
+        'p.yml': `
+- hosts: all
+  ${base}
+  gather_facts: false
+  gather_subset: min
+  gather_timeout: 9
+  fact_path: /tmp
+  validate_argspec: false
+  vars_files: []
+  vars_prompt: []
+  roles: []
+  handlers: []
+  pre_tasks: []
+  post_tasks: []
+  force_handlers: false
+  max_fail_percentage: 100
+  serial: 1
+  strategy: linear
+  order: sorted
+  tasks:
+    - block: [{ping: }]
+      rescue: []
+      always: []
+      when: true
+      notify: []
+      delegate_to: localhost
+      delegate_facts: false
+      ${base.replaceAll('\n', '\n    ')}
+`,
+      }),
+      'p.yml',
+    );
+    expect(r.notes.join()).not.toContain('does not know');
+    expect(r.counts.drafts).toBe(0);
   });
 
   it('turns what has no flow equivalent into drafts with notes', async () => {

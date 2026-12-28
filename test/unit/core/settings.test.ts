@@ -24,6 +24,7 @@ const PROBES: Partial<Record<SettingKey, { value: unknown; shows: RegExp }>> = {
   until: { value: 'afd_until is defined', shows: /afd_until/ },
   delay: { value: 6, shows: /delay: 6\b/ },
   inventory_target: { value: 'afd_target', shows: /afd_target/ },
+  target_optional: { value: true, shows: /target is not in the run/ },
   rolling: { value: 3, shows: /serial: 3\b/ },
 };
 

@@ -169,6 +169,11 @@ class PlaybookImporter {
   private readonly scoped = new Set<string>();
   private playVars: Record<string, unknown> = {};
   private readonly steps = new Map<Ulid, StepInfo>();
+  /** The steps in a block that has a rescue: a failure there is handled, for Ansible none at all. */
+  private readonly rescued = new Set<Ulid>();
+  /** The later plays that run on hosts of their own, as the note names them. */
+  private readonly ownHosts: string[] = [];
+  private readonly rolesWithHandlers = new Set<string>();
   private seq = 0;
   private targets = 'devices';
   private hosts?: string;
@@ -226,6 +231,14 @@ class PlaybookImporter {
     if (this.hosts && !/^[\w.-]+([,:][\w.-]+)*$/.test(this.hosts))
       this.notes.push(
         `The first play targets "${this.hosts}", a pattern the flow cannot use as a default: give ${this.targets} when running.`,
+      );
+    if (this.ownHosts.length)
+      this.notes.push(
+        `${this.targets} picks the hosts of the first play only. As in the playbook, these run on hosts of their own, whatever you pick: ${this.ownHosts.join(', ')}. One whose hosts are not in the run is passed over: check that the inventory has these names.`,
+      );
+    if (this.rolesWithHandlers.size)
+      this.notes.push(
+        `The handlers of a role run when its step ends, not at the end of the play: ${[...this.rolesWithHandlers].join(', ')}. Check that nothing between the two needs the old order.`,
       );
     if (this.hidden.size)
       this.notes.push(
@@ -529,7 +542,8 @@ class PlaybookImporter {
   private playTarget(play: PlayForm, level: Level): void {
     const node = level.nodes[level.nodes.length - 1];
     if (!node || play.hosts === this.hosts) return;
-    node.settings = { ...node.settings, inventory_target: play.hosts };
+    node.settings = { ...node.settings, inventory_target: play.hosts, target_optional: true };
+    if (play.hosts !== 'localhost') this.ownHosts.push(`${node.title} (${play.hosts})`);
   }
 
   private imported(entry: ImportPlaybookForm, level: Level): void {
@@ -656,9 +670,28 @@ class PlaybookImporter {
     else if (play.maxFailPercentage !== undefined)
       settings.max_fail_percentage = play.maxFailPercentage;
     if (Object.keys(settings).length) {
-      for (const s of own) s.node.settings = { ...settings, ...s.node.settings };
+      // R3T5-1: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
+      // Ansible does not count a failure that a rescue takes, so only the failed hosts roll back.
+      const { max_fail_percentage: limit, ...rest } = settings;
+      const uncounted =
+        limit === undefined || play.anyErrorsFatal
+          ? []
+          : own.filter((s) => this.rescued.has(s.node.id));
+      for (const s of own) {
+        const set = { ...(uncounted.includes(s) ? rest : settings), ...s.node.settings };
+        if (Object.keys(set).length) s.node.settings = set;
+      }
+      const handled = own.some((s) => this.rescued.has(s.node.id));
       this.notes.push(
-        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
+        `Play "${play.name}": ${Object.keys(settings).join(' and ')} now apply to each of its steps, not to the play as a whole${play.anyErrorsFatal ? ' (any_errors_fatal became max_fail_percentage 0)' : ''}.${
+          play.anyErrorsFatal && handled
+            ? ' When one host fails in a block with a rescue, all hosts take the rescue, as in the playbook. Later plays of the playbook leave out the hosts that had not failed; in the flow all of them go on.'
+            : ''
+        }${
+          uncounted.length
+            ? ' The steps of a block with a rescue got no max_fail_percentage: Ansible does not count a failure that is rescued, and only the failed hosts take the rescue.'
+            : ''
+        }${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );
     }
     if (play.batches)
@@ -819,6 +852,7 @@ class PlaybookImporter {
           : { intent: `Runs ${ref}` }),
       status: t.fqcn ? 'implemented' : 'draft',
       impl,
+      ...(t.strange ? { disabled: true } : {}),
       ...(Object.keys(settings).length ? { settings } : {}),
       ...(t.ignoreUnreachable ? { ports: ['unreachable'] } : {}),
       origin,
@@ -959,6 +993,7 @@ class PlaybookImporter {
     const ok: PortRef[] = [{ node: sub.id, port: 'ok_hosts' }];
     let failed: PortRef[] = [{ node: sub.id, port: 'failed_hosts' }];
     if (b.rescue.length) {
+      for (const n of walkNodes([sub])) this.rescued.add(n.id);
       level.cursor = failed;
       const first = level.nodes.length;
       this.aside(handlers, () => this.items(b.rescue, level, handlers, suffix));
@@ -1101,6 +1136,7 @@ class PlaybookImporter {
       title,
       intent: `Runs ${inc.file} as include_tasks${pasted ? '' : ` (${inc.dynamic})`}`,
       status: 'implemented',
+      ...(inc.strange ? { disabled: true } : {}),
       impl: {
         kind: 'module',
         ref: 'ansible.builtin.include_tasks',
@@ -1198,6 +1234,7 @@ class PlaybookImporter {
         // AFS-210: the two ways on, with the folder named (runs search the project's top roles/).
         `Role ${r.ref} is in ${r.dir}, which runs do not search: move it to roles/ at the top of the project, or add ${(r.dir ?? '').split('/').slice(0, -1).join('/') || '.'} to roles_path in ansible.cfg.`,
       );
+    if (r.handlers) this.rolesWithHandlers.add(r.ref);
     if (r.dropped.length) this.notes.push(`Role ${r.ref}: ${noPlace(r.dropped)}.`);
     const binding = (extra: Record<string, unknown>, kw: Record<string, unknown>): ImplBinding => ({
       kind: 'role',
@@ -1219,6 +1256,7 @@ class PlaybookImporter {
               title: step.name,
               intent: `${r.ref}: tasks/${step.tasksFrom}`,
               status,
+              ...(r.strange ? { disabled: true } : {}),
               impl: binding({ tasks_from: step.tasksFrom }, mergeKeywords(keywords, step.keywords)),
             };
             const own = withTimeout(step.tags.length ? { tags: step.tags } : {}, r.timeout);
@@ -1245,6 +1283,7 @@ class PlaybookImporter {
       title: r.name,
       intent: `Runs role ${r.ref}`,
       status,
+      ...(r.strange ? { disabled: true } : {}),
       impl: binding({}, keywords),
       ...(Object.keys(settings).length ? { settings } : {}),
     };
@@ -1489,7 +1528,8 @@ function allReads(node: FlowNode): string[] {
  */
 function readsOf(node: FlowNode): string[] {
   const impl = node.impl;
-  if (!impl) return [];
+  // A decision reads its values as a step does (R3T5-7).
+  if (!impl) return node.condition ? exprRefs(node.condition) : [];
   const kw = keywordReads(impl);
   // AFD-183: a set_fact step may read its own facts (a value it builds up over a loop).
   const facts =

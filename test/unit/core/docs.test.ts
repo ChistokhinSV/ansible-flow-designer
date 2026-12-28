@@ -332,6 +332,7 @@ describe('sample playbooks to import (Tutorial 5)', () => {
     expect(flowText(r.doc)).toBe(readFileSync(golden, 'utf8'));
     expect(r.counts).toEqual({ steps: 20, implemented: 20, drafts: 0 });
     expect(r.notes).toEqual([
+      expect.stringContaining('run on hosts of their own, whatever you pick: Report (local).'),
       'Imported by name only (vault, prompted or secret-looking): enable_secret. Give them when running.',
     ]);
     const doc = parse(flowText(r.doc)) as FlowDocument;

@@ -606,6 +606,30 @@ describe('a live local run (AFD-81)', () => {
     summary: { ...summary, failures: [], outcome: {}, running: id('exclude') },
   };
 
+  it('a step none of whose own hosts is in the run is passed over, with why (R3T5-2)', () => {
+    const why = 'Passed over: the hosts of db are left out of this run';
+    act(() =>
+      useUi.getState().setRun({
+        ...live,
+        state: 'done',
+        rc: 0,
+        summary: { ...summary, passedOver: { [id('exclude')]: why } },
+      }),
+    );
+    render(
+      <ReactFlowProvider>
+        <div style={{ width: 1600, height: 600 }}>
+          <FlowCanvas cull={false} />
+        </div>
+      </ReactFlowProvider>,
+    );
+    const line = document.querySelector<HTMLElement>(
+      `[data-node-id="${id('exclude')}"] .afd-node-run`,
+    );
+    expect(line?.textContent).toMatch(/^passed over · 1 host$/);
+    expect(line?.title).toBe(why);
+  });
+
   it('the running step pulses and says so; the top bar names it and shows the terminal', () => {
     act(() => useUi.getState().setRun(live));
     render(
