@@ -163,6 +163,7 @@ export function validateFlow(
   checkUndoMissing(model, add);
   checkJoins(model, add);
   checkRunEnd(model, add);
+  checkFailLimit(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
   checkVarNames(model, add);
@@ -266,6 +267,36 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
           ? `${label(node)} runs a playbook: when every host of it fails or is lost there, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Bind a role or modules, or accept this with a reason`
           : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Take the batches off, or accept this with a reason`,
       path,
+      node: node.id,
+    });
+  }
+}
+
+/**
+ * R2T2-9: past max_fail_percentage Ansible ends the run at the step, so nothing wired to its fail
+ * ports runs, a rollback above all. On a target of its own the arriving hosts do take the port.
+ */
+function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, level, path } of model.nodes.values()) {
+    const limit = node.settings?.max_fail_percentage;
+    if (typeof limit !== 'number' || limit >= 100 || disabledBy(model, node.id)) continue;
+    if (node.type !== 'task' || node.impl?.kind === 'playbook') continue;
+    if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
+      continue;
+    const wire = model.levels
+      .get(level)
+      ?.edges.find(
+        (e) =>
+          e?.from?.node === node.id &&
+          isFailPort(e.from.port) &&
+          !['end', undefined].includes(model.nodes.get(e.to?.node)?.node.type),
+      );
+    if (!wire) continue;
+    add({
+      code: 'fail-limit-skips-steps',
+      severity: 'warning',
+      message: `When more than ${limit}% of the hosts fail at ${label(node)}, the run stops there for every host: ${label(model.nodes.get(wire.to.node)?.node)}, wired to its ${wire.from.port}, does not run. Take max_fail_percentage off where failed hosts must be rolled back, or accept this with a reason`,
+      path: [...path, 'settings', 'max_fail_percentage'],
       node: node.id,
     });
   }

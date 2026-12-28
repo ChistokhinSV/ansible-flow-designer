@@ -361,6 +361,35 @@ describe('role and task file steps', () => {
   });
 });
 
+describe('a limit on failures (R2T2-9)', () => {
+  const said = (settings: object, wires?: string[]) =>
+    validateFlow(
+      flow(
+        { change: { impl: module, settings } as never, rollback: module },
+        wires ?? [
+          'start.ok_hosts>change',
+          'change.ok_hosts>done',
+          'change.failed_hosts>rollback',
+          'rollback.ok_hosts>failed',
+          'rollback.failed_hosts>failed',
+        ],
+      ),
+    ).findings.filter((f) => f.code === 'fail-limit-skips-steps');
+
+  it('Problems says that past it the rollback does not run', () => {
+    const [f] = said({ max_fail_percentage: 20 });
+    expect(f).toMatchObject({ severity: 'warning' });
+    expect(f?.message).toContain('rollback');
+    // No limit, one that is never passed, a target of its own (its hosts take the port), and
+    // nothing wired but an end.
+    expect(said({})).toEqual([]);
+    expect(said({ max_fail_percentage: 100 })).toEqual([]);
+    expect(said({ max_fail_percentage: 20, inventory_target: 'desk' })).toEqual([]);
+    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
+    expect(said({ max_fail_percentage: 20 }, ends)).toEqual([]);
+  });
+});
+
 describe('what a run says of such hosts', () => {
   const log = (events: Record<string, unknown>[]) =>
     events.map((e, i) => JSON.stringify({ ts: i, ...e })).join('\n');
