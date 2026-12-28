@@ -18,7 +18,8 @@ export function inventorySaid(events: string): InventorySaid {
       const e = JSON.parse(line) as Partial<InventorySaid> & { event?: string };
       if (e.event !== 'inventory') continue;
       out.unread.push(...(e.unread ?? []));
-      for (const name of e.missing ?? []) if (!out.missing.includes(name)) out.missing.push(name);
+      // Said again at the end, without the names the run itself added.
+      if (e.missing) out.missing = [...new Set(e.missing)];
     } catch {
       // A line cut short, or masked: it says nothing of the inventory.
     }

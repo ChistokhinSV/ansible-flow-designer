@@ -60,8 +60,8 @@ const ANSIBLE: Record<string, string[] | null> = {
 describe('host ranges', () => {
   it.each(Object.entries(ANSIBLE))('%s reads as Ansible reads it', (name, hosts) => {
     expect(expandRange(name)).toEqual(hosts ?? undefined);
-    // A range for no host is no mistake to Ansible, but nobody means it.
-    expect(!!rangeProblem(name)).toBe(!hosts?.length);
+    // One that stands for no host (sw[04:01]) is no mistake to Ansible.
+    expect(!!rangeProblem(name)).toBe(hosts === null);
   });
 
   it('an address with its port is no range', () => {

@@ -445,16 +445,14 @@ function firstRange(
 }
 
 /**
- * Why Ansible does not take a host's name for its range, or takes it for no host at all; undefined
- * when it reads. Ansible stops reading the file there: the hosts written after it are left out.
+ * Why Ansible does not take a host's name for its range; undefined when it does. Ansible stops reading the file there: the hosts written after it are left out.
  */
 export function rangeProblem(pattern: string): string | undefined {
   const range = firstRange(pattern);
   if (range === undefined) return undefined;
   if (typeof range === 'string')
     return `${pattern}: Ansible does not read this range (${range}) and stops there, without the hosts after it. Write it like sw[01:04]`;
-  if (!range.count)
-    return `${pattern}: this range stands for no host: its last value comes before its first`;
+  if (!range.count) return undefined;
   const next = rangeProblem(`${range.head}${range.at(0)}${range.tail}`);
   return next && `${pattern}${next.slice(next.indexOf(': '))}`;
 }

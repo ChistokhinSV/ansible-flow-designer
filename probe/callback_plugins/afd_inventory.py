@@ -7,7 +7,8 @@ inventory folder for a README or a requirements.yml in it.
 
 What it says goes to the run's output and, as one event, to the run's events: `unread` (the files,
 each with the reason) or `missing` (names of AFD_WANTED, a JSON list in a file, that are neither a
-host, a group nor a pattern that takes a host).
+host, a group nor a pattern that takes a host). `missing` is said again at the end: a name the run
+itself added (add_host, group_by) is no longer in it.
 """
 
 from __future__ import annotations
@@ -178,6 +179,7 @@ class CallbackModule(CallbackBase):
     CALLBACK_TYPE = "aggregate"
     CALLBACK_NAME = "afd_inventory"
     CALLBACK_NEEDS_ENABLED = True
+    _manager = None
 
     def _say(self, **event: object) -> None:
         """One line in the run's events, through the masks of the callback that writes them."""
@@ -219,8 +221,13 @@ class CallbackModule(CallbackBase):
             forms = [name + ","]
             if re.search(r"[:&!]", name) and " " not in name:
                 forms.append(name)
-            if not any(self._takes(manager, form) for form in forms):
-                out.append(name)
+            if any(self._takes(manager, form) for form in forms):
+                continue
+            # A text of several names with blanks between them, as Ansible reads one.
+            words = name.split()
+            if len(words) > 1 and all(self._takes(manager, w) for w in words):
+                continue
+            out.append(name)
         return out
 
     def v2_playbook_on_start(self, playbook) -> None:
@@ -234,6 +241,7 @@ class CallbackModule(CallbackBase):
         if not unread:
             missing = self._missing(manager)
             if missing:
+                self._manager = manager
                 self._say(missing=missing)
             return
         # What Ansible has warned of so far: it keeps it, to say each thing once.
@@ -250,3 +258,7 @@ class CallbackModule(CallbackBase):
         self._display.display(line)
         sys.stdout.flush()
         raise SystemExit(EXIT_CODE)
+
+    def v2_playbook_on_stats(self, stats) -> None:
+        if self._manager is not None:
+            self._say(missing=self._missing(self._manager))
