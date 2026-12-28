@@ -4,7 +4,7 @@ import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
 import { DisabledStepError, withoutDisabled } from './bypass';
-import { secretsCarried } from './carried';
+import { readsLostAtApproval, secretsCarried } from './carried';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
 import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
@@ -170,6 +170,7 @@ export function validateFlow(
   checkUnreachableRollback(model, add);
   checkRecoveryVerified(model, add);
   checkUndoMissing(model, add);
+  checkLostReads(model, findings, add);
   checkJoins(model, add);
   checkRunEnd(model, add);
   checkSecretsCarried(model, add);
@@ -305,6 +306,40 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
       path,
       node: node.id,
     });
+  }
+}
+
+const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
+
+/**
+ * A step reads a value by its bare name, and an approval lies between it and the step that makes
+ * the value: a run that waits there goes on without it. Says so in place of "not an input".
+ */
+function checkLostReads(model: FlowModel, findings: Finding[], add: (f: Finding) => void): void {
+  const { lost, facts } = readsLostAtApproval(model);
+  for (const f of findings) {
+    const reader = f.node ? model.nodes.get(f.node)?.node : undefined;
+    const at =
+      reader && f.subject && UNKNOWN_READ.test(f.code) && !model.doc.flow?.inputs?.[f.subject]
+        ? lost(reader, f.subject)
+        : undefined;
+    if (!reader || !at) continue;
+    f.code = 'value-lost-at-approval';
+    f.severity = 'warning';
+    f.brief = `Uses ${f.subject}, which "${at.maker.title}" makes before the approval "${at.gate.title}". A run that waits there goes on without it.`;
+    f.message = `${label(reader)} reads "${f.subject}", which ${label(at.maker)} makes before ${label(at.gate)}: a run that waits there goes on without it, so the name is undefined there (a fallback, where there is one, is used). Make it an output of ${label(at.maker)} and an input of ${label(reader)}: inputs are carried past an approval`;
+  }
+  for (const { node, path } of model.nodes.values()) {
+    const at = facts(node);
+    if (at)
+      add({
+        code: 'facts-lost-at-approval',
+        severity: 'warning',
+        message: `${label(node)} reads ${at.name}, which ${label(at.maker)} gathers before ${label(at.gate)}: a run that waits there goes on without gathered facts, unless Ansible keeps a fact cache. Gather them again after ${label(at.gate)}`,
+        path,
+        node: node.id,
+        subject: at.name,
+      });
   }
 }
 

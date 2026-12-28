@@ -112,6 +112,8 @@ Every problem the designer reports has a code. It shows in the Problems panel, i
 | codegen-playbook-ports | A playbook binding cannot route this port. | Use ok_hosts/failed_hosts, or bind a role or module. |
 | codegen-segments | Approval segments cannot be generated for this flow. | See awx-segments. |
 | codegen-target-ports | A node with inventory_target uses a port that cannot be routed for the arriving hosts. | Use ok_hosts, failed_hosts or timeout. |
+| value-lost-at-approval | A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined. | Declare it: an output of the step that makes it and an input of the step that reads it (set_io). Inputs are carried past an approval. |
+| facts-lost-at-approval | A step reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache. | Add a step that gathers the facts again after the approval. |
 | approval-carries-secret | A step before an approval puts a secret input in an output that a step after the approval reads: a secret is not kept while a run waits, so the run stops before the approval. | Give the later step the secret input itself (from: flow.<input>), or make the value after the approval. |
 | binding-not-in-ee | The bound module or role is not in the execution environment. | Pick another, or add its collection to the environment. |
 | binding-removed | The bound module was removed. | Bind its replacement. |

@@ -497,6 +497,16 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A node with inventory_target uses a port that cannot be routed for the arriving hosts.',
     fix: 'Use ok_hosts, failed_hosts or timeout.',
   },
+  'value-lost-at-approval': {
+    meaning:
+      'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
+    fix: 'Declare it: an output of the step that makes it and an input of the step that reads it (set_io). Inputs are carried past an approval.',
+  },
+  'facts-lost-at-approval': {
+    meaning:
+      'A step reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
+    fix: 'Add a step that gathers the facts again after the approval.',
+  },
   'approval-carries-secret': {
     meaning:
       'A step before an approval puts a secret input in an output that a step after the approval reads: a secret is not kept while a run waits, so the run stops before the approval.',
