@@ -63,6 +63,23 @@ describe('data across subflows', () => {
     });
   });
 
+  it('R3T7-6: a register named in a from is answered with the form that reads it', () => {
+    const doc = docOf(fixture());
+    const { node, level } = entry(doc, 'rollback/restore');
+    node.impl = { kind: 'module', ref: 'ansible.builtin.command', register: 'n' };
+    node.outputs = { ...node.outputs, count: { type: 'string', from: 'n.stdout' } };
+    const said = () => codes(doc, 'from-unresolved').map((f) => f.message);
+    expect(said()).toEqual([expect.stringContaining('write impl.register.stdout')]);
+    node.outputs.count = { type: 'string', from: 'impl.register.stdout' };
+    expect(said()).toEqual([]);
+    const wait = entry(doc, 'rollback/wait');
+    expect(wait.level).toBe(level);
+    wait.node.inputs = { ...wait.node.inputs, c: { type: 'string', from: 'n.stdout' } };
+    expect(said()).toEqual([
+      expect.stringContaining('(from: impl.register.stdout) and read restore.stdout'),
+    ]);
+  });
+
   it('unresolved references say how to fix them', () => {
     const text = fixture();
     const doc = docOf(text);

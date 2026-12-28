@@ -475,9 +475,11 @@ async function announceRun(run: RunView): Promise<void> {
       : run.mode === 'check'
         ? 'Skeleton run (check mode)'
         : 'Run';
-  const text = s?.stoppedEarly
-    ? `${what} stopped early (exit ${run.rc}): see the ${run.awx || run.runner ? 'job output' : 'terminal'}`
-    : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed${run.skippedTargets?.length ? `. ${missingWords(run.skippedTargets)}` : ''}`;
+  const text = run.error
+    ? run.error
+    : s?.stoppedEarly
+      ? `${what} stopped early (exit ${run.rc}): see the ${run.awx || run.runner ? 'job output' : 'terminal'}`
+      : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed${run.skippedTargets?.length ? `. ${missingWords(run.skippedTargets)}` : ''}`;
   const show = run.awx ? 'Open in AWX' : run.runner ? 'Open on Server' : 'Show Terminal';
   const pick = await (ok
     ? vscode.window.showInformationMessage(text, show)

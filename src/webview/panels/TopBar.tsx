@@ -748,16 +748,18 @@ function RunStatus({ run }: { run: RunView | null }) {
         : against
           ? `${hosts} · ${against === 'rejected' ? 'rejected' : 'not decided in time'}`
           : `${hosts} · ${lost}`
-    : s?.stoppedEarly
-      ? `${where}Stopped early · exit ${run.rc}`
-      : `${where}${hosts} · ${lost} · exit ${run.rc}`;
+    : run.rc !== 0 && !s?.hosts.length
+      ? `${where}Nothing ran · exit ${run.rc}`
+      : s?.stoppedEarly
+        ? `${where}Stopped early · exit ${run.rc}`
+        : `${where}${hosts} · ${lost} · exit ${run.rc}`;
   return (
     <button
       type="button"
       className={`afd-run-status ${ok ? 'ok' : 'warn'}`}
       data-run-state={run.state}
       onClick={() => send({ type: 'showRunOutput' })}
-      title={`${run.mode === 'check' ? (server ? 'Check run' : 'Skeleton run (check mode)') : 'Real run'} at ${run.finishedAt ?? run.startedAt} in ${run.environment ?? 'the environment'}. ${run.awx ? 'Open the job in AWX.' : 'Show the terminal.'}`}
+      title={`${run.error ? `${run.error}. ` : ''}${run.mode === 'check' ? (server ? 'Check run' : 'Skeleton run (check mode)') : 'Real run'} at ${run.finishedAt ?? run.startedAt} in ${run.environment ?? 'the environment'}. ${run.awx ? 'Open the job in AWX.' : 'Show the terminal.'}`}
     >
       <span className={`codicon ${ok ? 'codicon-pass' : 'codicon-warning'}`} aria-hidden="true" />{' '}
       {label}

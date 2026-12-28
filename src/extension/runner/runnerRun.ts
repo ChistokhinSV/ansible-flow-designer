@@ -914,7 +914,8 @@ export async function launchOnServer(
     runner: { run: run.id, state: run.state },
     hosts: last.summary?.hosts.length ?? 0,
   });
-  if (drift && run.state !== 'cancelled') void vscode.window.showWarningMessage(drift);
+  // The same as the panel says: a dev run ran the local work (R3T7-6).
+  if (drift && !dev && run.state !== 'cancelled') void vscode.window.showWarningMessage(drift);
   return last;
 }
 

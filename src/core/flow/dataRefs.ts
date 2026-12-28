@@ -2,6 +2,7 @@
 // output lifted from an inner step), or, inside a subflow, that subflow's own input. One resolver
 // for the validator, the generator, the data lens and the AI tools.
 import { predecessors } from './adjacency';
+import { registerName, registersResult } from './dataNames';
 import { type FlowModel, keyScope, ROOT } from './model';
 import type { ContractField, FlowNode, Ulid } from './types';
 
@@ -68,6 +69,27 @@ export function readerLevel(
   return side === 'outputs' && model.levels.has(node.id) ? node.id : level;
 }
 
+/** R3T7-6: `n.stdout` where `n` is a register: the form that reads it. */
+function registerHint(
+  model: FlowModel,
+  node: FlowNode,
+  level: string,
+  side: 'inputs' | 'outputs',
+  head: string,
+  from: string,
+): string {
+  const path = from.trim().slice(head.length);
+  const holds = (n: FlowNode | undefined): n is FlowNode =>
+    !!n && registersResult(n.impl) && registerName(n) === head;
+  if (side === 'outputs' && holds(node))
+    return `: "${head}" is what this step registers, so write impl.register${path}`;
+  const step = (model.levels.get(level)?.nodes ?? []).find(holds);
+  const name = path.split('.').at(-1) || 'result';
+  return step
+    ? `: "${head}" is what ${step.key} registers, so give ${step.key} an output ${name} (from: impl.register${path}) and read ${step.key}.${name}`
+    : '';
+}
+
 /**
  * Resolves `from` as read by `node` on `level`. A subflow's outputs read its inner level (AFD-7),
  * so they resolve against that level.
@@ -95,7 +117,11 @@ export function resolveFrom(
   const at = readerLevel(model, node, level, side);
   const id = keyScope(model, at).get(head);
   const target = id ? model.nodes.get(id)?.node : undefined;
-  if (!target) return { kind: 'unresolved', why: `no node "${head}" on this level or around it` };
+  if (!target)
+    return {
+      kind: 'unresolved',
+      why: `no node "${head}" on this level or around it${registerHint(model, node, at, side, head, from)}`,
+    };
   if (enclosing(model, at).some((s) => s.id === target.id)) {
     const field = target.inputs?.[name];
     if (field) return { kind: 'subflowInput', node: target, name, field, path };

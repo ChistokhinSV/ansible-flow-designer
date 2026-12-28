@@ -520,7 +520,9 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
           : rc === undefined
             ? 'The run could not be started'
             : text
-              ? undefined
+              ? rc !== 0 && summary.hosts.length === 0
+                ? `Nothing ran: Ansible stopped before the first step (exit ${rc})${reason ? `: ${reason}` : ''}. ${vaultPassword === undefined ? '' : 'The vault password may be wrong: check it and run again. '}The output says why`
+                : undefined
               : `The run produced no events${reason ? `: ${reason}` : ''}`,
     ...(stopped || stepStopped ? { errorCode: 'cancelled' as const } : {}),
     ...(stoppedAt ? { stoppedAt } : {}),

@@ -248,7 +248,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'from-unresolved': {
     meaning: 'A from: names nothing this node can read.',
-    fix: 'Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow.',
+    fix: "Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow. A step's own result is impl.register.<field> in its outputs (from: impl.register.stdout), not the register's name.",
   },
   'register-collision': {
     meaning:

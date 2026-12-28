@@ -428,6 +428,32 @@ describe('Run mode', () => {
     expect(screen.getByText('Run as Skeleton')).toBeTruthy();
   });
 
+  it('R3T7-6: a run that ended before its first step says so, with the reason', () => {
+    const error = 'Nothing ran: Ansible stopped before the first step (exit 4)';
+    act(() =>
+      useUi.getState().setRun({
+        ...job,
+        mode: 'check',
+        rc: 4,
+        source: 'local',
+        awx: undefined,
+        error,
+        summary: {
+          hosts: [],
+          nodes: {},
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        },
+      } as RunView),
+    );
+    render(<TopBar />);
+    const chip = document.querySelector<HTMLElement>('.afd-run-status');
+    expect(chip?.textContent).toContain('Nothing ran · exit 4');
+    expect(chip?.title).toContain(error);
+  });
+
   it('AFD-402: a host that could not be reached is unreachable in the chip, not failed', () => {
     act(() =>
       useUi.getState().setRun({

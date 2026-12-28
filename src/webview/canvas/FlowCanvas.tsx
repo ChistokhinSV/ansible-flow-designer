@@ -1655,7 +1655,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
           <ControlButton
             onClick={() => askMini(!miniAsked)}
             aria-label={miniAsked ? 'Hide Mini Map' : 'Show Mini Map'}
-            title={miniAsked ? 'Hide Mini Map' : 'Show Mini Map: it would cover steps here'}
+            title={miniAsked ? 'Hide Mini Map' : 'Show Mini Map: it would cover something here'}
           >
             <span className="codicon codicon-map" aria-hidden="true" />
           </ControlButton>
@@ -1663,7 +1663,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       </Controls>
       {partly && (corner || miniAsked) ? (
         <MiniMap
-          position={corner ?? 'bottom-left'}
+          position={corner ?? (checklist ? 'top-right' : 'bottom-left')}
           pannable
           zoomable
           ariaLabel="Mini map of the level"

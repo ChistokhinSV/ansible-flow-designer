@@ -139,6 +139,19 @@ describe('an INI inventory', () => {
     expect(error(edit(ini(), { op: 'add_group', group: 'edge' }))).toMatch(/already/);
   });
 
+  it.each([
+    ['[lab]\nh1\n\n# access layer, do not reorder\n[access]\nh2\n', true],
+    ['[lab]\nh1\n# access layer, do not reorder\n[access]\nh2\n', true],
+    ['[access]\nh2\n\n[lab]\nh1\n#h9 is broken\n\n# access layer, do not reorder\n', true],
+    ['[access]\nh2\n\n[lab]\n# the lab only\nh1\n# access layer, do not reorder\n', false],
+  ])('R3T7-6: removing a group keeps what the next one says above it (%#)', (source, kept) => {
+    const file = { ...ini(), text: source };
+    const out = text(edit(file, { op: 'remove_group', group: 'lab' }));
+    expect(out.includes('# access layer, do not reorder')).toBe(kept);
+    expect(out).toContain('[access]\nh2');
+    expect(out).not.toMatch(/lab|h1|h9/);
+  });
+
   it('sets, changes and removes a variable on a host line, keeping its comment', () => {
     const set = text(
       edit(ini(), { op: 'set_var', host: 'sw-edge-09', key: 'ansible_port', value: 22 }),
