@@ -218,6 +218,26 @@ const HERE_ONLY = new Set([
 export const isHereOnly = (action: string): boolean =>
   builtin(action) && HERE_ONLY.has(shortName(action));
 
+/** Tasks that run on the controller alone: their result says nothing of the host. */
+const ON_CONTROLLER = new Set([...FRAME, 'assert', 'debug', 'fail', 'pause', 'set_fact']);
+
+/**
+ * Whether a task's result shows that the host answered: it went well on the host itself, or a
+ * command there ended with a code. `elsewhere`: the task worked on another machine.
+ */
+export function answersFrom(
+  e: { status?: string; action?: string; rc?: unknown; on?: string; files?: boolean },
+  elsewhere: boolean,
+): boolean {
+  const action = e.action ?? '';
+  if (elsewhere || e.on || !action || (e.files && isHereOnly(action))) return false;
+  if (builtin(action) && (ON_CONTROLLER.has(shortName(action)) || /validate_arg/.test(action)))
+    return false;
+  // Filters and tests of data, run on the controller under a module's name.
+  if (/^ansible\.utils\.(?!cli_parse$)/.test(action)) return false;
+  return e.status === 'ok' || (e.status === 'failed' && typeof e.rc === 'number');
+}
+
 /** AFD-509: a task that works on the device itself, to change it or to look at it. */
 export const isOnDevice = (action: string): boolean =>
   !(

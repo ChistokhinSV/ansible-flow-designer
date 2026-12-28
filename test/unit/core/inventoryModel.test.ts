@@ -264,13 +264,19 @@ describe('inventoryModel', () => {
     );
   });
 
-  it('a host with a host_vars file and a folder: its variables are read-only', async () => {
-    const m = inventoryModel(
-      await lab({ 'inventory/host_vars/fw-01/main.yml': 'syslog_server: 192.0.2.50\n' }),
-    );
+  it('a host_vars file beside the inventory and a folder at the root: read-only', async () => {
+    const m = inventoryModel(await lab({ 'host_vars/fw-01/main.yml': 'syslog: 192.0.2.50\n' }));
     const fw = m.hosts.find((h) => h.name === 'fw-01');
     expect(fw?.varsReadOnly).toMatch(/a host_vars\/ file and a folder/);
     expect(fw?.vars?.every((v) => v.readOnly)).toBe(true);
+  });
+
+  it('a host_vars file and a folder in one place: Ansible reads the folder, and so does this', async () => {
+    const m = inventoryModel(await lab({ 'inventory/host_vars/fw-01/main.yml': 'site: Lab B\n' }));
+    const fw = m.hosts.find((h) => h.name === 'fw-01');
+    expect(fw?.varsReadOnly).toBeUndefined();
+    expect(fw?.vars?.filter((v) => v.key === 'site').map((v) => v.text)).toEqual(['Lab B']);
+    expect(m.problems.map((p) => p.file)).toEqual(['inventory/host_vars/fw-01.yml']);
   });
 
   it('options: no values, no host variables for an overview, or a few hosts only', async () => {

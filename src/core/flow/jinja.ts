@@ -267,6 +267,23 @@ export function conditionExpr(condition: string): string {
   return inner.replaceAll(/\r\n|[\r\n]/g, ' ').trim();
 }
 
+/**
+ * Whether a condition can give a text: a bare value (`maintenance`, `x | default('no')`), not a
+ * comparison or a test. Each side of `and`, `or` can be the result, and either way of an `if`.
+ */
+export function conditionMayBeText(condition: string): boolean {
+  const text = conditionExpr(condition).replaceAll(/'[^']*'|"[^"]*"/g, "''");
+  if (/\sif\s/.test(text)) return true;
+  return text
+    .split(/\s(?:and|or)\s/)
+    .some(
+      (part) =>
+        !/^[\s(]*(?:not\b|true\b|false\b)|[=!<>]=|[<>]|\s(?:is|in)\s|\|\s*(?:ansible\.builtin\.)?bool[\s)]*$/i.test(
+          part,
+        ),
+    );
+}
+
 /** Whether a condition still holds Jinja delimiters once a whole `{{ }}` wrapper is taken off. */
 export const conditionHasBraces = (condition: string): boolean =>
   /\{\{|\}\}|\{%|%\}/.test(conditionExpr(condition));

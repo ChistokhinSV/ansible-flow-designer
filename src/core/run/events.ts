@@ -6,6 +6,7 @@ import { isFailPort } from '../flow/ports';
 import type { Ulid } from '../flow/types';
 import { SECRET } from '../import/secrets';
 import {
+  answersFrom,
   isAside,
   isFrame,
   isGenerated,
@@ -100,6 +101,22 @@ export interface RunSummary {
    * controller (`localhost`). They are in no count. Absent when there are none, or in older runs.
    */
   others?: Record<string, Ulid[]>;
+  /**
+   * Hosts Ansible took out of the run because of another host (`any_errors_fatal`, a `run_once`
+   * task that failed, a failure percentage): it reported nothing of them, and no later play ran
+   * there. They did not go to their end. Absent when there are none, or in older runs.
+   */
+  dropped?: string[];
+  /**
+   * Per step with a target of its own: the target's hosts it failed on. The hosts that arrived
+   * there leave by its fail port together; these are the ones it went wrong on.
+   */
+  targetFailed?: Record<Ulid, string[]>;
+  /**
+   * Per step, the hosts a check run skipped a task of it for (a command, a module that cannot
+   * check): what a real run would change there is not known. Not a task its `when` left out.
+   */
+  unchecked?: Record<Ulid, string[]>;
 }
 
 /** AFD-341: one input's value for one host, as the callback recorded it. */
@@ -203,7 +220,25 @@ interface Event {
   going?: string | true;
   /** AFD-483: the background job an async_status saw end. */
   ended?: string;
+  /** A failure that ends the play for every host of it; `limit`: when too many hosts failed. */
+  fatal?: boolean | 'limit';
+  /** The command's own code. */
+  rc?: number;
+  /** Skipped by a check run, which runs no command and no module that cannot check. */
+  unchecked?: boolean;
 }
+
+/** A failure as it is put together: whose Ansible process and play it was in. */
+interface Pending extends RunFailure {
+  run: number;
+  play: number;
+  /** Stop at a failure pause: the host failed there, whatever Ansible counts. */
+  held?: true;
+}
+
+/** The generated task that says how a target's host fared at a step with a target of its own. */
+const TARGET_TASK = /^\[[^\]]*\] target (failed|done)$/;
+const TARGET_FAILED = /_target_(failed|timeout)$/;
 
 /** AFD-483: one step on one host, as it is put together. */
 interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
@@ -242,8 +277,7 @@ export interface Summarizer {
 export function createSummarizer(routes: Record<string, Route>): Summarizer {
   const nodes: RunSummary['nodes'] = {};
   const outcome: Record<string, string> = {};
-  const failures: RunFailure[] = [];
-  const unreachable = new Set<string>();
+  let failures: Pending[] = [];
   const hosts = new Set<string>();
   const exits: NonNullable<RunSummary['exits']> = {};
   const put = (into: RunSummary['nodes'], route: Route, host: string) => {
@@ -326,6 +360,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       }
       delete problems[node]?.[h];
       lost.delete(h);
+      targetFailed[node]?.delete(h);
     }
     pending = pending.filter((f) => !(again.includes(f.host) && (f.node ?? playNode) === node));
   };
@@ -355,6 +390,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
         node,
         task: problem?.task ?? '',
         ...(problem?.msg ? { msg: problem.msg } : {}),
+        run,
+        play,
+        held: true,
       });
     }
   };
@@ -555,8 +593,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     const here = trace && !elsewhere(e, host);
     for (const step of stepsOf(e)) {
       const w = worked(step, host);
-      // Routed on, or passed by (a rolling subflow's step the host never arrived at).
-      if (e.group || (e.status === 'skipped' && /(^|\.)group_by$/.test(action))) w.done = true;
+      // Routed on, or passed by (a rolling subflow's step the host never arrived at). A group the
+      // playbook of a step makes for itself is not the step's end.
+      if (routing(e) || (e.status === 'skipped' && /(^|\.)group_by$/.test(action))) w.done = true;
       if (e.status === 'skipped' || e.group || e.added) continue;
       const own = task === playName || task.startsWith('[');
       if (e.status === 'ok') {
@@ -593,14 +632,72 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   let sawOutcome = false;
   // A failure inside a block is followed by its rescue routing the host, and an unreachable module
   // result by the route to `unreachable`; only those without a later route for the same host in
-  // the same play were lost.
-  let pending: RunFailure[] = [];
-  let lost = new Set<string>();
+  // the same play were lost, unless Ansible itself says otherwise: a host it runs again in a later
+  // play had its failure rescued or cleared, and so had one its last word counts no failure for.
+  let pending: Pending[] = [];
+  /**
+   * The hosts nothing answered from since: in which play that was, and at which step. A task with
+   * ignore_unreachable goes on (a reboot), so whether the host is lost is said by what comes after.
+   */
+  const lost = new Map<string, { play: number; at?: string }>();
+  /** Which Ansible process (a segment each) and which play of the run the events are of. */
+  let run = 0;
+  let play = 0;
+  /** The hosts of the running play, those a step's route sent on in it, and whether it was ended. */
+  let inPlay = new Set<string>();
+  let routed = new Set<string>();
+  let fatal = false;
+  /** The task a host failed at under a failure percentage: another task after it, and it held. */
+  let limitAt: string | undefined;
+  const dropped = new Set<string>();
+  const targetFailed: Record<Ulid, Set<string>> = {};
+  const unchecked: Record<Ulid, Set<string>> = {};
+  /** The generator's own task put the host in a group: the flow sent it on. */
+  const routing = (e: Event) => !!e.group && (!!routes[e.group] || isGenerated(e.task ?? ''));
+  /** The hosts a play that was ended for all of them left behind, had it ended now. */
+  const leftBehind = () =>
+    fatal || limitAt !== undefined ? [...inPlay].filter((h) => !routed.has(h)) : [];
   const settle = () => {
     failures.push(...pending);
-    for (const h of lost) unreachable.add(h);
     pending = [];
-    lost = new Set();
+    for (const h of leftBehind()) dropped.add(h);
+    inPlay = new Set();
+    routed = new Set();
+    fatal = false;
+    limitAt = undefined;
+  };
+  /** Ansible runs the host in this play: nothing before it had ended the run for it. */
+  const alive = (host: string) => {
+    inPlay.add(host);
+    dropped.delete(host);
+    failures = failures.filter((f) => f.host !== host || f.run !== run || f.held);
+  };
+  /** The host answered a task: what was lost is back, and a reboot that was waited for is no problem. */
+  const answered = (host: string) => {
+    const gone = lost.get(host);
+    if (!gone) return;
+    lost.delete(host);
+    const byHost = gone.at ? problems[gone.at] : undefined;
+    if (byHost?.[host]?.status !== 'unreachable') return;
+    delete byHost[host];
+    if (gone.at && Object.keys(byHost).length === 0) delete problems[gone.at];
+  };
+  /** Ansible's last word: how many failures of a host stood. */
+  const lastWord = (stats: Record<string, unknown>) => {
+    for (const [host, of] of Object.entries(stats)) {
+      const said = (of ?? {}) as { failures?: number; rescued?: number };
+      const rescued = said.rescued ?? 0;
+      const mine = [...failures, ...pending].filter(
+        (f) => f.host === host && f.run === run && !f.held,
+      );
+      // The first ones are those that were rescued: an unrescued one ends the host's play.
+      const count = said.failures === 0 ? mine.length : Math.min(rescued, mine.length - 1);
+      if (rescued > 0 && count > 0) {
+        const off = new Set(mine.slice(0, count));
+        failures = failures.filter((f) => !off.has(f));
+        pending = pending.filter((f) => !off.has(f));
+      }
+    }
   };
   const push = (line: string) => {
     if (!line.trim()) return;
@@ -614,6 +711,8 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (e.event === 'start') {
       told = told !== false && !!e.tells;
       places = places !== false && (e.tells ?? 0) >= 2;
+      settle();
+      run++;
     }
     if (e.event === 'same' && Array.isArray(e.hosts)) {
       const [a, b] = e.hosts.map(String) as [string, string];
@@ -632,6 +731,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // AFD-418: a host a step's play started on is a host of the run, also with no result yet.
     if (e.event === 'host' && e.host) {
       if (e.node || e.host !== 'localhost') hosts.add(e.host);
+      alive(e.host);
       for (const step of stepsOf(e)) {
         const w = worked(step, e.host);
         w.entered = true;
@@ -673,6 +773,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event === 'stats') {
       finished = true;
+      if (e.hosts && !Array.isArray(e.hosts)) lastWord(e.hosts);
       // AFD-309: the flow's outputs (set_stats afd_outputs); a segment that carries hosts has none.
       const recorded = e.custom?.afd_outputs;
       if (recorded && typeof recorded === 'object') {
@@ -687,6 +788,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event === 'play') {
       settle();
+      play++;
       playNode = e.node ?? null;
       playName = e.name ?? '';
       playSteps = Array.isArray(e.steps) ? e.steps.map(String) : [];
@@ -702,7 +804,12 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // localhost that only keeps a role step's play going (R1T8-4).
     if (e.status === 'skipped' && /(^|\.)meta$/.test(e.action ?? '')) return;
     clock(e.ts);
+    alive(e.host);
     if (!outcomePlay) note(e, e.host);
+    if (limitAt !== undefined && (e.task ?? '') !== limitAt) limitAt = undefined;
+    if (e.fatal === 'limit') limitAt = e.task ?? '';
+    else if (e.fatal) fatal = true;
+    if (answersFrom(e, elsewhere(e, e.host))) answered(e.host);
     // AFD-460: the mark an end that stops the run leaves on the hosts that reached it (skipped
     // when the run was stopped already). The group names the end: in a rolling play the event's
     // node is the subflow.
@@ -720,22 +827,42 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     // (Ansible's implicit localhost as the target, AFD-281) is a host of the run.
     if (e.host !== 'localhost' || (e.node ?? playNode)) hosts.add(e.host);
     if (e.status === 'ok' && e.group) {
+      const port = routes[e.group]?.port;
       add(e.group, e.host, e.node ?? playNode, e.step, e.task);
-      pending = pending.filter((f) => f.host !== e.host);
-      lost.delete(e.host);
+      if (routing(e)) {
+        routed.add(e.host);
+        pending = pending.filter((f) => f.host !== e.host);
+        const failed = TARGET_TASK.test(e.task ?? '') && TARGET_FAILED.test(e.group);
+        const node = e.step ?? e.node ?? playNode;
+        if (failed && node) {
+          targetFailed[node] ??= new Set();
+          targetFailed[node].add(e.host);
+        }
+        // The flow took the loss on by a fail port. Sent on as if it had gone well, the host is
+        // still one that does not answer.
+        else if (port && isFailPort(port)) lost.delete(e.host);
+      }
     }
     if (e.status === 'ok' && e.added?.host) {
       const groups = Array.isArray(e.added.groups) ? e.added.groups : [e.added.groups ?? ''];
 
       for (const g of groups) add(g, e.added.host, e.node ?? playNode, e.step, e.task);
     }
-    if (e.status === 'unreachable') lost.add(e.host);
     const at = e.node ?? playNode;
+    if (e.status === 'unreachable') lost.set(e.host, { play, ...(at ? { at } : {}) });
+    // A step of the flow, or the steps a playbook's play belongs to.
+    const reads = isGenerated(e.task ?? '') || isFrame(e.action ?? '') || !!e.reads;
+    if (e.unchecked && !reads && !isHarmless(e.action ?? ''))
+      for (const step of e.step ? [e.step] : at ? [at] : playSteps) {
+        unchecked[step] ??= new Set();
+        unchecked[step].add(e.host);
+      }
     if (typeof e.changed === 'boolean' && !outcomePlay) {
       changed ??= {};
-      if (e.changed && at && e.status === 'ok') {
-        const hosts = changed[at] ?? new Set<string>();
-        changed[at] = hosts.add(e.host);
+      // The plays of a wrapped playbook name no step of their own, only those they belong to.
+      for (const step of e.changed && e.status === 'ok' ? (at ? [at] : playSteps) : []) {
+        const hosts = changed[step] ?? new Set<string>();
+        changed[step] = hosts.add(e.host);
       }
     }
     if (
@@ -750,7 +877,14 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (e.status === 'failed' && !e.ignored) {
       if (outcomePlay) outcome[e.host] = e.msg ?? e.task ?? 'failed';
       else
-        pending.push({ host: e.host, node: e.node ?? undefined, task: e.task ?? '', msg: e.msg });
+        pending.push({
+          host: e.host,
+          node: e.node ?? undefined,
+          task: e.task ?? '',
+          msg: e.msg,
+          run,
+          play,
+        });
     }
   };
   /** AFD-483: the background jobs nothing saw end yet, per step and host, and which only looked. */
@@ -820,7 +954,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
   };
   const summary = ({ partial = false }: { partial?: boolean } = {}): RunSummary => {
     // Copies: the summarizer goes on taking lines after a partial summary.
-    const done = partial ? [...failures] : [...failures, ...pending];
+    const done = (partial ? failures : [...failures, ...pending]).map(
+      ({ run: _run, play: _play, held: _held, ...f }) => f,
+    );
     // AFS-208: a finished run failed the hosts its outcome play fails, also those Ansible left out
     // of that play (an include error a rescue routed keeps the host failed: no later play runs on
     // it, the play's fail never reports it, and Ansible ends with 0). Not in a run that stopped
@@ -829,6 +965,15 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     if (!partial && finished && (sawOutcome || done.length === 0))
       for (const [group, held] of failing)
         for (const h of held) failed[h] ??= routes[group]?.fails || 'failed';
+    // While the run goes, a host may still be routed or answer again in the running play.
+    const gone = new Set([...lost].filter(([, l]) => !partial || l.play < play).map(([h]) => h));
+    const behind = new Set([...dropped, ...(partial ? [] : leftBehind())]);
+    const byStep = (from: Record<Ulid, Set<string>>) =>
+      Object.fromEntries(
+        Object.entries(from)
+          .filter(([, h]) => h.size)
+          .map(([k, h]) => [k, [...h].sort()]),
+      );
     // R1T8-4: the flow has an outcome play and the run ended without it: a play lost every host as
     // unreachable, whatever the other hosts still had before them. A segment that carries its hosts
     // to the next one leaves that play to the last.
@@ -836,11 +981,9 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       !partial &&
       finished &&
       !sawOutcome &&
-      unreachable.size + lost.size > 0 &&
+      gone.size > 0 &&
       !playName.endsWith(': carry host sets') &&
       Object.values(routes).some((r) => r.fails !== undefined);
-    const gone = new Set(unreachable);
-    if (!partial) for (const h of lost) gone.add(h);
     const sorted = (from: RunSummary['nodes']) => {
       const byNode: RunSummary['nodes'] = {};
       for (const [node, ports] of Object.entries(from))
@@ -856,7 +999,10 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       failures: done,
       unreachable: [...gone].sort(),
       hosts: [...hosts].sort(),
-      stoppedEarly: !partial && !sawOutcome && (done.length > 0 || cutOff),
+      stoppedEarly:
+        !partial &&
+        !sawOutcome &&
+        (done.length > 0 || cutOff || (gone.size > 0 && [...hosts].some((h) => !gone.has(h)))),
       timings: Object.fromEntries(Object.entries(timings).map(([k, t]) => [k, { ...t }])),
       ...(Object.keys(waited).length ? { waited: { ...waited } } : {}),
       problems: Object.fromEntries(
@@ -878,15 +1024,12 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       ...(stoppedAll ? { stoppedAll } : {}),
       ...(work.size ? { work: grouped() } : {}),
       ...(wentTo.size && others() ? { others: others() } : {}),
-      ...(Object.values(skipped).some((h) => h.size)
-        ? {
-            skipped: Object.fromEntries(
-              Object.entries(skipped)
-                .filter(([, h]) => h.size)
-                .map(([k, h]) => [k, [...h].sort()]),
-            ),
-          }
+      ...(behind.size ? { dropped: [...behind].sort() } : {}),
+      ...(Object.values(targetFailed).some((h) => h.size)
+        ? { targetFailed: byStep(targetFailed) }
         : {}),
+      ...(Object.values(unchecked).some((h) => h.size) ? { unchecked: byStep(unchecked) } : {}),
+      ...(Object.values(skipped).some((h) => h.size) ? { skipped: byStep(skipped) } : {}),
       ...(changed
         ? {
             changed: Object.fromEntries(
@@ -934,7 +1077,6 @@ export function hostOutput(text: string, node: Ulid, host: string): OutputEntry[
     if (!line.trim()) continue;
     let e: Event & {
       changed?: boolean;
-      rc?: number;
       out?: OutputEntry['out'];
       censored?: boolean;
       item?: boolean;

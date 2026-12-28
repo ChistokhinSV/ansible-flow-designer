@@ -217,6 +217,34 @@ export class FlowPaths {
     return this.forked;
   }
 
+  /**
+   * What a host that is at `step` can have reached besides, sent there by a fork before it, without
+   * passing `step` itself. Undefined: no fork leads there, so a host at the step is nowhere else.
+   */
+  beside(step: Ulid): Set<Ulid> | undefined {
+    let out: Set<Ulid> | undefined;
+    for (const { ways } of this.forks()) {
+      const behind = ways.map((way) => {
+        const seen = new Set<Ulid>();
+        const queue = [...way];
+        for (let e = queue.pop(); e; e = queue.pop()) {
+          const at = this.enter(e.to.node);
+          if (!at || seen.has(at)) continue;
+          seen.add(at);
+          if (at !== step) queue.push(...this.onwards(at));
+        }
+        return seen;
+      });
+      for (const [i, one] of behind.entries()) {
+        if (!one.has(step)) continue;
+        out ??= new Set();
+        for (const [j, other] of behind.entries())
+          if (i !== j) for (const id of other) if (id !== step) out.add(id);
+      }
+    }
+    return out;
+  }
+
   /** What an "all" join asks of a host; empty: whoever arrives goes on. */
   needs(join: Ulid): JoinNeed[] {
     let needs = this.asked.get(join);

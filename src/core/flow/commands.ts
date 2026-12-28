@@ -18,7 +18,7 @@ import { Literal, type YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { annotationValue, nextAnnotationKey, TIE_OFFSET } from './annotations';
 import { levelTaken, openOnPurpose, portKey, untakenFailPorts } from './bubbling';
-import { parseClip } from './clipboard';
+import { inheritedSettings, parseClip } from './clipboard';
 import { enclosing, liftOf, readerLevel, resolveFrom } from './dataRefs';
 import {
   acceptedAll,
@@ -35,11 +35,13 @@ import { ANNOTATION_ORDER, NODE_ORDER, purposeKey, requireFormat } from './forma
 import { CONTINUES_ON, healPlan, healSummary, spliceProblem } from './heal';
 import { type IdFactory, SLUG, slugify, uniqueKey } from './ids';
 import { mapStrings, renameExprRef, renameRef } from './jinja';
+import { defaultExpr } from './jinjaValue';
 import { BARE_KEYWORDS } from './keywords';
 import { existingLift, liftField, liftName } from './lift';
 import { sync } from './mergeText';
 import { CURRENT_FORMAT, FormatError, formatOf, migrate, newer, newerFormat } from './migrate';
 import { buildModel, type FlowModel, keyScope, type Level, ROOT } from './model';
+import { handlersNotifiedBy } from './notify';
 import { findEnd, type NodeRecipe, type PatternId, patternFits, recipeFor } from './patterns';
 import { reasonsRequired } from './policy';
 import {
@@ -47,15 +49,16 @@ import {
   isFailPort,
   isPortLegal,
   LEGACY_PORTS,
+  namedExits,
   offeredPortNames,
   optionalPortNames,
   portDirection,
   portsFor,
 } from './ports';
-import { copySubflow, parseRefFrom, refDesign, refFor } from './refs';
+import { copySubflow, isAsShared, parseRefFrom, refDesign, refFor, sharedDesign } from './refs';
 import { batchObstacles, isBatchSize } from './rolling';
 import { scriptParamsProblem, scriptPathProblem } from './script';
-import { nodeDesigns, testedDropBack } from './semantic';
+import { canonical, nodeDesigns, testedDropBack } from './semantic';
 import { canMarkTested, contentStatus, hasStatus, statusAfterBinding, statusFor } from './status';
 import {
   ANNOTATION_COLORS,
@@ -66,6 +69,7 @@ import {
   type BoundaryExit,
   type Contract,
   type ContractField,
+  type Decision,
   type ExpandedFrom,
   type FlowDocument,
   type FlowNode,
@@ -460,6 +464,11 @@ export interface CommandResult {
   dropped?: Ulid[];
   /** What the command did besides what was asked (outputs lifted, AFD-21). */
   notes?: string[];
+  /**
+   * Of those, what a person has to read: something they set that the command could not keep, or
+   * kept although its source says otherwise. A host shows these.
+   */
+  say?: string[];
 }
 
 export class CommandError extends Error {
@@ -2525,6 +2534,7 @@ function extractSubflow(
   tx: YamlTransaction,
   ctx: CommandContext,
   cmd: Extract<FlowCommand, { kind: 'extractSubflow' }>,
+  say: string[],
 ): { id: Ulid; rewritten: Ulid[] } {
   const st = state(tx);
   const picked = new Set(cmd.nodes);
@@ -2631,6 +2641,14 @@ function extractSubflow(
   }
   for (const x of enclosing)
     claim(exitPort(x.ref.port), `leave:${x.leaves}`, `${title(x.ref.node)}.${x.ref.port}`);
+
+  // A handler hears the steps of its own level only.
+  for (const n of level.nodes)
+    for (const h of n ? handlersNotifiedBy(n, level.nodes) : [])
+      if (picked.has(n.id) !== picked.has(h.id))
+        say.push(
+          `${n.title} notifies ${h.title}, which is ${picked.has(h.id) ? 'inside' : 'outside'} the new subflow now: it will not run until both are on one level`,
+        );
 
   // The new node.
   const taken = levelKeys(level, st.model);
@@ -2803,6 +2821,34 @@ function extractSubflow(
 }
 
 /**
+ * What a step reads of a subflow's input that nothing feeds, once the subflow is gone: the host's
+ * own variable of that name, else the default, as the generated code reads it (binding.ts).
+ * Undefined when the step reads that variable by itself, or gets nothing.
+ */
+function unfedValue(
+  input: string,
+  path: readonly string[],
+  field: ContractField,
+  name: string,
+  reader: ContractField,
+): string | undefined {
+  const dflt = reader.default ?? (path.length ? undefined : field.default);
+  const expr = [input, ...path].join('.');
+  if (dflt === undefined) return expr === name ? undefined : `{{ ${expr} }}`;
+  const own = expr === name ? `hostvars[inventory_hostname]['${name}']` : expr;
+  return `{{ ${own} | default(${defaultExpr(dflt)}) }}`;
+}
+
+/** A node as YAML, its keys in the order the designer writes them. */
+function orderedNode(node: FlowNode): YamlValue {
+  const order: readonly string[] = NODE_ORDER;
+  const at = (k: string) => (order.includes(k) ? order.indexOf(k) : order.length);
+  return Object.fromEntries(
+    Object.entries(node).sort(([a], [b]) => at(a) - at(b)),
+  ) as unknown as YamlValue;
+}
+
+/**
  * AFD-196: a subflow's steps move up to its level, keeping their IDs, and the subflow goes: wires
  * into it go to its entry step, each of its exits becomes wires from the inner ports that left by
  * it (a fail port that bubbled out included), and from: references follow (a reader of what the
@@ -2814,6 +2860,7 @@ function dissolveSubflow(
   ctx: CommandContext,
   id: Ulid,
   notes: string[],
+  say: string[],
 ): Ulid[] {
   const st = state(tx);
   const { node: sub, level: levelId } = nodeAt(st, id);
@@ -2854,8 +2901,14 @@ function dissolveSubflow(
   const outgoing = level.edges.filter((e) => e?.from?.node === sub.id);
 
   // from: rewrites, worked out on the flow as it is.
-  const rewrites: { node: Ulid; side: 'inputs' | 'outputs'; name: string; value: string | null }[] =
-    [];
+  const rewrites: {
+    node: Ulid;
+    side: 'inputs' | 'outputs';
+    name: string;
+    value: string | null;
+    /** What an input takes that read an input nothing feeds: the same value, without the subflow. */
+    given?: string;
+  }[] = [];
   const insideIds = new Set(descendantIds(sub));
   for (const other of st.model.nodes.values()) {
     if (other.node.id === sub.id) continue;
@@ -2878,11 +2931,16 @@ function dissolveSubflow(
           });
         } else if (src.kind === 'subflowInput' && src.node.id === sub.id) {
           const up = src.field.from?.trim();
+          const given =
+            !up && side === 'inputs'
+              ? unfedValue(src.name, src.path, src.field, name, field)
+              : undefined;
           rewrites.push({
             node: other.node.id,
             side,
             name,
             value: up ? [up, ...src.path].join('.') : null,
+            ...(given !== undefined ? { given } : {}),
           });
         }
       }
@@ -2912,9 +2970,31 @@ function dissolveSubflow(
   ops.push(...removeIndexes(level.edgesPath, dropIdx, level.edges.length));
   const decisions = st.doc.decisions ?? [];
   const decisionIdx = decisions.map((d, i) => (d?.node === sub.id ? i : -1)).filter((i) => i >= 0);
+  // A port left open on purpose stays so on the inner ports it stood for.
+  const keptOpen: Record<string, YamlValue>[] = [];
+  let accepted = 0;
+  for (const i of decisionIdx) {
+    const a = acceptedOf(decisions[i] as Decision, i);
+    if (a?.area !== 'port') accepted++;
+    else
+      for (const src of sourcesOf(a.what))
+        if (!portAccepted(st.doc, src.node, src.port))
+          keptOpen.push(decisionItem(st.doc, 'port', src.port, src.node, a.reason ?? '', a.by));
+  }
+  if (accepted)
+    say.push(
+      `${sub.title}: ${accepted === 1 ? 'a problem accepted' : `${accepted} problems accepted`} on it must be looked at again`,
+    );
   if (decisionIdx.length && decisionIdx.length === decisions.length)
     ops.push((f) => deleteKey(f, [], 'decisions'));
   else if (decisionIdx.length) ops.push((f) => removeItems(f, ['decisions'], decisionIdx));
+  // A Note on the subflow stays, on the step hosts enter by.
+  level.annotations.forEach((a, i) => {
+    if (a?.on === sub.id)
+      ops.push((f) =>
+        setIn(f, [...level.annotationsPath, i, 'on'], entry ?? (steps[0]?.id as Ulid)),
+      );
+  });
   const layout = st.doc.layout ?? {};
   if (sub.id in layout)
     ops.push((f) =>
@@ -2924,14 +3004,27 @@ function dissolveSubflow(
     );
   tx.applyAll(ops);
 
+  // What the steps took from the subflow around them goes with them: without its Inventory target
+  // they would run on every arriving host, and those of a disabled subflow would run at all.
+  const passed = inheritedSettings(st.doc, [sub]);
+  const movedUp = steps.map((n): FlowNode => {
+    const works = n.type === 'task' || n.type === 'subflow';
+    const settings = works ? { ...passed, ...(n.settings ?? {}) } : n.settings;
+    return {
+      ...n,
+      ...(sub.disabled && canDisable(n) ? { disabled: true } : {}),
+      ...(settings && Object.keys(settings).length ? { settings } : {}),
+    };
+  });
+
   // The steps where the subflow was, the new wires, the inner notes.
   const subAt = (lv: Level) => lv.nodes.findIndex((n) => n?.id === sub.id);
   let lv = levelOf(state(tx), levelId);
   const at = subAt(lv);
   tx.apply((f) => removeItem(f, lv.nodesPath, at));
-  steps.forEach((n, i) => {
+  movedUp.forEach((n, i) => {
     lv = levelOf(state(tx), levelId);
-    const value = n as unknown as YamlValue;
+    const value = orderedNode(n);
     tx.apply((f) =>
       lv.nodes.length === 0
         ? setIn(f, lv.nodesPath, [value])
@@ -2955,6 +3048,8 @@ function dissolveSubflow(
         : insertItem(f, lv.annotationsPath, lv.annotations.length, value),
     );
   }
+
+  for (const d of keptOpen) addDecision(tx, d);
 
   // The enclosing subflow's boundary: the entry and the exits the subflow stood in for.
   if (parentNode?.subflow?.boundary) {
@@ -2985,9 +3080,12 @@ function dissolveSubflow(
     refOps.push((f) =>
       r.value === null ? deleteKey(f, base, 'from') : setIn(f, [...base, 'from'], r.value),
     );
-    if (r.value === null)
-      notes.push(
-        `${entryNow.node.key}.${r.side}.${r.name} read ${sub.key}, which passed nothing on: it has no from now`,
+    if (r.given !== undefined) {
+      const given = r.given;
+      refOps.push((f) => setIn(f, [...base, 'default'], given));
+    } else if (r.value === null)
+      say.push(
+        `${entryNow.node.key}.${r.side}.${r.name} read ${sub.key}, which passed nothing on: it has no source now`,
       );
   }
   if (refOps.length) tx.applyAll(refOps);
@@ -2999,42 +3097,38 @@ function dissolveSubflow(
     notes.push(
       `${unwired.map((e) => `${sub.key}.${e.from.port}`).join(', ')} had a wire but no inner port left by it: the wire is gone`,
     );
-  const settings = Object.keys(sub.settings ?? {});
+  const settings = Object.keys(sub.settings ?? {}).filter((k) => !(k in passed));
   if (settings.length)
-    notes.push(
-      `${sub.key} had settings (${settings.join(', ')}) that no longer apply to its steps`,
+    say.push(
+      `${sub.title} had settings for all its steps together that are gone with it: ${settings.map((k) => `${k} ${String(sub.settings?.[k as keyof NodeSettings])}`).join(', ')}`,
     );
+  if (Object.keys(passed).length)
+    notes.push(
+      `Its steps took ${Object.entries(passed)
+        .map(([k, v]) => `${k} ${String(v)}`)
+        .join(', ')} from it`,
+    );
+  if (sub.disabled) notes.push(`Its steps are switched off, as ${sub.key} was`);
+  const marks = [
+    ...(sub.purpose ? [`purpose ${sub.purpose}`] : []),
+    ...(sub.verifies_recovery ? ['verifies the recovery'] : []),
+    ...(sub.verifies_change ? ['verifies the change'] : []),
+  ];
+  if (marks.length)
+    say.push(`${sub.title} was marked (${marks.join(', ')}): mark the step that does it now`);
+  if (sub.intent) say.push(`What ${sub.title} did is written nowhere now: ${sub.intent}`);
   return [...new Set(rewrites.map((r) => r.node))];
 }
 
 // ---- shared subflows (AFD-60) -------------------------------------------------------------
 
-/** The copy's fields, in node order, and its reference: what Add and Update write. */
-function writeCopy(
-  tx: YamlTransaction,
-  ctx: CommandContext,
-  id: Ulid,
-  from: string,
-  version: number,
-  source: FlowNode,
-  commit?: string,
-): void {
+/** A checked copy of a shared subflow's source, with new ids. */
+function readCopy(ctx: CommandContext, source: FlowNode, commit?: string) {
   if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit))
     throw new CommandError('bad-ref', `"${commit}" is not a commit`);
   if (source.type !== 'subflow' || !source.subflow?.nodes?.length)
     throw new CommandError('bad-type', `${source.title} is not a subflow with steps`);
-  const copy = copySubflow(source, ctx.newId);
-  const { path } = nodeAt(state(tx), id);
-  for (const k of ['intent', 'purpose', 'ports', 'inputs', 'outputs', 'settings'] as const)
-    setField(tx, path, k, (copy[k] ?? null) as YamlValue, NODE_ORDER);
-  setField(
-    tx,
-    path,
-    'ref',
-    refFor(from, version, copy, commit) as unknown as YamlValue,
-    NODE_ORDER,
-  );
-  setField(tx, path, 'subflow', copy.subflow as unknown as YamlValue, NODE_ORDER);
+  return copySubflow(source, ctx.newId);
 }
 
 function addReference(
@@ -3051,20 +3145,129 @@ function addReference(
     title: cmd.source.title,
     key: cmd.source.key,
   });
-  writeCopy(tx, ctx, id, cmd.from, cmd.version, cmd.source, cmd.commit);
+  const copy = readCopy(ctx, cmd.source, cmd.commit);
+  const { path } = nodeAt(state(tx), id);
+  for (const k of ['intent', 'purpose', 'ports', 'inputs', 'outputs', 'settings'] as const)
+    setField(tx, path, k, (copy[k] ?? null) as YamlValue, NODE_ORDER);
+  const ref = refFor(cmd.from, cmd.version, copy, cmd.commit);
+  setField(tx, path, 'ref', ref as unknown as YamlValue, NODE_ORDER);
+  setField(tx, path, 'subflow', copy.subflow as unknown as YamlValue, NODE_ORDER);
   if (cmd.position) setPositions(tx, { [id]: cmd.position });
   return id;
 }
 
+/**
+ * A newer version of a shared copy. The source owns what the subflow does: its steps, wires and
+ * notes inside, its outputs, and which inputs it takes, with their types and defaults. The place
+ * that uses it owns the rest, and Update leaves that as it is: title, key, wires, switch, settings
+ * (Inventory target, become, rolling), purpose, marks, ports switched on, what it does (`intent`),
+ * where each input comes from, and a value given to one here. Where the two differ, `say` tells.
+ */
 function updateReference(
   tx: YamlTransaction,
   ctx: CommandContext,
   cmd: Extract<FlowCommand, { kind: 'updateReference' }>,
+  say: string[],
 ): void {
-  const { node } = nodeAt(state(tx), cmd.id);
+  const st = state(tx);
+  const { node, path, level } = nodeAt(st, cmd.id);
   if (!node.ref) throw new CommandError('not-shared', `${node.title} is not a shared subflow`);
-  writeCopy(tx, ctx, cmd.id, node.ref.from, cmd.version, cmd.source, cmd.commit);
+  const copy = readCopy(ctx, cmd.source, cmd.commit);
+  const now = `version ${cmd.version}`;
+  const changed = !isAsShared(node, node.ref.design);
+  // Its fingerprint is the source's: a value kept from here still counts as changed next time.
+  const ref = refFor(node.ref.from, cmd.version, copy, cmd.commit);
+
+  const kept: string[] = [];
+  const inputs: Contract = {};
+  for (const [name, field] of Object.entries(copy.inputs ?? {})) {
+    const here = node.inputs?.[name];
+    if (!here) {
+      inputs[name] = field;
+      continue;
+    }
+    const { from: _from, ...rest } = field;
+    inputs[name] = { ...rest, ...(here.from !== undefined ? { from: here.from } : {}) };
+    if (!changed) continue;
+    // Only an edited copy can hold a value of this flow's; untouched, it was the source's.
+    if (here.default !== undefined && !sameValue(here.default, field.default)) {
+      inputs[name].default = here.default;
+      kept.push(name);
+    }
+    if (here.secret && !field.secret) inputs[name].secret = true;
+  }
+  if (kept.length)
+    say.push(
+      `${node.title}: ${kept.join(', ')} ${kept.length === 1 ? 'keeps the value it has' : 'keep the values they have'} here; ${now} gives another or none`,
+    );
+  for (const [name, here] of Object.entries(node.inputs ?? {}))
+    if (!copy.inputs?.[name] && (here.from || (changed && here.default !== undefined)))
+      say.push(
+        `${node.title}: ${now} has no input ${name}, so what this flow gave it (${here.from ?? 'a value'}) is gone`,
+      );
+
+  // `intent` is taken over where this flow has none.
+  const theirs = Object.entries({
+    ...copy.settings,
+    purpose: copy.purpose,
+    intent: node.intent && copy.intent,
+  }).filter(
+    ([k, v]) =>
+      v !== undefined &&
+      !sameValue(v, { ...node.settings, purpose: node.purpose, intent: node.intent }[k]),
+  );
+  if (theirs.length)
+    say.push(
+      `${node.title} keeps its settings and notes from this flow; ${now} has ${theirs.map(([k, v]) => `${k} ${String(v)}`).join(', ')}`,
+    );
+  if (changed)
+    say.push(
+      `${node.title} was changed here since version ${node.ref.version}: any such change to its steps, outputs or input types is replaced by ${now}`,
+    );
+
+  const exits = new Set(namedExits({ type: 'subflow', subflow: copy.subflow }));
+  const lost = namedExits(node).filter(
+    (p) =>
+      !exits.has(p) &&
+      levelOf(st, level).edges.some((e) => e?.from?.node === node.id && e.from.port === p),
+  );
+  if (lost.length)
+    say.push(`${node.title}: ${now} has no exit ${lost.join(', ')}, and a wire leaves by it`);
+
+  // Accepted problems of the old steps name steps that are gone.
+  const gone = new Set(descendantIds(node));
+  const decisions = st.doc.decisions ?? [];
+  const stale = decisions.flatMap((d, i) => (d?.node && gone.has(d.node) ? [i] : []));
+  if (stale.length) {
+    say.push(
+      `${node.title}: ${stale.length === 1 ? 'a problem accepted' : `${stale.length} problems accepted`} on its steps must be looked at again`,
+    );
+    tx.apply((f) =>
+      stale.length === decisions.length
+        ? deleteKey(f, [], 'decisions')
+        : removeItems(f, ['decisions'], stale),
+    );
+  }
+
+  const ports = [
+    ...new Set([...(copy.ports ?? []), ...(node.ports ?? []).filter((p) => !LEGACY_PORTS.has(p))]),
+  ];
+  if (!node.intent) setField(tx, path, 'intent', copy.intent ?? null, NODE_ORDER);
+  setField(tx, path, 'ports', ports.length ? ports : null, NODE_ORDER);
+  setField(
+    tx,
+    path,
+    'inputs',
+    (Object.keys(inputs).length ? inputs : null) as YamlValue,
+    NODE_ORDER,
+  );
+  setField(tx, path, 'outputs', (copy.outputs ?? null) as YamlValue, NODE_ORDER);
+  setField(tx, path, 'ref', ref as unknown as YamlValue, NODE_ORDER);
+  setField(tx, path, 'subflow', copy.subflow as unknown as YamlValue, NODE_ORDER);
 }
+
+const sameValue = (a: unknown, b: unknown) =>
+  JSON.stringify(canonical(a ?? null)) === JSON.stringify(canonical(b ?? null));
 
 function adoptReference(
   tx: YamlTransaction,
@@ -3089,7 +3292,7 @@ function adoptReference(
       `The library's subflow is ${cmd.source.key}, not ${node.key}: save it to the library again`,
     );
   // Saved as it was then: a change made since would make the copy differ from the library's.
-  if (design !== refDesign(node))
+  if (!isAsShared(node, design))
     throw new CommandError(
       'changed',
       `${node.title} changed since it was saved to the library: save it again`,
@@ -3098,7 +3301,12 @@ function adoptReference(
     tx,
     path,
     'ref',
-    { from, version, design, ...(commit ? { commit } : {}) } as unknown as YamlValue,
+    {
+      from,
+      version,
+      design: sharedDesign(node),
+      ...(commit ? { commit } : {}),
+    } as unknown as YamlValue,
     NODE_ORDER,
   );
 }
@@ -3109,6 +3317,7 @@ function expandRole(
   tx: YamlTransaction,
   ctx: CommandContext,
   cmd: Extract<FlowCommand, { kind: 'expandRole' }>,
+  say: string[],
 ): void {
   requireFormat(state(tx).doc, 2, 'Expand into Subflow');
   const { node, path } = nodeAt(state(tx), cmd.id);
@@ -3127,6 +3336,18 @@ function expandRole(
   const inputs: Contract = { ...(copy.inputs ?? {}), ...(step.inputs ?? {}) };
   const made = { subflow: copy.subflow, inputs, outputs: node.outputs };
   const expanded: ExpandedFrom = { ...cmd.expanded, design: refDesign(made), step };
+  // Update: where this flow takes an input from stays. The fingerprint is without it, so Collapse
+  // still refuses rather than drop it.
+  const edited = !!was && refDesign(node) !== was.design;
+  for (const [name, here] of Object.entries((edited && node.inputs) || {})) {
+    const field = inputs[name];
+    if (!field) continue;
+    if (here.from !== undefined) inputs[name] = { ...field, from: here.from };
+    if (here.default !== undefined && !sameValue(here.default, field.default))
+      say.push(
+        `${node.title}: ${name} has the value of the role now; it was ${here.secret ? 'another' : JSON.stringify(here.default)} here`,
+      );
+  }
   if (node.type !== 'subflow') setField(tx, path, 'type', 'subflow', NODE_ORDER);
   setField(
     tx,
@@ -3410,6 +3631,7 @@ function pasteNodes(
   tx: YamlTransaction,
   ctx: CommandContext,
   cmd: Extract<FlowCommand, { kind: 'pasteNodes' }>,
+  say: string[],
 ): Ulid[] {
   const clip = parseClip(cmd.text);
   if (typeof clip === 'string') throw new CommandError('bad-clipboard', clip);
@@ -3436,6 +3658,7 @@ function pasteNodes(
   const remapNode = (n: FlowNode): FlowNode => {
     const copy = structuredClone(n) as FlowNode;
     copy.id = mint(n.id);
+    const asShared = !!copy.ref && isAsShared(n, copy.ref.design);
     if (copy.status === 'tested') copy.status = 'implemented';
     delete copy.tested;
     if (copy.subflow) {
@@ -3460,9 +3683,29 @@ function pasteNodes(
         }));
       delete inner.layout;
     }
+    // The fingerprint covers the ids: pasted as it was, a shared copy is unchanged.
+    if (copy.ref && asShared) copy.ref = { ...copy.ref, design: sharedDesign(copy) };
     return copy;
   };
   const nodes = source.map(remapNode);
+  // A step keeps what it took from the subflow it was copied out of: without its Inventory target
+  // it would run on every host that arrives here.
+  const here = inheritedSettings(
+    st.doc,
+    parent ? [parent.node, ...enclosing(st.model, parent.level)] : [],
+  );
+  const missing = Object.entries(clip.settings ?? {}).filter(
+    ([k, v]) => !sameValue(v, here[k as keyof typeof here]),
+  );
+  for (const n of nodes) {
+    if (n.type !== 'task' && n.type !== 'subflow') continue;
+    const take = missing.filter(([k]) => n.settings?.[k as keyof NodeSettings] === undefined);
+    if (!take.length) continue;
+    n.settings = { ...n.settings, ...Object.fromEntries(take) };
+    say.push(
+      `${n.title ?? n.key} keeps ${take.map(([k, v]) => `${k} ${String(v)}`).join(', ')}, which it had from the subflow around it`,
+    );
+  }
 
   // Keys unique on the target level; references between the pasted nodes follow a new key.
   const taken = level ? levelKeys(level, st.model) : new Set<string>();
@@ -3712,6 +3955,7 @@ export function planCommand(
   /** Nodes whose design a command only re-references (their tested status stays). */
   const rereferenced: Ulid[] = [];
   const notes: string[] = [];
+  const say: string[] = [];
   switch (cmd.kind) {
     case 'addNode':
       created = addNode(tx, ctx, cmd, notes);
@@ -3931,20 +4175,20 @@ export function planCommand(
       setBoundaryIn(tx, cmd);
       break;
     case 'pasteNodes':
-      pasted = pasteNodes(tx, ctx, cmd);
+      pasted = pasteNodes(tx, ctx, cmd, say);
       created = pasted[0];
       break;
     case 'addReference':
       created = addReference(tx, ctx, cmd);
       break;
     case 'updateReference':
-      updateReference(tx, ctx, cmd);
+      updateReference(tx, ctx, cmd, say);
       break;
     case 'reimport':
       created = reimport(tx, ctx, cmd, notes);
       break;
     case 'expandRole':
-      expandRole(tx, ctx, cmd);
+      expandRole(tx, ctx, cmd, say);
       break;
     case 'collapseRole':
       collapseRole(tx, cmd);
@@ -3968,7 +4212,7 @@ export function planCommand(
       const steps = (was.model.nodes.get(cmd.id)?.node.subflow?.nodes ?? [])
         .filter((n) => !!n?.id)
         .map((n) => n.id);
-      rereferenced.push(...dissolveSubflow(tx, ctx, cmd.id, notes));
+      rereferenced.push(...dissolveSubflow(tx, ctx, cmd.id, notes, say));
       if (cmd.place) {
         const placed = steps.filter((id) => layout[id]);
         if (at && placed.length === steps.length && steps.length > 0) {
@@ -3988,7 +4232,7 @@ export function planCommand(
       break;
     }
     case 'extractSubflow': {
-      const r = extractSubflow(tx, ctx, cmd);
+      const r = extractSubflow(tx, ctx, cmd, say);
       created = r.id;
       rereferenced.push(...r.rewritten);
       break;
@@ -4041,6 +4285,7 @@ export function planCommand(
     created,
     pasted,
     dropped,
-    ...(notes.length ? { notes } : {}),
+    ...(notes.length || say.length ? { notes: [...notes, ...say] } : {}),
+    ...(say.length ? { say } : {}),
   };
 }

@@ -30,7 +30,7 @@ import { openFailPorts } from './openPorts';
 import { isRollback, undone } from './patterns';
 import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
-import { refDesign } from './refs';
+import { isAsShared } from './refs';
 import { rollingObstacles } from './rolling';
 import type { SchemaIssue } from './schema';
 import { scriptCheck } from './script';
@@ -115,7 +115,8 @@ function checkDisabled(model: FlowModel, add: (f: Finding) => void): void {
     const entryStep = parent?.subflow?.boundary?.in === id;
     if (into.length === 0 && !entryStep) continue;
     const plan = healPlan(model, [id]);
-    const through = plan.wires.length + plan.exits.length + plan.entries.length;
+    const through =
+      plan.wires.length + plan.exits.length + plan.entries.length + plan.passes.length;
     if (through > 0) continue;
     add({
       code: 'disabled-ends-path',
@@ -549,11 +550,11 @@ function checkNodes(model: FlowModel, add: (f: Finding) => void): void {
         node: node.id,
       });
     // AFD-60: a shared subflow is a copy; edits belong in its source flow.
-    if (node.ref && refDesign(node) !== node.ref.design)
+    if (node.ref && !isAsShared(node, node.ref.design))
       add({
         code: 'shared-edited',
         severity: 'warning',
-        message: `${label(node)} was changed here since version ${node.ref.version} of ${node.ref.from}: Update brings the source back over these edits, Unlink keeps them as this flow's own`,
+        message: `${label(node)} was changed here since version ${node.ref.version} of ${node.ref.from}: Update brings the source's steps and outputs back (settings, sources and values given to its inputs here stay), Unlink keeps everything as this flow's own`,
         path: [...path, 'subflow'],
         node: node.id,
       });

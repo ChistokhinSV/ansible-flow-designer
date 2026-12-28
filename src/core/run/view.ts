@@ -7,6 +7,7 @@ import { nodeDesigns } from '../flow/semantic';
 import type { Edge, FlowDocument, Ulid } from '../flow/types';
 import type { RunView } from '../protocol';
 import type { RecordedInput, RunProblem, RunSummary } from './events';
+import { lostOnly } from './words';
 
 /**
  * ok: every host left through a normal port; warn: some took a fail port; failed: a failure was
@@ -175,8 +176,10 @@ export function stepTime(r: Pick<NodeRun, 'seconds' | 'waited'>): string {
  */
 export function runVerdict(run: RunView): { ok: boolean; failed: number } {
   const s = run.summary;
-  const failed = s ? Object.keys(s.outcome).length + s.failures.length : 0;
-  return { ok: run.rc === 0 && failed === 0 && !s?.stoppedEarly, failed };
+  // Ansible ends with 0 where a playbook ignored that a host is gone: it did not go well there.
+  const failed = s ? Object.keys(s.outcome).length + s.failures.length + lostOnly(s).length : 0;
+  const early = s?.stoppedEarly || !!s?.dropped?.length;
+  return { ok: run.rc === 0 && failed === 0 && !early, failed };
 }
 
 /** The run passed: real (not check mode), exit 0, every host routed and no failed outcome. */
@@ -190,6 +193,8 @@ export function runPassed(run: RunView | null): boolean {
     run.rc === 0 &&
     !s.stoppedEarly &&
     s.failures.length === 0 &&
+    lostOnly(s).length === 0 &&
+    !s.dropped?.length &&
     Object.keys(s.outcome).length === 0
   );
 }

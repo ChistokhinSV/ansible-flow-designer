@@ -158,8 +158,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'shared-edited': {
     meaning:
-      "A shared subflow (a copy of another flow's subflow) was changed here, so it no longer matches the version it was copied from; or it sits in a format 1 flow.",
-    fix: "Edit the source flow and Update, or Unlink to make the copy this flow's own.",
+      "A shared subflow (a copy of another flow's subflow) was changed here (its steps, outputs, or an input's type or default; where an input comes from is not a change), so it no longer matches the version it was copied from; or it sits in a format 1 flow.",
+    fix: "Edit the source flow and Update, which brings its steps and outputs back and keeps this flow's settings, wiring and the values given to its inputs, or Unlink to make the copy this flow's own.",
   },
   'shared-source': {
     meaning:

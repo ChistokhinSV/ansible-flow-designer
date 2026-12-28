@@ -20,7 +20,7 @@ import { enclosing } from '../flow/dataRefs';
 import { portAccepted } from '../flow/decisions';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
-import { conditionExpr } from '../flow/jinja';
+import { conditionExpr, conditionMayBeText } from '../flow/jinja';
 import { FlowPaths } from '../flow/joins';
 import { isIncludeTasks, othersWait, runsHiddenTasks } from '../flow/lastHosts';
 import { localFileOf } from '../flow/localFiles';
@@ -83,6 +83,13 @@ export const STOP_GROUP = 'afd_stop_all';
 const STOPPED = `groups['${STOP_GROUP}'] | default([]) | length > 0`;
 const GOING = `groups['${STOP_GROUP}'] | default([]) | length == 0`;
 
+/**
+ * The run's hosts in the order the flow was given them. A routing group holds its hosts in the
+ * order the forks answered group_by, and a play runs its hosts in the order of its pattern: a
+ * run_once task or a serial batch then began with another host by chance.
+ */
+export const ORDER_GROUP = 'afd_order';
+
 interface LevelCtx {
   level: Level;
   /** Keys of the enclosing subflow nodes, outermost first. */
@@ -111,6 +118,11 @@ interface OutcomeEntry {
 /** A segment build: the segment and the whole flow's outcome (failed only in leaf segments). */
 interface SegmentRun {
   seg: Segment;
+  /** Routing groups carried past its gate, and those the segment before carried (branchGroups). */
+  carry: string[];
+  restore: string[];
+  /** Subflows without a level file, as the whole flow's build found them. */
+  bare: ReadonlySet<Ulid>;
   outcome: OutcomeEntry[];
 }
 
@@ -134,26 +146,164 @@ class Generator {
   private startInput?: string;
   /** The rolling subflow whose play the steps are blocks of (AFD-55): events land on it. */
   private rollingSub?: Ulid;
+  /** Subflows whose hosts reach no step in them: their level would be an empty playbook. */
+  readonly bare = new Set<Ulid>();
+  /** The routing groups each top-level step reads, with those of the steps inside it. */
+  private readonly reads = new Map<Ulid, Set<string>>();
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
   /** R1T8-12: group names two steps would share: each then takes a name of its own. */
   private readonly clashes: Set<string>;
+  /** Steps whose work depends on which host comes first; empty: the code keeps no order. */
+  private readonly ordered: ReadonlySet<Ulid>;
 
   constructor(
     private readonly doc: FlowDocument,
     private readonly opts: GenerateOptions,
     private readonly segment?: SegmentRun,
+    /** The gates that hold hosts back from a top-level step: its level file knows them. */
+    private readonly holds?: ReadonlyMap<Ulid, string[]>,
   ) {
     this.model = buildModel(doc);
     this.overrides = effectiveTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
     this.clashes = this.sharedNames();
+    this.ordered = opts.stubAll ? new Set() : this.orderedSteps();
   }
 
-  /** A play's hosts: without those of a run an end stopped (AFD-460). */
-  private pattern(hosts: string, keep = false): Out {
-    const list = [hosts, ...(keep ? [KEEPER] : []), ...(this.stops ? [`!${STOP_GROUP}`] : [])];
-    return list.length > 1 ? flow(list) : hosts;
+  /** The steps that need the order, but those the start leads to: they run on its own pattern. */
+  private orderedSteps(): Set<Ulid> {
+    const first = new Set<Ulid>();
+    const root = this.model.levels.get(ROOT);
+    const start = root?.nodes.find((n) => n?.type === 'start')?.id;
+    for (const e of root?.edges ?? []) {
+      if (!start || e?.from?.node !== start) continue;
+      for (let at: Ulid | undefined = e.to?.node; at && !first.has(at); ) {
+        first.add(at);
+        at = this.model.nodes.get(at)?.node.subflow?.boundary?.in;
+      }
+    }
+    const out = new Set<Ulid>();
+    for (const { node } of this.model.nodes.values())
+      if (hostOrderMatters(node) && !first.has(node.id) && !this.overrides.has(node.id))
+        out.add(node.id);
+    return out;
+  }
+
+  /**
+   * A play's hosts: without those of a run an end stopped (AFD-460), and for a step that needs it
+   * in the run's order. The groups stay in the pattern beside the order, and the last term keeps
+   * only their hosts, so the play has the same hosts whatever ORDER_GROUP holds. `not`: those that
+   * wait at an approval this step must not overtake. `keep`: localhost is in the play too, never
+   * beside the order, whose last term would take it out again.
+   */
+  private pattern(
+    hosts: string,
+    { node, not = [], keep = false }: { node?: Ulid; not?: readonly string[]; keep?: boolean } = {},
+  ): Out {
+    const terms = [
+      ...(this.orderedTerms(hosts, node) ?? [hosts]),
+      ...(keep ? [KEEPER] : []),
+      ...not,
+    ];
+    if (this.stops) terms.push(`!${STOP_GROUP}`);
+    return terms.length > 1 ? flow(terms) : hosts;
+  }
+
+  private orderedTerms(hosts: string, node?: Ulid): string[] | undefined {
+    if (this.ordered.size === 0) return undefined;
+    // The order play empties `ungrouped`, which may be what the start names.
+    if (hosts.startsWith('{{')) return [ORDER_GROUP, hosts];
+    if (!node || !this.ordered.has(node)) return undefined;
+    const groups = hosts.split(':').filter(Boolean);
+    return [
+      ORDER_GROUP,
+      ...groups,
+      groups.length === 1 ? `&${groups[0]}` : `&~^(${groups.join('|')})$`,
+    ];
+  }
+
+  /** Keeps the order of the hosts the run was given, before anything routes them. */
+  private orderPlay(): Chunk[] {
+    const start = this.startPattern();
+    if (this.ordered.size === 0 || !start) return [];
+    return [
+      {
+        lines: writeBlock(
+          [
+            {
+              name: `[${this.doc.flow.key}] Order of the hosts`,
+              hosts: start,
+              gather_facts: false,
+              tags: flow([`flow_${this.doc.flow.id}`, 'always']),
+              tasks: [
+                {
+                  name: 'keep the order of the hosts for steps that run once or in batches',
+                  'ansible.builtin.add_host': { name: '{{ item }}', groups: ORDER_GROUP },
+                  loop: '{{ ansible_play_hosts_all }}',
+                  loop_control: { label: '{{ item }}' },
+                  changed_when: false,
+                  // Nothing of the first host may stop the run here: without the order the
+                  // plays still have the same hosts.
+                  ignore_errors: true,
+                  vars: { ansible_connection: 'local' },
+                },
+              ],
+            },
+          ],
+          0,
+        ),
+      },
+    ];
+  }
+
+  /** The top-level step a node is, or is inside. */
+  private topOf(ctx: LevelCtx, id: Ulid): Ulid {
+    let top = id;
+    for (let at = ctx.parent; at; at = at.ctx.parent) top = at.node.id;
+    return top;
+  }
+
+  /**
+   * The hosts a step leaves out while they wait at an approval (flow/segments). In a segment's own
+   * plays; a level file is shared by every segment, so there it is always said: the group is only
+   * filled in the segment that ends at the approval.
+   */
+  private held(ctx: LevelCtx, node: FlowNode): string[] {
+    const top = this.topOf(ctx, node.id);
+    const seg = this.segment?.seg;
+    const gate = seg?.gate && seg.held?.has(top) ? this.model.nodes.get(seg.gate)?.node.key : '';
+    const gates = seg ? (gate ? [gate] : []) : ctx.parent ? (this.holds?.get(top) ?? []) : [];
+    return gates.map((key) => `!${this.group([], key, 'held')}`);
+  }
+
+  private readsOf(ctx: LevelCtx, id: Ulid, groups: string[]): void {
+    const top = this.topOf(ctx, id);
+    const set = this.reads.get(top) ?? new Set();
+    for (const g of groups.flatMap((h) => h.split(':'))) if (/^flow_\w+$/.test(g)) set.add(g);
+    this.reads.set(top, set);
+  }
+
+  /**
+   * What the steps after a gate read that was routed before it: the ways its waiting hosts came by
+   * their other branches. Asked of the whole flow's build, which knows every route.
+   */
+  branchGroups(seg: Segment | undefined): string[] {
+    const { after, gate } = seg ?? {};
+    if (!after || !gate) return [];
+    const made = (group: string) => {
+      const by = this.routes[group]?.node;
+      const top = by && this.topLevel(by);
+      return !!top && top !== gate && !after.has(top);
+    };
+    return [...new Set([...after].flatMap((id) => [...(this.reads.get(id) ?? [])]))]
+      .filter(made)
+      .sort();
+  }
+
+  private topLevel(id: Ulid): Ulid {
+    const level = this.model.nodes.get(id)?.level;
+    return !level || level === ROOT ? id : this.topLevel(level);
   }
 
   /**
@@ -250,6 +400,7 @@ class Generator {
     if (!root || !start) return this.result(false);
     const ctx: LevelCtx = { level: root, path: [], file: `${this.doc.flow.key}.yml`, entry: start };
     if (!this.level(ctx)) return this.result(false);
+    this.files[0]?.chunks.unshift(...this.orderPlay());
     const outcome = this.outcomePlay();
     if (outcome) this.files[0]?.chunks.push({ lines: outcome });
     return this.result(true);
@@ -296,8 +447,9 @@ class Generator {
   }
 
   private prelude(ctx: LevelCtx, seg: Segment): Chunk[] {
-    if (!seg.entry && !seg.finish) return [];
+    if (!seg.entry && !seg.finish) return this.orderPlay();
     const tag = flow([`flow_${this.doc.flow.id}`]);
+    const restored = this.segment?.restore ?? [];
     const out: Chunk[] = [
       {
         lines: writeBlock(
@@ -308,6 +460,18 @@ class Generator {
               gather_facts: false,
               tags: tag,
               tasks: [
+                // Without them the joins after the approval would let the wrong hosts on, unsaid.
+                ...(restored.length
+                  ? [
+                      {
+                        name: 'only with the branches of the hosts that waited',
+                        'ansible.builtin.fail': {
+                          msg: 'The segment before this one was generated by an older version: start the run again',
+                        },
+                        when: `${JSON.stringify(restored)} | difference((afd_hostsets | default({})) | list) | length > 0`,
+                      },
+                    ]
+                  : []),
                 {
                   name: 'restore the host sets the previous segment carried',
                   'ansible.builtin.add_host': { name: '{{ item.1 }}', groups: '{{ item.0.key }}' },
@@ -358,7 +522,8 @@ class Generator {
             {
               // The route suffix maps AWX events back to the approval node.
               name: `[${gate.key}] ${jinjaLiteral(oneLine(gate.title))}: route`,
-              hosts: `{{ groups['${waiting}'] | default([]) | join(',') or 'afd_no_hosts' }}`,
+              // The group by its name: its hosts joined would be read as patterns again.
+              hosts: `{{ '${waiting}' if groups['${waiting}'] | default([]) else 'afd_no_hosts' }}`,
               gather_facts: false,
               tags: flow([`node_${gate.id}`]),
               vars: { flow_node_id: gate.id },
@@ -395,17 +560,34 @@ class Generator {
     return [...names].sort();
   }
 
+  /**
+   * The results a handler step asks "did it change": without them one behind an approval would be
+   * skipped, unsaid, for what ran before it. Only that answer is carried.
+   */
+  private carriedChanges(): string[] {
+    const nodes = this.model.levels.get(ROOT)?.nodes ?? [];
+    const names = nodes
+      .filter((n) => n?.notified)
+      .flatMap((n) => notifiersOf(n, nodes).filter(reportsChange))
+      .map((n) => registerName(n, n.impl ?? undefined));
+    const whole = this.carriedVars();
+    return [...new Set(names)].filter((n) => !whole.includes(n)).sort();
+  }
+
   /** AFD-420: each host's step outputs as set_stats data (afd_carried) for the next segment. */
   private carryValues(start: string): OutMap | undefined {
-    const names = this.carriedVars();
+    const vars = this.carriedVars();
+    const changes = this.carriedChanges();
+    const names = [...vars, ...changes];
     if (!names.length) return undefined;
     // One expression, as for the flow's outputs: the host's name is a key inside it.
-    const values = `dict(${JSON.stringify(names)} | zip([${names
-      .map((n) => `(${n}) | default(none)`)
-      .join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
+    const values = `dict(${JSON.stringify(names)} | zip([${[
+      ...vars.map((n) => `(${n}) | default(none)`),
+      ...changes.map((n) => `{'changed': true} if (${n} | default({})) is changed else none`),
+    ].join(', ')}])) | dict2items | rejectattr('value', 'none') | items2dict`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
-      hosts: start,
+      hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: [
@@ -423,12 +605,13 @@ class Generator {
 
   /** AFD-420: the carried step outputs back as each host's facts, before the segment's plays. */
   private restoreValues(): OutMap | undefined {
-    const names = this.carriedVars();
+    const names = [...this.carriedVars(), ...this.carriedChanges()];
     if (!names.length) return undefined;
     const mine = '(afd_carried | default({}))[inventory_hostname] | default({})';
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: restore step outputs`,
-      hosts: "{{ (afd_carried | default({})) | list | join(',') or 'afd_no_hosts' }}",
+      hosts:
+        "{{ (afd_carried | default({})) | list | join(',') ~ ',' if afd_carried | default({}) else 'afd_no_hosts' }}",
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: names.map((n) => ({
@@ -443,7 +626,16 @@ class Generator {
   private carry(gateId: Ulid): OutMap {
     const gate = this.model.nodes.get(gateId)?.node as FlowNode;
     const waiting = this.group([], gate.key, 'waiting');
-    const groups = [...new Set([...this.outcome.flatMap((e) => e.groups), waiting])];
+    const groups = [
+      ...new Set([
+        ...this.outcome.flatMap((e) => e.groups),
+        waiting,
+        ...(this.ordered.size ? [ORDER_GROUP] : []),
+      ]),
+    ];
+    // Only of the hosts that wait: the others have been through those steps.
+    const branches = (this.segment?.carry ?? []).filter((g) => !groups.includes(g));
+    const waits = `groups['${waiting}'] | default([])`;
     const nobody = `groups['${waiting}'] | default([]) | length == 0`;
     // AFD-460: a stopped run asks nobody, also when hosts wait at the gate: it only finishes.
     const empty = this.stops ? `(${nobody}) or (${STOPPED})` : nobody;
@@ -457,9 +649,13 @@ class Generator {
           name: 'carry the hosts waiting for approval and those bound for the outcome',
           'ansible.builtin.set_stats': {
             data: {
-              afd_hostsets: Object.fromEntries(
-                groups.map((g) => [g, `{{ groups['${g}'] | default([]) }}`]),
-              ),
+              afd_hostsets: Object.fromEntries([
+                ...groups.map((g) => [g, `{{ groups['${g}'] | default([]) }}`]),
+                ...branches.map((g) => [
+                  g,
+                  `{{ groups['${g}'] | default([]) | intersect(${waits}) }}`,
+                ]),
+              ]),
               afd_gate_empty: `{{ ${empty} }}`,
               ...(this.stops ? { afd_stopped_all: `{{ ${STOPPED} }}` } : {}),
             },
@@ -497,7 +693,10 @@ class Generator {
     // A list from the run inputs, or the comma-separated text an AWX survey answers (AFD-59).
     const name = chosen[0];
     this.startInput = name;
-    return `{{ ${name} if ${name} is string else ${name} | join(',') }}`;
+    // A lone device goes with a comma after it: Ansible cuts a text without one at its blanks and
+    // colons, and "core 01" then ran on the group core.
+    const whole = `${name}[0] | string in groups['all'] or ' ' in ${name}[0] | string | trim`;
+    return `{{ ${name} if ${name} is string else ${name} | join(',') ~ (',' if ${name} | length == 1 and (${whole}) else '') }}`;
   }
 
   /** What takes the ports of the level's steps, once per level. */
@@ -535,7 +734,7 @@ class Generator {
       if (this.overrides.has(node.id))
         for (const p of ['arriving', 'target_done', 'target_failed', 'target_timeout'])
           parts.add(p);
-      if (node.type === 'approval') parts.add('waiting');
+      if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
       if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended');
       if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
@@ -618,6 +817,7 @@ class Generator {
       out.push(from.type === 'start' ? ctx.entry : this.target(ctx, from, e.from.port));
     }
     if (ctx.parent && ctx.parent.node.subflow?.boundary?.in === node.id) out.push(ctx.entry);
+    this.readsOf(ctx, node.id, out);
     // R1T8-1: the hosts of every group came from the start pattern, so it alone names them all. It
     // cannot be joined to a group: Ansible splits text with a comma on commas only (`h1,h2:group`
     // loses h2), and a pattern of only exclusions stops meaning "all but".
@@ -641,6 +841,10 @@ class Generator {
     }
     const file = { ctx, chunks: [] as Chunk[] };
     this.files.push(file);
+    // The gate and what it leads to come last where a waiting host can be on another branch.
+    const { after, gate } = (!ctx.parent && this.segment?.seg) || {};
+    const last = (n: FlowNode) => (n.id === gate ? 1 : after?.has(n.id) ? 2 : 0);
+    if (after) order.sort((a, b) => last(a) - last(b));
     for (const node of order) {
       this.order++;
       if (this.segment && !ctx.parent && !this.segment.seg.nodes.has(node.id)) continue;
@@ -689,13 +893,14 @@ class Generator {
         continue;
       }
       const keep = this.keeps(node, hosts);
+      const at = { node: node.id, not: this.held(ctx, node), keep };
       const play = this.play(ctx, node, hosts, edges, keep);
       play.tasks = [...this.keeping(node, hosts, keep), ...(play.tasks as Out[])];
       const left = this.endedPlay(ctx, node, hosts, keep, [this.endedTasks(ctx, node, edges)]);
       file.chunks.push({
         node: node.id,
         lines: [
-          ...writeBlock([{ ...play, hosts: this.pattern(play.hosts as string, keep) }], 0),
+          ...writeBlock([{ ...play, hosts: this.pattern(play.hosts as string, at) }], 0),
           ...(left ? ['', ...writeBlock([left], 0)] : []),
         ],
       });
@@ -717,7 +922,8 @@ class Generator {
   private keeps(node: FlowNode, hosts: string[]): boolean {
     return (
       this.hidden(node) &&
-      node.settings?.serial === undefined &&
+      // Nor for a step that runs once or reads the play's hosts (and all batches).
+      !hostOrderMatters(node) &&
       node.settings?.max_fail_percentage === undefined &&
       // On the start pattern every host of the run is in the play: nobody waits elsewhere.
       !hosts.some((h) => h.startsWith('{{')) &&
@@ -782,7 +988,7 @@ class Generator {
       );
     return {
       name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: hosts its code ended`,
-      hosts: this.pattern(hosts.join(':'), keep),
+      hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node), keep }),
       gather_facts: false,
       tags: flow([`node_${node.id}`]),
       vars: { flow_node_id: node.id },
@@ -800,20 +1006,38 @@ class Generator {
     if (!level) return true;
     const path = [...ctx.path, node.key];
     const file = `${this.doc.flow.key}.${path.join('.')}.yml`;
-    chunks.push({
+    const chunk: Chunk = {
       node: node.id,
       lines: [
         commentLine(`[${node.key}] ${oneLine(node.title)}: subflow level, see ${file}`),
         ...writeBlock([{ import_playbook: file, tags: flow([`node_${node.id}`]) }], 0),
       ],
-    });
+    };
+    chunks.push(chunk);
+    const nothing = [
+      commentLine(`[${node.key}] ${oneLine(node.title)}: hosts reach no step in it and stop here`),
+    ];
     // Ports of the subflow node itself: wired ones feed this level, open ones reach the outcome.
     for (const p of portsFor(node)) if (p.direction === 'out') this.target(ctx, node, p.name);
     // A segment imports the level file the whole-flow build writes.
-    if (this.segment) return true;
+    if (this.segment) {
+      if (this.segment.bare.has(node.id)) chunk.lines = nothing;
+      return true;
+    }
     const inner: LevelCtx = { level, path, file, entry: hosts.join(':'), parent: { node, ctx } };
     const rolling = node.settings?.rolling;
-    if (rolling === undefined) return this.level(inner);
+    if (rolling === undefined) {
+      const at = this.files.length;
+      const ok = this.level(inner);
+      // Ansible refuses a playbook without plays, and with it everything else of the flow.
+      const plays = this.files[at]?.chunks.some((c) => c.lines.some((l) => l && l[0] !== '#'));
+      if (ok && !plays) {
+        this.files.splice(at, 1);
+        this.bare.add(node.id);
+        chunk.lines = nothing;
+      }
+      return ok;
+    }
     const obstacles = rollingObstacles(this.model, node).map((o) => `${o.node.title}: ${o.why}`);
     for (const n of level.nodes)
       if (n && this.overrides.has(n.id) && !obstacles.some((o) => o.startsWith(`${n.title}:`)))
@@ -925,7 +1149,7 @@ class Generator {
             [
               {
                 name: `[${sub.key}] ${jinjaLiteral(oneLine(sub.title))}: rolling, ${batch} at a time`,
-                hosts: this.pattern(ctx.entry),
+                hosts: this.pattern(ctx.entry, { node: sub.id, not: this.held(ctx, sub) }),
                 gather_facts: false,
                 serial: batch,
                 tags: flow([`node_${sub.id}`]),
@@ -1018,7 +1242,7 @@ class Generator {
     const plays: Out[] = [
       {
         name: `${title}: arriving hosts`,
-        hosts: this.pattern(hosts.join(':')),
+        hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
         gather_facts: false,
         tags: flow([tag]),
         vars: { flow_node_id: node.id },
@@ -1332,6 +1556,7 @@ class Generator {
     const root = (this.opts.root ?? '../../..').replace(/\/+$/, '');
     const ref = (node.impl?.ref ?? '').replace(/^\.?\//, '');
     const pattern = hosts.join(':');
+    const not = this.held(ctx, node);
     if (
       portsFor(node).some(
         (p) => p.name !== 'failed_hosts' && p.direction === 'out' && p.name !== 'ok_hosts',
@@ -1354,7 +1579,11 @@ class Generator {
           {
             import_playbook: `${root}/${ref}`,
             vars: {
-              afd_hosts: pattern,
+              // The order play empties `ungrouped`, which may be what the start names.
+              afd_hosts: [
+                this.ordered.size && pattern.startsWith('{{') ? ORDER_GROUP : pattern,
+                ...not,
+              ].join(':'),
               ...((node.impl?.params ?? {}) as OutMap),
               ...inputVars(this.model, ctx.level.id, node),
             },
@@ -1364,7 +1593,7 @@ class Generator {
           },
           {
             name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
-            hosts: this.pattern(pattern),
+            hosts: this.pattern(pattern, { not }),
             gather_facts: false,
             tags: flow([tag]),
             tasks: [
@@ -1411,6 +1640,14 @@ class Generator {
                   name: `[${node.key}] wait for a decision`,
                   'ansible.builtin.group_by': { key: this.group([], node.key, 'waiting') },
                 },
+                ...(this.segment.seg.held?.size
+                  ? [
+                      {
+                        name: `[${node.key}] hold the steps other branches lead to`,
+                        'ansible.builtin.group_by': { key: this.group([], node.key, 'held') },
+                      },
+                    ]
+                  : []),
               ]
             : this.approvalTasks(ctx, node, vars)),
         ];
@@ -1699,14 +1936,29 @@ class Generator {
       name: `[${node.key}] condition error`,
       msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: the condition could not be evaluated`,
     });
+    const expr = conditionExpr(condition);
+    const choices = [{ test: `not (${expr})`, group: no, port: 'false' }];
+    if (conditionMayBeText(condition)) {
+      // The text of an INI inventory or a string input is true in Jinja whatever it says: a host
+      // whose value reads as a no must not take true, nor does `when:` accept it.
+      const text = this.group(ctx.path, node.key, 'condition_text');
+      this.routes[text] = { node: node.id, port: 'condition_error' };
+      const said = jinjaLiteral(oneLine(/\s/.test(expr) ? `(${expr})` : expr));
+      this.outcome.push({
+        order: this.order,
+        groups: [text],
+        name: `[${node.key}] the condition gave a text`,
+        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: the condition gave the text of a no ("false", "no", "off", "n", "f" or "0"), not false. An INI inventory and a string input give text: write the condition as ${said} | bool`,
+      });
+      choices.unshift({
+        test: `(${expr}) is string and (${expr}) | trim | lower in ${NO_WORDS}`,
+        group: text,
+        port: 'condition_error',
+      });
+    }
     return [
       {
-        block: [
-          choose(node, [{ test: `not (${conditionExpr(condition)})`, group: no, port: 'false' }], {
-            group: yes,
-            port: 'true',
-          }),
-        ],
+        block: [choose(node, choices, { group: yes, port: 'true' })],
         rescue: [
           {
             name: `[${node.key}] condition could not be evaluated`,
@@ -1813,9 +2065,12 @@ class Generator {
       if (group) groups.add(group);
     }
     if (groups.size === 0) return undefined;
+    this.readsOf(ctx, node.id, [...groups]);
+    const not = this.held(ctx, node);
+    const hosts = [...groups].join(':');
     return {
       name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: summary`,
-      hosts: [...groups].join(':'),
+      hosts: not.length ? flow([hosts, ...not]) : hosts,
       gather_facts: false,
       tags: flow([`node_${node.id}`]),
       vars: { flow_node_id: node.id, ...inputVars(this.model, ctx.level.id, node) },
@@ -1875,6 +2130,7 @@ class Generator {
     return needs.map((n) => {
       const any = [...new Set(n.wires.map(group))];
       const took = n.took ? this.arrivalGroups(n.took) : undefined;
+      this.readsOf(ctx, node.id, [...any, ...(took ?? [])]);
       return took ? { took, any } : { any };
     });
   }
@@ -1925,7 +2181,7 @@ class Generator {
     const value = `{{ { inventory_hostname: (${values}) } }}`;
     const play: OutMap = {
       name: `[${this.doc.flow.key}] Outputs`,
-      hosts: start,
+      hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: [
@@ -2115,6 +2371,9 @@ function simIn(port: string): string {
   return `inventory_hostname in afd_sim.${port} | default([])`;
 }
 
+/** What the `bool` filter reads as false. */
+const NO_WORDS = "['false', 'no', 'off', 'n', 'f', '0']";
+
 interface Choice {
   test: string;
   group: string;
@@ -2127,6 +2386,21 @@ const FAILURE_FACTS = ['afd_failed_result', 'afd_failed_task', 'afd_failed_node'
 /** AFD-460: an end that stops the run for every host: only a failed end can. */
 export const stopsRun = (node: FlowNode | undefined): boolean =>
   node?.type === 'end' && node.outcome === 'failed' && node.stops_run === true;
+
+/**
+ * Whether which host comes first changes what a step does: it runs once, in batches, or reads the
+ * play's list of hosts. A role, a task file or a playbook that does so inside is not seen here: its
+ * flow keeps the code it has.
+ */
+function hostOrderMatters(node: FlowNode): boolean {
+  if (node.settings?.rolling !== undefined || node.settings?.serial !== undefined) return true;
+  const impl = node.impl;
+  if (!impl?.ref) return false;
+  if (runsOnce(impl)) return true;
+  return /\b(ansible_play_(hosts|hosts_all|batch)|play_hosts)\b/.test(
+    JSON.stringify([impl.params ?? null, impl.keywords ?? null, node.inputs ?? null]),
+  );
+}
 
 /** The conditions that are set, joined with `and`; undefined when none is. */
 function allOf(...tests: (string | undefined)[]): string | undefined {
@@ -2233,10 +2507,17 @@ export const optionA: Engine = {
   generate: (asWritten, options) => {
     // AFD-242: disabled nodes are not generated; the path closes over them (engine/bypass).
     const doc = withoutDisabled(asWritten);
-    const whole = new Generator(doc, options);
+    const plan = planSegments(buildModel(doc));
+    const holds = new Map<Ulid, string[]>();
+    for (const seg of plan?.problems.length ? [] : (plan?.segments ?? []))
+      for (const id of seg.held ?? []) {
+        const key = doc.nodes.find((n) => n?.id === seg.gate)?.key as string;
+        const known = holds.get(id) ?? [];
+        if (!known.includes(key)) holds.set(id, [...known, key]);
+      }
+    const whole = new Generator(doc, options, undefined, holds);
     const result = whole.run();
     if (!result.ok) return result;
-    const plan = planSegments(buildModel(doc));
     if (!plan) return result;
     if (plan.problems.length > 0 || plan.segments.length === 0)
       return {
@@ -2256,7 +2537,14 @@ export const optionA: Engine = {
     const files = [...result.files];
     const segments: SegmentFile[] = [];
     for (const seg of plan.segments) {
-      const r = new Generator(doc, options, { seg, outcome }).segmentRun();
+      const from = plan.segments.find((s) => s.name === seg.parent);
+      const r = new Generator(doc, options, {
+        seg,
+        outcome,
+        carry: whole.branchGroups(seg),
+        restore: whole.branchGroups(from),
+        bare: whole.bare,
+      }).segmentRun();
       const file = r.files[0];
       if (!r.ok || !file) return { ...result, findings: [...result.findings, ...r.findings] };
       files.push(file);
@@ -2267,6 +2555,7 @@ export const optionA: Engine = {
         entry: seg.entry,
         parent: seg.parent,
         finish: seg.finish,
+        ...(seg.gate ? { held: [...(seg.held ?? [])] } : {}),
       });
     }
     return { ...result, files, segments };

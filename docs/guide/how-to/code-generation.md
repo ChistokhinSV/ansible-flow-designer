@@ -19,6 +19,10 @@ The flow is the source of truth; the playbooks are generated from it.
   and drift map back to the nodes through these tags.
 - Hosts move between plays with `group_by`. Every step **rescues** its failures, so failed hosts
   take their port instead of stopping the run.
+- When a later step runs once, runs in batches or reads the play's list of hosts, a first play keeps
+  the order the hosts were given in (group `afd_order`), and such steps take their hosts in it. A
+  role, task file or playbook that does this inside is not seen: its hosts come in the order they
+  finished the step before.
 - A final **outcome play** fails the hosts left on open ports or failed end nodes, with the reason.
   The job ends red, but every branch runs first.
 - Unbound steps run a `TODO: <intent>` debug message. Bound modules and roles run for real.

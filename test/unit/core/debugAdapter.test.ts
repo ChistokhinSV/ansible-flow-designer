@@ -52,13 +52,16 @@ type Msg = Record<string, unknown> & { body: Record<string, unknown> };
 
 class FakeDriver implements StepDriver {
   sent: StepCommand[] = [];
+  /** The pause each command named. */
+  named: (string | undefined)[] = [];
   points: PointSpec[][] = [];
   failures: FailureFilters[] = [];
   asked: { op: InspectOp; args: InspectArgs }[] = [];
   pause?: StepPause;
   answers: (op: InspectOp, args: InspectArgs) => InspectAnswer = () => ({});
-  async send(command: StepCommand) {
+  async send(command: StepCommand, pause?: string) {
     this.sent.push(command);
+    this.named.push(pause);
     if (command === 'retry' && this.pause?.retryRefused) return this.pause.retryRefused;
     return undefined;
   }
@@ -398,6 +401,9 @@ describe('AFD-369: the debug adapter', () => {
     // Retry (a custom request: DAP has none), then the run goes on: continued.
     expect((await t.req('retry')).success).toBe(true);
     expect(t.driver.sent).toEqual(['retry']);
+    // R1T7-1: the pause VS Code was told of.
+    expect(t.driver.named).toEqual([t.driver.pause?.id]);
+    expect(t.driver.named[0]).toBeTruthy();
     t.driver.pause = undefined;
     t.hooks().report(view());
     expect(t.events('continued')).toHaveLength(1);

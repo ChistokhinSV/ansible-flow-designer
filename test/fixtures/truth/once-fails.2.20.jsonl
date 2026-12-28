@@ -1,0 +1,10 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.03}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.07}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.09}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.1}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.6}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.69}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.71}
+{"event": "result", "status": "failed", "host": "fw-01", "task": "a2", "action": "ansible.builtin.shell", "node": null, "fatal": true, "msg": "non-zero return code", "changed": true, "rc": 1, "out": {"msg": "non-zero return code"}, "ignored": null, "ts": 2.74}
+{"event": "stats", "hosts": {"fw-01": {"ok": 1, "failures": 1, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 2.74}

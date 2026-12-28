@@ -8,7 +8,7 @@ import { holdsSecret, SECRET } from '../import/secrets';
 import { parseAnsibleValue } from '../yaml/ansible';
 import { fileVars, groupTree, inlineVars, type VarEntry } from './edit';
 import { type InventoryFs, readInventory } from './files';
-import { isStatic } from './origins';
+import { cfgValue, isStatic } from './origins';
 
 /** Where a definition is, by the part of Ansible's precedence it takes. */
 export type VarScope =
@@ -163,23 +163,6 @@ function inside(path: string): string | undefined {
 const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 
-/** A key of ansible.cfg's `[defaults]`. */
-function cfgValue(cfg: string, key: string): string | undefined {
-  let on = false;
-  for (const raw of cfg.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    const header = /^\[(.+)\]$/.exec(line);
-    if (header) {
-      on = header[1] === 'defaults';
-      continue;
-    }
-    const m = on ? /^([\w]+)\s*[=:]\s*(.*)$/.exec(line) : null;
-    if (m && m[1] === key) return (m[2] as string).trim();
-  }
-  return undefined;
-}
-
 const INCLUDE_VARS = /^(ansible\.(builtin|legacy)\.)?include_vars$/;
 const isMap = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -213,7 +196,8 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
   // The inventory: its own files' variables, then host_vars/ and group_vars/ beside it and at the
   // root (AFD-291: runs load the root's as a playbook's).
   const inv = await readInventory(fs, req.inventory);
-  reads += inv.texts.length + inv.varFiles.length;
+  // Of the variables files, 200 at most count: one for each host leaves reads for roles too.
+  reads += inv.texts.length + Math.min(inv.varFiles.length, 200);
   const tree = groupTree(inv.texts);
   const groups: VarIndex['groups'] = {};
   const hosts = new Set<string>();
@@ -245,7 +229,7 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
   const base = inv.varDirs.base;
   for (const f of inv.varFiles) {
     // Beside the inventory unless the inventory is at the root: then they are the same files.
-    const root = base !== '' && !f.path.startsWith(`${base}/`);
+    const root = base !== '' && f.path.startsWith(`${f.of}_vars/`);
     for (const v of fileVars(f.path, f.text)) {
       const rank =
         f.of === 'host'
@@ -266,18 +250,19 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
       add(defOf(v, scope, rank));
     }
   }
-  // ansible_group_priority, when a group writes it as a number.
+  // ansible_group_priority, when a group writes it as a number: in the inventory file, as Ansible
+  // does not look for it in group_vars/.
   for (const d of Object.hasOwn(defs, 'ansible_group_priority')
     ? (defs.ansible_group_priority as VarDef[])
     : [])
-    if (d.scope.kind === 'group' && d.value && /^\d+$/.test(d.value)) {
+    if (d.scope.kind === 'group' && d.scope.inline && d.value && /^\d+$/.test(d.value)) {
       const g = groups[d.scope.group];
       if (g) g.priority = Number(d.value);
     }
 
   // Roles the flow runs: defaults, vars and argument_specs.
   const cfg = (await read('ansible.cfg')) ?? '';
-  const rolesPath = (cfgValue(cfg, 'roles_path') ?? '')
+  const rolesPath = (cfgValue(cfg, 'defaults', 'roles_path') ?? '')
     .split(':')
     .map((p) => inside(p.trim()))
     .filter((p): p is string => !!p);
@@ -567,11 +552,14 @@ export function repoAnswer(
           d.scope.group,
         ]
       : [d.rank, 0, 0, ''];
-  // Highest first: Ansible sorts groups by depth, priority and name, and the later one wins.
+  // Highest first: Ansible sorts groups by depth, priority and name, and the later one wins. So does
+  // the later of two files of one group or host.
+  const order = new Map(all.map((d, i) => [d, i]));
   const defs = [...all].sort((a, b) => {
     const [ka, kb] = [key(a), key(b)];
     for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return (kb[i] as number) - (ka[i] as number);
-    return ka[3] < kb[3] ? 1 : ka[3] > kb[3] ? -1 : 0;
+    if (ka[3] !== kb[3]) return ka[3] < kb[3] ? 1 : -1;
+    return a.rank > 0 ? (order.get(b) as number) - (order.get(a) as number) : 0;
   });
   const values = defs.filter((d) => d.rank > 0);
   const unsure = index.dynamic

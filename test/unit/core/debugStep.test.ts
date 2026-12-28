@@ -334,7 +334,11 @@ describe('ADR-0040: runFlow debug runs', () => {
     const a = await driver?.inspect('vars', { host: 'h2', scope: 'host' });
     expect(a).toEqual({ n: 1, pause: 'k-1', host: 'h2', op: 'vars' });
     expect(driver?.control().hits).toEqual({ N0: 4 });
-    expect(await driver?.send('retry')).toBeUndefined();
+    expect(await driver?.send('retry', 'k-0')).toMatch(
+      /^Nothing was sent: the run waits at another/,
+    );
+    expect(run.seen.controls).toEqual([]);
+    expect(await driver?.send('retry', 'k-1')).toBeUndefined();
     const done = await pending;
     expect(run.seen.controls[0]).toMatchObject({
       command: 'retry',

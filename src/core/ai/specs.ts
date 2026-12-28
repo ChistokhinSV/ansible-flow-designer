@@ -880,6 +880,11 @@ const RUN_TOOL_SPECS: ToolSpec[] = [
       properties: {
         run: RUN_ID,
         command: { enum: ['step', 'continue', 'pause', 'stop', 'retry'] },
+        pause: {
+          type: 'string',
+          description:
+            'The pause step, continue or retry answers (Pause in the status; default: the one last told). Refused at another one: look at it first.',
+        },
         wait_s: WAIT,
       },
       required: ['command'],
@@ -1295,7 +1300,7 @@ export const TOOL_SPECS: ToolSpec[] = [
               file: {
                 type: 'string',
                 description:
-                  'add_group: the file that holds it, when several inventory files could.',
+                  'add_group: the file that holds it, when several inventory files could. set_var, remove_var: the file whose value is changed, as list shows it, when several write the variable (default: the one a run uses, the last listed).',
               },
               key: { type: 'string', description: 'set_var, remove_var: the variable name.' },
               value: {

@@ -6,6 +6,7 @@ Runs without Ansible: the callback's one Ansible import is stood in for when it 
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import sys
@@ -119,6 +120,7 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setenv("AFD_EVENTS", str(out))
     monkeypatch.delenv("AFD_SECRETS_FILE", raising=False)
     monkeypatch.delenv("AFD_VAULT_FILE", raising=False)
+    monkeypatch.delenv("AFD_EXTERNAL_SECRETS_FILE", raising=False)
     cb = events.CallbackModule()
     # A display of the test's own, so what reaches the terminal can be read.
     cb._display = _Display()
@@ -190,8 +192,6 @@ def test_learned_forms_and_limits():
             "groups": {"flow_secret_ok_hosts": ["sw-edge-01"]},
         }
     )
-    import base64
-
     assert known.scrub(base64.b64encode(DB_PASS.encode()).decode()) == events.REDACTED
     assert known.scrub("AAAAFictLine1Xq") == events.REDACTED  # a key printed line by line
     assert known.scrub("abc true sw-edge-01 never-walked-1") == "abc true sw-edge-01 never-walked-1"
@@ -222,6 +222,62 @@ def test_a_secret_set_while_the_run_goes_is_masked_after(run):
     )
     cb.v2_runner_on_failed(_Result(host, task, {"msg": "token Tok-Fict-Run-90Ab refused"}))
     assert "Tok-Fict-Run-90Ab" not in out.read_text(encoding="utf-8")
+
+
+def test_what_a_server_hands_over_is_masked_in_words_and_values_only(tmp_path, monkeypatch):
+    # An environment variable may be an ordinary word, or a host's name.
+    out = tmp_path / "events.jsonl"
+    handed = tmp_path / "external.json"
+    env = "Env-Fict-Value-55Tz"
+    handed.write_text(json.dumps([env, "failed", "sw-edge-01", 48151623]), encoding="utf-8")
+    monkeypatch.setenv("AFD_EVENTS", str(out))
+    monkeypatch.setenv("AFD_EXTERNAL_SECRETS_FILE", str(handed))
+    monkeypatch.delenv("AFD_SECRETS_FILE", raising=False)
+    monkeypatch.delenv("AFD_VAULT_FILE", raising=False)
+    cb = events.CallbackModule()
+    cb._display = _Display()
+    cb._guard_display()
+    host = _Host("sw-edge-01")
+    data = {"msg": f"refused {env}", "stdout": base64.b64encode(f"netops:{env}".encode()).decode()}
+    cb.v2_runner_on_failed(_Result(host, _Task(f"Send {env}"), data))
+    route = _Task("[login] route failed", "ansible.builtin.group_by")
+    cb.v2_runner_on_ok(_Result(host, route, {"add_group": "flow_login_failed"}))
+    custom = {
+        "afd_outputs": {"sw-edge-01": {"seen": env, "pin": 48151623}},
+        "afd_carried": {"sw-edge-01": {"seen": env}},
+    }
+    cb.v2_playbook_on_stats(types.SimpleNamespace(processed={}, custom={"_run": custom}))
+    failed, routed, stats = _lines(out)
+    assert (failed["event"], failed["status"], failed["host"]) == ("result", "failed", "sw-edge-01")
+    assert (failed["msg"], failed["task"]) == ("refused ********", "Send ********")
+    assert base64.b64encode(env.encode()).decode()[4:16] not in json.dumps(failed)
+    assert (routed["task"], routed["group"]) == ("[login] route failed", "flow_login_failed")
+    seen = {"sw-edge-01": {"seen": events.REDACTED, "pin": events.REDACTED}}
+    assert stats["custom"]["afd_outputs"] == seen
+    # What the next part of the run starts with goes on as it is.
+    assert stats["custom"]["afd_carried"] == custom["afd_carried"]
+    cb._display.display(f"ok: {env}")
+    assert cb._display.lines[-1] == "ok: ********"
+
+
+def test_a_secret_input_is_masked_in_base64_too(tmp_path, monkeypatch):
+    out = tmp_path / "events.jsonl"
+    given = tmp_path / "secrets.json"
+    pin = "Fict-pin-4471-aa"
+    given.write_text(json.dumps({"vpin": pin, "word": "failed"}), encoding="utf-8")
+    monkeypatch.setenv("AFD_EVENTS", str(out))
+    monkeypatch.setenv("AFD_SECRETS_FILE", str(given))
+    monkeypatch.delenv("AFD_VAULT_FILE", raising=False)
+    monkeypatch.delenv("AFD_EXTERNAL_SECRETS_FILE", raising=False)
+    cb = events.CallbackModule()
+    alone = base64.b64encode(pin.encode()).decode()
+    text = f"{alone} and {base64.b64encode(f'dana:{pin}'.encode()).decode()}"
+    cb.v2_runner_on_failed(_Result(_Host("fw-01"), _Task("Show"), {"msg": text}))
+    failed = _lines(out)[0]
+    assert failed["status"] == "failed"
+    assert failed["msg"].startswith("******** and ")
+    left = failed["msg"].split(" and ")[1].split(events.REDACTED)[0]
+    assert pin[:4] not in base64.b64decode(left + "=" * (-len(left) % 4)).decode()
 
 
 def test_a_host_a_step_started_on_is_named_once_per_play(run):

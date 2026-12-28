@@ -87,6 +87,46 @@ const runsApart = {
 };
 
 /**
+ * ajv (with fast-uri, about 130 KB) checks flows against the schema: extension.js and mcp.js load it
+ * from its own file dist/ajv.js when the first flow is checked. The import becomes a class whose
+ * `new` requires that file, so the callers stay synchronous and the source, which the npm packages
+ * and the tests share, imports ajv as usual. A server copied without the file still starts; a check
+ * then fails by name instead of passing a flow nobody checked.
+ * The CLI files people copy on their own (afd-scenarios, afd-merge) do not use ajv.
+ * @type {import('esbuild').Plugin}
+ */
+const ajvApart = {
+  name: 'ajv-apart',
+  setup(build) {
+    build.onResolve({ filter: /^ajv\/dist\/2020\.js$/ }, (args) =>
+      args.kind === 'import-statement' ? { path: args.path, namespace: 'ajv-apart' } : undefined,
+    );
+    build.onResolve({ filter: /.*/, namespace: 'ajv-apart' }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'ajv-apart' }, () => ({
+      contents: `
+        function load() {
+          try {
+            return require('./ajv.js').default;
+          } catch (e) {
+            if (e.code !== 'MODULE_NOT_FOUND') throw e;
+            throw new Error('Flows cannot be checked: ajv.js is missing in ' + __dirname +
+              '. Install the extension again, or run Set Up AI Assistants again.');
+          }
+        }
+        export default class {
+          constructor(options) {
+            return new (load())(options);
+          }
+        }`,
+      loader: 'js',
+    }));
+  },
+};
+
+/**
  * Exports route wires with React Flow's getSmoothStepPath from @xyflow/system (AFD-25). That
  * package also imports d3's zoom and drag, which declare side effects and so stay in a bundle
  * unused (about 40 KB). The host and the MCP server never pan or drag: d3 is an empty module there.
@@ -126,6 +166,7 @@ const hostOptions = {
     extension: 'src/extension/extension.ts',
     catalogWorker: 'src/node/catalog/catalogWorker.ts',
     elk: 'elkjs/lib/elk.bundled.js',
+    ajv: 'ajv/dist/2020.js',
     mcp: 'src/mcp/main.ts',
     'chat-runs': 'src/extension/ai/chatRuns.ts',
     'mcp-runs': 'src/mcp/runBackend.ts',
@@ -137,7 +178,7 @@ const hostOptions = {
     'afd-ssh-run': 'src/node/ssh/sshRun.ts',
   },
   loader: { '.py': 'text' },
-  plugins: [elkApart, runsApart, noD3, yamlWithoutDebug],
+  plugins: [elkApart, ajvApart, runsApart, noD3, yamlWithoutDebug],
   // jsonc-parser's default (UMD) build requires its parts at run time; the ESM build bundles.
   alias: { 'jsonc-parser': './node_modules/jsonc-parser/lib/esm/main.js' },
   outdir: 'dist',

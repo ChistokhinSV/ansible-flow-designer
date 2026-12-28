@@ -9,6 +9,7 @@ import {
   type InspectArgs,
   type InspectOp,
   type PointSpec,
+  pauseRefusal,
   type RunStep,
   STEP_VERSION,
   type StepCommand,
@@ -22,12 +23,14 @@ const words = (e: unknown): string => (e instanceof Error ? e.message : String(e
 
 /**
  * The driver of run `id`. `step` is the run's step state as last seen (the view's `step`): the
- * pause and the points are read from it, never asked for.
+ * pause and the points are read from it, never asked for. `names`: the server takes the pause a
+ * command is meant for (its feature `step-pause`; one before it refuses fields it does not know).
  */
 export function remoteStepDriver(
   client: Pick<RunnerClient, 'step' | 'inspect'>,
   id: string,
   step: () => RunStep | undefined,
+  names = false,
 ): StepDriver {
   const send = async (body: Parameters<RunnerClient['step']>[1]): Promise<string | undefined> => {
     try {
@@ -38,7 +41,15 @@ export function remoteStepDriver(
     }
   };
   return {
-    send: (command: StepCommand) => send({ command }),
+    send: async (command: StepCommand, pause?: string) => {
+      const now = step()?.paused;
+      const refused = pauseRefusal(command, pause, now);
+      if (refused) return refused;
+      if (command === 'stop' || command === 'pause') return send({ command });
+      // Without a pause seen here the server would answer one that nobody saw.
+      if (!now) return 'The run is not paused: Pause pauses it before its next step';
+      return send({ command, ...(names ? { pause: now.id } : {}) });
+    },
     setPoints: (points: PointSpec[]) => send({ points }),
     setFailures: (failures: FailureFilters) => send({ failures }),
     paused: (): StepPause | undefined => step()?.paused,

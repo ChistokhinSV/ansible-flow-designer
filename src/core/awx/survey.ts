@@ -3,6 +3,7 @@
 // fingerprint in its description; one whose content no longer matches it was edited in AWX, and
 // is replaced only after asking (product-owner decision).
 
+import { namesPattern } from '../engine/targets';
 import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 
@@ -85,7 +86,11 @@ function questionOf(
         ...base,
         type: 'text',
         question_description: `Hosts or groups, comma-separated${field.targets ? ' (the flow runs on them)' : ''}`,
-        default: Array.isArray(value) ? value.join(',') : typeof value === 'string' ? value : '',
+        default: Array.isArray(value)
+          ? namesPattern(value.map(String))
+          : typeof value === 'string'
+            ? value
+            : '',
         min: 0,
         max: 4096,
       };
@@ -139,7 +144,8 @@ export function launchVars(
   const out: Record<string, unknown> = { ...inputs };
   for (const [name, f] of Object.entries(doc.flow.inputs ?? {})) {
     const value = out[name];
-    if (f?.type === 'host_list' && Array.isArray(value)) out[name] = value.join(',');
+    if (f?.type === 'host_list' && Array.isArray(value))
+      out[name] = namesPattern(value.map(String));
   }
   return out;
 }

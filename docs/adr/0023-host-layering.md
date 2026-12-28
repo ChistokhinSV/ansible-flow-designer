@@ -160,3 +160,10 @@ them, role saves that patch the text in place) took `extension.js` to 1,477 KB o
 
 Keeping what a person typed when a save is refused, not answered or met by another person's change
 took the webview to 1,284 KB of 1,280 KB. The product owner raised its budget to 1,312 KB.
+
+## Amendment: ajv loaded on first use (2026-12-28)
+
+`extension.js` (1,533 KB) and `mcp.js` (1,342 KB) were within a few KB of their budgets. ajv is now
+a file of its own, `dist/ajv.js`, which both load when the first flow is checked (`ajvApart` in
+`scripts/build.mjs`; Set Up AI Assistants copies it beside `mcp.js`): 1,400 KB and 1,209 KB. The budgets
+stay, and so do the npm packages, which import ajv as before.

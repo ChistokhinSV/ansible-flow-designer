@@ -44,7 +44,7 @@ step's play runs on that group:
 
 ```yaml
 - name: "[ping] Check the host answers"
-  hosts: "{{ devices if devices is string else devices | join(',') }}"
+  hosts: "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}"
   tasks:
     - block:
         - ansible.builtin.ping: {}

@@ -107,7 +107,9 @@ describe('plays', () => {
       '[edge-baseline] Outcome',
     ]);
     // A list from the inputs, or comma-separated text from an AWX survey (AFD-59).
-    expect(plays[0]?.hosts).toBe("{{ devices if devices is string else devices | join(',') }}");
+    expect(plays[0]?.hosts).toBe(
+      "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}",
+    );
     expect(plays[5]?.hosts).toBe('flow_push_baseline_failed_hosts');
   });
 

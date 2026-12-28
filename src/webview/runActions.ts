@@ -39,7 +39,8 @@ export function setFailureFilters(failures: FailureFilters): void {
 
 /** AFD-346: Step, Continue, Pause or Stop for the step-by-step run going. */
 export function stepRun(command: StepCommand): void {
-  send({ type: 'stepRun', command });
+  const pause = useUi.getState().run?.step?.paused?.id;
+  send({ type: 'stepRun', command, ...(pause ? { pause } : {}) });
 }
 
 /** AFS-205: a step's pause point set or taken away (its menu, its dot on the canvas). */

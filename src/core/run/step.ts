@@ -132,6 +132,23 @@ export interface StepPause {
   why?: string;
 }
 
+/**
+ * Why Step, Continue or Retry given at the pause `named` does not go to the run as it is now: it
+ * went on, or waits at another pause, which who gave it did not see. '' says that no pause was
+ * seen; undefined names none (the current one is meant). Stop and Pause are the run's anywhere.
+ */
+export function pauseRefusal(
+  command: StepCommand,
+  named: string | undefined,
+  now: StepPause | undefined,
+): string | undefined {
+  if (named === undefined || command === 'stop' || command === 'pause' || now?.id === named)
+    return undefined;
+  if (now)
+    return `Nothing was sent: the run waits at another pause now, ${now.kind === 'failure' ? 'after' : 'before'} ${now.play.replace(/^\[[^\]]*\] /, '')}. Look at it, then say how it goes on`;
+  return named ? 'Nothing was sent: the run went on from that pause since' : undefined;
+}
+
 /** ADR-0040 §6: a log point's line for a host, or a condition or message that failed. */
 export interface PointLog {
   node: Ulid;

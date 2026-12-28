@@ -19,6 +19,7 @@ import {
   type InventoryFiles,
   type ShownVar,
   targetVars,
+  unreadProblem,
   varPlace,
   varRenames,
 } from './inventoryFiles';
@@ -182,7 +183,8 @@ async function setAddressOf(ctx: EditContext, host: string, address: string): Pr
   const files = await ctx.files();
   if (!files) return false;
   const target = { host };
-  const now = targetVars(files, target).find((v) => v.key === 'ansible_host');
+  // Of several, the last is the one a run uses.
+  const now = targetVars(files, target).findLast((v) => v.key === 'ansible_host');
   const file = now && !now.inline ? files.varFiles.find((f) => f.path === now.file) : undefined;
   if (now?.vaulted) {
     void vscode.window.showInformationMessage(
@@ -209,7 +211,7 @@ async function setAddressOf(ctx: EditContext, host: string, address: string): Pr
 async function setAddress(ctx: EditContext, item?: EditTarget) {
   const files = await ctx.files();
   if (!files || item?.kind !== 'host') return false;
-  const now = targetVars(files, { host: item.host }).find((v) => v.key === 'ansible_host');
+  const now = targetVars(files, { host: item.host }).findLast((v) => v.key === 'ansible_host');
   const address = await ask(
     `Address of ${item.host}`,
     'An IP address or a DNS name (ansible_host). Empty: the host name itself is used.',
@@ -400,11 +402,26 @@ async function setVar(
   target: { host?: string; group?: string },
   key: string,
   value: unknown,
-  place: { inline: true } | { file: string; text?: string },
+  /** `in`: the inventory file whose value is changed, when several write the variable. */
+  place: { inline: true; in?: string } | { file: string; text?: string },
 ) {
   const at = ctx.folder();
   if (!at) return false;
-  if ('inline' in place) return change(ctx, { op: 'set_var', ...target, key, value });
+  if ('inline' in place)
+    return change(ctx, {
+      op: 'set_var',
+      ...target,
+      key,
+      value,
+      ...(place.in ? { file: place.in } : {}),
+    });
+  // A file that was not read (too large, one of too many) is not written over with this variable.
+  const files = await ctx.files();
+  const unread = files && unreadProblem(files, target);
+  if (unread) {
+    void vscode.window.showErrorMessage(unread);
+    return false;
+  }
   const text = setVarInFile(place.text, key, value);
   if (typeof text !== 'string') {
     void vscode.window.showErrorMessage(text.error);
@@ -450,7 +467,7 @@ async function editVar(ctx: EditContext, item?: EditTarget) {
     target,
     v.key,
     parseValue(typed, v.value),
-    v.inline || !file ? { inline: true } : { file: file.path, text: file.text },
+    file ? { file: file.path, text: file.text } : { inline: true, in: v.file },
   );
 }
 
@@ -460,7 +477,7 @@ async function removeVar(ctx: EditContext, item: Extract<EditTarget, { kind: 'va
   if (!at || !files) return false;
   const v = item.variable;
   const target = targetOf(item);
-  if (v.inline) return change(ctx, { op: 'remove_var', ...target, key: v.key });
+  if (v.inline) return change(ctx, { op: 'remove_var', ...target, key: v.key, file: v.file });
   const file = files.varFiles.find((f) => f.path === v.file);
   if (!file) return false;
   const text = removeVarInFile(file.text, v.key);

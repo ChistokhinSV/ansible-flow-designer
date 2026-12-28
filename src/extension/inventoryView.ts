@@ -179,6 +179,8 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
     }
   };
   const byName = (name: string) => tree?.groups.find((g) => g.name === name);
+  /** Not a variables file, which a problem can be about too. */
+  const isSource = (file: string) => !!files?.sources.some((s) => s.path === file);
   const provider: vscode.TreeDataProvider<InventoryItem> = {
     onDidChangeTreeData: changed.event,
     getTreeItem(item) {
@@ -191,7 +193,7 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
       if (item.kind === 'problem') {
         const t = new vscode.TreeItem(item.message);
         t.description = `${item.file}:${item.line + 1}`;
-        t.tooltip = `${item.file}, line ${item.line + 1}: ${item.message}. Ansible leaves out what it cannot read: the group, or the whole file.`;
+        t.tooltip = `${item.file}, line ${item.line + 1}: ${item.message}.${isSource(item.file) ? ' Ansible leaves out what it cannot read: the group, or the whole file.' : ''}`;
         t.iconPath = new vscode.ThemeIcon(
           'warning',
           new vscode.ThemeColor('problemsWarningIcon.foreground'),
@@ -241,7 +243,7 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
           vars ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
         );
         // AFD-262: the address first, where one looks for it; then how many other variables.
-        const address = own.find((v) => v.key === 'ansible_host' && !v.vaulted);
+        const address = own.findLast((v) => v.key === 'ansible_host' && !v.vaulted);
         const others = vars - (address ? 1 : 0);
         t.description = [
           address ? showValue(address) : '',
@@ -316,6 +318,7 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
           },
         ];
       const top = topGroups(tree as Tree);
+      const refused = [...new Set((files?.problems ?? []).map((p) => p.file).filter(isSource))];
       // What Ansible refuses comes first: it is why hosts are missing.
       const sources: InventoryItem[] = [
         ...(files?.problems ?? []).map((p): InventoryItem => ({ kind: 'problem', ...p })),
@@ -327,8 +330,8 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
             ...sources,
             {
               kind: 'note',
-              text: files?.problems.length
-                ? `No hosts: Ansible does not read ${[...new Set(files.problems.map((p) => p.file))].join(', ')} as it is written`
+              text: refused.length
+                ? `No hosts: Ansible does not read ${refused.join(', ')} as it is written`
                 : `No hosts in ${(tree as Tree).sources.join(', ')}`,
             },
             {

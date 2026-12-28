@@ -176,3 +176,29 @@ describe('values as Ansible reads them (AFD-496)', () => {
     });
   });
 });
+
+// YAML's own words for a marker line ("Plain value cannot start with block scalar indicator >")
+// say nothing of the merge that left it.
+describe('git conflict markers', () => {
+  const file = (eol = '\n') =>
+    ['a: 1', '<<<<<<< HEAD', 'b: 2', '=======', 'b: 3', '>>>>>>> feature', 'c: 4', ''].join(eol);
+
+  it('are named with their line, in a flow and in a file of Ansible', () => {
+    for (const text of [file(), file('\r\n')])
+      for (const reads of ['flow', 'ansible'] as const) {
+        const { errors } = parseYaml(text, reads);
+        expect(errors).toHaveLength(1);
+        expect(errors[0]?.message).toMatch(
+          /^A git merge left both versions in this file \(line 2, /,
+        );
+        expect(errors[0]?.offset).toBe(text.indexOf('<<<<<<<'));
+        expect(errors[0]?.message.includes('Set Up Flow Merging')).toBe(reads === 'flow');
+      }
+  });
+
+  it('are no matter inside a text that reads, and other errors keep their words', () => {
+    const inText = `doc: |\n${file().replace(/^/gm, '  ')}`;
+    expect(parseYaml(inText).errors).toEqual([]);
+    expect(parseYaml('a: >b\n<<<<<<< HEAD\n').errors[0]?.message).not.toContain('git');
+  });
+});

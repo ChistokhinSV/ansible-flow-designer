@@ -9,6 +9,8 @@ import type { ContractType } from '../../core/flow/types';
 import { impactLines, impactOf } from '../../core/run/impact';
 import {
   checkInputs,
+  hostNames,
+  inputText,
   type LaunchField,
   type LaunchPlan,
   parsedPreview,
@@ -158,7 +160,9 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   };
   // AFD-300: the inputs as typed, kept by the host as an operation; secrets never are.
   const save = () => {
-    const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
+    const shown = plan.fields.filter(
+      (f) => !f.secret && !(f.required && (texts[f.name] ?? '').trim() === ''),
+    );
     const r = readFields(shown, texts);
     if ('error' in r) {
       setProblem({ field: r.field, text: r.error });
@@ -438,7 +442,7 @@ function Field({
   const type = field.type ?? 'string';
   const hint = TYPE_HINT[type];
   const preview = field.type === 'list' || field.type === 'dict' ? parsedPreview(type, text) : '';
-  const words = text.split(/[,\s]+/).filter(Boolean);
+  const words = hostNames(text);
   // AFD-434: a dozen groups at first, the chosen ones always among them; the rest one press away
   // (they were cut off for good, and an inventory with 20 groups could not pick its 13th here).
   const [allGroups, setAllGroups] = useState(false);
@@ -512,9 +516,10 @@ function Field({
               data-group-hosts={groupHosts?.[g]?.count}
               onClick={() =>
                 onChange(
-                  words.includes(g)
-                    ? words.filter((w) => w !== g).join(', ')
-                    : [...words, g].join(', '),
+                  inputText(
+                    words.includes(g) ? words.filter((w) => w !== g) : [...words, g],
+                    'host_list',
+                  ),
                 )
               }
             >

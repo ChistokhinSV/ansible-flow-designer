@@ -1,0 +1,12 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.05}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.11}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.13}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.15}
+{"event": "result", "status": "unreachable", "host": "fw-02", "task": "a1", "action": "ansible.builtin.shell", "node": null, "fatal": true, "msg": "Task failed: Failed to connect to the host: Connection timed out", "changed": false, "out": {"msg": "Task failed: Failed to connect to the host: Connection timed out"}, "ts": 0.19}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.32}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.47}
+{"event": "play", "name": "[run] run: route", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 1.49}
+{"event": "play", "name": "[verify] verify", "node": "01JW0000000000000000000002", "ts": 1.5}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 1.5}
+{"event": "stats", "hosts": {"fw-01": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 0, "failures": 0, "unreachable": 1, "changed": 0, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 1.5}

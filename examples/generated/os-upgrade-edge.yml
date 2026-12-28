@@ -2,10 +2,27 @@
 # Do not edit by hand: change the flow and save it. Option A engine (ADR-0009).
 # Unbound nodes run TODO messages: run with --check until every node is bound.
 # Local runs pass approvals [change-approval] automatically; choose another outcome with -e '{"afd_approvals": {"change-approval": "rejected"}}'.
-# Checksum: 041c32e5bd7836
+# Checksum: 15e12bc2b68d94
+
+- name: "[os-upgrade-edge] Order of the hosts"
+  hosts: "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}"
+  gather_facts: false
+  tags: [flow_01JBH3BV4H15G5E4G7X0NTH82F, always]
+  tasks:
+    - name: keep the order of the hosts for steps that run once or in batches
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: afd_order
+      loop: "{{ ansible_play_hosts_all }}"
+      loop_control:
+        label: "{{ item }}"
+      changed_when: false
+      ignore_errors: true
+      vars:
+        ansible_connection: local
 
 - name: "[pre-checks] Pre-checks"
-  hosts: "{{ devices if devices is string else devices | join(',') }}"
+  hosts: [afd_order, "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}"]
   gather_facts: false
   tags: [node_01JBW6VZSKDENC8SP3804GVA35]
   vars:

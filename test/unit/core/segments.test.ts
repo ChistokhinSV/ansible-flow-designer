@@ -154,7 +154,7 @@ describe('segment playbooks', () => {
       '[approval-segments] Outcome',
     ]);
     expect(approved[1]?.hosts).toBe(
-      "{{ groups['flow_gate_waiting'] | default([]) | join(',') or 'afd_no_hosts' }}",
+      "{{ 'flow_gate_waiting' if groups['flow_gate_waiting'] | default([]) else 'afd_no_hosts' }}",
     );
     expect(approved[1]?.tasks?.[0]?.['ansible.builtin.group_by']).toEqual({
       key: 'flow_gate_approved',
@@ -269,5 +269,174 @@ describe('step outputs across an approval (AFD-420)', () => {
   it('a flow that passes no values between steps carries none', () => {
     const plain = optionA.generate(load(SEG), { source: 'approval-segments.flow.yaml' });
     expect(plain.files.map((f) => f.text).join('\n')).not.toContain('afd_carried');
+  });
+});
+
+// A host that waits at an approval on one branch of a parallel is on the other branch too. The
+// steps where the branches meet ran before the decision, twice, or (behind an "all" join) never.
+describe('an approval beside another branch', () => {
+  const id = (key: string) =>
+    `01JCRBQ${key
+      .toUpperCase()
+      .replace(/[ILOU]/g, 'X')
+      .padStart(19, '0')}`;
+  const node = (key: string, type = 'task', more: object = {}) =>
+    ({ id: id(key), key, type, title: key, ...more }) as FlowNode;
+  const flow = (nodes: FlowNode[], wires: string[]): FlowDocument =>
+    ({
+      schema_version: 1,
+      flow: {
+        id: id('f'),
+        key: 'beside',
+        name: 'Beside',
+        version: 1,
+        inputs: { devices: { type: 'host_list', required: true, targets: true } },
+      },
+      nodes: [
+        node('start', 'start'),
+        ...nodes,
+        node('done', 'end', { outcome: 'success' }),
+        node('failed', 'end', { outcome: 'failed' }),
+      ],
+      edges: wires.map((w, i) => {
+        const [from, port, to] = w.split(' ') as [string, string, string];
+        return {
+          id: id(`w${i}`),
+          from: { node: id(from), port },
+          to: { node: id(to), port: 'in' },
+        };
+      }),
+    }) as unknown as FlowDocument;
+  const joined = (mode: string, upgrade: FlowNode = node('upgrade')) =>
+    flow(
+      [
+        node('par', 'parallel', { branches: 2 }),
+        node('approve', 'approval'),
+        node('drain'),
+        node('both', 'join', { join_mode: mode }),
+        upgrade,
+      ],
+      [
+        'start ok_hosts par',
+        'par branch_1 approve',
+        'par branch_2 drain',
+        'approve approved both',
+        'approve rejected failed',
+        'drain ok_hosts both',
+        'drain failed_hosts failed',
+        'both ok_hosts upgrade',
+        'upgrade ok_hosts done',
+        'upgrade failed_hosts failed',
+      ],
+    );
+  const built = (doc: FlowDocument) => {
+    const out = optionA.generate(doc, { source: 'beside.flow.yaml' });
+    expect(out.ok).toBe(true);
+    const plays = (name: string) =>
+      parse(out.files.find((f) => f.name === `beside.${name}yml`)?.text ?? '') as Play[];
+    return { out, plays: (seg: string) => plays(`seg_${seg}.`), level: plays };
+  };
+  const hosts = (plays: Play[], key: string) =>
+    plays.find((p) => p.name?.startsWith(`[${key}]`))?.hosts;
+
+  it('holds the join and what follows it until the decision, whichever it is', () => {
+    for (const mode of ['all', 'any']) {
+      const { out, plays } = built(joined(mode));
+      expect(new Set(out.segments?.[0]?.held)).toEqual(
+        new Set(['both', 'upgrade', 'done', 'failed'].map(id)),
+      );
+      const start = plays('start');
+      // The other branch first: a host it loses is not asked for.
+      expect(start.map((p) => p.name)).toEqual([
+        '[par] par',
+        '[drain] drain',
+        '[approve] approve',
+        '[both] both',
+        '[upgrade] upgrade',
+        '[beside] Segment start: carry host sets',
+      ]);
+      expect(hosts(start, 'drain')).toBe('flow_par_branch_2');
+      expect(hosts(start, 'both')).toEqual([
+        'flow_approve_approved:flow_drain_ok_hosts',
+        '!flow_approve_held',
+      ]);
+      expect(hosts(start, 'upgrade')).toEqual(['flow_both_ok_hosts', '!flow_approve_held']);
+      const carried = start.at(-1)?.tasks?.[0]?.['ansible.builtin.set_stats'] as {
+        data: { afd_hostsets: Record<string, string> };
+      };
+      expect(carried.data.afd_hostsets.flow_drain_ok_hosts).toBe(
+        "{{ groups['flow_drain_ok_hosts'] | default([]) | intersect(groups['flow_approve_waiting'] | default([])) }}",
+      );
+      for (const seg of ['approve-approved', 'approve-rejected']) {
+        const next = plays(seg);
+        expect(hosts(next, 'both'), seg).toBe('flow_approve_approved:flow_drain_ok_hosts');
+        expect(hosts(next, 'upgrade'), seg).toBe('flow_both_ok_hosts');
+        // Host sets of a version that did not carry the branch would let the wrong hosts on.
+        expect(next[0]?.tasks?.[0]?.when).toBe(
+          '["flow_drain_ok_hosts"] | difference((afd_hostsets | default({})) | list) | length > 0',
+        );
+      }
+      // The one playbook of a local run has nobody to hold.
+      expect(out.files[0]?.text).not.toContain('_held');
+    }
+  });
+
+  it('holds the steps inside a subflow behind the join: its level file is every segment’s', () => {
+    const stage = node('upgrade', 'subflow', {
+      subflow: {
+        nodes: [node('write')],
+        edges: [],
+        boundary: {
+          in: id('write'),
+          outputs: { ok_hosts: [{ node: id('write'), port: 'ok_hosts' }] },
+        },
+      },
+    });
+    const { level } = built(joined('all', stage));
+    expect(hosts(level('upgrade.'), 'write')).toEqual(['flow_both_ok_hosts', '!flow_approve_held']);
+  });
+
+  it('a flow with no way to be in two places is as it was', () => {
+    const out = optionA.generate(load(SEG), { source: 'approval-segments.flow.yaml' });
+    expect(out.segments?.map((s) => s.held)).toEqual([[], undefined, undefined, undefined]);
+    expect(out.files.map((f) => f.text).join('')).not.toContain('_held');
+  });
+
+  // Without its notifiers' results a handler step is skipped for everybody, and nothing says so.
+  it('carries to a handler step behind the approval that its notifier changed something', () => {
+    const change = node('change', 'task', {
+      notify: ['restart'],
+      impl: { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } },
+    });
+    const doc = flow(
+      [change, node('approve', 'approval'), node('restart', 'task', { notified: {} })],
+      [
+        'start ok_hosts change',
+        'change ok_hosts approve',
+        'approve approved restart',
+        'restart ok_hosts done',
+      ],
+    );
+    const { plays } = built(doc);
+    expect(JSON.stringify(plays('start'))).toContain(
+      "{'changed': true} if (change_result | default({})) is changed",
+    );
+    expect(JSON.stringify(plays('approve-approved'))).toContain('restore change_result');
+  });
+
+  it('the always port of a step is another branch too', () => {
+    const doc = flow(
+      [node('change', 'task', { ports: ['always'] }), node('approve', 'approval'), node('report')],
+      [
+        'start ok_hosts change',
+        'change ok_hosts approve',
+        'change always report',
+        'approve approved report',
+        'report ok_hosts done',
+      ],
+    );
+    const { p } = plan(doc);
+    expect(p?.segments[0]?.held).toEqual(new Set([id('report'), id('done')]));
+    expect(p?.segments.find((s) => s.name === 'approve-rejected')?.nodes).toContain(id('report'));
   });
 });

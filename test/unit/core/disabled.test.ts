@@ -124,6 +124,82 @@ describe('what runs', () => {
     );
   });
 
+  // The step left alone behind the disabled one gave a level without plays, which Ansible refuses:
+  // nothing of the flow ran.
+  describe('a disabled entry of a subflow with its failure handler behind it', () => {
+    const step = (key: string, more: object = {}) => ({
+      id: `01JCRBS${key
+        .toUpperCase()
+        .replace(/[ILOU]/g, 'X')
+        .padStart(19, '0')}`,
+      key,
+      type: 'task',
+      title: key,
+      ...more,
+    });
+    const ref = (key: string, port: string) => ({ node: step(key).id, port });
+    const flow = (outputs: Record<string, ReturnType<typeof ref>[]>, port = 'ok_hosts') =>
+      ({
+        schema_version: 1,
+        flow: {
+          id: step('f').id,
+          key: 'bare',
+          name: 'Bare',
+          version: 1,
+          inputs: { devices: { type: 'host_list', required: true, targets: true } },
+        },
+        nodes: [
+          step('start', { type: 'start' }),
+          step('s', {
+            type: 'subflow',
+            ...(port === 'ok_hosts' ? {} : { ports: [port] }),
+            subflow: {
+              nodes: [step('fix', { disabled: true }), step('fallback')],
+              edges: [
+                { id: step('e1').id, from: ref('fix', 'failed_hosts'), to: ref('fallback', 'in') },
+              ],
+              boundary: { in: step('fix').id, outputs },
+            },
+          }),
+          step('two'),
+          step('done', { type: 'end', outcome: 'success' }),
+        ],
+        edges: [
+          { id: step('e2').id, from: ref('start', 'ok_hosts'), to: ref('s', 'in') },
+          { id: step('e3').id, from: ref('s', port), to: ref('two', 'in') },
+          { id: step('e4').id, from: ref('two', 'ok_hosts'), to: ref('done', 'in') },
+        ],
+      }) as unknown as FlowDocument;
+    const reached = (doc: FlowDocument, key: string) => {
+      const { summary } = simulateRun(doc, { inputs: { devices: ['sw1', 'sw2'] } });
+      return summary?.nodes[step(key).id]?.ok_hosts?.length ?? 0;
+    };
+
+    it('passes the hosts on when it led straight out, by whichever port', () => {
+      const ways = [
+        flow({ ok_hosts: [ref('fix', 'ok_hosts'), ref('fallback', 'ok_hosts')] }),
+        flow({ unchanged: [ref('fix', 'ok_hosts')] }, 'unchanged'),
+      ];
+      for (const doc of ways) {
+        const out = optionA.generate(doc, { source: 'bare.flow.yaml' });
+        expect(out.files.map((f) => f.name)).toEqual(['bare.yml']);
+        expect(out.files[0]?.text).not.toContain('import_playbook');
+        expect(reached(doc, 'two')).toBe(2);
+        expect(validateFlow(doc).findings.map((f) => f.code)).not.toContain('disabled-ends-path');
+      }
+    });
+
+    it('stops them there when it led nowhere, and the rest of the flow still generates', () => {
+      const doc = flow({ ok_hosts: [ref('fallback', 'ok_hosts')] });
+      const out = optionA.generate(doc, { source: 'bare.flow.yaml' });
+      expect(out.files.map((f) => f.name)).toEqual(['bare.yml']);
+      expect(out.files[0]?.text).not.toContain('import_playbook');
+      expect(out.files[0]?.text).toContain('hosts reach no step in it and stop here');
+      expect(reached(doc, 'two')).toBe(0);
+      expect(validateFlow(doc).findings.map((f) => f.code)).toContain('disabled-ends-path');
+    });
+  });
+
   it('a disabled subflow takes its inner steps with it', () => {
     const text = off(OS, 'upgrade-os');
     const now = optionA.generate(docOf(text), { source: 'os-upgrade.flow.yaml' });

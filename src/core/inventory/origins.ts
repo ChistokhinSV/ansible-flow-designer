@@ -37,16 +37,68 @@ export function sourceKind(path: string, text: string): SourceKind {
   return 'ini';
 }
 
+/** What a directory inventory skips when ansible.cfg does not say: the same in 2.19 to 2.21. */
+const IGNORED_ENDINGS = [
+  ...['.pyc', '.pyo', '.swp', '.bak', '~', '.rpm', '.md', '.txt', '.rst', '.orig', '.cfg'],
+  '.retry',
+];
+
+/** Files and folders a directory inventory skips by name. */
+export interface FolderIgnores {
+  /** `inventory_ignore_extensions` of ansible.cfg, in place of Ansible's own list. */
+  endings?: readonly string[];
+  /** `inventory_ignore_patterns`: regular expressions, found anywhere in the name. */
+  patterns?: readonly RegExp[];
+}
+
 /**
- * Files a directory inventory skips (Ansible's `inventory_ignore_extensions` default, which
- * includes `.ini` and `.cfg`), and the variables beside it.
+ * Whether a directory inventory skips a file or a folder, by its name as Ansible does, and the
+ * variables beside it. `.ini` files are read.
  */
-export function ignoredInFolder(path: string): boolean {
+export function ignoredInFolder(path: string, ignores: FolderIgnores = {}): boolean {
   const parts = path.split('/');
-  const name = (parts.at(-1) as string).toLowerCase();
+  const name = parts.at(-1) as string;
   if (parts.some((p) => p === 'group_vars' || p === 'host_vars')) return true;
-  if (name.startsWith('.') || name.endsWith('~')) return true;
-  return /\.(pyc|pyo|swp|bak|rpm|md|txt|rst|orig|ini|cfg|retry)$/.test(name);
+  if (name.startsWith('.') || name === 'vars_plugins') return true;
+  if ((ignores.endings ?? IGNORED_ENDINGS).some((e) => name.endsWith(e))) return true;
+  return !!ignores.patterns?.some((p) => p.test(name));
+}
+
+/** What ansible.cfg has a directory inventory skip. */
+export function folderIgnores(cfg: string): FolderIgnores {
+  const list = (key: string) => {
+    const said = cfgValue(cfg, 'inventory', key) ?? cfgValue(cfg, 'defaults', `inventory_${key}`);
+    return said
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+  const endings = list('ignore_extensions');
+  const patterns = (list('ignore_patterns') ?? []).flatMap((p) => {
+    try {
+      return [new RegExp(p)];
+    } catch {
+      return [];
+    }
+  });
+  return { ...(endings ? { endings } : {}), ...(patterns.length ? { patterns } : {}) };
+}
+
+/** A key of a section of ansible.cfg. */
+export function cfgValue(cfg: string, section: string, key: string): string | undefined {
+  let on = false;
+  for (const raw of cfg.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const header = /^\[(.+)\]$/.exec(line);
+    if (header) {
+      on = header[1] === section;
+      continue;
+    }
+    const m = on ? /^([\w]+)\s*[=:]\s*(.*)$/.exec(line) : null;
+    if (m && m[1] === key) return (m[2] as string).trim();
+  }
+  return undefined;
 }
 
 export interface OriginEntry {

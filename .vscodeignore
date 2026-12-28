@@ -2,6 +2,7 @@
 !dist/extension.js
 !dist/catalogWorker.js
 !dist/elk.js
+!dist/ajv.js
 !dist/mcp.js
 !dist/mcp-runs.js
 !dist/chat-runs.js

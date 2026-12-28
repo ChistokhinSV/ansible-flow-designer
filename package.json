@@ -4561,7 +4561,7 @@
                   },
                   "file": {
                     "type": "string",
-                    "description": "add_group: the file that holds it, when several inventory files could."
+                    "description": "add_group: the file that holds it, when several inventory files could. set_var, remove_var: the file whose value is changed, as list shows it, when several write the variable (default: the one a run uses, the last listed)."
                   },
                   "key": {
                     "type": "string",
@@ -4785,6 +4785,10 @@
                 "stop",
                 "retry"
               ]
+            },
+            "pause": {
+              "type": "string",
+              "description": "The pause step, continue or retry answers (Pause in the status; default: the one last told). Refused at another one: look at it first."
             },
             "wait_s": {
               "type": "number",

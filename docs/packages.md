@@ -151,6 +151,12 @@ const run = await runFlow(
 - Secret inputs (names that look secret) and the vault password reach the process in its
   environment only. `vars.json` holds the other inputs and is removed when the run ends; the kept
   events have the secret values taken out.
+- Values a host knows as secrets and hands to the run another way (a variable of the container, a
+  value its flow looks up) go in a JSON file, a list or an object by name, whose path in the run is
+  `AFD_EXTERNAL_SECRETS_FILE`. The events, the output and the debugger lose them as they lose a
+  secret input: as written, as JSON writes them, URL-quoted and in base64, also inside a longer
+  one. An event's results, hosts and steps stay as they are, also when such a value is an ordinary
+  word.
 - `inputs` reach Ansible as data: a string is marked unsafe (`{"__ansible_unsafe": "..."}`), so `{{ }}`
   in it is never rendered. Two are left as they are: a string equal to the flow input's own default,
   which the flow's author wrote, and the words true and false. A map input with the key
@@ -198,6 +204,10 @@ const run = await runSegments(request, code.segments ?? [], {
   inputs; `segmentsSummary([events...], code.routes)` is the run as one.
 - Flows whose approvals cannot be split (`awx-segments`: inside a subflow, or two waiting at once)
   have no `code.segments`.
+- `held` on a segment with a gate: the steps that run after the decision for the hosts that wait,
+  because another branch brings them there too. Generated code without `held` (packages before it)
+  ran such steps too early, twice or not at all: refuse a flow with an approval beside another
+  branch there.
 
 ### Scenario tests
 
@@ -325,6 +335,58 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
 - The bundle carries its own copy of the core's code. Messages are plain data, so that copy never
   meets the one a server runs.
 
+### The snapshot a host sends
+
+A `snapshot` is the flow as the file has it now, with what the designer cannot work out by itself.
+Send one after `ready`, and one each time the text changes:
+
+```ts
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import { openFailPorts } from '@ansible-flow/core/flow/openPorts';
+import { createSchemaValidator } from '@ansible-flow/core/flow/schema';
+import { validateFlow } from '@ansible-flow/core/flow/validate';
+import type { Snapshot } from '@ansible-flow/core/protocol';
+import { shownPositions } from '@ansible-flow/node/autoLayout';
+
+const schema = createSchemaValidator();
+
+async function snapshotOf(text: string, docVersion: number, last?: Snapshot): Promise<Snapshot> {
+  const { doc, errors } = parseFlow(text);
+  if (!doc)
+    return {
+      // The last flow that could be read stays on the canvas; null when there was none.
+      ...(last ?? { doc: null, findings: [], openPorts: [], autoPositions: {} }),
+      docVersion,
+      stale: true,
+      parseError: errors[0]?.message,
+      file: 'os-upgrade.flow.yaml',
+    };
+  const { findings, model } = validateFlow(doc, schema(doc));
+  const { stored, auto } = await shownPositions(model);
+  const idGaps = findings.filter((f) => f.code === 'missing-id' || f.code === 'unknown-key').length;
+  return {
+    docVersion,
+    doc: { ...model.doc, layout: stored },
+    stale: false,
+    findings,
+    openPorts: openFailPorts(model),
+    autoPositions: auto,
+    ...(idGaps > 0 ? { idGaps } : {}),
+  };
+}
+
+send({ type: 'snapshot', snapshot: await snapshotOf(text, version) });
+```
+
+- `docVersion` goes up with every change of the text. A snapshot with a lower number than the one
+  shown is ignored, so a slow answer cannot bring back an older flow.
+- `stale: true`: the text cannot be read. The designer shows `parseError` and edits nothing; the
+  host refuses commands until the text can be read again.
+- `autoPositions` places the steps that `doc.layout` does not. It is never written to the file.
+- `idGaps`: the file was written by hand and lacks IDs. `model.doc` has them filled in for showing;
+  the designer offers Complete IDs before the first edit.
+- `plays` (optional): each step's generated code, by node ID, for its Code tab.
+
 ### A viewer: show and run, change nothing
 
 A host that only shows flows and runs them asks for a viewer: `viewer: true` in its `config`
@@ -366,6 +428,8 @@ A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
   changes. A viewer may send it.
 - The host may send `revealNode` (`node`): the canvas opens the level that holds it, selects it and
   scrolls it into view.
+- `stepRun` carries `pause`, the id of the pause on the canvas (`step.paused.id`), when the run waits
+  at one: a host should refuse Step, Continue and Retry when the run waits at another pause by then.
 - The host may send `highlightHost` (`host`, or null to clear): in Run mode the canvas marks the
   steps that host went through and the step it is paused at (a subflow holding them is marked on
   its parent's level), and dims the rest.
@@ -409,7 +473,9 @@ A host that saves subflows to a library (Ansible Flow Server) sets `saveToLibrar
 - To make the subflow the library's copy, the host applies the command
   `{kind: 'adoptReference', node, ref: {from, version, design, commit?}, source?}` with `planCommand`:
   only `ref` is written, so its id, key, wires, inner steps and pause points stay, and undo takes
-  it back in one step. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
+  it back in one step. For every command, `say` in the answer of `planCommand` holds what the person
+  has to read (something of theirs that Update Shared Subflow, Dissolve or Paste could not keep, or
+  kept although the source differs): show it, for example with `notify`. `ref.design` is the `design` that `libraryFlowFromSubflow` gave; a subflow
   changed since is refused, as is one that is already a copy. `source`, when given, is the library
   flow's subflow and must have the same key.
 
@@ -581,6 +647,7 @@ can be imported and is internal: it changes without notice.
 | `flow/types`                                             | `FlowDocument`, `FlowNode`, `ImplBinding`, `Ulid` and the other file types                      |
 | `flow/model`                                             | `modelOf`, `buildModel`, `FlowModel`                                                            |
 | `flow/schema`                                            | `createSchemaValidator`                                                                         |
+| `flow/openPorts`                                         | `openFailPorts`, `OpenPort`                                                                     |
 | `flow/validate`                                          | `validateFlow`, `Finding`                                                                       |
 | `flow/collections`                                       | `flowCollections`, `mergeRequirements`, `requirementsYaml`: the collections a flow's steps need |
 | `flow/commands`, `yaml/edits`                            | `FlowCommand`, `planCommand`; `applyEdits`, `TextEdit`                                          |
@@ -639,7 +706,9 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   right under it, `hostLines` as written, `hostCount` with the groups under it), the hosts with
   the groups they are written under, the variables of each with the file and zero-based line
   (`where`: `inventory`, `host_vars` or `group_vars`), the variables files, and `problems`.
-  `hostVars: false` or a list of names leaves other hosts' variables out.
+  `hostVars: false` or a list of names leaves other hosts' variables out. Variables are in the
+  order Ansible reads them: of one name, the last is the one a run uses. `problems` also names
+  variables files that Ansible does not read, or that `fs` did not give.
 - **Values are masked** before they are put in the model: a vaulted value reads "(vaulted)" and
   one whose name matches `password|passwd|secret|token|key` (or has a word such as `pass`, `pwd`, `psk`, `community`) reads "(hidden: the name looks like a
   secret)", with no `value`. A value that holds a secret-looking name or a vaulted value anywhere
@@ -649,7 +718,9 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
   have it looked into (without it, only the name and `vaulted` count). `deepMaskedValue(value)`
   returns `{ value, changed }`: the value with each secret inside it masked, for a host that
   wants to show the rest.
-- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`)
+- **The plan** takes the `inventory` tool's ops (`set_var` with `where`: `file` or `inventory`;
+  `set_var` and `remove_var` with `file`: the variable's `file` from the model, for the change of
+  one row; without it, the value a run uses is changed)
   and applies them all on the files in memory, or none: `{error}` names the op and why, and
   `choose` lists the files a new group could go to. Comments, order and layout of the files stay.
   It writes nothing.
@@ -754,6 +825,15 @@ const lines = hostOutcomes(doc, view.summary, {
 - `RunSummary.others` names the machines that are no hosts of the run and on which a task may have
   changed something (`delegate_to` a backup server; in a check, would change), each with its steps.
   They are in no count and have no outcome. The controller (`localhost`) is not among them.
+- What Ansible itself decides about a host is kept in optional fields, absent from older runs.
+  `dropped`: hosts it gave up on because of another host (`any_errors_fatal`, a `run_once` task
+  that failed, a failure percentage); they are `stopped` in their step. `targetFailed`: per step
+  with a target of its own, the target's hosts it failed on; they are `failed` at that step, also
+  when the flow handled it. `unchecked`: per step, the hosts a check skipped a task for (a command,
+  a module that cannot check); they are `went well`, never `not changed`, with an unknown effect.
+- A failure a playbook rescued or cleared itself is in no `failures`. A host lost at a task with
+  `ignore_unreachable` is in `unreachable` until a task on the host itself goes well again, and
+  `runVerdict` does not call such a run ok, whatever code Ansible ended with.
 - Runs also record what changed: `RunSummary.changed` holds, per step, the hosts its tasks
   changed (in a check run, would change), routing left out; `{}` when nothing changed.
 - The event callback also writes a `host` event (`host`, `node`) the first time a step's play

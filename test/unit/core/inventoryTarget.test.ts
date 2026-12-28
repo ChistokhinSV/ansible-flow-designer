@@ -7,7 +7,13 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { playNode } from '../../../src/core/awx/events';
 import { optionA } from '../../../src/core/engine/optionA';
-import { effectiveTargets, resolvePattern, targetUses } from '../../../src/core/engine/targets';
+import {
+  effectiveTargets,
+  namesPattern,
+  patternWords,
+  resolvePattern,
+  targetUses,
+} from '../../../src/core/engine/targets';
 import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
@@ -156,5 +162,18 @@ describe('target helpers', () => {
     expect(playNode(map, '[drain] Drain the pool: arriving hosts')).toBe('ID');
     expect(playNode(map, '[drain] Drain the pool: route')).toBe('ID');
     expect(playNode(map, '[other] Thing: route')).toBeNull();
+  });
+});
+
+describe('a pattern as Ansible splits it (R1T2-1)', () => {
+  it('commas alone, else blanks and colons, and never inside brackets or an address', () => {
+    expect(patternWords('core 01')).toEqual(['core', '01']);
+    expect(patternWords('core 01,')).toEqual(['core 01']);
+    expect(patternWords('web:&prod:!web-01')).toEqual(['web', '&prod', '!web-01']);
+    expect(patternWords('web[0:2]')).toEqual(['web[0:2]']);
+    expect(patternWords('2001:db8::1')).toEqual(['2001:db8::1']);
+    expect(namesPattern(['core 01'])).toBe('core 01,');
+    expect(namesPattern(['core 01', 'sw-01'])).toBe('core 01,sw-01');
+    expect(namesPattern(['web:&prod'])).toBe('web:&prod');
   });
 });

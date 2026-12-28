@@ -29,7 +29,10 @@ export type HostOutcomeKind =
   /** It went well and a task changed it (in a check run: would change it). */
   | 'changed'
   | 'not changed'
-  /** It went well; the run does not say what changed (a run recorded before the designer did). */
+  /**
+   * It went well; the run does not say what changed (a run recorded before the designer did, or a
+   * check run that skipped a task for it).
+   */
   | 'went well'
   | 'failed'
   | 'unreachable'
@@ -309,13 +312,27 @@ export function hostOutcomes(
     const own = f.node ? s.problems?.[f.node]?.[f.host] : undefined;
     wrong(f.host, f.node && own ? { node: f.node, problem: own } : first(f.host), f);
   }
+  // A step with a target of its own went wrong on these: the flow sends on the hosts that arrived
+  // there, not them. A host of the flow that is a target too is said by where the flow sent it.
+  const targets = Object.entries(s.targetFailed ?? {}).sort(byStart);
+  for (const [node, failed] of targets)
+    for (const host of failed) {
+      const problem = s.problems?.[node]?.[host];
+      if (!endsOf.has(host)) wrong(host, problem && { node, problem }, { node });
+    }
+  /** The step whose target failed, for a host that left it by a fail port with nothing done to it. */
+  const byTarget = (host: string) => {
+    const at = targets.find(([node]) => left(node, host, isFailPort));
+    if (!at) return undefined;
+    const [node, failed] = at;
+    const why = failed.map((h) => s.problems?.[node]?.[h]?.msg).find(Boolean);
+    return { node, msg: `It failed on ${failed.join(', ')}${why ? `: ${why}` : ''}` };
+  };
   for (const host of Object.keys(s.outcome)) {
     const ended = endedIn(host);
     const p = ended ? undefined : (unrouted(host) ?? first(host));
-    wrong(host, p, {
-      node: p ? undefined : (ended ?? notLetOn(host)),
-      msg: ended ? s.outcome[host] : undefined,
-    });
+    if (ended) wrong(host, undefined, { node: ended, msg: s.outcome[host] });
+    else wrong(host, p, p ? {} : (byTarget(host) ?? { node: notLetOn(host) }));
   }
 
   // AFD-460: an end that stopped the run: its other hosts stopped before their next step.
@@ -338,10 +355,13 @@ export function hostOutcomes(
     return undefined;
   };
   const ends = ended ? atEnds(doc, s, s.hosts) : undefined;
+  // Ansible gave up on them with another host, and went on without them or ended.
+  const dropped = new Set(s.dropped);
+  const unchecked = new Set(Object.values(s.unchecked ?? {}).flat());
   const changed = s.changed ? new Set(Object.values(s.changed).flat()) : undefined;
   for (const host of s.hosts) {
     if (out.has(host)) continue;
-    if (ended) {
+    if (ended || dropped.has(host)) {
       const p = unrouted(host);
       if (p) {
         wrong(host, p, {});
@@ -400,7 +420,10 @@ export function hostOutcomes(
           ? 'went well'
           : changed.has(host)
             ? 'changed'
-            : 'not changed',
+            : // What a check skipped may change it: a run that did not look does not say so.
+              unchecked.has(host)
+              ? 'went well'
+              : 'not changed',
       ok: true,
       ...(step ? { step } : {}),
       putBack,

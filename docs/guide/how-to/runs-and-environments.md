@@ -118,14 +118,22 @@ host is a setting of its own. By hand:
   it is for. In the flow panel, each input has its description and a **Default** (read by its
   type: text, a whole number, true or false, a list with commas). A new input starts as required;
   giving it a default makes it optional, since the default then fills it;
-- host lists take hosts or groups, comma-separated; the inventory's groups are buttons under the
+- host lists take hosts or groups, comma-separated. A device whose name has a blank in it is
+  written as a JSON list, `["core 01"]`, and runs as that one device: `core 01` as plain text is
+  refused, since it could be one device or two names. The inventory's groups are buttons under the
   field, each with its number of hosts ("lab · 4") and their names in the tooltip; past a dozen
   groups, **N more** shows the rest. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
   dialog says what the field reads as ("2 items: …"). Dicts take `key: value` lines or JSON;
+- a field that starts with a value and is emptied gives the run an empty value (an empty text, list
+  or dict), not the inventory's value of that name. A field that starts empty and stays empty is not
+  given; an emptied number or true/false takes the input's default;
 - the hosts the targets match in the inventory, counted again as you change them, even before
   the other inputs are filled in;
 - **Run as Skeleton**, which generates the code and runs `ansible-playbook --check` in your
   environment. Escape or Cancel closes the dialog.
+
+A playbook step whose playbook has a `vars_prompt` without a default needs a flow input of that name:
+nobody can answer the prompt in a run, so without a value the run does not start and says which one.
 
 From the Command Palette (**Ansible Flow: Run as Skeleton**), or with no designer open, the run
 asks for each input in an input box instead. When some step changes hosts in a check run too, or it
@@ -207,7 +215,8 @@ The view and the inventory's files stay together:
 - **Sources**, at the top, lists the files the inventory is read from and what each is: YAML or INI
   (static: the hosts are written there), or dynamic (an inventory plugin's configuration, a script:
   the hosts come from elsewhere, so they have no line to open). A folder inventory shows the files
-  Ansible reads from it; as Ansible does, it skips `.ini` and `.cfg` files there.
+  Ansible reads from it, `.ini` files too; as Ansible does, it skips `.cfg` files, notes and
+  backups there (`inventory_ignore_extensions` in `ansible.cfg` changes which).
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
@@ -241,7 +250,11 @@ saved, and the view reads it again.
   also when you type `120` over it: to make it a number, change it in the file. Over a yes or no,
   `no` is false. A host of a range also shows the variables
   written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
-  `host_vars/` for that host.
+  `host_vars/` for that host. A variable written in several places shows once for the inventory
+  files, as the value Ansible reads last, and once for each variables file; the last one listed is
+  what a run uses. **Edit Value…** and **Delete…** change the file of the row you picked.
+- **A variables file Ansible does not read**, such as `group_vars/core.yml` beside a folder
+  `group_vars/core/`, is named at the top of the view; its variables are not listed.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that
   folder, into the inventory file otherwise; when the host or group already has variables in both,
   you are asked. An INI line holds simple values only: a list or a mapping goes to a variables file.

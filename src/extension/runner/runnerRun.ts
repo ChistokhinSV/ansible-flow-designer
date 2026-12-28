@@ -325,7 +325,11 @@ async function followDebug(f: {
     debug.report(last);
     deps.report(last);
   };
-  const driver = remoteStepDriver(client, run.id, stepOf);
+  const features = await client.meta().then(
+    (m) => m.features,
+    () => undefined,
+  );
+  const driver = remoteStepDriver(client, run.id, stepOf, features?.includes('step-pause'));
   const stopping = runStarted(document.uri, async () => {
     if (driver.paused() && !(await driver.send('stop'))) return;
     await client.cancel(run.id);
@@ -682,7 +686,9 @@ export async function launchOnServer(
   if (!inputs) return fail(CANCELLED, 'cancelled');
   if (targetsOf(doc, inputs).length === 0)
     return fail('No target hosts: the targets input is empty');
-  const asText = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, inputText(v)]));
+  const asText = Object.fromEntries(
+    Object.entries(inputs).map(([k, v]) => [k, inputText(v, doc.flow.inputs?.[k]?.type)]),
+  );
 
   // What the server would run; its problems are the server's words, by input.
   let mode = options.mode ?? config.mode;
