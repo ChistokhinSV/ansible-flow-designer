@@ -442,7 +442,8 @@ function firstRange(
  * Why Ansible does not take a host's name for its range; undefined when it does. Ansible stops reading the file there: the hosts written after it are left out.
  */
 export function rangeProblem(pattern: string): string | undefined {
-  const range = firstRange(pattern);
+  // The brackets of `[192.0.2.7]:22` are no range.
+  const range = firstRange(hostWord(pattern).name);
   if (range === undefined) return undefined;
   if (typeof range === 'string')
     return `${pattern}: Ansible does not read this range (${range}) and stops there, without the hosts after it. Write it like sw[01:04]`;
