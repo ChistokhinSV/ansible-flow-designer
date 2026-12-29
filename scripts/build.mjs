@@ -127,6 +127,47 @@ const ajvApart = {
 };
 
 /**
+ * The words that explain each problem code (about 31 KB) are read only by an agent's flow_describe
+ * and flow_reference: extension.js and mcp.js load them from dist/finding-codes.js at the first
+ * look. A server copied without the file still works; it then gives the codes without the words.
+ * @type {import('esbuild').Plugin}
+ */
+const codesApart = {
+  name: 'codes-apart',
+  setup(build) {
+    build.onResolve({ filter: /\/findingCodes$/ }, (args) =>
+      args.kind === 'import-statement' ? { path: 'codes', namespace: 'codes-apart' } : undefined,
+    );
+    build.onResolve({ filter: /.*/, namespace: 'codes-apart' }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'codes-apart' }, () => ({
+      contents: `
+        let codes;
+        function load() {
+          if (!codes) {
+            try {
+              codes = require('./finding-codes.js').FINDING_CODES;
+            } catch (e) {
+              if (e.code !== 'MODULE_NOT_FOUND') throw e;
+              codes = {};
+            }
+          }
+          return codes;
+        }
+        export const FINDING_CODES = new Proxy({}, {
+          get: (_, key) => load()[key],
+          has: (_, key) => key in load(),
+          ownKeys: () => Reflect.ownKeys(load()),
+          getOwnPropertyDescriptor: (_, key) => Object.getOwnPropertyDescriptor(load(), key),
+        });`,
+      loader: 'js',
+    }));
+  },
+};
+
+/**
  * Exports route wires with React Flow's getSmoothStepPath from @xyflow/system (AFD-25). That
  * package also imports d3's zoom and drag, which declare side effects and so stay in a bundle
  * unused (about 40 KB). The host and the MCP server never pan or drag: d3 is an empty module there.
@@ -167,6 +208,7 @@ const hostOptions = {
     catalogWorker: 'src/node/catalog/catalogWorker.ts',
     elk: 'elkjs/lib/elk.bundled.js',
     ajv: 'ajv/dist/2020.js',
+    'finding-codes': 'src/core/flow/findingCodes.ts',
     mcp: 'src/mcp/main.ts',
     'chat-runs': 'src/extension/ai/chatRuns.ts',
     'mcp-runs': 'src/mcp/runBackend.ts',
@@ -178,11 +220,13 @@ const hostOptions = {
     'afd-ssh-run': 'src/node/ssh/sshRun.ts',
   },
   loader: { '.py': 'text' },
-  plugins: [elkApart, ajvApart, runsApart, noD3, yamlWithoutDebug],
+  plugins: [elkApart, ajvApart, codesApart, runsApart, noD3, yamlWithoutDebug],
   // jsonc-parser's default (UMD) build requires its parts at run time; the ESM build bundles.
   alias: { 'jsonc-parser': './node_modules/jsonc-parser/lib/esm/main.js' },
   outdir: 'dist',
   bundle: true,
+  // Node reads its files as UTF-8, so no character needs an escape of six bytes.
+  charset: 'utf8',
   platform: 'node',
   format: 'cjs',
   target: 'node20',

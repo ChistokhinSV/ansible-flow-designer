@@ -67,6 +67,11 @@ it('mcp.js without ajv.js starts and lists, refuses to check or change a flow, a
     // The same server goes on when the file arrives: it is looked for at each first use.
     copyFileSync(join(DIST, 'ajv.js'), join(server, 'ajv.js'));
     expect(await call('flow_validate', { path: FLOW })).toMatchObject({ isError: false });
+
+    // The words of the problem codes are a file too: without it the reference still answers.
+    const reference = await call('flow_reference', { topic: 'problems' });
+    expect(reference.isError).toBe(false);
+    expect(reference.text).not.toContain('| input-default-type |');
   } finally {
     await client.close();
   }
@@ -98,6 +103,33 @@ process.exit(0);`,
   expect(readFileSync(join(DIST, 'extension.js'), 'utf8')).toMatch(
     /require\(["']\.\/ajv\.js["']\)/,
   );
+});
+
+it('mcp.js explains the problem codes from finding-codes.js', async () => {
+  const client = new Client({ name: 'afd-bundles-test', version: '0.0.0' });
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [join(DIST, 'mcp.js')],
+        cwd: dir,
+        stderr: 'pipe',
+      }),
+    );
+    const r = (await client.callTool({
+      name: 'flow_reference',
+      arguments: { topic: 'problems' },
+    })) as {
+      content: { text: string }[];
+    };
+    const { FINDING_CODES } = require(join(DIST, 'finding-codes.js'));
+    const text = r.content.map((c) => c.text).join('\n');
+    const codes = Object.keys(FINDING_CODES);
+    expect(codes.length).toBeGreaterThan(50);
+    expect(codes.filter((code) => !text.includes(`| ${code} |`))).toEqual([]);
+  } finally {
+    await client.close();
+  }
 });
 
 it('the command line files people copy on their own need no file beside them', () => {

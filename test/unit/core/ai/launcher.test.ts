@@ -51,6 +51,7 @@ beforeEach(() => {
   writeFileSync(dist('mcp.js'), 'require("./elk.js"); // v1\n');
   writeFileSync(dist('elk.js'), 'module.exports = 1;\n');
   writeFileSync(dist('ajv.js'), 'module.exports = {};\n');
+  writeFileSync(dist('finding-codes.js'), 'module.exports = {};\n');
   // AFD-398: the run tools, which mcp.js loads on their first call.
   writeFileSync(dist('mcp-runs.js'), 'module.exports = {};\n');
   writeFileSync(dist('probe', 'callback_plugins', 'afd_events.py'), '# events\n');
@@ -80,7 +81,7 @@ describe('installServer', () => {
 
     // Nothing is ever copied straight onto a name an agent starts or Ansible loads.
     const copies = events.filter((e) => e.startsWith('copy '));
-    expect(copies.length).toBe(6);
+    expect(copies.length).toBe(7);
     for (const c of copies) expect(c).toMatch(/^copy (\S+\.tmp|probe\.\S+\.new\/\S+)$/);
     // In place by rename, in this order.
     const landed = events
@@ -90,6 +91,7 @@ describe('installServer', () => {
     expect(landed).toEqual([
       'elk.js',
       'ajv.js',
+      'finding-codes.js',
       'probe',
       'mcp-runs.js',
       'mcp.js',
@@ -99,6 +101,7 @@ describe('installServer', () => {
     expect(files(copy())).toEqual([
       'ajv.js',
       'elk.js',
+      'finding-codes.js',
       'installed.json',
       'mcp-runs.js',
       'mcp.js',
@@ -110,6 +113,7 @@ describe('installServer', () => {
     expect(Object.keys(stamp).sort()).toEqual([
       'ajv.js',
       'elk.js',
+      'finding-codes.js',
       'mcp-runs.js',
       'mcp.js',
       'probe',
@@ -162,7 +166,7 @@ describe('installServer', () => {
     const copyFile = vi.spyOn(promises, 'copyFile');
     const [a, b] = await Promise.all([installServer(context()), installServer(context())]);
     expect(a).toBe(b);
-    expect(copyFile).toHaveBeenCalledTimes(6);
+    expect(copyFile).toHaveBeenCalledTimes(7);
   });
 
   it('a failed rename keeps the old copy, leaves no temporary file and no stamp for it', async () => {
