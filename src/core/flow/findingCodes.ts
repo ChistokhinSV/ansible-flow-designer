@@ -398,6 +398,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'settings.until compares the whole registered result with a value (r == "x", "x" in r); the result is a dict, so the test never holds.',
     fix: 'Test a field of the result, like <register>.stdout or <register>.rc (update_node settings.until).',
   },
+  'until-never-fails': {
+    meaning:
+      'A step with settings.until has failed_when: false: when until never holds, the step still leaves by ok_hosts, as in Ansible.',
+    fix: 'Remove failed_when: a try that fails counts as "not yet" anyway. Or test the result in a decision after the step.',
+  },
   'until-not-module': {
     meaning: 'settings.until on a role or playbook step, where Ansible cannot retry.',
     fix: 'Move the polling into a module step, or remove until.',

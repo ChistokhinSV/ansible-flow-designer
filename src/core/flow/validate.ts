@@ -1377,6 +1377,15 @@ function checkConditions(
         path: [...path, 'settings', 'until'],
         node: node.id,
       });
+    // R4T1-7: `failed_when: false` also covers the last try, where Until still does not hold.
+    if (/^\s*(false|no|off)\s*$/i.test(String(node.impl?.keywords?.failed_when)))
+      add({
+        code: 'until-never-fails',
+        severity: 'warning',
+        message: `${label(node)} polls with until and has failed_when: false, so it leaves by ok_hosts also when until never holds. Take failed_when off (a try that fails counts as "not yet" anyway), or test the result in a decision after it`,
+        path: [...path, 'impl', 'keywords', 'failed_when'],
+        node: node.id,
+      });
   }
 }
 
