@@ -984,6 +984,8 @@ class CallbackModule(CallbackBase):
         self._said: set[object] = set()
         self._joined: dict[bool, dict[str, str]] = {True: {}, False: {}}
         self._items: dict[tuple[str, object], list[tuple[dict[str, object], dict[str, bool]]]] = {}
+        # R4T7-6: the same, with what failed. On core 2.21 a loop's result has no results.
+        self._loops: dict[tuple[str, object], list[Mapping]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
         # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
         # step's plays carry the step's tag, and those of the subflows around it).
@@ -1503,12 +1505,16 @@ class CallbackModule(CallbackBase):
                 near[y] = x
         self._emit(event="same", hosts=[a, b], **({} if sure else {"maybe": True}), **more)
 
+    @staticmethod
+    def _key(result) -> tuple[str, object]:
+        task = result._task
+        return (result._host.get_name(), getattr(task, "_uuid", None) or id(task))
+
     def _whereabouts(self, fields: Mapping, result, item: bool, out: Mapping) -> dict[str, object]:
         """The machine of a task or of a loop's item. A loop's own result names at most the machine
         of its last item, and on core 2.21 not its changed_when: it says of its host what the items
         together say."""
-        task = result._task
-        key = (result._host.get_name(), getattr(task, "_uuid", None) or id(task))
+        key = self._key(result)
         if item:
             where = self._where(fields, result)
             told = {k: True for k in ("changed_when", "real") if k in out}
@@ -1591,6 +1597,13 @@ class CallbackModule(CallbackBase):
         if self._inputs(status, result):
             return
         data = result._result
+        if extra.get("item"):
+            self._loops.setdefault(self._key(result), []).append({})
+            items = None
+        else:
+            items = self._loops.pop(self._key(result), None)
+            if isinstance(data.get("results"), list):
+                items = data["results"]
         # AFD-401: a variable set while the run goes (set_fact, include_vars) under a
         # secret-looking name, or vaulted, is masked from here on.
         facts = data.get("ansible_facts")
@@ -1621,8 +1634,7 @@ class CallbackModule(CallbackBase):
             self._emit(**event)
             return
         message = self._why(status, result._task, data)
-        items = data.get("results") if status == "failed" else None
-        if isinstance(items, list):
+        if status == "failed" and items:
             message = self._items_failed(result._task, items) or message
         if status in ("failed", "unreachable") and message:
             event["msg"] = self.scrub_text(str(message))[:MSG_LIMIT]
@@ -1658,6 +1670,7 @@ class CallbackModule(CallbackBase):
     def v2_runner_item_on_failed(self, result) -> None:
         """AFD-509: only what the item may have done and where; the loop's own result, which names
         the machine of its last item, says that it failed."""
+        self._loops.setdefault(self._key(result), []).append({**result._result, "failed": True})
         self._emit(
             event="item",
             status="failed",
@@ -1668,6 +1681,9 @@ class CallbackModule(CallbackBase):
             **self._step_of(result._task),
             **self._untold(result, True),
         )
+
+    def v2_runner_item_on_skipped(self, result) -> None:
+        self._loops.setdefault(self._key(result), []).append({})
 
     def v2_playbook_on_stats(self, stats) -> None:
         hosts = sorted(stats.processed.keys())
