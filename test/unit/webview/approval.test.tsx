@@ -205,11 +205,40 @@ describe('approvals a host decides', () => {
     await sure('Approve');
     expect(posted).toContainEqual({
       type: 'approve',
+      reqId: expect.any(Number),
+      run: 'r1',
       node: id('gate'),
       decision: 'approved',
       comment: 'Window confirmed with the NOC',
     });
     expect(screen.getByRole('status').textContent).toMatch(/Sent: approved/);
+  });
+
+  it('a refused decision asks again with why, and another run was not decided', async () => {
+    const waiting = served({ [id('gate')]: { status: 'waiting', mayDecide: true } });
+    act(() => useUi.getState().setRun(waiting));
+    render(<NodeRunPanel id={id('gate')} />);
+    const approve = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Approve…' }));
+      await sure('Approve');
+      expect(screen.getByRole('status').textContent).toMatch(/Sent: approved/);
+    };
+    await approve();
+    const { reqId } = posted.at(-1) as { reqId: number };
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'ack', reqId, ok: false, error: 'You launched this run' },
+        }),
+      );
+    });
+    expect(screen.queryByText(/Sent: approved/)).toBeNull();
+    expect(document.body.textContent).toContain('You launched this run');
+    // Decided again, then another run waits at the same step.
+    await approve();
+    act(() => useUi.getState().setRun({ ...waiting, id: 'r2' }));
+    expect(screen.queryByText(/Sent: approved/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Approve…' })).toBeTruthy();
   });
 
   it('AFD-473: says how the run compares with the earlier check, and decides on that evidence', async () => {
@@ -246,6 +275,8 @@ describe('approvals a host decides', () => {
     await sure('Approve');
     expect(posted).toContainEqual({
       type: 'approve',
+      reqId: expect.any(Number),
+      run: 'r1',
       node: id('gate'),
       decision: 'approved',
       evidenceVersion: 'ev-7',
@@ -278,6 +309,8 @@ describe('approvals a host decides', () => {
     await sure('Reject');
     expect(posted).toContainEqual({
       type: 'approve',
+      reqId: expect.any(Number),
+      run: 'r1',
       node: id('gate'),
       decision: 'rejected',
       comment: 'No NOC slot',

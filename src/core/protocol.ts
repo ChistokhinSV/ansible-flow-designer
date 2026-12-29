@@ -781,6 +781,13 @@ export type WebviewMessage =
    */
   | {
       type: 'approve';
+      /**
+       * Answered by an `ack` (`ok: false` with `error` when the decision was not taken), so the
+       * card asks again. A host that does not answer in 2 minutes counts as not having taken it.
+       */
+      reqId?: number;
+      /** The run the card showed (`RunView.id`): refuse when another one is shown by now. */
+      run?: string;
       node: Ulid;
       decision: 'approved' | 'rejected';
       comment?: string;

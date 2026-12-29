@@ -1,7 +1,7 @@
 // Run mode's right panel (04 §10, M7): the run with nothing selected (source, status, AWX job,
 // revision, failed hosts, the `tested` proposal of decision 15), a node's per-host results, or the
 // hosts that took a wire.
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
@@ -47,7 +47,7 @@ import {
 } from '../../core/scenario/view';
 import { shownOn, trailOf } from '../../core/view/find';
 import { run as runCommand } from '../actions';
-import { send } from '../bus';
+import { approve, send } from '../bus';
 import { SummaryHtml } from '../canvas/SummaryHtml';
 import { ago } from '../constants';
 import { useEditable } from '../editActions';
@@ -946,6 +946,8 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
         </p>
       ) : approval ? (
         <ApprovalDecision
+          // Another run's approval of this step starts anew: nothing typed or sent is its own.
+          key={`${run?.id} ${id}`}
           id={id}
           title={node.title}
           approval={approval}
@@ -995,6 +997,13 @@ function ApprovalDecision({
     const timer = setTimeout(() => setSettled(true), 600);
     return () => clearTimeout(timer);
   }, [asking]);
+  // Other evidence since: what was asked or sent was about what the card showed then.
+  const version = approval.evidence?.version;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on another version only
+  useEffect(() => {
+    setAsking(undefined);
+    setSent(undefined);
+  }, [version]);
   const run = useUi((s) => s.run);
   const flow = useUi((s) => s.snapshot?.doc?.flow);
   const of = `"${title}" of ${flow?.name || flow?.key || 'this flow'}${run?.runner ? ` #${run.runner.number}` : ''}${run ? `, a ${run.mode} run` : ''}`;
@@ -1007,15 +1016,22 @@ function ApprovalDecision({
     setError(undefined);
     setAsking(decision);
   };
+  const decided = useRef(0);
   const decide = (decision: 'approved' | 'rejected') => {
+    const nth = ++decided.current;
     setSent(decision);
-    send({
-      type: 'approve',
+    setAsking(undefined);
+    void approve({
+      ...(run ? { run: run.id } : {}),
       node: id,
       decision,
       ...(comment.trim() ? { comment: comment.trim() } : {}),
       // AFD-473: the decision is of the evidence this card showed.
-      ...(approval.evidence?.version ? { evidenceVersion: approval.evidence.version } : {}),
+      ...(version ? { evidenceVersion: version } : {}),
+    }).then((ack) => {
+      if (ack.ok || nth !== decided.current) return;
+      setSent(undefined);
+      setError(ack.error ?? 'The decision was not taken.');
     });
   };
   const evidence = approval.status === 'waiting' ? evidenceText(approval.evidence) : undefined;
