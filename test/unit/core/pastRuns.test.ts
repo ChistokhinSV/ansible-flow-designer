@@ -119,6 +119,11 @@ describe('kept runs (AFD-245)', () => {
     expect(
       pastRunLabel({ ...ended, ok: false, hosts: 2, failed: 0, ended: 'stopped' }, 'en-GB'),
     ).toMatch(/· real run · 2 hosts, stopped$/);
+    // R6T6-6: and which flow it ran, when the server says it.
+    const place = 'branch lab, commit 999999999999';
+    expect(
+      pastRunLabel({ ...ended, ok: true, hosts: 2, failed: 0, place }, 'en-GB', 'server'),
+    ).toMatch(/· real run · 2 hosts, went well · branch lab, commit 999999999999$/);
   });
 
   it("in a server's words: check, went well, failed, and the time with its zone (AFS-153)", () => {

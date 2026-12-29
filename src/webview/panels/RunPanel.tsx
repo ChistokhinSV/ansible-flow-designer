@@ -1327,7 +1327,7 @@ function RunSummaries({ summaries }: { summaries: Record<Ulid, string> }) {
       {said.map((s) => (
         <div key={s.id} className="afd-run-summary" data-run-summary={s.id}>
           {said.length > 1 || s.node?.type !== 'end' ? (
-            <p className="muted">{s.node?.title ?? s.id}</p>
+            <p className="muted">{s.node?.title ?? 'A step that is not in this flow now'}</p>
           ) : null}
           <SummaryHtml text={s.text} level={level} />
         </div>
