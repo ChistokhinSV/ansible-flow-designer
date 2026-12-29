@@ -176,6 +176,8 @@ class PlaybookImporter {
   private readonly rescued = new Set<Ulid>();
   /** The later plays that run on hosts of their own, as the note names them. */
   private readonly ownHosts: string[] = [];
+  /** The add_host steps so far, and the groups they fill (R4T5-2). */
+  private readonly adders: { key: string; groups: string }[] = [];
   private readonly rolesWithHandlers = new Set<string>();
   private seq = 0;
   private targets = 'devices';
@@ -597,6 +599,11 @@ class PlaybookImporter {
   /** `own`: its hosts are its own (`playTarget`). */
   private play(play: PlayForm, level: Level, own = false): void {
     this.onOwnHosts = own;
+    const adders = own || this.opts.pasted ? [] : this.adders.filter((a) => fills(a.groups, play));
+    if (adders.length)
+      this.notes.push(
+        `Play "${play.name}" is for ${play.hosts}. In the playbook that includes the hosts ${adders.map((a) => a.key).join(', ')} adds with add_host; in the flow it runs only on the hosts the flow started with, so the added hosts miss it. To have them, set an Inventory target and target_mode: play on its subflow.`,
+      );
     const outer = this.playDir;
     this.playDir = dirname(play.origin.path);
     // The vars of a static role are the play's too, and win over its own (AFD-490).
@@ -809,6 +816,10 @@ class PlaybookImporter {
     }
     const title = titled || cleanTitle(t.name) || shortName(t.module);
     const key = this.key(level, `${title}${suffix}`, 'step');
+    if (shortName(t.module) === 'add_host') {
+      const { groups, group, groupname } = t.params;
+      this.adders.push({ key, groups: [groups ?? group ?? groupname ?? []].flat().join(',') });
+    }
     const origin = this.origin(t.origin.path, t.name || t.module);
     // AFD-524: a pasted task may notify a handler that was not copied with it.
     const lost = t.notify.filter((n) => !handlers.list.some((h) => h.topics.has(n)));
@@ -1674,4 +1685,11 @@ export function importPlaybook(
   readNotes: string[] = [],
 ): ImportResult {
   return new PlaybookImporter(opts).run(book, readNotes);
+}
+
+/** Whether hosts add_host puts in these groups may be hosts of the play. */
+function fills(groups: string, play: PlayForm): boolean {
+  if (/\{\{|[*~[]/.test(groups + play.hosts)) return true;
+  const into = new Set([...groups.split(','), 'all'].map((g) => g.trim()));
+  return play.hosts.split(/[,:]/).some((p) => into.has(p.trim()));
 }

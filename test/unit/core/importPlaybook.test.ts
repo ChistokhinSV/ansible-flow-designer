@@ -703,3 +703,24 @@ describe('AFD-494: a play tagged never', () => {
     `);
   });
 });
+
+describe('hosts added on the way (R4T5-2)', () => {
+  it('a later play on the hosts of the first is said to miss them, one on its own hosts is not', async () => {
+    const play = (name: string, hosts: string, task: string) =>
+      `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n    - ${task}\n`;
+    const add = (groups: string) =>
+      `{name: Add, ansible.builtin.add_host: {name: h7, groups: ${groups}}}`;
+    const ping = '{name: P, ansible.builtin.ping: }';
+    const notes = async (hosts: string, groups: string) => {
+      const text =
+        play('One', hosts, add(groups)) + play('Own', 'made', ping) + play('Again', hosts, ping);
+      const r = await load(memory({ 'pb/play.yml': text }), 'pb/play.yml');
+      return r.notes.filter((n) => n.includes('add_host'));
+    };
+    expect(await notes('all', 'made')).toEqual([
+      expect.stringMatching(/^Play "Again" is for all\. .* the hosts add adds with add_host/),
+    ]);
+    expect(await notes('web', '[made, web]')).toHaveLength(1);
+    expect(await notes('web', 'made')).toEqual([]);
+  });
+});
