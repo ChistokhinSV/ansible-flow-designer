@@ -12,6 +12,7 @@ import { type ServerChange, serverChangeOf } from '../../core/view/serverChange'
 import { needGitTrust } from '../../node/gitTrusted';
 import { RunnerError } from '../../node/runner/client';
 import { fastForward, PullConflict, upstreamOf } from '../../node/runner/projectGit';
+import { needFinished } from '../../node/runner/unfinished';
 import { logChannel } from '../log';
 import { gitAuthFor, offerGitSetup } from './connect';
 import { projectOf, runnerClient, runnerConfigured } from './runnerRun';
@@ -182,6 +183,7 @@ export class ServerWatch implements vscode.Disposable {
       return;
     }
     try {
+      await needFinished(place.root);
       if (await git(place.root, ['status', '--porcelain', '--', place.file])) {
         void vscode.window.showWarningMessage(
           'This flow has changes that are not committed: commit or stash them, then Update.',

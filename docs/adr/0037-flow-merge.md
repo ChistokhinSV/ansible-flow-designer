@@ -27,7 +27,7 @@
   changed, or neither removed, that leads elsewhere is named in `unplaced`, and nothing saves it
   unasked.
 - **Choices re-run the merge:** `mergeFlows(base, ours, theirs, choices)`; a conflict not chosen
-  is ours. There is no partial merged state to keep in step; changing a choice back works.
+  is ours in the text. There is no partial merged state to keep in step; changing a choice back works.
 - **Written over ours's text** with byte-preserving edits (`core/flow/mergeText.ts`): steps, wires
   and notes matched by ID in their lists, anything else replaced where it differs. Comments,
   quoting and order stay.
@@ -46,6 +46,11 @@
   three versions in `<git dir>/afd-merge/` (never the work tree) and exits 1, so git reports the
   file. A merged flow that breaks a rule neither side broke is also left for a person. Something
   that is not a readable flow goes to `git merge-file`.
+- **Whose side is whose** (`node/mergeSides.ts`): git's ours is the other person's in a rebase and for
+  a stash put back. The authors of the commits that changed the file on each side tell it; "Mine" is
+  one's own side alone, chosen by itself only when the file holds it. Else both go by their commits.
+- **Commands that stage, commit, push or pull ask first** (`node/runner/unfinished.ts`): a flow
+  without markers would pass as settled in `git add`.
 - **Resolve on the canvas:** a flow with a waiting merge shows a Merge note (Mine / Theirs per
   conflict). Each choice is one edit of the document (one undo step); Finish saves,
   removes the state and runs `git add`.

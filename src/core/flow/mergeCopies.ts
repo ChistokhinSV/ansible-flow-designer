@@ -7,6 +7,7 @@
 //   chosen is the copy in all three texts. What the place gives the copy (title, wires, settings,
 //   where inputs come from) is still merged by its fields.
 import type { MergeConflict, MergeSide } from './merge';
+import { sideWords } from './mergeWords';
 import { namedExits } from './ports';
 import { isAsShared } from './refs';
 import { canonical, withoutAnnotations } from './semantic';
@@ -155,7 +156,7 @@ export function settleCopies(
       kind: 'value',
       node: id,
       field: 'ref',
-      label: `${o.node.title}: its shared subflow is ${here} here, ${there} in theirs`,
+      label: `${o.node.title}: its shared subflow is ${here} ${sideWords.ours}, ${there} ${sideWords.theirs}`,
       base: versionWords(b.node, o.node),
       ours: here,
       theirs: there,

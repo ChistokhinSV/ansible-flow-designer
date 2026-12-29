@@ -85,6 +85,40 @@ describe('the Merge note (AFD-283)', () => {
     expect(posted).toContainEqual({ type: 'mergeFinish' });
   });
 
+  const names = {
+    ours: { id: '3f2a1bc', says: 'Lee Okafor: Factory reset' },
+    theirs: { id: '9c04d7e', says: 'Dana Whitfield: Keep the config' },
+  };
+  const show = (more: object) => {
+    const { merge } = useUi.getState();
+    const conflicts = (merge?.conflicts ?? []).map(({ chosen: _, ...c }) => c);
+    act(() => useUi.getState().setMerge({ file: 'a', broken: [], conflicts, names, ...more }));
+    render(<MergeNote />);
+    const [first] = screen.getAllByRole('listitem');
+    return within(first as HTMLElement)
+      .getAllByRole('button')
+      .slice(1);
+  };
+
+  it("in a rebase Mine is git's theirs, and nothing is pressed yet (R6T3-1)", () => {
+    const [mine, theirs] = show({ mine: 'theirs' });
+    expect(mine?.textContent).toBe('Mine: Greet everyone');
+    expect(theirs?.textContent).toBe('Theirs: Say hello to the team');
+    for (const b of [mine, theirs]) expect(b?.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('region').textContent).toContain('has the value of Theirs until');
+    fireEvent.click(mine as HTMLElement);
+    expect(posted).toContainEqual(expect.objectContaining({ side: 'theirs' }));
+  });
+
+  it('sides nobody can tell apart go by their commits (R6T3-1)', () => {
+    const [one, other] = show({});
+    expect(one?.textContent).toBe('3f2a1bc: Say hello to the team');
+    expect(other?.textContent).toBe('9c04d7e: Greet everyone');
+    const said = screen.getByRole('region').textContent;
+    for (const { id, says } of Object.values(names)) expect(said).toContain(`${id}: ${says}`);
+    expect(said).not.toMatch(/Mine|Theirs/);
+  });
+
   it('no merge, no note', () => {
     act(() => useUi.getState().setMerge(null));
     render(<MergeNote />);

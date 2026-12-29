@@ -871,11 +871,18 @@ export interface DomSummary {
   };
 }
 
-/** AFD-283: a merge git left to the designer: its conflicts with what is chosen for each. */
+/**
+ * AFD-283: a merge git left to the designer: its conflicts with what is chosen for each (nothing
+ * yet: R6T3-1).
+ */
 export interface MergeView {
   /** The file's path in the repository. */
   file: string;
-  conflicts: (MergeConflict & { chosen: MergeSide })[];
+  /** The side this person wrote; absent where git cannot tell. */
+  mine?: MergeSide;
+  /** Where each side comes from: a short name (a commit, a stash entry), its author and subject. */
+  names?: Record<MergeSide, { id: string; says: string }>;
+  conflicts: (MergeConflict & { chosen?: MergeSide })[];
   /** Rules the merged flow breaks that neither side broke. */
   broken: string[];
 }

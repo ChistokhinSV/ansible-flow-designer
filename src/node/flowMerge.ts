@@ -92,7 +92,7 @@ export function mergeFlowTexts(
   written = base,
 ): Merged {
   const docs = [base, ours, theirs].map((t) => parseFlow(t));
-  const names = ['the common version', 'ours', 'theirs'];
+  const names = ['the common version', 'the version here', 'the version coming in'];
   for (const [i, d] of docs.entries())
     if (!d.doc) return { kind: 'not-flows', why: `${names[i]} is not a flow this can read` };
   const [b, o, t] = docs.map((d) => d.doc as FlowDocument) as [
@@ -193,12 +193,13 @@ export const OLD_MERGE_DRIVER = 'node .afd/afd-merge.js %O %A %B %P';
  * side's changes and without markers. So the line itself (sh, on Windows too) merges the text as
  * git would where Node.js cannot run the script. Without arguments the script only says how to call
  * it and exits with 2: nothing else does (no Node.js, no script in this branch, too old a Node.js).
+ * The marks say HEAD and incoming: git's "ours" is the other person's side in a rebase (R6T3-1).
  */
 export const MERGE_DRIVER = [
   'node .afd/afd-merge.js 2>/dev/null;',
   `if test $? = 2; then ${OLD_MERGE_DRIVER};`,
   'else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2;',
-  'git merge-file -L ours -L base -L theirs %A %O %B; fi',
+  'git merge-file -L HEAD -L base -L incoming %A %O %B; fi',
 ].join(' ');
 /**
  * R5T3-1: how git merges the common versions of two branches that were merged both ways (it calls
@@ -208,7 +209,7 @@ export const MERGE_DRIVER = [
 export const MERGE_RECURSIVE_KEY = 'merge.ansible-flow.recursive';
 const ANCESTOR_KEY = 'merge.ansible-flow-ancestor.driver';
 export const ANCESTOR_DRIVER =
-  'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B';
+  'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L HEAD -L base -L incoming %A %O %B';
 /** What the setup writes into a clone's git settings. */
 export const MERGE_SETTINGS: readonly (readonly [key: string, value: string])[] = [
   ['merge.ansible-flow.name', 'Ansible Flow Designer flow merge'],

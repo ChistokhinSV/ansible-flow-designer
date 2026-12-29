@@ -11,6 +11,7 @@ import { GitNotTrusted } from '../../node/gitTrusted';
 import { repositoryRoot } from '../../node/history/gitLog';
 import { nestedRepos } from '../../node/runner/nestedRepos';
 import { commitAndPush, pullBranch, upstreamOf } from '../../node/runner/projectGit';
+import { needFinished } from '../../node/runner/unfinished';
 import { generatedDir } from '../codegen';
 import { isCancelled } from '../errors';
 import type { Host } from '../host';
@@ -117,6 +118,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     try {
       // Unsaved flows are part of what is sent.
       await vscode.workspace.saveAll(false);
+      await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       // AFD-326: a folder sends what changed in it; the repository's top sends everything.
       const inside = dir ? relative(repo.root, dir.fsPath).split(sep).join('/') : '';
@@ -167,6 +169,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     if (!repo) return;
     try {
       await vscode.workspace.saveAll(false);
+      await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       const auth = await authFor(repo.scope, up.url, secrets);
       const from = await vscode.window.withProgress(

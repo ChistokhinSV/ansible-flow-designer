@@ -30,6 +30,7 @@ import {
   Version,
   type Way,
 } from './mergeWires';
+import { sideWords } from './mergeWords';
 import { ROOT } from './model';
 import { isFailPort, isPortLegal, optionalPortNames } from './ports';
 import { canonical, nodeDesigns } from './semantic';
@@ -468,7 +469,7 @@ export function mergeFlows(
     const side = m.conflict({
       id: 'format',
       kind: 'format',
-      label: `The flow's format: ${oursDoc.schema_version} here, ${theirsDoc.schema_version} in theirs (upgrade both first)`,
+      label: `The flow's format: ${oursDoc.schema_version} ${sideWords.ours}, ${theirsDoc.schema_version} ${sideWords.theirs} (upgrade both first)`,
       ours: oursDoc.schema_version,
       theirs: theirsDoc.schema_version,
     });
@@ -573,7 +574,7 @@ export function mergeFlows(
         kind: 'value',
         node: pair.ids[0],
         field: 'level',
-        label: `${pair.ids.map(titleOf).join(', ')}: ${placeWords(pair.o)} here, ${placeWords(pair.t)} in theirs`,
+        label: `${pair.ids.map(titleOf).join(', ')}: ${placeWords(pair.o)} ${sideWords.ours}, ${placeWords(pair.t)} ${sideWords.theirs}`,
         ours: placeWords(pair.o),
         theirs: placeWords(pair.t),
       });
@@ -646,7 +647,7 @@ export function mergeFlows(
         id: `node:${id}`,
         kind: 'removed',
         node: id,
-        label: `${titleOf(id)}: ${verb} ${o ? 'in theirs' : 'here'}, changed ${o ? 'here' : 'in theirs'}${added.length ? ` (${added.map(titleOf).join(', ')} added in it)` : ''}`,
+        label: `${titleOf(id)}: ${verb} ${sideWords[o ? 'theirs' : 'ours']}, changed ${sideWords[o ? 'ours' : 'theirs']}${added.length ? ` (${added.map(titleOf).join(', ')} added in it)` : ''}`,
         ours: o ? 'changed' : verb,
         theirs: o ? verb : 'changed',
       });
@@ -797,7 +798,7 @@ export function mergeFlows(
       id: `group:${sub}`,
       kind: 'wire',
       node: sub,
-      label: `The subflow "${titleOf(sub)}", made ${mine ? 'here' : 'in theirs'}, has one way in, and the wire ${names} goes to another step in it`,
+      label: `The subflow "${titleOf(sub)}", made ${sideWords[mine ? 'ours' : 'theirs']}, has one way in, and the wire ${names} goes to another step in it`,
       ours: mine ? keep : without,
       theirs: mine ? without : keep,
     });
@@ -906,7 +907,7 @@ export function mergeFlows(
           id: `port:${at.node}.${at.port}`,
           kind: 'wire',
           node: at.node,
-          label: `${titleOf(at.node)}: port ${at.port} wired to ${here} here, to ${there} in theirs${without(newHere, 'here')}${without(newThere, 'in theirs')}`,
+          label: `${titleOf(at.node)}: port ${at.port} wired to ${here} ${sideWords.ours}, to ${there} ${sideWords.theirs}${without(newHere, sideWords.ours)}${without(newThere, sideWords.theirs)}`,
           field: `ports.${at.port}`,
           ours: here,
           theirs: there,
@@ -1004,7 +1005,7 @@ export function mergeFlows(
         kind: 'value',
         node: id,
         field: 'boundary.in',
-        label: `${titleOf(id)}: hosts enter it at ${titleOf(vals.o)} here, at ${titleOf(vals.t)} in theirs`,
+        label: `${titleOf(id)}: hosts enter it at ${titleOf(vals.o)} ${sideWords.ours}, at ${titleOf(vals.t)} ${sideWords.theirs}`,
         ours: titleOf(vals.o),
         theirs: titleOf(vals.t),
       });
@@ -1088,7 +1089,7 @@ export function mergeFlows(
         id: `note:${id}`,
         kind: 'removed',
         annotation: id,
-        label: `The note "${kept.annotation.text.split('\n')[0]}": removed ${o ? 'in theirs' : 'here'}, changed ${o ? 'here' : 'in theirs'}`,
+        label: `The note "${kept.annotation.text.split('\n')[0]}": removed ${sideWords[o ? 'theirs' : 'ours']}, changed ${sideWords[o ? 'ours' : 'theirs']}`,
         ours: o ? 'changed' : 'removed',
         theirs: o ? 'removed' : 'changed',
       });
@@ -1227,7 +1228,7 @@ export function mergeFlows(
   const result = flatten(doc);
   const unplaced = lostWires({ base, ours: read[1], theirs: read[2] }, result, asked, healed).map(
     ({ from, to, side }) =>
-      `the wire from ${titleOf(from.node)} (${from.port}) to ${titleOf(to)}${side === 'both' ? '' : side === 'ours' ? ', made here,' : ', made in theirs,'} has no place in the merged flow`,
+      `the wire from ${titleOf(from.node)} (${from.port}) to ${titleOf(to)}${side === 'both' ? '' : `, made ${sideWords[side]},`} has no place in the merged flow`,
   );
   if (!unplaced.length && mainLineCut(ours, theirs, result))
     unplaced.push('the main line no longer reaches an end step in the merged flow');

@@ -127,7 +127,7 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
     const both = merged(`${name} 2`, ours, retitle('Validate', 'Check it'), o);
     expect(both.status).toBe(1);
     expect(both.text).toMatch(
-      /<<<<<<< ours\n[\s\S]*Validate it\n[\s\S]*Check it\n>>>>>>> theirs\n/,
+      /<<<<<<< HEAD\n[\s\S]*Validate it\n[\s\S]*Check it\n>>>>>>> incoming\n/,
     );
   });
 
@@ -325,7 +325,7 @@ describe('branches that were merged both ways (R5T3-1)', { timeout: 120_000 }, (
       keepDriver: old,
     });
     for (const m of out) expect(m.status).toBe(1);
-    for (const m of out) expect(m.text).toMatch(/<<<<<<< ours\n/);
+    for (const m of out) expect(m.text).toMatch(/<<<<<<< (HEAD|ours)\n/);
   });
 });
 
@@ -451,7 +451,7 @@ describe('the driver file of an earlier version (R4T7-3)', { timeout: 60_000 }, 
     // number was in a release, raise MERGE_DRIVER_MARK, so that repositories get the new driver.
     // Then put the new hash here.
     expect(`r${OWN_REVISION} ${createHash('sha256').update(code).digest('hex').slice(0, 12)}`).toBe(
-      'r2 2e161271c083',
+      'r2 2516c6a3220d',
     );
   });
 });

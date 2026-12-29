@@ -11,8 +11,9 @@ import {
   writeMergeState,
 } from '../node/flowMerge';
 import { needGitTrust } from '../node/gitTrusted';
+import { stillWaits } from '../node/runner/unfinished';
 
-async function git(cwd: string, args: string[]): Promise<string> {
+export async function git(cwd: string, args: string[]): Promise<string> {
   needGitTrust();
   return new Promise((done, fail) =>
     execFile(
@@ -45,26 +46,8 @@ export async function waitingMerge(fsPath: string): Promise<WaitingMerge | undef
   const file = relative(root, fsPath).replaceAll('\\', '/');
   const absGitDir = resolve(cwd, gitDir);
   const state = readMergeState(absGitDir, file);
-  if (state && !(await isUnmerged(root, file, state))) return undefined;
+  if (state && !(await stillWaits(root, file, state))) return undefined;
   return state ? { root, gitDir: absGitDir, file, state } : undefined;
-}
-
-/**
- * Whether git still has the file as unmerged between the two versions of `state`. What waits is
- * written by the driver, and nothing tells it of `git merge --abort`, or of a merge made with
- * `git add`; a later merge can be of other versions, made as text. Left there: git has the file
- * unmerged only when it is done with all of them, so "no" can be too early.
- */
-async function isUnmerged(root: string, file: string, state: MergeState): Promise<boolean> {
-  const text = (stage: 2 | 3) =>
-    git(root, ['cat-file', 'blob', `:${stage}:${file}`]).catch(() => undefined);
-  const plain = (t: string) => t.replace(/\r\n/g, '\n').trim();
-  const [ours, theirs] = await Promise.all([text(2), text(3)]);
-  if (ours === undefined && theirs === undefined) return false;
-  return (
-    (ours === undefined || plain(ours) === plain(state.ours)) &&
-    (theirs === undefined || plain(theirs) === plain(state.theirs))
-  );
 }
 
 /** Keeps a choice the flow now has. */

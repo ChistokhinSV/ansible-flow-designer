@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { needFinished } from './unfinished';
 
 const REF = 'refs/afd-dev/run';
 
@@ -45,6 +46,7 @@ export interface DevWork {
  * (nothing to send).
  */
 export async function devBundle(root: string, serverCommit: string): Promise<DevWork | undefined> {
+  await needFinished(root, true);
   const dir = await mkdtemp(join(tmpdir(), 'afd-dev-'));
   try {
     const head = await git(root, ['rev-parse', 'HEAD']);

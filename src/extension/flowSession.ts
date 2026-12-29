@@ -12,6 +12,7 @@ import { elementRangeOf, flowFromFile, type ParsedFlow, parseFlow } from '../cor
 import { type IdFactory, isFileId, isFileKey, slugify } from '../core/flow/ids';
 import { libraryFindings, usesLibrary } from '../core/flow/library';
 import type { MergeSide } from '../core/flow/merge';
+import { sideName } from '../core/flow/mergeWords';
 import { buildModel, modelOf, ROOT } from '../core/flow/model';
 import { openFailPorts } from '../core/flow/openPorts';
 import { quietRepoReads, repoFindings } from '../core/flow/origin';
@@ -73,7 +74,7 @@ import { CMD } from './commands/ids';
 import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
 import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
-import { finish, keepChoice, type WaitingMerge, waitingMerge } from './flowMerge';
+import { finish, git as gitIn, keepChoice, type WaitingMerge, waitingMerge } from './flowMerge';
 import { authorName, onGitChange } from './gitHead';
 import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
@@ -1975,8 +1976,8 @@ export class FlowSession implements vscode.Disposable {
     });
   }
 
-  private async viewOf(w: WaitingMerge): Promise<MergeView> {
-    return (await mergeParts()).mergeView(w, this.document.getText());
+  private async viewOf(w: WaitingMerge): Promise<MergeView & { next: string }> {
+    return (await mergeParts()).mergeView(w, this.document.getText(), (a) => gitIn(w.root, a));
   }
 
   /** The merge the note shows, if it still waits: git can have ended it, or merged again, since. */
@@ -1999,7 +2000,7 @@ export class FlowSession implements vscode.Disposable {
    * is something written by hand since the merge, the person says whether it goes.
    */
   private async chooseNow(w: WaitingMerge, id: string, side: MergeSide): Promise<void> {
-    const name = side === 'ours' ? 'Mine' : 'Theirs';
+    const name = sideName(await this.viewOf(w), side);
     const no = (why: string) =>
       void vscode.window.showErrorMessage(`${name} is not taken, the flow stays as it is: ${why}`);
     const { withChoice } = await mergeParts();
@@ -2053,15 +2054,13 @@ export class FlowSession implements vscode.Disposable {
     };
     if (!parseFlow(this.document.getText()).doc)
       return stay('the flow does not read as it is now. Correct its YAML first');
-    const { missingComments, notAsChosen } = await mergeParts();
+    const { missingComments, notReady } = await mergeParts();
     // The same as at a choice, for a note drawn before the file said something else.
-    const other = notAsChosen(w.state, this.document.getText());
-    if (other.length)
-      return stay(
-        `the flow does not have the side you chose for ${other.join(', ')} (an undo, or an edit). Choose Mine or Theirs again, then Finish merge`,
-      );
+    const view = await this.viewOf(w);
+    const why = notReady(w, view, this.document.getText());
+    if (why) return stay(why);
     // What the note says is wrong, also in a flow edited since: finished only when the person says so.
-    const { broken } = await this.viewOf(w);
+    const { broken, next } = view;
     if (broken.length) {
       const anyway = 'Finish Anyway';
       const answer = await vscode.window.showWarningMessage(
@@ -2088,7 +2087,7 @@ export class FlowSession implements vscode.Disposable {
     this.broadcast({ type: 'mergeConflicts', merge: null });
     const missing = missingComments(w, this.document.getText());
     void vscode.window.showInformationMessage(
-      `${w.file} is merged (git add); commit to finish the merge.${missing.length ? ` Comments not in it: ${missing.join('; ')}` : ''}`,
+      `${w.file} is merged (git add); ${next}.${missing.length ? ` Comments not in it: ${missing.join('; ')}` : ''}`,
     );
     return true;
   }
