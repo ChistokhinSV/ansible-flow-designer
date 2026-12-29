@@ -106,7 +106,7 @@ def test_a_template_or_a_tool_beside_an_inventory_is_no_reason(image: str) -> No
             "inv/notes": "Ask the night shift: before a change, [after] it too\n",
         },
     )
-    assert (rc, ran, said) == (0, 1, {})
+    assert (rc, ran, said) == (0, 4, {})
     # A flat list with a mistake is one all the same, and why is said in words.
     rc, ran, said, _ = run(image, {"inv/hosts.yml": GOOD, "inv/edge": "sw-edge-07 ; spare\nsw-edge-08\n"})
     assert (rc, ran) == (4, 0)
