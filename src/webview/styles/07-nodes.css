@@ -197,6 +197,8 @@
 }
 
 .afd-node-title {
+  /* In a centred step (an end) a long title is cut at its edge too, not run over it. */
+  max-width: 100%;
   font-weight: 600;
   font-size: var(--afd-font-node-title);
   white-space: nowrap;

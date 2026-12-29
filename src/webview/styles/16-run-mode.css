@@ -46,7 +46,7 @@
 .afd-run-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 2px 10px;
+  gap: var(--afd-space-2) var(--afd-space-4);
   margin: 0 0 8px;
   font-size: var(--afd-fs-12);
 }
@@ -160,7 +160,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 6px;
+  margin-bottom: var(--afd-space-3);
 }
 
 .afd-output-entry .afd-code {
@@ -173,8 +173,8 @@
 /* AFD-273: an approval decided here (a server's run): how it went, and the decision while it waits. */
 .afd-approval {
   display: grid;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--afd-space-3);
+  margin-top: var(--afd-space-3);
 }
 .afd-approval blockquote {
   margin: 0;
@@ -381,7 +381,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--afd-failed);
   background: color-mix(in srgb, var(--afd-failed) 12%, var(--afd-bg));
 }
@@ -392,13 +392,20 @@
 
 .afd-failure-bar .afd-failure-note {
   flex-basis: 100%;
+  margin: 0;
   font-size: var(--afd-fs-12);
+}
+
+/* The icon stays beside the reason, which wraps there. */
+.afd-failure-bar .afd-failure-reason {
+  flex: 1 1 0;
+  min-width: min(16em, 80%);
 }
 
 .afd-point-dialog .afd-point-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   margin: 4px 0;
 }
 
@@ -417,13 +424,13 @@
   border: 0;
   min-inline-size: 0;
   display: inline-flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: var(--afd-space-3);
   align-items: center;
 }
 
 .afd-step-section .afd-step-buttons {
-  margin: 4px 0 6px;
-  flex-wrap: wrap;
+  margin: var(--afd-space-2) 0;
 }
 
 .afd-launch-step label {
@@ -442,8 +449,8 @@
 
 /* AFD-439: a step's rendered summary: text the flow computed, set apart from the run's own words. */
 .afd-run-summary {
-  margin: 6px 0;
-  padding: 6px 8px;
+  margin: var(--afd-space-3) 0;
+  padding: var(--afd-space-3);
   border-left: 2px solid var(--afd-border, currentColor);
   overflow-wrap: anywhere;
 }

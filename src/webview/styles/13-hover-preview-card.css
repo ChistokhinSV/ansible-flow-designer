@@ -6,7 +6,7 @@
   width: 340px;
   max-height: 70vh;
   overflow: auto;
-  padding: 10px 12px;
+  padding: var(--afd-space-4);
   background: var(--vscode-editorHoverWidget-background, var(--afd-panel));
   color: var(--vscode-editorHoverWidget-foreground, var(--afd-fg));
   border: 1px solid var(--vscode-editorHoverWidget-border, var(--afd-border));
@@ -18,12 +18,13 @@
 .afd-preview-head {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
   gap: 8px;
   margin-bottom: 8px;
 }
 
 .afd-preview h4 {
-  margin: 6px 0 4px;
+  margin: var(--afd-space-3) 0 var(--afd-space-2);
   font-size: var(--afd-fs-11);
   color: var(--afd-muted);
   font-weight: 600;
@@ -40,7 +41,7 @@
 .afd-preview-steps li {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .afd-preview-step-title {
@@ -62,7 +63,7 @@
 .afd-preview-facts {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 2px 10px;
+  gap: var(--afd-space-2) var(--afd-space-4);
   margin: 8px 0;
 }
 
@@ -77,7 +78,7 @@
 .afd-preview-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }
 
 .afd-preview-actions > span {

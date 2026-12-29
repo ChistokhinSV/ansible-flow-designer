@@ -187,7 +187,7 @@
   left: 0;
   width: 280px;
   z-index: 10;
-  padding: 8px 10px;
+  padding: var(--afd-space-4);
   border-radius: 6px;
   border: 1px solid var(--vscode-editorWidget-border, var(--afd-border));
   background: var(--vscode-editorWidget-background, var(--afd-bg));
@@ -201,8 +201,8 @@
 .afd-summary-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
+  gap: var(--afd-space-3);
+  margin-bottom: var(--afd-space-3);
 }
 
 .afd-summary-head .muted {
@@ -213,7 +213,7 @@
 .afd-summary-rows {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 2px 10px;
+  gap: var(--afd-space-2) var(--afd-space-4);
   margin: 0;
 }
 
@@ -229,7 +229,7 @@
 .afd-summary-actions {
   display: flex;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: var(--afd-space-3);
 }
 
 .afd-summary-actions button.link {
@@ -243,8 +243,13 @@
   overflow-y: auto;
 }
 
+.afd-lens-source label {
+  display: block;
+  margin-bottom: var(--afd-space-2);
+}
+
 .afd-lens-source p {
-  margin: 0 0 6px;
+  margin: 0 0 var(--afd-space-3);
   overflow-wrap: anywhere;
 }
 
@@ -316,7 +321,7 @@
 }
 
 .afd-lens-note {
-  margin: 0 0 6px;
+  margin: 0 0 var(--afd-space-3);
 }
 
 .afd-panel-title .afd-lens-refresh {
@@ -334,7 +339,7 @@
   border: 1px solid var(--afd-border);
   border-left: 3px solid var(--afd-neutral);
   border-radius: 4px;
-  padding: 6px 8px;
+  padding: var(--afd-space-3);
   margin-bottom: 8px;
 }
 
@@ -352,14 +357,14 @@
 }
 
 .afd-finding-detail {
-  margin: 4px 0;
+  margin: var(--afd-space-2) 0 var(--afd-space-3);
   font-size: var(--afd-fs-12);
 }
 
 .afd-finding-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }
 
 .afd-finding-accepted {
@@ -376,7 +381,7 @@
 }
 
 .afd-canvas-caption p {
-  margin: 2px 0;
+  margin: var(--afd-space-2) 0;
 }
 
 .afd-caption-empty {
@@ -409,7 +414,7 @@
 }
 
 .afd-unsaved-list {
-  margin: 2px 0 0;
+  margin: var(--afd-space-2) 0 0;
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
@@ -451,11 +456,11 @@
 
 /* AFD-104 (round 3: R9): what changed outside, one line per change. */
 .afd-outside-list {
-  margin-top: 2px;
+  margin-top: var(--afd-space-2);
 }
 
 .afd-outside-list ul {
-  margin: 2px 0 0;
+  margin: var(--afd-space-2) 0 0;
   padding-left: 18px;
   max-height: 9em;
   overflow-y: auto;
@@ -463,6 +468,7 @@
 
 .afd-outside-list button.link {
   text-align: left;
+  vertical-align: top;
 }
 
 .afd-outside-step {
@@ -482,31 +488,33 @@
 .afd-merge-list {
   margin: 4px 0 0;
   padding-left: 18px;
-  max-height: 12em;
+  max-height: min(24em, 40vh);
   overflow-y: auto;
 }
 
 .afd-merge-list li {
-  margin: 2px 0;
+  margin: var(--afd-space-3) 0;
 }
 
 .afd-merge-list button.link {
+  margin-top: 5px;
   text-align: left;
+  vertical-align: top;
 }
 
 .afd-merge-pick {
-  margin: 0 2px;
-  padding: 0 6px;
+  display: inline-block;
+  margin: var(--afd-space-2) var(--afd-space-2) 0 0;
+  padding: 1px var(--afd-space-3);
   border: 1px solid var(--afd-border);
   border-radius: 3px;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  max-width: 28em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
+  /* The value is what one chooses by: read whole, on as many lines as it takes. */
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .afd-merge-pick.chosen {
@@ -520,13 +528,19 @@
 }
 
 .afd-merge-sides {
-  margin: 2px 0 0;
+  margin: var(--afd-space-2) 0 0;
   overflow-wrap: anywhere;
 }
 
 .afd-merge-broken {
-  margin: 2px 0 0;
+  margin: var(--afd-space-2) 0 0;
   color: var(--vscode-errorForeground, #f14c4c);
+}
+
+/* The answers at the end of a note's line, apart from each other. */
+.afd-outside-note > button.link + button.link,
+.afd-server-note > button.link + button.link {
+  margin-left: var(--afd-space-3);
 }
 
 /* AFD-284: the flow changed on Ansible Flow Server's branch. */
