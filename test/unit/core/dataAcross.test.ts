@@ -10,6 +10,7 @@ import { completeIds } from '../../../src/core/flow/completeIds';
 import { outputVar } from '../../../src/core/flow/dataNames';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel, ROOT } from '../../../src/core/flow/model';
+import { createSchemaValidator } from '../../../src/core/flow/schema';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { readExample, readFixture } from './helpers';
@@ -509,6 +510,24 @@ describe('inputs nothing feeds (AFD-106)', () => {
 });
 
 describe('delete leaves no dangling reference (AFD-193)', () => {
+  it('all outputs of a subflow at once: the list goes too (CR-D12)', () => {
+    let text = fixture();
+    const id = (path: string) => entry(docOf(text), path).node.id;
+    const [backup, store] = [id('backup'), id('backup/store')];
+    text = run(text, {
+      kind: 'setContractField',
+      target: backup,
+      side: 'outputs',
+      name: 'second',
+      field: { type: 'string', from: 'store.backup_file' },
+    }).text;
+    expect(Object.keys(entry(docOf(text), 'backup').node.outputs ?? {}).length).toBeGreaterThan(1);
+    const r = run(text, { kind: 'deleteNodes', ids: [store], edges: [] });
+    const after = entry(docOf(r.text), 'backup').node;
+    expect('outputs' in after).toBe(false);
+    expect(createSchemaValidator()(docOf(r.text))).toEqual([]);
+  });
+
   it('drops the subflow output that lifted a deleted step and the from of its readers', () => {
     const text = fixture();
     const store = entry(docOf(text), 'backup/store').node;

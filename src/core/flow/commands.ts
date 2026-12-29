@@ -1742,16 +1742,19 @@ function dropDangling(tx: YamlTransaction, refs: DanglingRef[], notes: string[])
   if (refs.length === 0) return;
   const st = state(tx);
   const ops: Op[] = [];
+  // CR-D12: the list goes with the last of them; left empty, the flow is not valid.
+  const emptied = new Set<Ulid>();
   for (const r of refs) {
     const entry = st.model.nodes.get(r.node);
     if (!entry?.node[r.side]?.[r.name]) continue;
     if (r.side === 'outputs' && entry.node.type === 'subflow') {
-      const all = Object.keys(entry.node.outputs ?? {});
-      ops.push((f) =>
-        all.length === 1
-          ? deleteKey(f, entry.path, 'outputs')
-          : deleteKey(f, [...entry.path, 'outputs'], r.name),
-      );
+      const goes = refs.filter((x) => x.node === r.node && x.side === 'outputs').length;
+      if (goes < Object.keys(entry.node.outputs ?? {}).length)
+        ops.push((f) => deleteKey(f, [...entry.path, 'outputs'], r.name));
+      else if (!emptied.has(r.node)) {
+        emptied.add(r.node);
+        ops.push((f) => deleteKey(f, entry.path, 'outputs'));
+      }
       notes.push(`Removed output ${entry.node.key}.${r.name}: it lifted ${r.read}, which is gone`);
     } else {
       ops.push((f) => deleteKey(f, [...entry.path, r.side, r.name], 'from'));
