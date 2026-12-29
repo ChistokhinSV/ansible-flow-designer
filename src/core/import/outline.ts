@@ -2,6 +2,8 @@
 // a folder, a role or an AWX export as compact text. Each task carries the exact binding an import
 // would write (`impl:`), so an intent-based flow keeps the playbook's modules, parameters and
 // keywords. Secrets show by name only. Long outlines come in pages.
+
+import { partWords } from '../awx/part';
 import {
   exportTemplates,
   jobTemplateFromExport,
@@ -471,6 +473,11 @@ function nodeLine(n: WorkflowNodeSource, present: Set<string>): string {
     n.converge ? 'converge all' : '',
     n.limit ? `limit ${n.limit}` : '',
     n.extraData ? `extra_data ${Object.keys(n.extraData).join(', ')}` : '',
+    n.job?.extraVars ? `template variables ${Object.keys(n.job.extraVars).join(', ')}` : '',
+    n.job?.survey?.length
+      ? `template survey ${n.job.survey.map((q) => q.variable).join(', ')}`
+      : '',
+    ...partWords({ ...n.job?.part, ...n.part }).map((w) => `AWX runs it ${w}`),
     ...edges,
   ]
     .filter(Boolean)
@@ -493,6 +500,7 @@ async function awxOutline(io: SourceIO, req: OutlineRequest): Promise<string> {
       if (await exists(io, ref.replace(/^\.?\//, ''))) present.add(ref);
     lines.push(`${indent}${kind} "${src.name}"${src.description ? `: ${src.description}` : ''}`);
     if (src.limit) lines.push(`${indent}  limit ${src.limit}`);
+    for (const w of partWords(src.part ?? {})) lines.push(`${indent}  AWX runs its jobs ${w}`);
     if (src.survey?.length)
       lines.push(
         `${indent}  survey: ${src.survey.map((q) => `${q.variable} (${q.type}${q.type === 'password' ? ', secret' : ''})`).join(', ')}`,

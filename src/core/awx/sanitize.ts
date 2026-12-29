@@ -3,7 +3,13 @@
 // own `$encrypted$` marker, so the importers keep those variables by name only. The AWX token never
 // leaves the extension.
 import { ENCRYPTED, isSecret } from '../import/secrets';
-import type { AwxExport, JobTemplateInfo, SurveyQuestion, WorkflowSource } from './workflow';
+import type {
+  AwxExport,
+  JobPart,
+  JobTemplateInfo,
+  SurveyQuestion,
+  WorkflowSource,
+} from './workflow';
 
 type ExportWorkflow = NonNullable<AwxExport['workflow_job_templates']>[number];
 type ExportJob = NonNullable<AwxExport['job_templates']>[number];
@@ -27,6 +33,13 @@ function survey(spec: SurveyQuestion[] | undefined): { spec: SurveyQuestion[] } 
     }),
   };
 }
+
+const partFields = (p: JobPart | undefined) => ({
+  ...(p?.check !== undefined ? { job_type: p.check ? 'check' : 'run' } : {}),
+  ...(p?.tags ? { job_tags: p.tags } : {}),
+  ...(p?.skipTags ? { skip_tags: p.skipTags } : {}),
+  ...(p?.startAt ? { start_at_task: p.startAt } : {}),
+});
 
 const KIND: Record<string, string> = {
   job: 'job_template',
@@ -59,6 +72,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
       ...(info.description ? { description: info.description } : {}),
       ...(info.playbook ? { playbook: info.playbook } : {}),
       ...(info.limit ? { limit: info.limit } : {}),
+      ...partFields(info.part),
       ...(info.timeout ? { timeout: info.timeout } : {}),
       ...(info.become ? { become_enabled: true } : {}),
       ...(extra ? { extra_vars: scrub(extra) } : {}),
@@ -89,12 +103,13 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
       ...(w.description ? { description: w.description } : {}),
       ...(w.extraVars ? { extra_vars: scrub(w.extraVars) } : {}),
       ...(w.limit ? { limit: w.limit } : {}),
+      ...partFields(w.part),
       ...(s ? { survey_enabled: true } : {}),
       related: {
         ...(s ? { survey_spec: s } : {}),
         workflow_nodes: w.nodes.map((n) => {
           const refs = (ids: string[]) => ids.map((identifier) => ({ identifier }));
-          if (n.kind === 'job' && n.job) job(n.name, n.job);
+          if (n.kind === 'job' && n.job) job(n.name, n.job, n.job.extraVars, n.job.survey);
           if (n.workflow) workflow(n.workflow);
           return {
             identifier: n.identifier,
@@ -105,7 +120,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
             all_parents_must_converge: n.converge,
             ...(n.extraData ? { extra_data: scrub(n.extraData) } : {}),
             ...(n.limit ? { limit: n.limit } : {}),
-            ...(n.jobTags ? { job_tags: n.jobTags } : {}),
+            ...partFields(n.part),
             related: {
               success_nodes: refs(n.success),
               failure_nodes: refs(n.failure),

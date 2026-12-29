@@ -180,19 +180,19 @@ describe('AWX workflow → flow', () => {
       type: 'parallel',
       branches: 2,
     });
-    expect(result.counts).toEqual({ steps: 10, implemented: 7, drafts: 3 });
+    expect(result.counts).toEqual({ steps: 10, implemented: 6, drafts: 4 });
   });
 
   it('binds job templates; status by the playbook in this repository', () => {
     expect(node('precheck')).toMatchObject({
       title: 'AFD fixture · precheck',
-      intent: 'Check reachability and free flash before the upgrade',
+      // CR-D18: tags pick tasks in AWX; on a step they would only label them, and all would run.
+      disabled: true,
+      intent:
+        'Switched off by the import: AWX runs it with only the tasks tagged precheck; here it would run all of it for real. Check reachability and free flash before the upgrade',
       status: 'implemented',
       impl: { kind: 'playbook', ref: PLAYBOOK, params: { min_flash_mb: 512 } },
-      settings: {
-        inventory_target: 'edge',
-        tags: ['precheck'],
-      },
+      settings: { inventory_target: 'edge' },
     });
     expect(node('install', inner)).toMatchObject({ status: 'implemented' });
     expect(node('install', inner).settings?.become).toBe(true);
