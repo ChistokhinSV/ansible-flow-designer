@@ -365,7 +365,7 @@ function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
 function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, path } of model.nodes.values()) {
     if (node.type === 'decision' && typeof node.condition === 'string') {
-      const { kept, unsure } = readBackslashes(node.condition);
+      const { kept, unsure, broken } = readBackslashes(node.condition);
       const say = (message: string) =>
         add({
           code: 'condition-backslash',
@@ -380,8 +380,9 @@ function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
         );
       for (const { written } of unsure)
         say(
-          `reads the backslash in ${written} as a when: does: with the letter after it, it is a line break, a tab or another control character. Up to version 1.3 it was a plain backslash. Where one is meant, write it twice as often; else accept this with a reason`,
+          `reads the backslash in ${written} as a when: does: with what stands after it, it is a line break or a tab, in a regex also the edge of a word (\\b) or a dot as such (\\.). Up to version 1.3 it was a plain backslash. Where one is meant, write it twice as often; else accept this with a reason`,
         );
+      for (const { written } of broken) say(noRegex(written));
     }
     const k = node.impl?.kind === 'playbook' ? undefined : node.impl?.keywords;
     const bare: [Path, unknown][] = [
@@ -402,8 +403,24 @@ function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
             path: [...path, ...at],
             node: node.id,
           });
+    for (const [at, value] of bare)
+      for (const text of [value].flat(2))
+        for (const { written } of typeof text === 'string'
+          ? readBackslashes(text, true).broken
+          : [])
+          add({
+            code: 'when-backslash',
+            severity: 'warning',
+            message: `${label(node)} ${at.at(-1) === 'params' ? 'test' : at.at(-1)}: ${noRegex(written)}`,
+            path: [...path, ...at],
+            node: node.id,
+          });
   }
 }
+
+/** R5T1-5: a regex that gives an error on every host, which up to 1.3 a decision could read. */
+const noRegex = (written: string) =>
+  `has the regex ${written}, which Ansible cannot read: \\\\ in quotes is one backslash, and in a regex that changes the character after it. Every host that is asked fails. For a plain backslash in a regex write four: '\\\\\\\\'`;
 
 const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
 

@@ -163,6 +163,33 @@ describe('a backslash a decision and a when: take differently (R4T7-1)', () => {
     expect(problems(r`x is search('\bIOS\b')`)[0]?.message).toContain(r`Write '\\bIOS\\b'`);
   });
 
+  it('a regex that Ansible refuses is named, also in a when: (R5T1-5)', () => {
+    const refused = (c: string) =>
+      problems(c).flatMap((f) => (f.message.includes('cannot read') ? [f.code] : []));
+    for (const c of [
+      r`x is search('[/\\]')`,
+      r`x is match('CORP\\')`,
+      r`(x | regex_replace('\\', '/')) == 'C:/temp'`,
+      r`(x | regex_replace('^.*\\(.*)$', '\\1')) == 'backup'`,
+      r`x is search('CORP\\guest')`,
+    ]) {
+      expect(new Set(refused(c)), c).toEqual(new Set(['condition-backslash', 'when-backslash']));
+      // Four are one backslash in a regex.
+      expect(refused(c.replace(/\\\\(?!1)/, r`\\\\`)), c).toEqual([]);
+    }
+    for (const c of [
+      r`x is search('CORP\\' ~ name)`,
+      r`x is search('CORP\\' | regex_escape)`,
+      r`x is search('[]\\\\]+(\\d|\\()')`,
+      r`x is search('(?x) a # (\\d')`,
+      r`(x | replace('\\', '/')) == 'C:/temp'`,
+      r`x.split('\\') | last == 'backup'`,
+      r`x is search('IOS\\s+XE\\b')`,
+      r`x is search('IOS\\s\\bXE')`,
+    ])
+      expect(problems(c), c).toEqual([]);
+  });
+
   it('what Problems says to write reads the same, and is not named again', () => {
     for (const [c] of BACKSLASHES)
       expect(readBackslashes(readBackslashes(c).text).kept, c).toEqual([]);

@@ -13,6 +13,7 @@ export const TEXTS: Record<string, unknown> = {
   share: r`\\srv01\share`,
   account: r`LAB\admin`,
   person: r`LAB\nadia`,
+  saver: r`CORP\backup`,
   tabbed: 'a\tb',
   page: 'one\fTwo',
   dotless: 'IOS 17x3',
@@ -38,6 +39,8 @@ export const BACKSLASHES: [condition: string, before: Answer, when: Answer, now:
   [r`share == '\\srv01\share'`, true, false, true],
   [r`account == 'LAB\admin'`, true, false, true],
   [r`shown is search('\b17\.3\n')`, true, false, true],
+  [r`[dir] | map('regex_search', 'C:\\temp') | list == [dir]`, true, false, true],
+  [r`[shown] | map('regex_replace', '\bIOS\b', 'NX') | first is search('^NX')`, true, false, true],
   // What a `when:` reads is right.
   [r`shown is search('IOS \\d+')`, false, true, true],
   [r`shown is search('\\bIOS\\b')`, false, true, true],
@@ -54,6 +57,9 @@ export const BACKSLASHES: [condition: string, before: Answer, when: Answer, now:
   [r`person == 'LAB\nadia'`, true, false, false],
   [r`person is search('LAB\\nadia')`, true, false, false],
   [r`share is match('\\\\srv01')`, true, false, false],
+  [r`saver is search('CORP\\backup')`, true, false, false],
+  [r`saver is match('^CORP\\.*$')`, true, false, false],
+  [r`dir is match('[A-Z]:\\t')`, true, false, false],
   // No difference.
   [r`shown is search('IOS \d+\.3')`, true, true, true],
   [r`shown is search('17\.3\nGi')`, true, true, true],

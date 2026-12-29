@@ -375,13 +375,13 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'condition-backslash': {
     meaning:
-      "A text in a decision's condition has a backslash that can be read in two ways. '\\b', '\\1' and a path such as 'C:\\temp' keep the backslash as it stands, as up to version 1.3, where a when: reads a control character; a name such as 'LAB\\nadia' is read as a when: does, with a line break in it.",
-    fix: "Write each backslash that is meant twice ('\\\\bIOS\\\\b', 'C:\\\\temp'): a decision and a when: then read the same. Accept it where a line break or a tab is meant.",
+      "A text in a decision's condition has a backslash that can be read in two ways. '\\b', '\\1' and a path such as 'C:\\temp' keep the backslash as it stands, as up to version 1.3, where a when: reads a control character; a name such as 'LAB\\nadia' is read as a when: does, with a line break in it. In a regex \\\\ is one backslash, which changes the character after it: 'CORP\\\\backup' never matches, and 'CORP\\\\' is an error on every host.",
+    fix: "Write each backslash that is meant twice ('\\\\bIOS\\\\b', 'C:\\\\temp'): a decision and a when: then read the same. In a regex a plain backslash takes four. Accept it where a line break or a tab is meant.",
   },
   'when-backslash': {
     meaning:
-      "A when, until, failed_when, changed_when or assert has '\\b', '\\1' or the like in a text: Ansible reads a control character there, so a regex does not match what it looks like.",
-    fix: "Write the backslash twice: '\\\\bIOS\\\\b'.",
+      "A when, until, failed_when, changed_when or assert has '\\b', '\\1' or the like in a text: Ansible reads a control character there, so a regex does not match what it looks like. Or it has a regex Ansible cannot read, such as 'CORP\\\\', which is an error on every host.",
+    fix: "Write the backslash twice: '\\\\bIOS\\\\b'. For a plain backslash in a regex write four.",
   },
   'condition-unknown-var': {
     meaning:
