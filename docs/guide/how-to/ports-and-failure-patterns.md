@@ -284,6 +284,10 @@ all. Past it, what comes next depends on the step's wires, or those of a subflow
   not yet started do not do the work and take the same way.
 - It leads to no step: the run stops there for every host.
 
+A device that is lost counts as a failed one, in a module step and inside a role or a task file. A
+playbook step counts nothing (set the limit in the playbook's own plays), nor does a subflow (set it
+on the steps inside): Problems names a limit there (`fail-limit-not-counted`).
+
 Where the way of the failed hosts comes back to the main way, the run goes on after it. Problems says
 so (`fail-limit-goes-on`); end that way where too many failures must stop the run.
 

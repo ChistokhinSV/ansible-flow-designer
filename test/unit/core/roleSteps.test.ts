@@ -419,6 +419,50 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(names(decide?.rescue)).toContain('[change] route always');
   });
 
+  it('a device lost inside a role counts, though it is in no group of the step (R4T1-2)', () => {
+    const lost = "((groups['flow_change_started'] | default([])) | difference(ansible_play_hosts))";
+    const { play, routes } = build(limited({ max_fail_percentage: 0 }, { impl: role }));
+    expect(play('[change] change').tasks[0]).toMatchObject({
+      name: '[change] count the hosts it starts on',
+      'ansible.builtin.group_by': { key: 'flow_change_started' },
+    });
+    expect(isGenerated('[change] count the hosts it starts on')).toBe(true);
+    // Only for counting: no route of the step.
+    expect(routes.flow_change_started).toBeUndefined();
+    const [decide] = play('[change] change: route').tasks;
+    expect(JSON.stringify(decide?.block?.[0]?.when)).toContain(lost);
+    // Batches behind it do not start either.
+    const batches = build(limited({ max_fail_percentage: 0, serial: 2 }, { impl: role })).play(
+      '[change] change',
+    ).tasks;
+    expect(JSON.stringify(batches[0]?.when ?? batches[1]?.when)).toContain(lost);
+    // A module step sees its lost hosts itself, and is as it was.
+    expect(JSON.stringify(build(limited({ max_fail_percentage: 0 })).plays)).not.toContain(
+      'flow_change_started',
+    );
+  });
+
+  it('a device lost inside a role stops the run where its failure leads to no step (R4T1-2)', () => {
+    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
+    const { plays } = build(limited({ max_fail_percentage: 0 }, { impl: role }, ends));
+    const stops = plays.filter((p) => JSON.stringify(p.tasks).includes(stop));
+    expect(JSON.stringify(stops)).toContain('flow_change_over_limit');
+  });
+
+  it('Problems names a limit on a step where nothing counts the failures (R4T1-2)', () => {
+    const codes = (doc: FlowDocument) =>
+      validateFlow(doc).findings.filter((f) => f.code === 'fail-limit-not-counted');
+    const settings = { max_fail_percentage: 0 };
+    expect(codes(limited(settings, { impl: playbook }))).toHaveLength(1);
+    expect(codes(limited(settings, { type: 'subflow', impl: undefined }))[0]?.message).toContain(
+      'Set it on the steps inside',
+    );
+    expect(codes(limited(settings))).toEqual([]);
+    expect(codes(limited(settings, { impl: role }))).toEqual([]);
+    const target = { ...settings, inventory_target: 'desk' };
+    expect(codes(limited(target, { impl: playbook }))).toEqual([]);
+  });
+
   it('the run still stops at the step where its failure leads to no step', () => {
     const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
     const { plays, play } = build(limited({ max_fail_percentage: 0 }, {}, ends));

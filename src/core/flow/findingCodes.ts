@@ -472,6 +472,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step has max_fail_percentage, and its failed_hosts comes back to a step its ok_hosts leads to. When more hosts fail than it allows, every host of the step takes failed_hosts, and by it goes on there: the run does not stop.',
     fix: 'End the failure way before that step where too many failures must stop the run, or accept it with a reason.',
   },
+  'fail-limit-not-counted': {
+    meaning:
+      'max_fail_percentage is set where no failures are counted: on a playbook step without an inventory_target, a subflow, a decision, an approval, a parallel or a join. It does nothing there.',
+    fix: 'Set it on the steps that can fail; for a playbook, in its own plays, or import the playbook as steps.',
+  },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',
     fix: 'Remove a wire; retries use apply_pattern retry.',
