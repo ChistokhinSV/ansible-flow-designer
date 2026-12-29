@@ -222,10 +222,42 @@ describe('includes and imports', () => {
     ).toEqual([
       ['pb/configs/{{ inventory_hostname }}.cfg'],
       ['pb/templates/edge/{{ inventory_hostname }}.j2'],
-      [run],
+      ['pb/files/two/{{ inventory_hostname }}'],
       [run],
       [],
     ]);
+  });
+
+  it('a network module gets the file Ansible gives it when there are several', async () => {
+    const text = (dir: string) => `
+- hosts: all
+  tasks:
+    - cisco.ios.ios_config: { src: base.j2 }
+    - cisco.ios.ios_config: { src: "configs/{{ inventory_hostname }}.cfg" }
+    - include_tasks: ${dir}inc/more.yml
+`;
+    const files = (dir: string) => ({
+      [`${dir}play.yml`]: text(''),
+      [`${dir}inc/more.yml`]: '- cisco.ios.ios_config: { src: base.j2 }\n',
+      [`${dir}inc/base.j2`]: 'not looked at\n',
+      [`${dir}base.j2`]: 'x\n',
+      [`${dir}templates/base.j2`]: 'x\n',
+      [`${dir}configs/fw-01.cfg`]: 'x\n',
+      [`${dir}templates/configs/fw-01.cfg`]: 'x\n',
+    });
+    const read = async (all: Record<string, string>, path: string) => {
+      const found: (string | undefined)[] = [];
+      const walk = (items: Item[]) => {
+        for (const t of items)
+          if ('files' in t && t.files?.length) found.push(...t.files.map((f) => f.path));
+          else if ('items' in t) walk(t.items as Item[]);
+      };
+      walk((await play(all, path)).tasks);
+      return found;
+    };
+    const taken = ['base.j2', 'configs/{{ inventory_hostname }}.cfg', 'base.j2'];
+    expect(await read(files(''), 'play.yml')).toEqual(taken.map((p) => `templates/${p}`));
+    expect(await read(files('pb/'), 'pb/play.yml')).toEqual(taken.map((p) => `pb/templates/${p}`));
   });
 
   it('AFD-149: import_tasks puts its when and tags on each task; include_tasks only its vars and apply', async () => {

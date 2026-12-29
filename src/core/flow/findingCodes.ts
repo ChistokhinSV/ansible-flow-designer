@@ -308,6 +308,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A step reads a repository file (a template or copy source, the src of a network module such as ios_config, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',
     fix: 'Write the path from the repository root (templates/motd.j2), or add the file there.',
   },
+  'binding-file-in-templates': {
+    meaning:
+      'The src of a network module (ios_config and the like, net_put) is at the path written and, with other content, at the same path under templates/. The step sends the one at the path written, from the repository root. Code generated before sent the one under templates/ when the run started at the root.',
+    fix: 'Write templates/<path> to keep the file sent before, or {{ afd_repo_root }}/<path> to send the other one without the warning.',
+  },
   'script-binding': {
     meaning:
       'A script step that cannot run: on a node that is not a task, in a format 1 flow, with a path outside the repository (absolute, templated, climbing out) or with params other than run_on, interpreter, args and creates.',

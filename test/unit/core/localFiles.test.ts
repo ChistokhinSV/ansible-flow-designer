@@ -248,6 +248,50 @@ edges: []
     ]);
   });
 
+  it('says when a network step sends another file than the code generated before', () => {
+    const both = mkdtempSync(join(tmpdir(), 'afd-both-'));
+    try {
+      const put = (path: string, text: string) => {
+        mkdirSync(join(both, path, '..'), { recursive: true });
+        writeFileSync(join(both, path), text);
+      };
+      put('base.cfg', 'new\n');
+      put('templates/base.cfg', 'old\n');
+      put('same.cfg', 'x\n');
+      put('templates/same.cfg', 'x\n');
+      put('configs/fw-01.cfg', 'x\n');
+      put('templates/configs/fw-01.cfg', 'x\n');
+      const said = (src: string, ref = 'cisco.ios.ios_config') => {
+        const doc = parseFlow(`schema_version: 2
+flow: {id: 01M6GPM95NZM7QW2BDFB073CNN, key: f, name: F, version: 1}
+nodes:
+- {id: 01M6GPM979RJPCDJ0XFF22GBSA, key: push, type: task, title: Push,
+  impl: {kind: module, ref: ${ref}, params: {src: "${src}"}}}
+edges: []
+`).doc;
+        if (!doc) throw new Error('does not parse');
+        return repoFileFindings(doc, both).map((f) => `${f.code}: ${f.message} | ${f.fix}`);
+      };
+      const each = 'configs/{{ inventory_hostname }}.cfg';
+      expect(said('base.cfg')).toEqual([
+        'binding-file-in-templates: "Push" now sends base.cfg. A run of code generated before sent templates/base.cfg, and the two files differ | Write templates/base.cfg to keep the file sent before, or {{ afd_repo_root }}/base.cfg to send this one without the warning.',
+      ]);
+      expect(said('base.cfg', 'ansible.netcommon.net_put')).toHaveLength(1);
+      expect(said(each)).toEqual([
+        `binding-file-in-templates: "Push" now reads ${each} from the folder configs at the repository root. A run of code generated before took it from templates/configs when the file was there. Both folders exist | Write templates/${each} to keep the file sent before, or {{ afd_repo_root }}/${each} to send this one without the warning.`,
+      ]);
+      // The same bytes, a choice already written, another module.
+      expect(said('same.cfg')).toEqual([]);
+      for (const src of ['base.cfg', each]) {
+        expect(said(`templates/${src}`)).toEqual([]);
+        expect(said(`{{ afd_repo_root }}/${src}`)).toEqual([]);
+        expect(said(src, 'template')).toEqual([]);
+      }
+    } finally {
+      rmSync(both, { recursive: true, force: true });
+    }
+  });
+
   // AFD-416: a playbook binding's playbook and a script step's script are repository files too.
   it('warns for a missing playbook and script; not for ones that are there', () => {
     mkdirSync(join(root, 'playbooks'), { recursive: true });

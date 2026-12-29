@@ -2,9 +2,9 @@
 // file) whose file is not there. Generated plays read such a path from the repository root
 // (core/flow/localFiles.ts), so it is looked for there, written as the step has it or already
 // from `{{ afd_repo_root }}` (as import writes it).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, normalize, relative } from 'node:path';
-import { LOCAL_FILES, localFileOf, REPO_ROOT_VAR } from '../core/flow/localFiles';
+import { LOCAL_FILES, localFileOf, NETWORK_FILE, REPO_ROOT_VAR } from '../core/flow/localFiles';
 import { modelOf } from '../core/flow/model';
 import { scriptPath, scriptPathProblem } from '../core/flow/script';
 import type { FlowDocument } from '../core/flow/types';
@@ -17,11 +17,40 @@ const ROOTED = new RegExp(`^\\{\\{\\s*${REPO_ROOT_VAR}\\s*\\}\\}/(?<path>[^{}%].
 function repoPathOf(module: string, params: unknown): ReturnType<typeof localFileOf> {
   const plain = localFileOf(module, params);
   if (plain) return plain;
-  const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
+  const spec = specOf(module);
   if (!spec || !params || typeof params !== 'object') return undefined;
   const value = (params as Record<string, unknown>)[spec.param];
   const path = typeof value === 'string' ? ROOTED.exec(value.trim())?.groups?.path : undefined;
   return path ? localFileOf(module, { ...params, [spec.param]: path }) : undefined;
+}
+
+const specOf = (module: string) =>
+  LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
+
+/** Whether two files hold the same bytes; no when one cannot be read. */
+function sameBytes(a: string, b: string): boolean {
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Generated code before 2.0 gave a network module its relative path as written, and Ansible, started
+ * at the repository root, took the file of that path in templates/. With both there, the step now
+ * sends another file than it did. A path written from `afd_repo_root` is a choice already made.
+ */
+function otherInTemplates(module: string, params: unknown, root: string): string | undefined {
+  const file = specOf(module) === NETWORK_FILE ? localFileOf(module, params) : undefined;
+  if (!file) return undefined;
+  const now = join(root, file.folder ?? file.path);
+  const then = join(root, 'templates', file.folder ?? file.path);
+  if (!existsSync(now) || !existsSync(then) || (!file.folder && sameBytes(now, then)))
+    return undefined;
+  return file.folder
+    ? `now reads ${file.path} from the folder ${file.folder} at the repository root. A run of code generated before took it from templates/${file.folder} when the file was there. Both folders exist`
+    : `now sends ${file.path}. A run of code generated before sent templates/${file.path}, and the two files differ`;
 }
 
 /** Warnings for steps whose repository file is missing; none without a repository root. */
@@ -50,7 +79,20 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
     const full = normalize(join(root, known));
     // A path that climbs out of the repository is not checked here.
     if (relative(root, full).startsWith('..')) continue;
-    if (existsSync(full)) continue;
+    if (existsSync(full)) {
+      const other =
+        impl.kind === 'module' ? otherInTemplates(impl.ref, impl.params, root) : undefined;
+      if (other)
+        out.push({
+          code: 'binding-file-in-templates',
+          severity: 'warning',
+          message: `"${node.title}" ${other}`,
+          fix: `Write templates/${file.path} to keep the file sent before, or {{ ${REPO_ROOT_VAR} }}/${file.path} to send this one without the warning.`,
+          path: [...path, 'impl', 'params', file.param],
+          node: node.id,
+        });
+      continue;
+    }
     const inTemplates = `templates/${known}`;
     const beside =
       impl.kind === 'module' && file.param === 'src' && existsSync(join(root, inTemplates))
