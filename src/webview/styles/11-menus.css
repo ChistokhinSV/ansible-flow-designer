@@ -27,7 +27,7 @@
 .afd-menu > button[role^="menuitem"] {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   text-align: left;
   min-height: 26px;
   padding: 0 8px 0 4px;
@@ -91,7 +91,7 @@
 .afd-menu-sep {
   border: 0;
   height: 1px;
-  margin: 4px 6px;
+  margin: 4px;
   background: var(--vscode-menu-separatorBackground, var(--afd-border));
 }
 
