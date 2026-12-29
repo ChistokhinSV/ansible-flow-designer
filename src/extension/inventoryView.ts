@@ -490,6 +490,8 @@ export function registerInventoryView(host: Host): vscode.Disposable[] {
       }),
     ),
     vscode.commands.registerCommand('afd.inventory.runOn', runOn),
+    // Git and the inventory are read only in a trusted workspace: "not trusted" is no longer so.
+    vscode.workspace.onDidGrantWorkspaceTrust(forget),
     // Another folder, or an inventory setting changed: read it again when shown.
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (
