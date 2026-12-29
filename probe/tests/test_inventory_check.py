@@ -97,6 +97,23 @@ def test_papers_beside_an_inventory_and_an_empty_group_are_no_reason(image: str)
 
 
 @pytest.mark.parametrize("image", IMAGES)
+def test_a_template_or_a_tool_beside_an_inventory_is_no_reason(image: str) -> None:
+    rc, ran, said, _ = run(
+        image,
+        {
+            "inv/hosts.yml": GOOD,
+            "inv/hosts.tmpl": "{{ name }}:\n  hosts: {\n",
+            "inv/notes": "Ask the night shift: before a change, [after] it too\n",
+        },
+    )
+    assert (rc, ran, said) == (0, 1, {})
+    # A flat list with a mistake is one all the same, and why is said in words.
+    rc, ran, said, _ = run(image, {"inv/hosts.yml": GOOD, "inv/edge": "sw-edge-07 ; spare\nsw-edge-08\n"})
+    assert (rc, ran) == (4, 0)
+    assert said["unread"][0]["reason"].endswith("after a host only # starts a comment, not ;")
+
+
+@pytest.mark.parametrize("image", IMAGES)
 def test_names_the_inventory_lacks_are_said(image: str) -> None:
     rc, ran, said, _ = run(image, {"inv": GOOD}, ["sw-edge-01", "sw-edge-9", "core 01", "sw-*"])
     assert (rc, ran) == (0, 4)

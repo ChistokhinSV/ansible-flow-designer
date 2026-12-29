@@ -43,20 +43,33 @@ CONTROLLER = ("localhost", "127.0.0.1", "::1")
 
 # Beside inventories in a folder: these never list hosts, though Ansible tries to read them.
 PAPERS = re.compile(
-    r"^(readme|licen[cs]e|copying|notice|authors|changelog|changes|codeowners|contributing|todo|"
-    r"makefile|justfile|dockerfile|vagrantfile|jenkinsfile|requirements|galaxy)\b",
+    r"^(readme|licen[cs]e|copying|notice|authors|changelog|changes|codeowners|contribut(ing|ors)|"
+    r"maintainers|todo|makefile|gnumakefile|justfile|taskfile|dockerfile|containerfile|vagrantfile|"
+    r"jenkinsfile|pyproject|pipfile|requirements|galaxy)\b",
     re.IGNORECASE,
 )
+# The endings Ansible passes over by itself are here too: ansible.cfg can set others in their place.
 OTHER = re.compile(
-    r"\.(py|sh|bash|ps1|js|ts|rb|go|j2|jinja2?|csv|tsv|xlsx?|docx?|pdf|html?|xml|sql|tf|tfvars|"
-    r"tfstate|log|lock|pem|key|crt|cer|csr|pub|p12|png|jpe?g|gif|svg|drawio|zip|gz|tgz|tar|env|"
-    r"example|sample|dist|disabled|tmp|old|save|sha256|sig|asc)$",
+    r"(\.(py|pyc|pyo|sh|bash|ps1|js|ts|rb|go|j2|jinja2?|md|rst|adoc|csv|tsv|xlsx?|docx?|pdf|html?|"
+    r"xml|sql|tf|tfvars|tfstate|log|lock|pem|key|crt|cer|csr|pub|p12|png|jpe?g|gif|svg|drawio|vsdx?|"
+    r"zip|gz|tgz|tar|rpm|env|example|sample|template|tmpl|tpl|dist|disabled|off|tmp|swp|swo|bak|"
+    r"backup|old|orig|rej|retry|save|cfg|sha256|sig|asc)|~|\#)$",
     re.IGNORECASE,
 )
 DATA = (".yml", ".yaml", ".json")
 # A line only an INI inventory has: a [section], a host range, a connection variable.
-INVENTORY_LINE = re.compile(r"^\s*[\w.-]*\[[^\]\s]+\]|\bansible_\w+\s*=", re.MULTILINE)
+INVENTORY_LINE = re.compile(
+    r"^\s*\[[^\]]+\]\s*([#;].*)?$|^\s*[\w.-]+\[[^\]\s]+\]|\bansible_\w+\s*=", re.MULTILINE
+)
 INVENTORY_NAME = re.compile(r"host|invent", re.IGNORECASE)
+# A line of a flat list of hosts: a name and its variables, or a lone name that is no common word.
+HOST_LINE = re.compile(
+    r"(\w([\w.:-]*\w)?(\s+[\w.-]+=(\"[^\"]*\"|'[^']*'|\S*))+|(?=.*[\d.-])\w([\w.:-]*\w)?)\s*(#.*)?"
+)
+# A program that answers Ansible with hosts; another one beside the inventory is a tool.
+GIVES_HOSTS = re.compile(
+    r"--list\b|_meta\b|hostvars|\bhosts\b|inventory|json|argv|argparse|\$[@*1]", re.IGNORECASE
+)
 
 
 def _starts(path: str) -> str:
@@ -73,7 +86,7 @@ def _is_other(path: str, loader) -> bool:
     name = os.path.basename(path)
     text = _starts(path)
     if text.startswith("#!") and os.access(path, os.X_OK):
-        return False
+        return not GIVES_HOSTS.search(text)
     if PAPERS.search(name) or OTHER.search(name):
         return True
     ending = os.path.splitext(name)[1].lower()
@@ -93,7 +106,14 @@ def _is_other(path: str, loader) -> bool:
                 return True
     if ending in (".ini", ".toml"):
         return False
-    return not (INVENTORY_LINE.search(text) or INVENTORY_NAME.search(name))
+    # A program that is no text may be the inventory's.
+    if "\0" in text:
+        return not os.access(path, os.X_OK)
+    if INVENTORY_LINE.search(text) or INVENTORY_NAME.search(name):
+        return False
+    # A flat list with a mistake in it is mostly lines of hosts; a text for people is not.
+    lines = [x for x in map(str.strip, text.splitlines()) if x and x[0] not in "#;"]
+    return 2 * sum(1 for x in lines if HOST_LINE.fullmatch(x)) < len(lines) or not lines
 
 
 def _ignored(name: str) -> bool:
@@ -181,6 +201,15 @@ def reason_of(path: str, said) -> str:
             why = re.sub(r"^Failed to parse inventory: ", "", m.group(2))
             found[m.group(1).rsplit(".", 1)[-1]] = why.strip()
     why = found.get(_plugin_for(path)) or next(reversed(list(found.values())), "")
+    # Ansible's words for a word after a host name, a ";" most often, tell nobody what to do. The word
+    # is left out: it can be a password.
+    why = re.sub(
+        r"Expected key=value host variable assignment, got: (;?).*",
+        lambda m: "after a host only # starts a comment, not ;"
+        if m.group(1)
+        else "a word after a host is not name=value",
+        why,
+    )
     if len(why) > 400:
         why = why[:400].rstrip() + "..."
     return why or "Ansible could not parse it"
