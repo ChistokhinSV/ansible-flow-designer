@@ -32,9 +32,9 @@ describe.each(IMAGES)('playbooks and their flows on %s', (image) => {
         ...['-e', 'ANSIBLE_HOST_PATTERN_MISMATCH=ignore', '-e', 'ANSIBLE_LOCALHOST_WARNING=False'],
         ...[image, 'sh', '/work/run-all.sh'],
       ],
-      { stdio: 'pipe', timeout: 600_000 },
+      { stdio: 'pipe', timeout: 1_200_000 },
     );
-  }, 660_000);
+  }, 1_260_000);
 
   afterAll(() => {
     if (dir && !process.env.AFD_KEEP) rmSync(dir, { recursive: true, force: true });

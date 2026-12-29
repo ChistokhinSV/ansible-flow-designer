@@ -165,7 +165,7 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     name: 'own hosts: one fails, the others go on and the later play is without it',
     playbook: between([notOn('h1'), does('b')]),
     logs: { h1: ['a'], h2: ['a', 'b', 'z'], ...rest },
-    said: { h1: 'failed at Check', h2: 'went well', h3: 'went well', h4: 'went well' },
+    said: { h1: 'failed at Check', h2: 'changed', h3: 'changed', h4: 'changed' },
   },
   {
     name: 'own hosts: all of them fail, and the playbook ends',
@@ -195,23 +195,24 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
   },
   {
     name: 'own hosts: a host that failed in an earlier play is not worked on again',
-    playbook: play('First', 'all', [notOn('h1'), does('a')]) + play('Web', 'web', [does('b')]),
-    logs: { h2: ['a', 'b'], h3: ['a'], h4: ['a'] },
+    playbook:
+      play('First', 'all', [does('s'), notOn('h1'), does('a')]) + play('Web', 'web', [does('b')]),
+    logs: { h1: ['s'], h2: ['s', 'a', 'b'], h3: ['s', 'a'], h4: ['s', 'a'] },
   },
   {
     name: 'own hosts: none of them arrived, one fails',
     playbook:
       play('Here', 'localhost', [does('here')]) +
-      play('Web', 'web', [notOn('h1'), does('once', ', run_once: true'), does('b')]) +
+      play('Web', 'web', [does('w'), notOn('h1'), does('once', ', run_once: true'), does('b')]) +
       play('Rest', 'all:!ungrouped', [does('z')]),
     devices: 'localhost',
-    logs: { h2: ['once', 'b', 'z'], h3: ['z'], h4: ['z'], localhost: ['here'] },
+    logs: { h1: ['w'], h2: ['w', 'once', 'b', 'z'], h3: ['z'], h4: ['z'], localhost: ['here'] },
     said: {
       h1: 'failed at Check',
-      h2: 'went well',
-      h3: 'went well',
-      h4: 'went well',
-      localhost: 'went well',
+      h2: 'changed',
+      h3: 'changed',
+      h4: 'changed',
+      localhost: 'changed',
     },
   },
 ];
