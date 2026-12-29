@@ -23,7 +23,7 @@ import { useEditable } from '../editActions';
 import { OriginChain, OriginHostPicker, useOriginOptions } from '../properties/OriginView';
 import { RunHostPicker, RunValues } from '../properties/RunValues';
 import { useUi } from '../store';
-import { TypedNote, TypedPart, useTyped } from '../typed';
+import { saveChecked, TypedNote, TypedPart, useTyped } from '../typed';
 
 const TYPES: ContractType[] = ['string', 'integer', 'boolean', 'list', 'dict', 'host_list', 'any'];
 
@@ -50,35 +50,25 @@ function CommitBox({
   // AFD-505: the typing stays the person's until it is saved, or they drop it.
   const typed = useTyped(field, value);
   const { text } = typed;
-  const [problem, setProblem] = useState<string>();
   const commit = (opts?: { retry?: boolean; mine?: boolean }) => {
-    if (text.trim() === value) {
-      typed.revert();
-      return setProblem(undefined);
-    }
-    const why = validate?.(text);
-    setProblem(why);
-    if (!why) typed.save((t) => onCommit(t.trim()), opts);
+    if (text.trim() === value) typed.revert();
+    else saveChecked(typed, validate, (t) => onCommit(t.trim()), opts);
   };
   return (
     <>
       <input
         {...rest}
-        className={`afd-input ${rest.className ?? ''}${problem ? ' invalid' : ''}`}
-        aria-invalid={!!problem}
+        className={`afd-input ${rest.className ?? ''}${typed.refused ? ' invalid' : ''}`}
+        aria-invalid={!!typed.refused}
         value={text}
         onChange={(e) => typed.change(e.target.value)}
         onBlur={() => commit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit({ retry: true });
-          if (e.key === 'Escape') {
-            typed.revert();
-            setProblem(undefined);
-          }
+          if (e.key === 'Escape') typed.revert();
         }}
       />
       <TypedNote typed={typed} save={() => commit({ mine: true })} />
-      {problem ? <span className="afd-field-error">{problem}</span> : null}
     </>
   );
 }
@@ -141,8 +131,23 @@ export function ContractEditor({ title, target, side, contract, withFrom, hint }
   const entries = Object.entries(contract ?? {});
   const one = side === 'inputs' ? 'input' : 'output';
   const flowInputs = target === 'flow' && side === 'inputs';
-  const set = (name: string, field: ContractField | null, rename?: string) =>
-    run({ kind: 'setContractField', target, side, name, field, rename });
+  // A field whose new name is on its way: what is changed on its form meanwhile is for that name.
+  const renamed = useRef<Record<string, string>>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: until the flow shows the new name
+  useEffect(() => {
+    renamed.current = {};
+  }, [contract]);
+  /** `was`: the field the change was made on, so the ones beside it are not written over. */
+  const set = (name: string, field: ContractField | null, rename?: string, was?: ContractField) => {
+    const at = renamed.current[name] ?? name;
+    if (rename) renamed.current[name] = rename;
+    const ack = run({ kind: 'setContractField', target, side, name: at, field, rename, was });
+    if (rename)
+      void ack.then((a) => {
+        if (!a.ok) renamed.current[name] = at;
+      });
+    return ack;
+  };
   // AFD-287: a step's new input from what reaches it: flow inputs, earlier steps' outputs, their
   // results and facts (as the @ list offers them; a result or fact becomes an output there too).
   const sources =
@@ -273,7 +278,7 @@ export function ContractEditor({ title, target, side, contract, withFrom, hint }
                     from={withFrom && field?.from ? fromWords(field.from) : undefined}
                     origin={comesFrom(origin, node?.id)}
                     onChange={(next, rename) => {
-                      void set(name, next, rename).then((a) => {
+                      void set(name, next, rename, field ?? { type: 'any' }).then((a) => {
                         if (a.ok && rename) setOpen(rename);
                       });
                     }}

@@ -8,6 +8,7 @@ import type { FlowNode } from '../../core/flow/types';
 import { run } from '../actions';
 import { Fold } from '../panels/Fold';
 import { Implementation } from '../properties/Implementation';
+import { TypedPart } from '../typed';
 import { useDetailsReadOnly } from './readOnly';
 
 export function UndoFold({ node, model }: { node: FlowNode; model: FlowModel }) {
@@ -46,7 +47,9 @@ export function UndoFold({ node, model }: { node: FlowNode; model: FlowModel }) 
         </p>
         {draft ? (
           <div className="afd-undo-editor" data-undo-editor>
-            <Implementation node={asStep} model={model} draft={draft} setDraft={setDraft} />
+            <TypedPart name="">
+              <Implementation node={asStep} model={model} draft={draft} setDraft={setDraft} />
+            </TypedPart>
             <div className="afd-undo-actions">
               <button type="button" disabled={!draft.ref.trim()} onClick={() => void save()}>
                 Save Undo

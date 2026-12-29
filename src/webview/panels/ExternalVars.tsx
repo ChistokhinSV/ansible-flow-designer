@@ -1,7 +1,6 @@
 // AFD-443: the variables a flow says are set outside it (flow.external_vars): the inventory, extra
 // vars, a credential. Until now only the unknown-variable fix or a text editor wrote them. A name
 // here is known to every step, so reading it raises no unknown-variable problem.
-import { useState } from 'react';
 import { run } from '../actions';
 import { TypedNote, useTyped } from '../typed';
 import { Fold } from './Fold';
@@ -10,8 +9,11 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function ExternalVars({ vars }: { vars: Record<string, string> | undefined }) {
   const names = Object.keys(vars ?? {});
-  const [name, setName] = useState('');
-  const [where, setWhere] = useState('');
+  // Kept until it is added: one typed here and not added was gone with the panel.
+  const nameBox = useTyped('New external variable', '');
+  const whereBox = useTyped('Where the new variable is set', '');
+  const name = nameBox.text;
+  const where = whereBox.text;
   const set = (patch: Record<string, string | null>) =>
     run({ kind: 'updateFlow', patch: { external_vars: patch } });
   const taken = names.includes(name.trim());
@@ -29,11 +31,11 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
     void set({ [n]: where.trim() || 'set at run time' }).then((ack) => {
       // AFD-505: refused: what was typed comes back, to be added again.
       if (ack.ok) return;
-      setName((now) => now || name);
-      setWhere((now) => now || where);
+      nameBox.restore(name);
+      whereBox.restore(where);
     });
-    setName('');
-    setWhere('');
+    nameBox.revert();
+    whereBox.revert();
   };
   return (
     <Fold
@@ -67,7 +69,7 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
             aria-label="New external variable"
             placeholder="variable_name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => nameBox.change(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') add();
             }}
@@ -77,7 +79,7 @@ export function ExternalVars({ vars }: { vars: Record<string, string> | undefine
             aria-label="Where it is set"
             placeholder="where it is set, e.g. group_vars/all"
             value={where}
-            onChange={(e) => setWhere(e.target.value)}
+            onChange={(e) => whereBox.change(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') add();
             }}

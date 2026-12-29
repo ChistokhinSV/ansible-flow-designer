@@ -21,7 +21,8 @@ A field keeps what you typed until the flow holds it. Two notes say when it does
 - **"Not saved: …"**: the save was refused, or the server did not answer. **Try Again** (or Enter)
   sends it again, **Drop Mine** goes back to the stored text. It is never sent again by itself. When
   another step is shown, a note over the canvas names the field: **Open** goes back to it, **Drop**
-  gives it up.
+  gives it up. A text the field cannot take, such as a condition written with `{{ }}`, stays there
+  the same way with the reason: until you correct it, the flow has the old value.
 - **"This field was changed elsewhere while you typed"**: another person, an agent or an undo changed
   the same field. Neither text is written over the other until you choose: **Save Mine** or
   **Take Theirs**.

@@ -40,11 +40,12 @@ export function TimingField({ node, flow, field, label, choices, problem, onComm
   const [asking, setAsking] = useState(false);
   // AFD-227: the draft, Enter, Escape and leaving, and the inputs picked with @, shared with the
   // expression fields.
-  const { draft, change, revert, commit, enter, addInput, note } = useCommitDraft(label, shown, {
+  const d = useCommitDraft(label, shown, {
     invalid: (text) => settingProblem(field, text),
     onCommit: (text, inputs) => onCommit(settingValue(field, text), inputs),
   });
-  const error = draft !== shown ? settingProblem(field, draft) : problem;
+  const { draft } = d;
+  const error = d.refused ? undefined : draft !== shown ? settingProblem(field, draft) : problem;
   const asked = askedInput(value, node);
   return (
     <div className="afd-field afd-timing-field" data-timing-field={field.key}>
@@ -53,14 +54,14 @@ export function TimingField({ node, flow, field, label, choices, problem, onComm
         id={id}
         label={label}
         value={draft}
-        onChange={change}
+        onChange={d.change}
         choices={choices}
-        onAddInput={addInput}
-        onEnter={enter}
-        onEscape={revert}
-        onLeave={commit}
+        onAddInput={d.addInput}
+        onEnter={d.enter}
+        onEscape={d.revert}
+        onLeave={d.commit}
       />
-      {note}
+      {d.note}
       {error ? (
         <div className="afd-field-error" id={`${id}-error`}>
           {error}

@@ -147,7 +147,17 @@ export type FlowCommand =
   | { kind: 'setDisabled'; ids: Ulid[]; disabled: boolean }
   /** AFD-235: the nodes leave their path, which closes behind them; they keep their wires to each other. */
   | { kind: 'detachNodes'; ids: Ulid[] }
-  | { kind: 'updateNode'; id: Ulid; patch: NodePatch }
+  | {
+      kind: 'updateNode';
+      id: Ulid;
+      patch: NodePatch;
+      /**
+       * The step's keywords and approval as the sender had them when it made the whole ones in
+       * `patch`: only what differs is written, on what the step has now. Two fields left one after
+       * the other, before the first came back, no longer write over each other.
+       */
+      was?: { keywords?: Record<string, unknown>; approval?: ApprovalFields };
+    }
   | { kind: 'deleteNode'; id: Ulid }
   /**
    * AFD-18: a selection (nodes and wires of one level) goes in one edit, so one undo restores it;
@@ -192,6 +202,11 @@ export type FlowCommand =
       field: ContractField | null;
       /** New name for the field (rename keeps the definition). */
       rename?: string;
+      /**
+       * The field as the sender had it: only what differs is written on the field as it is now,
+       * and one that is gone is refused, not made again. Left out for a new field.
+       */
+      was?: ContractField;
     }
   /**
    * AFD-287: a fact an earlier step sets (set_fact) read by `reader`: an output of that name on
@@ -1401,12 +1416,48 @@ function renameKey(tx: YamlTransaction, id: Ulid, newKey: string): void {
   ]);
 }
 
+type Fields = Record<string, unknown>;
+const isMap = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** `next`, which was made from `was`, as a change of what is there `now`. */
+function rebased(was: Fields, next: Fields, now: Fields): Fields {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // The usual case, in the order it was given.
+  if (same(was, now)) return next;
+  const out = { ...now };
+  for (const k of new Set([...Object.keys(was), ...Object.keys(next)])) {
+    const [a, b, c] = [was[k], next[k], now[k]];
+    if (same(a, b)) continue;
+    // A map's own keys too: another variable of `vars` stays, also when the last one shown went.
+    const inner = isMap(a ?? {}) && isMap(b ?? {}) && isMap(c);
+    const v = inner ? rebased((a ?? {}) as Fields, (b ?? {}) as Fields, c) : b;
+    if (v === undefined || (inner && Object.keys(v as Fields).length === 0)) delete out[k];
+    else out[k] = v;
+  }
+  return out;
+}
+
 function updateNode(
   tx: YamlTransaction,
   cmd: Extract<FlowCommand, { kind: 'updateNode' }>,
   notes: string[],
 ): void {
-  const { patch } = cmd;
+  let { patch } = cmd;
+  if (cmd.was) {
+    const now = nodeAt(state(tx), cmd.id).node;
+    const on = (next: Fields | null, was?: object, stored?: object) =>
+      rebased({ ...was }, next ?? {}, { ...stored });
+    const { keywords, approval } = patch;
+    patch = {
+      ...patch,
+      ...(keywords !== undefined
+        ? { keywords: on(keywords, cmd.was.keywords, now.impl?.keywords) }
+        : {}),
+      ...(approval !== undefined
+        ? { approval: on({ ...approval }, cmd.was.approval, now.approval) as ApprovalFields }
+        : {}),
+    };
+  }
   if (patch.key !== undefined) renameKey(tx, cmd.id, patch.key);
   const { path } = nodeAt(state(tx), cmd.id);
   if (patch.title !== undefined && patch.title.trim() === '') {
@@ -2182,6 +2233,11 @@ function setContractField(
   const bad = varNameProblem(name);
   if (bad) throw new CommandError('bad-name', bad);
   const exists = current !== undefined && cmd.name in current;
+  if (cmd.was && cmd.field && !exists)
+    throw new CommandError(
+      'no-field',
+      `The ${cmd.side === 'inputs' ? 'input' : 'output'} ${cmd.name} is no longer there: it was renamed or removed`,
+    );
   if (cmd.field === null || (cmd.rename && cmd.rename !== cmd.name)) {
     if (exists) {
       if (Object.keys(current ?? {}).length === 1) setField(tx, base, cmd.side, null, order);
@@ -2192,7 +2248,17 @@ function setContractField(
   if (cmd.rename && cmd.rename !== cmd.name && current && cmd.rename in current) {
     throw new CommandError('duplicate-name', `"${cmd.rename}" already exists`);
   }
-  const value = contract(cmd.field);
+  const value = contract(
+    cmd.was
+      ? (rebased(
+          { ...cmd.was },
+          { ...cmd.field },
+          {
+            ...(current?.[cmd.name] ?? { type: 'any' }),
+          },
+        ) as unknown as ContractField)
+      : cmd.field,
+  );
   // A renamed node output: downstream inputs read it as `<key>.<name>`.
   if (cmd.target !== 'flow' && cmd.side === 'outputs' && cmd.rename && cmd.rename !== cmd.name) {
     const rewrites = outputRefRewrites(state(tx), cmd.target, cmd.name, name);

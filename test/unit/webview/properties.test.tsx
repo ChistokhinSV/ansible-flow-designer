@@ -83,7 +83,11 @@ const catalog = (r: CatalogRequest): unknown => {
 const commands = () =>
   posted
     .filter((m) => (m as { type: string }).type === 'command')
-    .map((m) => (m as { command: FlowCommand }).command);
+    // What whole keywords were made from goes along; unsavedTyping.test.tsx looks at it.
+    .map((m) => {
+      const { was: _was, ...command } = (m as { command: FlowCommand & { was?: unknown } }).command;
+      return command as FlowCommand;
+    });
 
 beforeEach(() => {
   posted.length = 0;
@@ -603,7 +607,9 @@ describe('Details: Execution (AFD-26)', () => {
     const box = screen.getByLabelText(/Other keywords/) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'tags: [x]' } });
     fireEvent.blur(box);
-    expect(screen.getByText('tags is modelled by the flow: use settings.tags')).toBeTruthy();
+    expect(
+      screen.getByText(/^Not saved: tags is modelled by the flow: use settings.tags/),
+    ).toBeTruthy();
     expect(commands()).toEqual([]);
     fireEvent.change(box, {
       target: { value: 'when: ansible_network_os == "ios"\nrun_once: true' },

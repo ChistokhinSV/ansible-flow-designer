@@ -131,7 +131,7 @@ export function GeneralSection({
   context?: boolean;
   problems?: readonly NodeProblem[];
 }) {
-  const patch = (p: Record<string, unknown>) => void updatePatch(node.id, p);
+  const patch = (p: Record<string, unknown>) => void updatePatch(node, p);
   const designable = node.type !== 'start' && node.type !== 'end';
   return (
     <div className="afd-details-page">
@@ -292,8 +292,18 @@ function LastRun({ id }: { id: string }) {
   );
 }
 
-export function updatePatch(id: string, p: Record<string, unknown>) {
-  return run({ kind: 'updateNode', id, patch: p });
+/**
+ * Keywords and approval fields go as a whole: with what this step had when they were made, so a
+ * field beside them that was left a moment before, and is not back yet, is not written over.
+ */
+export function updatePatch(node: FlowNode, p: Record<string, unknown>) {
+  const { impl, approval } = node;
+  return run({
+    kind: 'updateNode',
+    id: node.id,
+    patch: p,
+    ...('keywords' in p || 'approval' in p ? { was: { keywords: impl?.keywords, approval } } : {}),
+  });
 }
 
 /** What a format 2 tested record says (AFD-50). */
@@ -914,7 +924,7 @@ export function ExecutionSection({
   problems?: readonly NodeProblem[];
 }) {
   const set = (key: SettingKey, value: unknown) =>
-    void updatePatch(node.id, { settings: { [key]: value } });
+    void updatePatch(node, { settings: { [key]: value } });
   const settings = node.settings ?? {};
   const format = useUi((s) => (s.snapshot?.doc ? formatOf(s.snapshot.doc) : 1));
   // AFD-71: task keywords go on the task a binding generates.
@@ -935,7 +945,7 @@ export function ExecutionSection({
   const extras = (g: SettingGroup): g is KeywordGroup =>
     takesKeywords && (g === 'Targeting' || g === 'Privilege');
   const saveKeywords = (next: Record<string, unknown>) =>
-    void updatePatch(node.id, { keywords: Object.keys(next).length ? next : null });
+    void updatePatch(node, { keywords: Object.keys(next).length ? next : null });
   const groups = SETTING_GROUPS.filter((g) => fields(g).length > 0 || extras(g));
   const setIn = (group: SettingGroup) =>
     fields(group).filter((s) => settings[s.key] !== undefined).length +
@@ -1036,7 +1046,7 @@ export function ExecutionSection({
                       choices={timingRefs}
                       problem={fieldProblem(problems, `settings.${s.key}`, node)}
                       onCommit={(v, inputs) =>
-                        void updatePatch(node.id, {
+                        void updatePatch(node, {
                           settings: { [s.key]: v },
                           ...(Object.keys(inputs).length ? { inputs } : {}),
                         })
@@ -1057,7 +1067,7 @@ export function ExecutionSection({
                       problem={fieldProblem(problems, `settings.${s.key}`, node)}
                       validate={(v) => settingProblem(s, v, node.type !== 'approval')}
                       onCommit={(v, inputs) =>
-                        void updatePatch(node.id, {
+                        void updatePatch(node, {
                           settings: { [s.key]: settingValue(s, v) },
                           ...(Object.keys(inputs).length ? { inputs } : {}),
                         })
@@ -1088,7 +1098,7 @@ export function ExecutionSection({
                 {...(format >= 2
                   ? {
                       moveBecomeUser: (user: string, rest: Record<string, unknown>) =>
-                        void updatePatch(node.id, {
+                        void updatePatch(node, {
                           settings: { become_user: user },
                           keywords: Object.keys(rest).length ? rest : null,
                         }),
@@ -1194,7 +1204,7 @@ function WhenLoopFor({ node }: { node: FlowNode }) {
       blocked={keywordsBlocked(node.impl)}
       choices={choices}
       onChange={(keywords, inputs) =>
-        void updatePatch(node.id, {
+        void updatePatch(node, {
           keywords: Object.keys(keywords).length ? keywords : null,
           ...(Object.keys(inputs).length ? { inputs } : {}),
         })
@@ -1296,7 +1306,7 @@ function TaskKeywords({ node }: { node: FlowNode }) {
                 );
                 // The fields' keywords stay; one typed here too is the box's (the newer).
                 const all = { ...fielded, ...((v as Record<string, unknown> | null) ?? {}) };
-                void updatePatch(node.id, {
+                void updatePatch(node, {
                   keywords: Object.keys(all).length ? all : null,
                   ...(Object.keys(inputs).length ? { inputs } : {}),
                 });
@@ -1320,7 +1330,7 @@ export function BehaviorSection({
   /** Opened from a link to the execution settings: scrolled there. */
   at?: 'execution';
 }) {
-  const patch = (p: Record<string, unknown>) => void updatePatch(node.id, p);
+  const patch = (p: Record<string, unknown>) => void updatePatch(node, p);
   const designable = node.type !== 'start' && node.type !== 'end';
   const handled = node.type === 'task' || node.type === 'subflow';
   useEffect(() => {
