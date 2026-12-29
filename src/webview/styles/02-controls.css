@@ -191,6 +191,7 @@ textarea {
 }
 
 .afd-code {
+  overflow-wrap: anywhere;
   font-family: var(--afd-mono);
   font-size: var(--afd-fs-12);
   background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.12));
