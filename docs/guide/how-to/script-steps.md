@@ -118,6 +118,9 @@ printf '{"serial_number": "%s-0001", "uptime": %d}\n' "$device" 3600
   fails. Write it to a file with `ansible.builtin.copy` (`content:`), or give it to the command as
   `stdin:`.
 - **`AFD_INPUT`** starts with the JSON itself, so `json.loads` and `jq` read it as it is.
+- **Standard input** on the controller need not be read: a script that takes `AFD_INPUT`, or no input
+  at all, simply ends. The inputs are on no command line there. On the targets Ansible passes
+  `AFD_INPUT` in a command line on the device, which its other users can see while the script runs.
 - **Print only the JSON** on standard output; write messages to standard error. Over SSH, a step with
   outputs or a timeout that runs on the targets asks for no terminal: a terminal mixes the two, and a
   script on one goes on after the timeout. The script
