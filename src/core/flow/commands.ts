@@ -18,7 +18,7 @@ import type { Path, YamlFile } from '../yaml/parse';
 import { Literal, type YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { annotationValue, nextAnnotationKey, TIE_OFFSET } from './annotations';
-import { levelTaken, openOnPurpose, portKey, untakenFailPorts } from './bubbling';
+import { hasPort, levelTaken, openOnPurpose, portKey, untakenFailPorts } from './bubbling';
 import { inheritedSettings, parseClip } from './clipboard';
 import { stableId } from './completeIds';
 import { enclosing, liftOf, readerLevel, resolveFrom } from './dataRefs';
@@ -2656,21 +2656,55 @@ function extractSubflow(
   // AFD-181: normal hosts that leave for another place than the rest get a named exit, after the
   // step and port they leave by; failures still share their port.
   const exitFor = new Map<Ulid, string>();
+  const named = (from: PortRef, where: string) => {
+    const key = st.model.nodes.get(from.node)?.node.key ?? 'step';
+    const base = `${key.replaceAll('-', '_')}_${from.port}`;
+    const first = isExitName(base) ? base : `exit_${base}`;
+    let port = first;
+    for (let i = 2; dest.has(port) && dest.get(port) !== where; i++) port = `${first}_${i}`;
+    return port;
+  };
   for (const e of outgoing) {
     const where = `node:${portKey(e.to.node, e.to.port)}`;
     let port = exitPort(e.from.port);
     const had = dest.get(port);
-    if (had !== undefined && had !== where && !isFailPort(port)) {
-      const key = st.model.nodes.get(e.from.node)?.node.key ?? 'step';
-      const base = `${key.replaceAll('-', '_')}_${e.from.port}`;
-      port = isExitName(base) ? base : `exit_${base}`;
-      for (let i = 2; dest.has(port) && dest.get(port) !== where; i++) port = `${base}_${i}`;
-    }
+    if (had !== undefined && had !== where && !isFailPort(port)) port = named(e.from, where);
     claim(port, where, `${title(e.from.node)}.${e.from.port}`);
     exitFor.set(e.id, port);
   }
   for (const x of enclosing)
     claim(exitPort(x.ref.port), `leave:${x.leaves}`, `${title(x.ref.node)}.${x.ref.port}`);
+
+  // CR-D6: hosts of a fail port nothing takes leave by the subflow's port of that name, and would
+  // follow the wire of another step's there. That wire gets an exit of its own; they end as before.
+  const usedHere = levelTaken(level.edges, parent);
+  const renamed = new Map<string, string>();
+  for (const port of [...dest.keys()].filter(isFailPort)) {
+    const where = dest.get(port) as string;
+    const open = entries.some(
+      ({ node }) =>
+        !node.disabled &&
+        (untakenFailPorts(node, usedHere).includes(port) ||
+          // Without the port shown, a lost host leaves by the one around it all the same.
+          (port === 'unreachable' &&
+            (node.type === 'task' || node.type === 'subflow') &&
+            !hasPort(node, port))),
+    );
+    if (!open || (where === `leave:${port}` && hasPort(parent, port))) continue;
+    const first = [...outgoing.map((e) => e.from), ...enclosing.map((x) => x.ref)].find(
+      (from) => exitPort(from.port) === port,
+    );
+    if (!first) continue;
+    const own = named(first, where);
+    renamed.set(port, own);
+    dest.delete(port);
+    dest.set(own, where);
+    for (const e of outgoing) if (exitFor.get(e.id) === port) exitFor.set(e.id, own);
+    say.push(
+      `${title(first.node)} leaves the new subflow by ${own}: by ${port}, hosts of the steps with nothing on it would go the same way`,
+    );
+  }
+  const exitOf = (port: string) => renamed.get(exitPort(port)) ?? exitPort(port);
 
   // A handler hears the steps of its own level only.
   for (const n of level.nodes)
@@ -2718,7 +2752,6 @@ function extractSubflow(
 
   // Fail ports nothing takes keep leaving the same way: through the new subflow's port.
   const exits = new Set([...dest.keys()]);
-  const usedHere = levelTaken(level.edges, parent);
   const decided = openOnPurpose(st.doc);
   for (const e of entries)
     for (const port of untakenFailPorts(e.node, usedHere))
@@ -2740,7 +2773,7 @@ function extractSubflow(
   };
   for (const e of outgoing)
     addExit(exitFor.get(e.id) ?? exitPort(e.from.port), { node: e.from.node, port: e.from.port });
-  for (const x of enclosing) addExit(exitPort(x.ref.port), x.ref);
+  for (const x of enclosing) addExit(exitOf(x.ref.port), x.ref);
 
   const item: Record<string, YamlValue> = { id, key, type: 'subflow', title: cmd.title };
   // As far along as its least advanced work step; "specified" needs a contract of its own. Format 2
@@ -2845,7 +2878,7 @@ function extractSubflow(
         Object.entries(boundary.outputs ?? {}).map(([port, refs]) => {
           const kept = (refs ?? []).filter((r) => !picked.has(r.node));
           const moved = (refs ?? []).filter((r) => picked.has(r.node));
-          const through = [...new Set(moved.map((r) => exitPort(r.port)))].map((p) => ({
+          const through = [...new Set(moved.map((r) => exitOf(r.port)))].map((p) => ({
             node: id,
             port: p,
           }));
@@ -2868,6 +2901,14 @@ function extractSubflow(
   // Nodes shown at auto positions are written too: once the level has a stored position, the
   // others would otherwise be stacked below it (ADR-0002).
   setPositions(tx, { ...cmd.freeze, ...(cmd.position ? { [id]: cmd.position } : {}) });
+  // The subflow's port is open only by those: left open on purpose, it is so with their reasons.
+  for (const port of renamed.keys()) {
+    const by = entries.filter((e) => untakenFailPorts(e.node, usedHere).includes(port));
+    const taken = by.map((e) => portAccepted(st.doc, e.node.id, port));
+    if (!by.length || taken.some((a) => !a)) continue;
+    const reason = [...new Set(taken.flatMap((a) => a?.reason ?? []))].join('; ');
+    addDecision(tx, decisionItem(st.doc, 'port', port, id, reason, taken[0]?.by));
+  }
   return { id, rewritten: [...new Set(rewrites.map((r) => r.node))] };
 }
 
