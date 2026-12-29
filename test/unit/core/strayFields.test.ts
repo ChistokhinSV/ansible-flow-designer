@@ -16,7 +16,9 @@ const REPO = resolve(__dirname, '../../..');
 
 function strayIn(type: FlowNode['type'], settings: Record<string, unknown>) {
   const doc = parse(readExample('os-upgrade.flow.yaml')) as FlowDocument;
-  const node = doc.nodes.find((n) => n.type === type) as FlowNode;
+  const node = doc.nodes.find(
+    (n) => n.type === type && (type !== 'subflow' || n.subflow?.nodes?.length),
+  ) as FlowNode;
   node.settings = { ...node.settings, ...settings } as FlowNode['settings'];
   return validateFlow(doc)
     .findings.filter((f) => f.code === 'setting-ignored')
@@ -56,6 +58,22 @@ describe('fields of settings nothing reads', () => {
     expect(strayIn('subflow', { run_once: true })[0]?.[2]).toContain(
       'impl.keywords.run_once of the steps',
     );
+  });
+
+  it('a limit of a step does nothing on a subflow, and that is said (R4T2-4)', () => {
+    for (const settings of [
+      { max_fail_percentage: 0 },
+      { rolling: 1, max_fail_percentage: 0 },
+      { timeout: '5m' },
+      { retries: 3 },
+    ]) {
+      const found = strayIn('subflow', settings);
+      expect(found.map((f) => f.slice(0, 2))).toEqual([['warning', Object.keys(settings).at(-1)]]);
+      expect(found[0]?.[2]).toMatch(/does nothing on a subflow\. Set it on the steps inside/);
+      expect(/take rolling out/.test(found[0]?.[2] as string)).toBe('rolling' in settings);
+    }
+    expect(strayIn('subflow', { rolling: 1, become: true, tags: ['x'] })).toEqual([]);
+    expect(strayIn('task', { max_fail_percentage: 0, serial: 1 })).toEqual([]);
   });
 
   it('a name nobody knows is a warning, also one every object has', () => {

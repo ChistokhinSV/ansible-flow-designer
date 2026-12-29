@@ -967,11 +967,24 @@ const CONTRACT_FIELDS: readonly string[] = [
   'secret',
 ];
 
+/** The settings only a step's own play or task reads. `serial` is not said: see rolling.ts. */
+const OF_STEPS = /^(max_fail_percentage|timeout|retries|delay|until)$/;
+
 /** AFD-517: fields of settings nothing reads. A keyword in the wrong place is an error. */
 function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): void {
   const { settings } = node;
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
   for (const key of Object.keys(settings)) {
+    // R4T2-4: a subflow is no step of its own: a limit written on it held nothing back, unsaid.
+    if (OF_STEPS.test(key) && node.subflow?.nodes?.length)
+      add({
+        code: 'setting-ignored',
+        severity: 'warning',
+        message: `${label(node)}: settings.${key} does nothing on a subflow. Set it on the steps inside${settings.rolling !== undefined && key.startsWith('max') ? ', and take rolling out: a rolling subflow starts its next batch whatever failed' : ''}`,
+        path: [...path, 'settings', key],
+        node: node.id,
+        subject: key,
+      });
     if (SETTINGS.includes(key)) continue;
     const place = strayPlace(key);
     const where =
