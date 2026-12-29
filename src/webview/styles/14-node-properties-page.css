@@ -7,14 +7,14 @@
 }
 
 .afd-details-head {
-  padding: 10px 12px 4px;
+  padding: var(--afd-space-4) var(--afd-space-4) var(--afd-space-3);
 }
 
 /* The node's name on its own line (it may wrap), then its type and the actions. */
 .afd-details-name {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: var(--afd-space-3);
   min-width: 0;
 }
 
@@ -33,16 +33,18 @@
 
 .afd-details-bar {
   display: flex;
+  /* The narrowest panel: the buttons go under a long type, not over it. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--afd-space-3);
   margin-top: 4px;
 }
 
 .afd-details-actions {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: var(--afd-space-2);
 }
 
 /* The staged binding: always in view, whatever the tab. */
@@ -52,8 +54,8 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: var(--afd-space-3);
+  padding: var(--afd-space-3) 12px;
   background: var(--vscode-inputValidation-warningBackground, var(--afd-panel));
   border-block: 1px solid var(--vscode-inputValidation-warningBorder, var(--afd-border));
 }
@@ -68,7 +70,18 @@
 }
 
 .afd-details-page {
-  padding: 10px 12px;
+  padding: var(--afd-space-4);
+}
+
+/* A page in a page (How it runs): its folds on the page's own edges, as rows of one list. */
+.afd-details-page .afd-details-page {
+  padding: 0;
+}
+
+.afd-details-page .afd-details-page > .afd-section {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
 }
 
 /* The multi-select hint under a step's Details (AFD-96, round 3: R13). */
@@ -177,11 +190,11 @@
 /* AFS-188: a read-only step that is not bound yet says so. */
 .afd-impl-none {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--afd-space-4);
 }
 
 .afd-impl > section {
-  padding: 10px 12px;
+  padding: var(--afd-space-4);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -212,6 +225,19 @@
   }
 }
 
+/* The button that puts an input into a field stands in the field, at its right edge. */
+.afd-chipfield-at.icon {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  height: 22px;
+  padding: 0 6px;
+}
+
+.afd-chipfield > .afd-chipfield-input {
+  padding-right: 28px;
+}
+
 .afd-kind {
   display: flex;
 }
@@ -224,7 +250,7 @@
 .afd-script-path {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--afd-space-3);
   min-width: 0;
 }
 
@@ -297,7 +323,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }
 
 .afd-result {
@@ -407,7 +433,7 @@
   width: 100%;
   border-collapse: collapse;
   font-size: var(--afd-fs-12);
-  margin-top: 6px;
+  margin-top: var(--afd-space-3);
 }
 
 .afd-params th,
@@ -442,10 +468,6 @@
 .afd-plays {
   margin: 4px 0;
   padding-left: 18px;
-}
-
-.afd-configure .afd-field {
-  margin-bottom: 10px;
 }
 
 .afd-help {
@@ -758,9 +780,13 @@
   gap: 4px;
 }
 
+.afd-list-row > .afd-input {
+  min-width: 0;
+}
+
 .afd-list-row {
   display: flex;
-  gap: 4px;
+  gap: var(--afd-space-3);
   align-items: flex-start;
 }
 
@@ -818,10 +844,10 @@
 .afd-node-problems {
   list-style: none;
   margin: 0;
-  padding: 4px 12px 6px;
+  padding: 0 12px var(--afd-space-3);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--afd-space-2);
 }
 
 .afd-node-problems .codicon-error {
@@ -1020,7 +1046,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 4px 6px;
+  gap: var(--afd-space-2) var(--afd-space-3);
 }
 .afd-keyword-pair > :first-child,
 .afd-keyword-pair > .afd-field {
@@ -1032,16 +1058,16 @@
 .afd-undo-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
+  gap: var(--afd-space-3);
+  margin-top: var(--afd-space-3);
 }
 
 /* The common task keywords, one click each (AFD-103, round 3: R3). */
 .afd-keyword-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 2px 0 4px;
+  gap: var(--afd-space-2) var(--afd-space-3);
+  margin: 0 0 var(--afd-space-3);
   padding: 0;
   border: 0;
   min-width: 0;
@@ -1055,13 +1081,13 @@
 /* A Timing field given at run time (AFD-112, round 4: Q4): its note, link and the ask form. */
 .afd-timing-asked,
 .afd-timing-ask {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: var(--afd-fs-11);
 }
 
 .afd-timing-askform {
   margin: 4px 0 0;
-  padding: 6px 8px;
+  padding: var(--afd-space-3);
   border: 1px solid var(--afd-border);
   border-radius: 2px;
   min-width: 0;
@@ -1073,7 +1099,7 @@
 
 .afd-timing-askform-buttons {
   display: flex;
-  gap: 6px;
+  gap: var(--afd-space-3);
   flex-wrap: wrap;
 }
 
@@ -1116,7 +1142,7 @@
 .afd-more-menu button {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   padding: 4px 10px;
   border: none;
   background: none;
@@ -1140,7 +1166,8 @@
 /* AFD-297: a step's problems as one line that opens to the list. */
 .afd-node-problems-box > summary {
   cursor: pointer;
-  padding: 4px 12px;
+  padding: 0 12px;
+  margin-bottom: var(--afd-space-3);
   font-size: var(--afd-fs-12);
   list-style-position: inside;
 }
@@ -1153,16 +1180,11 @@
   color: var(--afd-unreachable);
 }
 
-/* AFD-297: the Behavior tab's parts. */
-.afd-details-page > .afd-section + .afd-section {
-  margin-top: 12px;
-}
-
 /* AFD-297: a checkbox with its help under it. */
 .afd-details-page .afd-field.afd-check {
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--afd-space-2);
 }
 
 /* AFD-340: in a tooltip, a long list of definitions scrolls instead of growing the tip. */
@@ -1189,5 +1211,5 @@
 .afd-stop-ask-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }

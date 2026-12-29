@@ -35,8 +35,8 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  margin: 6px 0;
+  gap: var(--afd-space-3);
+  margin: var(--afd-space-3) 0;
 }
 
 .afd-scenario-list {
@@ -47,8 +47,8 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
 
 .afd-scenario {
   border-left: 3px solid var(--afd-border);
-  padding: 4px 0 4px 8px;
-  margin: 6px 0;
+  padding: var(--afd-space-2) 0 var(--afd-space-2) var(--afd-space-3);
+  margin: var(--afd-space-4) 0;
 }
 
 .afd-scenario.tone-ok {
@@ -68,14 +68,14 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
 }
 
 .afd-scenario p {
-  margin: 2px 0;
+  margin: var(--afd-space-2) 0;
 }
 
 .afd-scenario-verdict {
   text-transform: uppercase;
   font-size: 0.85em;
   letter-spacing: 0.04em;
-  margin-right: 6px;
+  margin-right: var(--afd-space-3);
 }
 
 .afd-scenario.tone-ok .afd-scenario-verdict {
@@ -93,19 +93,19 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
 }
 
 .afd-scenario-misses {
-  margin: 2px 0;
+  margin: var(--afd-space-2) 0;
   padding-left: 16px;
 }
 
 .afd-scenario-editing {
   border: 1px solid var(--afd-accent);
   border-radius: 4px;
-  padding: 6px 8px;
+  padding: var(--afd-space-3);
 }
 
 .afd-inline-form {
   display: flex;
-  gap: 4px;
+  gap: var(--afd-space-3);
 }
 
 .afd-inline-form .afd-input {
@@ -122,7 +122,7 @@ button.afd-chip.afd-scenario-chip:hover:not(:disabled) {
 }
 
 .afd-subtitle {
-  margin: 10px 0 2px;
+  margin: var(--afd-space-4) 0 var(--afd-space-2);
 }
 
 .afd-tab-close {

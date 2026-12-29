@@ -30,7 +30,7 @@
 .afd-readiness li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   font-size: var(--afd-fs-12);
   margin-bottom: 4px;
 }
@@ -78,7 +78,7 @@
 .afd-readiness-link {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   width: 100%;
   padding: 1px 2px;
   border: 0;

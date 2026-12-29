@@ -11,9 +11,9 @@ import { useUi } from '../store';
 /** A value as a line can show it: words as they are, anything else as short JSON. */
 function shown(v: unknown): string {
   if (v === undefined) return '(none)';
-  if (typeof v === 'string') return v.length > 80 ? `${v.slice(0, 77)}…` : v;
+  if (typeof v === 'string') return v.length > 400 ? `${v.slice(0, 399)}…` : v;
   const text = JSON.stringify(v);
-  return text.length > 80 ? `${text.slice(0, 77)}…` : text;
+  return text.length > 400 ? `${text.slice(0, 399)}…` : text;
 }
 
 function Choice({

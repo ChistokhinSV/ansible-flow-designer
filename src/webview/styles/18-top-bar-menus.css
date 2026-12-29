@@ -1,9 +1,13 @@
 /* ---------- top bar dropdowns, split button, shortcuts sheet (AFD-18) ---------- */
 
+.afd-topbar button {
+  white-space: nowrap;
+}
+
 .afd-lens-pick {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--afd-space-2);
 }
 
 .afd-lens-pick button.afd-lens-on {
