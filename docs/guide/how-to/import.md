@@ -17,8 +17,8 @@ folder in the Explorer.
 - **A folder** lists the playbooks it finds. Those no other playbook imports (like `site.yml`)
   are selected; each one you keep becomes its own flow, with a key from its file name.
 
-The first flow opens in the designer. **Show notes** lists what did not map one to one. The flow
-stores no positions, as a new flow does: the canvas lays every level out, and _Tidy Up_ keeps a
+The first flow opens in the designer. **Show notes** lists what did not map one to one, in the
+_Ansible Flow_ output. The flow stores no positions, as a new flow does: the canvas lays every level out, and _Tidy Up_ keeps a
 layout.
 
 The result is a faithful copy: one step per task, in the playbook's order. Running the flow does

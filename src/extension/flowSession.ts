@@ -79,7 +79,7 @@ import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
 import { webviewHtml } from './html';
 import { workspaceSource } from './import/common';
-import { logChannel } from './log';
+import { logChannel, tellNotes } from './log';
 import { openRoleOfStep, roleFolderOf } from './role/roleDocs';
 import { checkLaunch, dropLaunch, planLaunch } from './run/launch';
 import { listRuns, loadRun } from './run/pastRuns';
@@ -1824,9 +1824,10 @@ export class FlowSession implements vscode.Disposable {
     });
     if (source.error !== undefined) return { ok: false, error: source.error };
     const outcome = await this.runCommand({ ...command, text: source.text });
-    if (outcome.ok && source.notes.length)
-      // Several sentences to act on: a notification stays, a message over the canvas goes in 4 s.
-      void vscode.window.showInformationMessage(source.notes.join(' '));
+    const n = source.notes.length;
+    // Several sentences to act on: a notification stays, a message over the canvas goes in 4 s.
+    if (outcome.ok && n)
+      void tellNotes(`Pasted, with ${n} note${n === 1 ? '' : 's'}`, source.notes);
     return outcome;
   }
 
