@@ -7,6 +7,8 @@ import {
   editInventory,
   type InventoryOp,
   inlineVars,
+  namesOf,
+  removalOf,
   removeVarInFile,
   setVarInFile,
   varNameProblem,
@@ -65,7 +67,7 @@ function did(op: InventoryChangeOp, extra = ''): string {
     case 'add_host':
       return `Added ${op.host} to ${op.group}.`;
     case 'remove_host':
-      return `Removed ${op.host} from ${op.group ?? 'every group'}.`;
+      return `Removed ${op.host} from ${op.group ?? 'every group'}.${extra}`;
     case 'rename_host':
       return `Renamed ${op.host} to ${op.to}.${extra}`;
     case 'move_host':
@@ -73,7 +75,7 @@ function did(op: InventoryChangeOp, extra = ''): string {
     case 'add_group':
       return `Added the group ${op.group}${op.parent ? ` under ${op.parent}` : ''}.`;
     case 'remove_group':
-      return `Deleted the group ${op.group}.`;
+      return `Deleted the group ${op.group}.${extra}`;
     case 'rename_group':
       return `Renamed the group ${op.group} to ${op.to}.${extra}`;
     case 'move_group':
@@ -240,8 +242,17 @@ function plan(
             r.choose,
           )
         : no(`${r.error}.`);
-    for (const f of r.files) put(f.path, f.text);
     let extra = '';
+    // Said, as the change itself does not show it: what left the inventory, and what moved up.
+    if ((op.op === 'remove_host' || op.op === 'remove_group') && op.group) {
+      const host = op.op === 'remove_host' ? op.host : undefined;
+      const { children, parents, gone } = removalOf(data.texts, { group: op.group, host });
+      if (children.length)
+        extra += ` Its child groups stay, ${parents.length ? `under ${parents.join(', ')}` : 'at the top level'}: ${namesOf(children)}.`;
+      if (gone.length)
+        extra += ` In no other group, so no longer in the inventory: ${namesOf(gone)}.`;
+    }
+    for (const f of r.files) put(f.path, f.text);
     if (op.op === 'rename_host' || op.op === 'rename_group') {
       const of = op.op === 'rename_host' ? 'host' : 'group';
       const from = op.op === 'rename_host' ? op.host : op.group;
