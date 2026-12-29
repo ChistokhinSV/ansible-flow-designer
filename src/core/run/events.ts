@@ -8,6 +8,7 @@ import { SECRET } from '../import/secrets';
 import { parseExact, shownNumbers } from './exactNumbers';
 import {
   answersFrom,
+  endsStep,
   isAside,
   isFrame,
   isGenerated,
@@ -607,7 +608,11 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       const w = worked(step, host);
       // Routed on, or passed by (a rolling subflow's step the host never arrived at). A group the
       // playbook of a step makes for itself is not the step's end.
-      if (routing(e) || (e.status === 'skipped' && /(^|\.)group_by$/.test(action))) w.done = true;
+      if (
+        (e.group && routes[e.group]) ||
+        (endsStep(task) && (e.group || (e.status === 'skipped' && /(^|\.)group_by$/.test(action))))
+      )
+        w.done = true;
       if (e.status === 'skipped' || e.group || e.added) continue;
       const own = task === playName || task.startsWith('[');
       if (e.status === 'ok') {
@@ -971,7 +976,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
       }
       steps[step] = [...groups.values()];
     }
-    return { ...(told ? { told: true as const } : {}), looks: true, steps };
+    return { ...(told ? { told: true as const } : {}), looks: true, ends: true, steps };
   };
   const summary = ({ partial = false }: { partial?: boolean } = {}): RunSummary => {
     // Copies: the summarizer goes on taking lines after a partial summary.

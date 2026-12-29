@@ -412,13 +412,15 @@ export function hostOutcomes(
           // R1T8-4: a run that ended by itself: the step it never got to, a rollback above all.
           (s.stoppedEarly && !options.stopped ? boundFor(host) : undefined);
         const step = stepOf(at);
+        const w = at && work.told ? work.of(at, host) : undefined;
         const where = !step
           ? undefined
           : steps.get(at as Ulid)?.node.type === 'approval'
             ? 'at'
             : options.stoppedAfter
               ? 'after'
-              : work.told && work.of(at as Ulid, host)?.cut
+              : // Its work done, it may still wait there for the others (max_fail_percentage).
+                w?.cut || (w?.ran && !left(at as Ulid, host))
                 ? 'in'
                 : 'before';
         out.set(host, {

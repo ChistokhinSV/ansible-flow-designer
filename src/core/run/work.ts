@@ -78,6 +78,8 @@ export interface RunWork {
   told?: true;
   /** AFD-509: the groups say `open`, `looked` and `acts`; a run kept from before does not. */
   looks?: true;
+  /** R5T5-1: `done` is said at a step's end only; a run kept from before may say it at its start. */
+  ends?: true;
   /** Per step; `''` holds the work no step can be named for. */
   steps: Record<Ulid, WorkGroup[]>;
 }
@@ -253,6 +255,15 @@ export const isGenerated = (task: string): boolean =>
   /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|the run goes on when |run the handlers it notified$|its failed hosts go on by their port$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
     task,
   );
+
+/**
+ * R5T5-1: those that put a host in a group before the step's work: it is not through the step by
+ * them, also where they were skipped. A host cut off in the work would else read as never touched.
+ */
+const STARTS =
+  /^\[[^\]]*\] (keep this batch from the work |count the hosts it starts on$|target is here$)/;
+/** A group_by of the generator that sends a host on, past the step's work. */
+export const endsStep = (task: string): boolean => isGenerated(task) && !STARTS.test(task);
 
 /** One step on one host, as the run shows it. */
 export interface HostWork {
@@ -482,9 +493,20 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     return leftBy(impl, reportedAt(id, host), !!g.trace);
   };
 
+  /**
+   * R5T5-1: a run kept from before `ends`: a host that nothing sent on from a step with a limit, or
+   * with a target nobody left, may have been cut off in it.
+   */
+  const early = (id: Ulid, host: string): boolean =>
+    !summary.work?.ends &&
+    ((nodeOf(id)?.settings?.max_fail_percentage !== undefined && !left(id, host)) ||
+      (targets.has(id) && !summary.nodes[id] && !summary.exits?.[id]));
+
   const recordedAt = (id: Ulid, host: string): HostWork | undefined => {
-    const g = recorded.get(id)?.get(host);
-    if (!g) return undefined;
+    const kept = recorded.get(id)?.get(host);
+    if (!kept) return undefined;
+    const g =
+      kept.done && early(id, host) ? { ...kept, done: undefined, cut: true as const } : kept;
     return {
       id,
       first: g.first,
