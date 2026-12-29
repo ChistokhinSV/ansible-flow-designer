@@ -19,6 +19,13 @@
 - **Rules a merge could break are conflicts too:** a step removed on one side and changed, wired
   or filled on the other; two wires on one output port (one per port is the flow's rule). Wires
   whose ends went with a removal go with them. A different format on each side is one conflict.
+- **Wires are compared on the merged levels** (`core/flow/mergeWires.ts`): a step in another subflow
+  is the same step, so each version's wires are first written as they run through the merged flow's
+  levels (out by the subflow's port, in at its first step), and then compared port by port. A wire
+  that would enter a new subflow at a second step is a conflict (`group:<id>`). As a last look, every
+  port is followed through all levels in the versions and the result: a wire a side added or
+  changed, or neither removed, that leads elsewhere is named in `unplaced`, and nothing saves it
+  unasked.
 - **Choices re-run the merge:** `mergeFlows(base, ours, theirs, choices)`; a conflict not chosen
   is ours. There is no partial merged state to keep in step; changing a choice back works.
 - **Written over ours's text** with byte-preserving edits (`core/flow/mergeText.ts`): steps, wires

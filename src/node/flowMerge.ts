@@ -57,7 +57,10 @@ export type Merged =
       kind: 'merged';
       text: string;
       merge: FlowMerge;
-      /** Errors in the merged flow that neither side had: a person looks before it is taken. */
+      /**
+       * Errors in the merged flow that neither side had, and wires of a side that found no place in
+       * it: a person looks before it is taken.
+       */
       broken: string[];
       /** Comments of either side that found no place in it (what they stood at is gone). */
       lost: LostComment[];
@@ -87,7 +90,13 @@ export function mergeFlowTexts(
   ];
   if (ours === theirs || theirs === base || ours === base) {
     const [text, doc] = theirs === base ? [ours, o] : [theirs, t];
-    return { kind: 'merged', text, merge: { doc, conflicts: [] }, broken: [], lost: [] };
+    return {
+      kind: 'merged',
+      text,
+      merge: { doc, conflicts: [], unplaced: [] },
+      broken: [],
+      lost: [],
+    };
   }
   const merge = mergeFlows(b, o, t, choices);
   let text: string;
@@ -110,7 +119,7 @@ export function mergeFlowTexts(
     kind: 'merged',
     text,
     merge,
-    broken: [...new Set(broken)],
+    broken: [...new Set([...merge.unplaced, ...broken])],
     lost: lostComments(base, ours, theirs, text),
   };
 }
