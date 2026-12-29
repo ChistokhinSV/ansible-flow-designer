@@ -613,6 +613,66 @@ describe('AFD-493: parallel branches that reach different ends', () => {
     }
   });
 
+  describe('the hosts of a step on a target of its own (R5T5-4, R5T5-5)', () => {
+    // An imported playbook: certificates on every device, for the controller the run was started on.
+    const d = {
+      ...doc,
+      nodes: [
+        { id: 'start', key: 'start', type: 'start', title: 'Start' },
+        {
+          id: 'install',
+          key: 'install',
+          type: 'task',
+          title: 'Install',
+          settings: { inventory_target: 'all' },
+          impl: { kind: 'module', ref: 'ansible.builtin.copy', params: { dest: '/etc/app/cert' } },
+        },
+        { id: 'done', key: 'done', type: 'end', title: 'Done', outcome: 'success' },
+        { id: 'failed', key: 'failed', type: 'end', title: 'Failed', outcome: 'failed' },
+      ],
+      edges: [
+        wire('start', 'ok_hosts', 'install'),
+        wire('install', 'ok_hosts', 'done'),
+        wire('install', 'failed_hosts', 'failed'),
+      ],
+    } as unknown as FlowDocument;
+    const work = (hosts: string[]) => ({
+      told: true as const,
+      ends: true as const,
+      steps: { install: [{ hosts, first: 1, last: 1, did: true as const, trace: true as const }] },
+    });
+    const said = (s: RunSummary) => outcomeCountsText(outcomeCounts(d, hostOutcomes(d, s)));
+
+    it('they count at the good end of the run, not as unknown', () => {
+      const s = base({
+        hosts: ['localhost', ...all],
+        nodes: { install: { ok_hosts: ['localhost'] } },
+        changed: { install: all },
+        work: work(all),
+      });
+      expect(said(s)).toBe('4 hosts: 4 Done');
+      // One that did nothing in it is not known to be through.
+      expect(said({ ...s, work: work(['sw-01', 'sw-02']) })).toBe('4 hosts: 3 Done · 1 unknown');
+      expect(said({ ...s, unreachable: ['sw-03'] })).toBe('4 hosts: 3 Done · 1 unreachable');
+      // The run came to no good end: nothing to count them at.
+      const bad = { ...s, nodes: { install: { failed_hosts: ['localhost'] } } };
+      expect(said(bad)).not.toContain('Done');
+    });
+
+    it('a target nobody is named of has no empty list in the error', () => {
+      const s = base({
+        hosts: ['sw-01'],
+        nodes: { install: { failed_hosts: ['sw-01'] } },
+        outcome: { 'sw-01': 'Failed at Install' },
+        targetFailed: { install: [] },
+      });
+      expect(hostOutcomes(d, s)[0]?.error).toBe('It failed there');
+      expect(hostOutcomes(d, { ...s, targetFailed: { install: ['localhost'] } })[0]?.error).toBe(
+        'It failed on localhost',
+      );
+    });
+  });
+
   it('a failure that led to no end is counted as failed, not at the other branch’s end', () => {
     const open = flow({ edges: edges.filter((e) => e.id !== 'a.failed_hosts') } as never);
     const { text, host } = read(open, ran);
