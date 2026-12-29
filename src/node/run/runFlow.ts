@@ -477,7 +477,9 @@ async function runInCopy(
   try {
     if (early) throw new Error('stopped');
     execution = await execute(spec, env, () => stopped);
-  } catch {
+  } catch (e) {
+    // The reason is nowhere else: whoever starts the process may have said it only by throwing.
+    if (!early) why.take(e instanceof Error ? e.message : String(e));
     execution = { exit: Promise.resolve(undefined), terminate: () => undefined };
   }
   const stop = async () => {
@@ -550,7 +552,8 @@ async function runInCopy(
         : unread.length
           ? `Not started: ${unreadWords(unread)}`
           : rc === undefined
-            ? 'The run could not be started'
+            ? // With events it did start: its last line is no reason for that.
+              `The run could not be started${reason && !text ? `: ${reason}` : ''}`
             : text
               ? rc !== 0 && summary.hosts.length === 0
                 ? `Nothing ran: Ansible stopped before the first step (exit ${rc})${reason ? `: ${reason}` : ''}. ${vaultPassword === undefined ? '' : 'The vault password may be wrong: check it and run again. '}The output says why`
