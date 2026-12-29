@@ -61,6 +61,11 @@ export function MergeNote() {
       >
         Finish merge
       </button>
+      {merge.unfinished ? (
+        <p className="afd-merge-broken" role="alert">
+          The merge is not finished: {merge.unfinished}
+        </p>
+      ) : null}
       {open && merge.names ? (
         <p className="afd-merge-sides">
           {merge.mine

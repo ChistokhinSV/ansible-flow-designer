@@ -2048,8 +2048,12 @@ export class FlowSession implements vscode.Disposable {
   private async finishNow(): Promise<boolean> {
     const w = await this.sameMerge();
     if (!w) return false;
-    const stay = (why: string) => {
-      void vscode.window.showErrorMessage(`The merge is not finished: ${why}`);
+    // In the note, which goes with the merge: a message box stayed beside "is merged".
+    const stay = async (why: string) => {
+      this.broadcast({
+        type: 'mergeConflicts',
+        merge: { ...(await this.viewOf(w)), unfinished: why },
+      });
       return false;
     };
     if (!parseFlow(this.document.getText()).doc)

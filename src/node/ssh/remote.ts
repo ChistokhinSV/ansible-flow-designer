@@ -152,7 +152,7 @@ export async function fetchRunFile(
 /** Removes the run's folder on the host (its inputs are not kept there). */
 export async function removeRunDir(env: SshEnv, runDir: string): Promise<void> {
   const there = remotePaths(env, runDir).run;
-  if (there) await run(removeCommand(env, there), { timeoutMs: 30_000 });
+  if (there) await run(removeCommand(env, there, true), { timeoutMs: 30_000 });
 }
 
 /** Brings the catalog dumps the probe wrote on the host into the cache here. */

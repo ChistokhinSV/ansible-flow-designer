@@ -210,6 +210,9 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
 }
 
 /** Why a run that ended did not get to its end, though its exit code reads like an answer. */
+/** Ansible's last event is there. */
+const hasStats = (events: string) => /"event": ?"stats"/.test(events);
+
 function brokenOff(
   rc: number | undefined,
   events: string,
@@ -221,7 +224,10 @@ function brokenOff(
   if (stopped || rc === undefined || !events.trim()) return undefined;
   if (rc > 128 && rc !== 250)
     return `The run was ended from outside (exit ${rc}), and its step may be half done`;
-  if (/"event": ?"stats"/.test(events)) return undefined;
+  // Python's code for an output nobody takes any more: Ansible ends early, last event and all.
+  if (rc === 120)
+    return 'The connection to the run was lost, and it ended early there (exit 120): later steps may not have run';
+  if (hasStats(events)) return undefined;
   // Ansible's own error (exit 1 and such) has no last event either, and says itself what it is.
   if (rc === 0)
     return 'Ansible ended (exit 0), but the record of the steps is not complete: steps may be missing here';
@@ -241,6 +247,13 @@ function lostWords(env: Environment, dir: string | undefined, stopped: boolean):
     : '';
   return `${said}: the run may still go on on ${where}${look}`;
 }
+
+/** The links a run goes without, in one line: names can hold line breaks. */
+const leftWords = (left: string[]) =>
+  `Links that lead out of this folder, not there for this run: ${left.join(', ')}`.replace(
+    /\p{Cc}/gu,
+    '?',
+  );
 
 async function runInCopy(
   request: RunFlowRequest,
@@ -282,13 +295,16 @@ async function runInCopy(
   let remote = request.env.kind === 'ssh' ? request.env : undefined;
   let callbacks = request.callbacks;
   let beside: string | undefined;
+  let left: string[] = [];
+  const reads = { doc, playbook: request.playbook, inventory: request.inventory };
   if (remote) {
     // CR-C5: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
     const paths = { root: request.root, probe: request.probeDir };
     const { copyForRun } = await import('../ssh/hostCopy');
-    const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit);
+    const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit, reads);
     if ('error' in own) return fail(own.error);
     copy.release = own.release;
+    left = own.left;
     callbacks =
       callbacks &&
       inCopy(
@@ -309,8 +325,9 @@ async function runInCopy(
   }
   if (request.env.kind === 'container') {
     const { missingInMount } = await import('../ssh/hostCopy');
-    const gone = await missingInMount(request.env, request.root, !!request.commit);
-    if (gone) return fail(gone);
+    const links = await missingInMount(request.env, request.root, !!request.commit, reads);
+    if (links.error) return fail(links.error);
+    left = links.left;
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
   // ADR-0040: a debug run's failure filters go with every control written.
@@ -351,6 +368,7 @@ async function runInCopy(
       hasConfig: existsSync(join(request.root, 'ansible.cfg')),
       callbacks,
       wanted: WANTED_FILE,
+      ...(left.length ? { note: leftWords(left) } : {}),
       ...(request.recordInputs === false ? { recordInputs: false } : {}),
       ...(request.step
         ? {
@@ -561,7 +579,13 @@ async function runInCopy(
   let fate: Fate | undefined;
   const halted = await stopping;
   const own = rc;
-  if (!early && (stopped ? halted !== 0 : rc !== 0 && !/^12[567]$/.test(`${rc}`))) {
+  // R7D-2: 0 as well, when Ansible's last event is not here (VS Code says 0 of a killed shell).
+  let cut = rc !== 0;
+  if (!early && !stopped && !cut) {
+    await following?.stop();
+    cut = !hasStats(await readFile(eventsFile, 'utf8').catch(() => ''));
+  }
+  if (!early && (stopped ? halted !== 0 : cut && !/^12[567]$/.test(`${rc}`))) {
     const { settle } = await import('../ssh/hostCopy');
     fate = await settle(spec, {
       ...(remote ? { events: { env: remote, runDir, file: eventsFile } } : {}),
@@ -576,7 +600,8 @@ async function runInCopy(
   request.signal?.removeEventListener('abort', onAbort);
   clearInterval(ticker);
   if (lost) following?.end();
-  else await following?.stop();
+  // Read whole just now, when nothing was asked after it.
+  else if (cut || stopped) await following?.stop();
   await tail.stop();
   // A run that may still go on keeps its folder: it writes how it ends there.
   if (remote && !lost) await removeRunDir(remote, runDir);

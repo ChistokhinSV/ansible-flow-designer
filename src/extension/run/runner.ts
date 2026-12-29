@@ -7,6 +7,7 @@
 // AFD-271: what a run does once every question is answered (the run's folder, the process's
 // environment, following its events, redaction, keeping the result) is node/run/runFlow.ts, shared
 // with hosts that run flows without VS Code. This file asks the questions and supplies the terminal.
+
 import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { realInCheckLines } from '../../core/ai/runTools';
@@ -49,6 +50,7 @@ import { rootFromGenerated } from '../codegen';
 import { environmentFor, type ProbeManager } from '../env/environment';
 import { showEnvironmentError } from '../env/setupEnvironment';
 import { CANCELLED } from '../errors';
+import { askBeside } from './beside';
 import { collectInputs } from './inputs';
 import { auditHeader, prepareRun } from './prepare';
 import { pointSpecs, stepReported, stepStarted } from './stepRun';
@@ -544,17 +546,7 @@ async function prepareAndRun(
         };
       },
       // Nobody can answer for an agent: its run says so in its status.
-      ...(agent || deps.testMode
-        ? {}
-        : {
-            beside: async (words: string) => {
-              const go = 'Run Anyway';
-              const detail = 'Both would work on the same devices at the same time.';
-              return (
-                (await vscode.window.showWarningMessage(words, { modal: true, detail }, go)) === go
-              );
-            },
-          }),
+      ...(agent || deps.testMode ? {} : { beside: askBeside }),
       watchQuiet: designerOpen,
       quiet: () => {
         const show = 'Show Terminal';

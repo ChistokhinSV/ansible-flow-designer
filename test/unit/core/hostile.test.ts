@@ -405,8 +405,13 @@ describe('AFD-131: stopping a run, a scenario or a probe removes its container',
     expect(spec.args.at(-1)).toBe('afd-run-01abc');
     const stop = spec.stop?.args ?? [];
     expect(stop.slice(0, 5)).toEqual(['-d', 'Debian', '-e', 'sh', '-c']);
-    expect(stop.slice(-2)).toEqual(['afd-stop', '[a]fd-run-01abc']);
-    expect(stop.join(' ')).not.toContain('afd-run-01abc');
+    expect(stop.at(-2)).toBe('afd-stop');
+    // Its ansible-playbook too, which goes on when the shell with the name was killed.
+    const pattern = new RegExp(stop.at(-1) as string);
+    expect(pattern.test('sh -c x afd-run-01abc')).toBe(true);
+    const own = spec.args.join(' ').match(/@\S*vars\.json/)?.[0] as string;
+    expect(pattern.test(`ansible-playbook -e ${own}`)).toBe(true);
+    expect(pattern.test(stop.join(' '))).toBe(false);
     // Not by process group: in WSL 1 separate sessions can share one (the stopper went with it).
     expect(stop[5]).not.toMatch(/kill -\w+ (-- )?"?-/);
   });

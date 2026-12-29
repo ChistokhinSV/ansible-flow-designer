@@ -18,8 +18,9 @@ import {
   realpathSync,
 } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { COPY_USED, type SshTarget, syncCommand } from '../../core/run/ssh';
+import { COPY_BUSY, COPY_USED, type SshTarget, syncCommand } from '../../core/run/ssh';
 import { sshWhy, talk } from './exec';
+import { advice, linksOut, type Reads } from './linksOut';
 
 interface Entry {
   /** What tells a changed file: its mode, size and times; of a link, where it leads. */
@@ -133,13 +134,17 @@ export async function listFiles(
 const ofVenv = (root: string, f: string) =>
   existsSync(join(root, posix.dirname(posix.dirname(f)), 'pyvenv.cfg'));
 
-const outside = (f: string, to: string) =>
-  new Error(
-    `${f} is a link to ${to}, outside of this folder, and would be missing there. Put the files into the folder, or name the link in .gitignore if the run does not need it`,
-  );
-
-/** What the copy holds. Throws, with its name, when something in the folder cannot be copied. */
-async function filesOf(root: string, listed: Listed): Promise<Map<string, Entry>> {
+/**
+ * What the copy holds, and the links left out of it. Throws, with its name, when something in the
+ * folder cannot be copied, or a link that the run needs leads out of it.
+ */
+async function filesOf(
+  root: string,
+  listed: Listed,
+  reads?: Reads,
+): Promise<{ files: Map<string, Entry>; left: string[] }> {
+  const outs = new Map<string, string>();
+  const ins: [string, string][] = [];
   const base = realpathSync.native(root);
   const { files, exec, links } = listed;
   const out = new Map<string, Entry>();
@@ -193,17 +198,19 @@ async function filesOf(root: string, listed: Listed): Promise<Map<string, Entry>
         const to = slashes(relative(base, real));
         if (inside(to)) {
           bring(to);
+          ins.push([f, to]);
           link(f, posix.relative(posix.dirname(f), to || '.') || '.');
         } else if (ofVenv(root, f)) link(f, said);
-        else throw outside(f, real);
+        else outs.set(f, real);
       } else if (st.isFile()) {
         const said = links.has(f) && st.size < 4096 ? readFileSync(path, 'utf8') : '';
         if (said && !/[\r\n]/.test(said)) {
           const to = posix.join(posix.dirname(f), said);
           if (!said.startsWith('/') && inside(to)) {
             bring(to.replace(/\/$/, ''));
+            ins.push([f, to.replace(/\/$/, '')]);
             link(f, said);
-          } else if (existsSync(resolve(path, '..', said))) throw outside(f, said);
+          } else if (existsSync(resolve(path, '..', said))) outs.set(f, said);
           continue;
         }
         const own = process.platform === 'win32' ? (exec.has(f) ? 0o755 : 0o644) : st.mode & 0o755;
@@ -221,19 +228,29 @@ async function filesOf(root: string, listed: Listed): Promise<Map<string, Entry>
       );
     }
   }
-  return out;
+  const { matters, left } = linksOut(root, [...outs.keys()], ins, reads);
+  if (matters)
+    throw new Error(
+      `${matters} is a link to ${outs.get(matters)}, outside of this folder, and would be missing there. ${advice(matters)}`,
+    );
+  return { files: out, left };
 }
 
 /**
- * Whether a container that has the folder mounted at `at` misses what a link in it leads to:
- * the link, in words. `mounted`: the paths in the container something else is mounted at.
+ * The links of the folder that lead elsewhere in a container that has it mounted at `at`: why the
+ * run cannot start, or the names of those it does not need. `mounted`: the paths in the container
+ * something else is mounted at.
  */
 export async function missingInMount(
   root: string,
   at: string,
   mounted: readonly string[],
   snapshot = false,
-): Promise<string | undefined> {
+  reads?: Reads,
+): Promise<{ error?: string; left: string[] }> {
+  const outs = new Map<string, string>();
+  const ins: [string, string][] = [];
+  const base = realpathSync.native(root);
   for (const f of (await listFiles(root, [], snapshot)).files) {
     const path = join(root, f);
     try {
@@ -242,14 +259,22 @@ export async function missingInMount(
       // A Windows path: Docker Desktop has its own ways with these.
       if (/^([A-Za-z]:|\/\/)/.test(said)) continue;
       const to = posix.resolve(at, posix.dirname(f), said);
-      if ([at, ...mounted].some((m) => to === m || to.startsWith(`${m.replace(/\/$/, '')}/`)))
-        continue;
-      if (!ofVenv(root, f)) return outside(f, said).message;
+      if ([at, ...mounted].some((m) => to === m || to.startsWith(`${m.replace(/\/$/, '')}/`))) {
+        const real = slashes(relative(base, realpathSync.native(path)));
+        if (inside(real)) ins.push([f, real]);
+      } else if (!ofVenv(root, f)) outs.set(f, said);
     } catch {
       // Gone meanwhile.
     }
   }
-  return undefined;
+  const { matters, left } = linksOut(root, [...outs.keys()], ins, reads);
+  if (!matters) return { left };
+  // An absolute link to the folder's own inside: only the way it is written is wrong.
+  const own = inside(slashes(relative(base, realpathSync.native(join(root, matters)))));
+  return {
+    left,
+    error: `${matters} is a link to ${outs.get(matters)}. The container has only this folder, at ${at}: there the link leads to another file, or to none. ${own ? 'Make it a relative link' : advice(matters)}`,
+  };
 }
 
 const BLOCK = 512;
@@ -353,6 +378,10 @@ export interface SyncResult {
   error?: string;
   /** A run on the host still uses the folder: nothing was changed (`unlessUsed`). */
   used?: boolean;
+  /** An earlier copying into it, whose connection was cut, still waits there: nothing changed. */
+  busy?: boolean;
+  /** The links that lead out of the folder and are not in the copy. */
+  left?: string[];
   /** What the copy's stamp on the host says then. */
   digest?: string;
   /** There was no such folder on the host: what runs in the old one does not see this one. */
@@ -364,6 +393,8 @@ export interface SyncOptions {
   seed?: string;
   /** Change nothing in a folder a run on the host still uses. */
   unlessUsed?: boolean;
+  /** What the run reads: a link out of the folder that is part of it refuses the copy. */
+  reads?: Reads;
 }
 
 /** One sync at a time per folder on the host. */
@@ -409,10 +440,10 @@ async function syncNow(
   into: string,
   include: readonly string[],
   snapshot: boolean,
-  options: SyncOptions,
+  { reads, ...options }: SyncOptions,
 ): Promise<SyncResult> {
   const keyOf = (name: string) => `${target.host}|${target.dir}|${name}|${root}`;
-  const files = await filesOf(root, await listFiles(root, include, snapshot));
+  const { files, left } = await filesOf(root, await listFiles(root, include, snapshot), reads);
   const lines = [...files].map(([f, e]) => `${f}\0${e.stamp}\0`).sort();
   const digest = createHash('sha256').update(lines.join('')).digest('hex').slice(0, 32);
   const now: Copy = { digest, files };
@@ -445,7 +476,8 @@ async function syncNow(
     return undefined;
   });
   if (r?.code === COPY_USED) return { ok: false, sent: 0, removed: 0, used: true };
+  if (r?.code === COPY_BUSY) return { ok: false, sent: 0, removed: 0, busy: true };
   if (broken || r?.code !== 0) throw broken ?? new Error(sshWhy(r?.stderr ?? ''));
   sent.set(keyOf(into), now);
-  return { ok: true, sent: count, removed, digest, fresh };
+  return { ok: true, sent: count, removed, digest, fresh, left };
 }

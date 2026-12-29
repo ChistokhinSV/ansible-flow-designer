@@ -11,6 +11,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { remotePaths } from '../../core/run/ssh';
 import { processAlive } from '../run/exec';
+import type { Reads } from './linksOut';
 import type { SshEnv } from './remote';
 import { syncFolder } from './sync';
 
@@ -70,6 +71,8 @@ export interface RunCopy {
   env: SshEnv;
   /** An earlier run of this folder that nobody here follows any more still goes on there. */
   beside: boolean;
+  /** The links that lead out of the folder and are not in the copy. */
+  left: string[];
   /** The run has ended (or never started): the next one may take the copy. */
   release(): void;
 }
@@ -83,6 +86,7 @@ export async function copyForRun(
   paths: { root: string; probe: string },
   include: readonly string[] = [],
   snapshot = false,
+  reads?: Reads,
 ): Promise<RunCopy | { error: string }> {
   const plain = remotePaths(env, undefined, paths);
   let beside = false;
@@ -97,6 +101,7 @@ export async function copyForRun(
     try {
       let taken = false;
       let stamp: string | undefined;
+      let left: string[] = [];
       for (const [from, to, seed] of [
         // The repository first: it is what the host is asked about.
         [paths.root, there.root, plain.root],
@@ -109,10 +114,16 @@ export async function copyForRun(
           name(to),
           from === paths.root ? include : [],
           snapshot,
-          { seed: name(seed), unlessUsed: from === paths.root },
+          {
+            seed: name(seed),
+            unlessUsed: from === paths.root,
+            ...(from === paths.root ? { reads } : {}),
+          },
         );
-        if (r.used) {
-          taken = beside = true;
+        if (r.used || r.busy) {
+          taken = true;
+          // Only a run is one: a copying that was cut leaves its shell there too (R7D-3).
+          if (r.used) beside = true;
           break;
         }
         if (!r.ok) {
@@ -120,8 +131,9 @@ export async function copyForRun(
           return { error: r.error ?? `Could not copy the files to ${env.host}` };
         }
         stamp ??= r.digest;
+        if (from === paths.root) left = r.left ?? [];
       }
-      if (!taken) return { env: { ...mine, stamp }, release, beside };
+      if (!taken) return { env: { ...mine, stamp }, release, beside, left };
       release();
     } catch (e) {
       release();

@@ -121,7 +121,8 @@ host's PATH and in an image there are both supported; real runs from the first v
   A `stop` file in the run's folder keeps a run from starting that has not begun yet. In an image,
   `docker rm -f <name>` on the host.
 - **How a run ended** is said by the run: its shell writes the exit code to `exit` beside the
-  events. When the process here ends otherwise than with 0 (ssh's 255, a killed client), `settle`
+  events. When the process here ends otherwise than with 0 (ssh's 255, a killed client), or with 0 but
+  without Ansible's last event (VS Code says 0 of a killed shell), `settle`
   asks the host for that file and whether the run still goes, follows it on, and after a minute
   without an answer gives the run the error code `lost`; its folder stays on the host then.
 - **Not done:** a choice of environment at launch; a command-line `--ssh` for `afd-scenarios`;
