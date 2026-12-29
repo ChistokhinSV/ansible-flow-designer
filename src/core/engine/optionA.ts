@@ -797,7 +797,10 @@ class Generator {
           parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
-      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
+      if (node.type === 'task' || node.impl?.ref) {
+        parts.add('unreachable').add('ended').add('took');
+        if (settings.tags?.length) parts.add('started').add('left');
+      }
       if (settings.rolling !== undefined) parts.add('through').add('unreached');
       if (settings.max_fail_percentage !== undefined)
         parts.add('failed_here').add('started').add('over_limit');
@@ -1018,7 +1021,9 @@ class Generator {
   /**
    * R1T8-11: the hosts a role or task file ended itself (`meta: end_host`, end_play, end_batch)
    * took no port: they stop in the outcome play, by name. Where no step follows there is nothing
-   * they miss, and they go on to the end. `arrived`: in a rolling play, who came to the step.
+   * they miss, and they go on to the end. R5T1-4: in a subflow whose target's hosts go their own way
+   * they have left that play, or that job, without a failure, as in the playbook: a group for the run
+   * view, and the later plays have them. `arrived`: in a rolling play, who came to the step.
    */
   private endedTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[], arrived?: string): Out[] {
     if (!this.hidden(node)) return [];
@@ -1040,18 +1045,32 @@ class Generator {
       group = this.group(ctx.path, node.key, 'ended');
       this.routes[group] = { node: node.id, port: 'ended' };
       // R2T1-9: by its own tag the step can be left out, and its hosts then took no port either.
-      const skipped = node.settings?.tags?.length ? ', or --skip-tags left the step out' : '';
-      this.outcome.push({
-        order: this.order,
-        groups: [group],
-        name: `[${node.key}] ended by its own code`,
-        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${skipped}, so no later step ran for it`,
-      });
+      const tagged = !!node.settings?.tags?.length;
+      const own = this.inOwnWay(node);
+      if (tagged || !own)
+        this.outcome.push({
+          order: this.order,
+          groups: [group],
+          name: `[${node.key}] ended by its own code`,
+          msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${tagged ? ', or --skip-tags left the step out' : ''}, so no later step ran for it`,
+        });
+      if (tagged && own) {
+        const left = this.group(ctx.path, node.key, 'left');
+        this.routes[left] = { node: node.id, port: 'ended' };
+        const began = `groups['${this.group(ctx.path, node.key, 'started')}'] | default([])`;
+        group = `{{ '${left}' if inventory_hostname in ${began} else '${group}' }}`;
+      }
     }
     return [
       ...(always ? [{ ...route(node, 'always', always), when }] : []),
       { ...route(node, last ? 'ok_hosts' : 'ended', group), when },
     ];
+  }
+
+  /** Whether a step is in a subflow whose target's hosts go their own way. */
+  private inOwnWay(node: FlowNode): boolean {
+    const level = this.model.nodes.get(node.id)?.level;
+    return !!level && enclosing(this.model, level).some((n) => ownWay(n));
   }
 
   /**
@@ -2562,10 +2581,16 @@ class Generator {
       if (asked.overAll && node.settings?.serial !== undefined)
         tasks.unshift(this.limitStop(node, asked.limit, asked.overAll, asked.all));
     }
-    if (asked?.started)
+    // With a tag of its own the step may be left out: its hosts have not left the play then.
+    const starts =
+      asked?.started ??
+      (this.hidden(node) && node.settings?.tags?.length && this.inOwnWay(node)
+        ? this.group(ctx.path, node.key, 'started')
+        : undefined);
+    if (starts)
       tasks.unshift({
         name: `[${node.key}] count the hosts it starts on`,
-        'ansible.builtin.group_by': { key: asked.started },
+        'ansible.builtin.group_by': { key: starts },
       });
     return tasks;
   }

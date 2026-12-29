@@ -5,6 +5,8 @@
 export interface PlaybookCase {
   name: string;
   playbook: string;
+  /** Files beside it, by path: roles. */
+  files?: Record<string, string>;
   /** What the flow runs on: the hosts of the first play (default: all). */
   devices?: string;
   /** More arguments of both runs, such as a limit. */
@@ -140,6 +142,20 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     ]),
     logs: { h1: ['a', 'z'], h2: ['a', 'up', 'z'], ...rest },
   },
+  ...[[], [', tags: [install]']].map(
+    ([tags = '']): PlaybookCase => ({
+      name: `own hosts: a role that ends a host itself does not fail it${tags && ', with a tag'} (R5T1-4)`,
+      playbook: between([
+        `- {name: Upgrade, ansible.builtin.include_role: {name: upgrade}${tags}}`,
+        does('up'),
+      ]),
+      files: {
+        'roles/upgrade/tasks/main.yml': `- {name: Already there, ansible.builtin.meta: end_host, when: inventory_hostname == 'h1'}\n${does('new')}\n`,
+      },
+      logs: { h1: ['a', 'z'], h2: ['a', 'new', 'up', 'z'], ...rest },
+      said: { h1: 'changed', h2: 'changed', h3: 'changed', h4: 'changed' },
+    }),
+  ),
   {
     name: 'own hosts: end_play asks one host and ends it for all',
     playbook: between([

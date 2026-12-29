@@ -373,6 +373,50 @@ describe('role and task file steps', () => {
       'ansible.builtin.group_by': { key: 'flow_verify_ok_hosts' },
     });
   });
+
+  it('in a play on hosts of its own it has left that play, and has not failed (R5T1-4)', () => {
+    const inside = (tags?: string[], target_mode = 'play') => {
+      const doc = flow({ web: { type: 'subflow' } }, ['start.ok_hosts>web', 'web.ok_hosts>done']);
+      const sub = doc.nodes.find((n) => n.key === 'web') as FlowNode;
+      if (target_mode)
+        sub.settings = { inventory_target: 'web', target_mode } as FlowNode['settings'];
+      const step = (n: number, key: string, more: object) =>
+        ({ id: id(n), key, type: 'task', title: key, status: 'implemented', ...more }) as FlowNode;
+      sub.subflow = {
+        nodes: [
+          step(20, 'upgrade', { impl: role, ...(tags ? { settings: { tags } } : {}) }),
+          step(21, 'after', { impl: module }),
+        ],
+        edges: [
+          {
+            id: id(60),
+            from: { node: id(20), port: 'ok_hosts' },
+            to: { node: id(21), port: 'in' },
+          },
+        ],
+        boundary: { in: id(20), outputs: { ok_hosts: [{ node: id(21), port: 'ok_hosts' }] } },
+      } as FlowNode['subflow'];
+      return build(doc);
+    };
+    const ended = 'flow_web__upgrade_ended';
+    const failing = (b: ReturnType<typeof build>) =>
+      JSON.stringify([b.play('[web] web: route'), b.play('[edge] Outcome').tasks]);
+    for (const mode of ['play', 'job']) {
+      const plain = inside(undefined, mode);
+      expect(plain.routes[ended]).toMatchObject({ port: 'ended' });
+      expect(failing(plain)).not.toContain(ended);
+    }
+    expect(failing(inside(undefined, ''))).toContain('Stopped at [upgrade]');
+    // A tag may have left the step out: only who began it has left the play.
+    const tagged = inside(['chg']);
+    expect(failing(tagged)).toContain(ended);
+    expect(names(tagged.play('[upgrade] upgrade').tasks)[0]).toContain('hosts it starts on');
+    expect(tagged.play('[upgrade] upgrade: hosts its code ended').tasks.at(-1)).toMatchObject({
+      'ansible.builtin.group_by': {
+        key: `{{ 'flow_web__upgrade_left' if inventory_hostname in groups['flow_web__upgrade_started'] | default([]) else '${ended}' }}`,
+      },
+    });
+  });
 });
 
 describe('a limit on failures whose failure is handled (R3T5-1)', () => {
