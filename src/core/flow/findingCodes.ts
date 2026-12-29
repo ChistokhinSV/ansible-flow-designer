@@ -365,8 +365,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'rollback-not-verified': {
     meaning:
-      'The flow rolls back, and no step verifies the recovery: a run says the rollback ran, not that the host is sound again ("recovery not verified").',
-    fix: 'Add a step that checks the host after the rollback and mark it (update_node verifies_recovery: true), or accept the note.',
+      'The flow rolls back, and no step verifies the recovery after it (a check inside the rollback, or before it, does not count): a run says the rollback ran, not that the host is sound again ("recovery not verified").',
+    fix: 'Add a step that checks the host after the rollback, outside its subflow, and mark it (update_node verifies_recovery: true), or accept the note.',
   },
   'condition-braces': {
     meaning:

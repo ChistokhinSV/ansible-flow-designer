@@ -2320,16 +2320,35 @@ function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
  * rollback step, as a note. A run of it reads "recovery not verified" for every such host.
  */
 function checkRecoveryVerified(model: FlowModel, add: (f: Finding) => void): void {
-  let first: { node: FlowNode; path: Finding['path'] } | undefined;
+  const rollbacks: { node: FlowNode; path: Finding['path'] }[] = [];
+  const checks: FlowNode[] = [];
   for (const { node, path } of model.nodes.values()) {
-    if (node.verifies_recovery === true && !node.disabled) return;
-    if (!first && isRollback(node) && !node.disabled) first = { node, path };
+    if (disabledBy(model, node.id)) continue;
+    if (node.verifies_recovery === true) checks.push(node);
+    if (isRollback(node)) rollbacks.push({ node, path });
   }
+  const [first] = rollbacks;
+  // R4T7-7: a check inside the rollback, or before it, runs while the rollback is not over.
+  const within = (id: Ulid, outer: Ulid): boolean => {
+    for (let at: Ulid | undefined = id; at && at !== ROOT; at = model.nodes.get(at)?.level)
+      if (at === outer) return true;
+    return false;
+  };
+  const after = (check: FlowNode) => {
+    const before = upstreamNodes(model, check.id);
+    return rollbacks.some(
+      (r) => !within(check.id, r.node.id) && before.some((n) => within(r.node.id, n.id)),
+    );
+  };
+  if (checks.some(after)) return;
+  const [check] = checks;
   if (first)
     add({
       code: 'rollback-not-verified',
       severity: 'info',
-      message: `${label(first.node)} rolls hosts back, and no step verifies the recovery`,
+      message: check
+        ? `${label(first.node)} rolls hosts back, and ${label(check)}, which is to verify the recovery, does not come after it: a run says "recovery not verified". Wire a step that checks the host after the rollback, outside its subflow`
+        : `${label(first.node)} rolls hosts back, and no step verifies the recovery`,
       path: first.path,
       node: first.node.id,
     });
