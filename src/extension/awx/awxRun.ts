@@ -22,8 +22,10 @@ import {
   type AwxRunBase,
   cancelOf,
   followAgain,
+  isOfAwx,
   isUnfinishedAwx,
   jobView,
+  otherAwxWords,
   unfinishedView,
   unreachableWords,
   workflowEnd,
@@ -751,14 +753,24 @@ export async function followUnfinishedAwx(
   const doc = parseFlow(document.getText()).doc;
   if (!doc) return undefined;
   const runs = await unfinishedRuns(deps.storage.fsPath, doc.flow.id, isUnfinishedAwx);
-  const run = runs.find((r) => !followed.has(r.id));
-  if (!run) return undefined;
+  const waiting = runs.filter((r) => !followed.has(r.id));
+  if (waiting.length === 0) return undefined;
+  const awx = await awxClient(document.uri, deps.secrets);
+  // CR-D1: the ones of the AWX in use first; one of another AWX is only said.
+  const here = 'error' in awx ? undefined : waiting.find((r) => isOfAwx(r, awx.base));
+  const run = here ?? (waiting[0] as RunView);
+  // Another opening of the flow took it while the token was read.
+  if (followed.has(run.id)) return undefined;
   followed.add(run.id);
   let stopping: vscode.Disposable | undefined;
   try {
-    const awx = await awxClient(document.uri, deps.secrets);
     if ('error' in awx) {
       const view: RunView = { ...run, state: 'error', error: unreachableWords(run, awx.error) };
+      deps.report(view);
+      return view;
+    }
+    if (!here) {
+      const view: RunView = { ...run, state: 'error', error: otherAwxWords(run, awx.base) };
       deps.report(view);
       return view;
     }

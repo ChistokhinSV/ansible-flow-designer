@@ -75,6 +75,8 @@ or decided since, and keeps it once it ends, like any other. When AWX cannot be 
 mode says so ("Could not reach AWX to follow workflow #162 again: …") with **Open in AWX**, and
 opening the flow again tries once more. **Cancel** on the notification lets the
 run go: it keeps running in AWX, and a reload does not follow it again.
+A run launched on another AWX than the one `afd.awx.url` names now is not followed or cancelled: the
+run says which AWX it is on.
 
 ![Run mode following an AWX job](../images/awx-run-light.png)
 
