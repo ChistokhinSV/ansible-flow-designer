@@ -51,8 +51,6 @@ nodes:
     ref: flows/awx-e2e/generated/awx-e2e.yml
     params:
       min_flash_mb: 512
-  settings:
-    inventory_target: edge
   disabled: true
 - id: 01JDAWX0000000000000000003
   key: approve

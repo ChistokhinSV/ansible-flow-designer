@@ -2,13 +2,24 @@
   "/api/v2/workflow_job_templates/21/": {
     "id": 21,
     "type": "workflow_job_template",
-    "summary_fields": { "inventory": { "id": 2, "name": "AFD lab" } },
+    "summary_fields": {
+      "inventory": {
+        "name": "AFD lab"
+      }
+    },
     "name": "AFD fixture · edge upgrade",
     "description": "Upgrade the edge switches in one maintenance window",
     "extra_vars": "site: edge-lab",
     "survey_enabled": true,
     "limit": "edge",
-    "job_tags": null
+    "job_tags": null,
+    "ask_variables_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_limit_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_skip_tags_on_launch": false,
+    "ask_tags_on_launch": false
   },
   "/api/v2/workflow_job_templates/21/survey_spec/": {
     "name": "",
@@ -252,7 +263,10 @@
           "description": "",
           "kind": "ssh"
         }
-      ]
+      ],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · precheck",
     "description": "Check reachability and free flash before the upgrade",
@@ -265,7 +279,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/workflow_job_templates/20/": {
     "id": 20,
@@ -276,7 +305,14 @@
     "extra_vars": "",
     "survey_enabled": false,
     "limit": null,
-    "job_tags": null
+    "job_tags": null,
+    "ask_variables_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_limit_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_skip_tags_on_launch": false,
+    "ask_tags_on_launch": false
   },
   "/api/v2/workflow_job_templates/20/workflow_nodes/": [
     {
@@ -392,7 +428,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · backup",
     "description": "Save the running configuration",
@@ -405,7 +444,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/15/": {
     "id": 15,
@@ -421,7 +475,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · install image",
     "description": "",
@@ -434,7 +491,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": true
+    "become_enabled": true,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/16/": {
     "id": 16,
@@ -450,7 +522,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · reload",
     "description": "",
@@ -463,7 +538,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/17/": {
     "id": 17,
@@ -479,7 +569,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · verify",
     "description": "Compare the OS version and neighbours with the change ticket",
@@ -492,7 +585,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/7/": {
     "id": 7,
@@ -510,7 +618,10 @@
           "description": "",
           "kind": "ssh"
         }
-      ]
+      ],
+      "inventory": {
+        "name": "Demo Inventory"
+      }
     },
     "name": "Demo Job Template",
     "description": "",
@@ -523,7 +634,22 @@
     "execution_environment": null,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": false,
+    "ask_limit_on_launch": false,
+    "ask_tags_on_launch": false,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/18/": {
     "id": 18,
@@ -539,7 +665,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · rollback",
     "description": "",
@@ -552,7 +681,22 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   },
   "/api/v2/job_templates/19/": {
     "id": 19,
@@ -568,7 +712,10 @@
         "name": "AFD lab",
         "description": "Lab Git server on ops1 (lab/ops1-git-daemon.sh)"
       },
-      "credentials": []
+      "credentials": [],
+      "inventory": {
+        "name": "AFD lab"
+      }
     },
     "name": "AFD fixture · notify on-call",
     "description": "",
@@ -581,6 +728,21 @@
     "execution_environment": 4,
     "ask_credential_on_launch": false,
     "survey_enabled": false,
-    "become_enabled": false
+    "become_enabled": false,
+    "ask_scm_branch_on_launch": false,
+    "ask_diff_mode_on_launch": false,
+    "ask_variables_on_launch": true,
+    "ask_limit_on_launch": true,
+    "ask_tags_on_launch": true,
+    "ask_skip_tags_on_launch": false,
+    "ask_job_type_on_launch": false,
+    "ask_verbosity_on_launch": false,
+    "ask_inventory_on_launch": false,
+    "ask_execution_environment_on_launch": false,
+    "ask_labels_on_launch": false,
+    "ask_forks_on_launch": false,
+    "ask_job_slice_count_on_launch": false,
+    "ask_timeout_on_launch": false,
+    "ask_instance_groups_on_launch": false
   }
 }

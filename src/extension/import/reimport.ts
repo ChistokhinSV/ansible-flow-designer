@@ -8,7 +8,7 @@ import { parseFlow } from '../../core/flow/document';
 import { modelOf } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import { importPlaybook } from '../../core/import/playbook';
-import { planReimport, type ReimportPlan } from '../../core/import/reimport';
+import type { ReimportPlan } from '../../core/import/reimport';
 import { readPlaybook } from '../../core/import/source';
 import type { CommandOutcome } from '../flowSession';
 import type { Host } from '../host';
@@ -116,6 +116,8 @@ export async function reimportFromSource(
     newId: host.deps.newId,
     generatedDir: `flows/${key}/generated`,
   }).doc;
+  // Bundled apart, as extension.js loads in every window.
+  const { planReimport } = await import('../mergeParts');
   const plan = planReimport(flow, fresh);
   const total = plan.updates.length + plan.conflicts.length + plan.adds.length + plan.gone.length;
   if (total === 0) {

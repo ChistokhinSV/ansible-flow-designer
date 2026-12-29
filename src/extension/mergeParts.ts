@@ -1,5 +1,5 @@
-// The merging itself, for a merge that waits in an open flow. Bundled apart (dist/flow-merge.js) and
-// loaded only then: few flows have one, and extension.js loads in every window.
+// The merging itself, for a merge that waits in an open flow and for a re-import. Bundled apart (dist/flow-merge.js) and
+// loaded only then: few flows have either, and extension.js loads in every window.
 import { parseFlow } from '../core/flow/document';
 import { lostComments, lostWords } from '../core/flow/mergeComments';
 import { validateFlow } from '../core/flow/validate';
@@ -7,6 +7,7 @@ import type { MergeView } from '../core/protocol';
 import { mergeFlowTexts } from '../node/flowMerge';
 import type { WaitingMerge } from './flowMerge';
 
+export { planReimport } from '../core/import/reimport';
 export { notAsChosen } from '../node/flowMerge';
 export { withChoice } from '../node/mergeChoice';
 

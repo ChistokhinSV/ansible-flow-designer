@@ -74,7 +74,8 @@ const elkApart = {
  * AFD-398: the run tools' code (registry, words, runner glue) is a bundle of its own, loaded on the
  * first run tool call: VS Code's (dist/chat-runs.js) and the MCP server's (dist/mcp-runs.js, copied
  * beside mcp.js). So is merging a flow by its steps (dist/flow-merge.js), loaded when an open flow has
- * a merge waiting. The dynamic import of the source module becomes a require of that file.
+ * a merge waiting, and by Re-import from Source for its comparison. The dynamic import of the source
+ * module becomes a require of that file.
  * @type {import('esbuild').Plugin}
  */
 const runsApart = {
@@ -84,8 +85,9 @@ const runsApart = {
       './ai/chatRuns': './chat-runs.js',
       './runBackend': './mcp-runs.js',
       './mergeParts': './flow-merge.js',
+      '../mergeParts': './flow-merge.js',
     };
-    build.onResolve({ filter: /^\.\/(ai\/chatRuns|runBackend|mergeParts)$/ }, (args) =>
+    build.onResolve({ filter: /^(\.\/ai\/chatRuns|\.\/runBackend|\.\.?\/mergeParts)$/ }, (args) =>
       args.kind === 'dynamic-import' ? { path: parts[args.path], external: true } : undefined,
     );
   },
