@@ -445,6 +445,8 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
 function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void): void {
   const { settings } = node;
   if (settings?.max_fail_percentage === undefined) return;
+  // A subflow with steps: setting-ignored says it.
+  if (node.subflow?.nodes?.length) return;
   // On a target of its own the step's result counts, for a playbook too.
   const playbook = node.impl?.kind === 'playbook' && !settings.inventory_target?.trim();
   if (node.type === 'task' && !playbook) return;

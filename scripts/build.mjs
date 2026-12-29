@@ -251,6 +251,8 @@ function minifyWebview() {
     minify: true,
     format: 'esm',
     target: 'es2023',
+    // A module is always read as UTF-8, so no character needs an escape of six bytes.
+    charset: 'utf8',
   });
   writeFileSync(file, code);
 }
