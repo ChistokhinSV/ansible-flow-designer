@@ -353,6 +353,41 @@ ${task('upgrade')}${task('verify')}${task('close')}`,
     expect(outcomes.filter((h) => h.outcome === 'failed').map((h) => h.name)).toEqual(['h1']);
   });
 
+  it('a key written twice is named: only the last counts (R4T5-4)', async () => {
+    const r = await load(
+      memory({
+        'p.yml': `- hosts: web
+  gather_facts: false
+  hosts: db
+  vars:
+    level: 1
+    level: 2
+  tasks:
+    - name: Say
+      shell: echo one
+      shell: echo two
+    - name: Copy
+      copy:
+        content: a
+        dest: /tmp/a
+        dest: /tmp/b
+    - include_tasks: more.yml
+`,
+        'more.yml': '- name: More\n  ping:\n  tags: a\n  tags: b\n',
+      }),
+      'p.yml',
+    );
+    const said = r.notes.filter((n) => n.includes('is written more than once'));
+    expect(said.map((n) => n.split(' is ')[0])).toEqual([
+      'p.yml:3: hosts',
+      'p.yml:6: level',
+      'p.yml:10: shell',
+      'p.yml:15: dest',
+      'more.yml:4: tags',
+    ]);
+    expect(node(r.doc, 'copy').impl?.params?.dest).toBe('/tmp/b');
+  });
+
   it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {
     const r = await load(
       memory({

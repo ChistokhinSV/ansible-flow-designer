@@ -17,7 +17,7 @@ import type {
 } from '../flow/types';
 import { walkNodes } from '../flow/walk';
 import { importPlaybook } from './playbook';
-import { join, normalize, parseAnsible, type SourceIO } from './read';
+import { join, normalize, parseAnsible, repeatedNotes, type SourceIO } from './read';
 import { mergeKeywords, type ReadOptions, type RoleForm, readPlaybook } from './source';
 
 /** What a host hands the expandRole command: the subflow to put in place and where it came from. */
@@ -289,7 +289,14 @@ export async function expandRoleSource(
     }
   }
   clean(body);
-  const notes = result.notes.filter((n) => !n.includes(VIRTUAL));
+  const notes = [
+    ...repeatedNotes(`${dir}/tasks/main.yml`, tasks),
+    ...repeatedNotes(
+      `${dir}/handlers/main.yml`,
+      parseAnsible(handlers ? (handlersText ?? '') : ''),
+    ),
+    ...result.notes.filter((n) => !n.includes(VIRTUAL)),
+  ];
   if (varsText && isMap(varsText))
     notes.push(
       `The variables in ${dir}/vars are inputs of the subflow now: inventory and group_vars can set them, which they could not in the role.`,

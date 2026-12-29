@@ -106,6 +106,8 @@ ready to run:
 - `become`, `any_errors_fatal`, `max_fail_percentage` or `gather_facts` given by a template: left out;
 - a handler notified by a templated name (`restart {{ svc }}`), or one that belongs to a role: it does
   not run in the flow. The note names the handler it may mean;
+- a key written twice in one place (two `hosts:` in a play, two `shell:` in a task): the last one
+  counts, as in Ansible. The note names the key and its line;
 - a later play on other hosts, when all the hosts the flow started on have failed or ended before it:
   it does not run in the flow, where Ansible would still run it;
 - a role named twice, or needed by two roles: Ansible runs it once in a play, the flow each time;
