@@ -20,6 +20,7 @@ import sys
 import time
 
 from ansible import constants as C
+from ansible.inventory.manager import split_host_pattern
 from ansible.plugins.callback import CallbackBase
 from ansible.utils.path import unfrackpath
 
@@ -213,7 +214,7 @@ class CallbackModule(CallbackBase):
                 names = json.load(f)
         except (KeyError, OSError, ValueError):
             return []
-        return [n for n in names if isinstance(n, str) and n and n not in CONTROLLER]
+        return [n for n in names if isinstance(n, str) and n]
 
     @staticmethod
     def _takes(manager, pattern: str) -> bool:
@@ -224,15 +225,25 @@ class CallbackModule(CallbackBase):
 
     def _missing(self, manager) -> list[str]:
         out = []
-        for name in self._wanted():
-            if name in manager.hosts or name in manager.groups:
+
+        def lacks(name: str) -> bool:
+            # With a comma a name is one pattern, whatever blanks or colons it has.
+            return not (
+                name in CONTROLLER
+                or name in manager.hosts
+                or name in manager.groups
+                or self._takes(manager, name + ",")
+            )
+
+        wanted = self._wanted()
+        for name in wanted:
+            if not lacks(name):
                 continue
-            # With a comma a name is one pattern, whatever blanks or colons it has; without one,
-            # `web:!db` is what it says.
-            forms = [name + ","]
-            if re.search(r"[:&!]", name) and " " not in name:
-                forms.append(name)
-            if any(self._takes(manager, form) for form in forms):
+            # Ansible cuts a pattern at its colons only where it stands alone (`web:!db`); among
+            # others it is one name. Each name in it is asked for, but those it leaves out.
+            if len(wanted) == 1 and " " not in name and self._takes(manager, name):
+                words = split_host_pattern(name)
+                out.extend(w for w in words if w[0] not in "!&~" and lacks(w))
                 continue
             # A text of several names with blanks between them, as Ansible reads one.
             words = name.split()
