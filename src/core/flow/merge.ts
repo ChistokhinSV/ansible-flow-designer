@@ -11,6 +11,7 @@
 // conflict: ours wins. Rules a merge could break on its own are conflicts too: a step one side
 // removed and the other changed or wired, and two wires on one output port. A wire keeps its step
 // when the other side moved the step to another level (mergeWires.ts).
+import { kindOf, nextAnnotationKey } from './annotations';
 import { inheritedSettings } from './clipboard';
 import { stableId, withIds } from './completeIds';
 import { settleCopies } from './mergeCopies';
@@ -980,6 +981,8 @@ export function mergeFlows(
 
   // Notes, Sections and Text.
   const annotations = new Map<Ulid, FlatAnnotation>();
+  const keysOn = (level: string) =>
+    [...annotations.values()].flatMap((a) => (a.level === level ? [a.annotation.key] : []));
   const PLACE = ['x', 'y', 'width', 'height'];
   for (const id of order('annotations')) {
     const b = base.annotations.get(id);
@@ -1028,6 +1031,7 @@ export function mergeFlows(
     const level = quiet(b?.level, o.level, t.level) ?? o.level;
     annotations.set(id, { level, annotation: { ...fields, ...place } as unknown as Annotation });
   }
+  const keys = new Map<string, Set<string>>();
   for (const [id, a] of annotations) {
     // It goes with the step it is on, and out of a subflow that is no more.
     let on = a.annotation.on;
@@ -1039,9 +1043,16 @@ export function mergeFlows(
       annotations.delete(id);
       continue;
     }
+    // Each side can have given another note this key on this level.
+    const taken = keys.get(level) ?? new Set<string>();
+    keys.set(level, taken);
+    let { key } = a.annotation;
+    if (key && taken.has(key))
+      key = nextAnnotationKey([...taken, ...keysOn(level)], kindOf(a.annotation));
+    if (key) taken.add(key);
     annotations.set(id, {
       level,
-      annotation: { ...a.annotation, ...(on ? { on } : {}) },
+      annotation: { ...a.annotation, ...(key ? { key } : {}), ...(on ? { on } : {}) },
     });
   }
 

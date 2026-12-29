@@ -9,6 +9,7 @@ import { type MergeSide, mergeFlows } from '../../../src/core/flow/merge';
 import { lostWires } from '../../../src/core/flow/mergeWires';
 import type { FlowDocument, FlowNode, SubflowBody } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
+import { mergeFlowTexts } from '../../../src/node/flowMerge';
 
 const newId = createIdFactory();
 const ids = Object.fromEntries(
@@ -249,5 +250,32 @@ describe('wires over the border of a subflow the other side made (R4T5-1)', () =
       { from: { node: ids.a, port: 'ok_hosts' }, to: ids.c, side: 'ours' },
     ]);
     expect(lost(flat(nodes, []))).toHaveLength(1);
+  });
+});
+
+describe('notes when a subflow is dissolved (R4T5-3)', () => {
+  it("a note from the subflow and a colleague's new note keep a key each", () => {
+    const note = (level: string, text: string) => (): FlowCommand => ({
+      kind: 'addAnnotation',
+      level,
+      annotation: { kind: 'note', text, x: 10, y: 10 },
+    });
+    const withSub = run(BASE, group('Group', 'b', 'c'));
+    const sub = key(doc(withSub), 'group').id;
+    const base = run(withSub, note(sub, 'Ask the NOC first'));
+    const dissolved = run(base, () => ({ kind: 'dissolveSubflow', id: sub }));
+    const noted = run(base, note('root', 'Runs at night'));
+    for (const [o, t] of [
+      [dissolved, noted],
+      [noted, dissolved],
+    ] as const) {
+      const m = mergeFlowTexts(base, o, t);
+      if (m.kind !== 'merged') throw new Error(m.why);
+      expect(m.broken).toEqual([]);
+      expect(m.merge.conflicts).toEqual([]);
+      const notes = doc(m.text).annotations ?? [];
+      expect(notes.map((n) => n.text).sort()).toEqual(['Ask the NOC first', 'Runs at night']);
+      expect(new Set(notes.map((n) => n.key)).size).toBe(2);
+    }
   });
 });
