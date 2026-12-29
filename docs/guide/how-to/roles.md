@@ -22,12 +22,12 @@ Keep a role for what configures one thing and travels with its files. Use a
 Right-click a step bound to a role and choose **Expand into Subflow** (flow format 2). The step
 becomes a subflow in its place, with its key, wires and position:
 
-- A role whose `tasks/main.yml` only includes task files becomes a step per file, each still the
+- A role without dependencies whose `tasks/main.yml` only includes task files becomes a step per file, each still the
   role (`include_role` with `tasks_from`). Its handlers, defaults and files work as before.
 - Any other role is copied: a step per task, read as an import reads a playbook. Its handlers become
   [notify links](handlers.md), its defaults and vars (and what the step passed to the role) the
   subflow's inputs, and its templates and files are read from the role's folder (from the
-  repository root when the flow runs).
+  repository root when the flow runs). The roles its `meta/main.yml` depends on are steps before them.
 
 A value the step passed that is one of its own inputs (`afs_token: '{{ token }}'`) stays wired:
 the subflow's input takes it from where the step's input does. Defaults and vars kept as a folder
