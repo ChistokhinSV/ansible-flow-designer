@@ -461,6 +461,20 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(f).toMatchObject({ severity: 'warning' });
     expect(f?.message).toContain('rollback');
     expect(said(limited({ max_fail_percentage: 20 }))).toEqual([]);
+    // R4T1-6: the rollback a later step's failure takes too is no way back, and ends failed.
+    const both = { change: { impl: module, settings: { max_fail_percentage: 25 } } as never };
+    const wires = [
+      'start.ok_hosts>change',
+      'change.ok_hosts>verify',
+      'change.failed_hosts>rollback',
+      'verify.ok_hosts>done',
+      'verify.failed_hosts>rollback',
+      'rollback.ok_hosts>failed',
+    ];
+    const steps = { ...both, verify: module, rollback: module };
+    expect(said(flow(steps, wires))).toEqual([]);
+    const again = wires.map((w) => (w.startsWith('rollback.') ? 'rollback.ok_hosts>verify' : w));
+    expect(said(flow(steps, again))).toHaveLength(1);
     expect(said(limited({}, {}, back))).toEqual([]);
     expect(said(limited({ max_fail_percentage: 100 }, {}, back))).toEqual([]);
     // On a target of its own; and as the playbook it came from does.
