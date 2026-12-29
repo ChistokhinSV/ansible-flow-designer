@@ -519,7 +519,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'groups-lost-at-approval': {
     meaning:
-      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars or as its inventory_target), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
     fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
   },
   'approval-carries-secret': {

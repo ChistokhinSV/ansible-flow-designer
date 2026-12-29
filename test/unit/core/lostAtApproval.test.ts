@@ -162,6 +162,26 @@ describe('a value read by its bare name after an approval', () => {
     expect(said(flow(by, gate, any, on('os_alpine')))).toEqual([]);
   });
 
+  it('groups a template chooses, a host pattern and a delegate are named (R4T1-4)', () => {
+    const use = (more: object, params = {}) =>
+      task('use', 'debug', { impl: { keywords: more } as never }, params);
+    const lost = (name: string) => [['groups', 'use', name, 'warning']];
+    const chosen = (key: string) => task('split', 'group_by', {}, { key });
+    const either = chosen("{{ 'needs_upgrade' if ver < '17' else 'current' }}");
+    const when = use({ when: "'needs_upgrade' in group_names" });
+    expect(said(flow(either, gate, when))).toEqual(lost('needs_upgrade'));
+    const tern = chosen("{{ (ver < '17') | ternary('needs_upgrade', 'current') }}");
+    expect(said(flow(tern, gate, when))).toEqual(lost('needs_upgrade'));
+    const add = task('add', 'add_host', {}, { name: 'fw-09', groups: 'up' });
+    const names = use({}, { msg: "{{ query('inventory_hostnames', 'all:&up') }}" });
+    expect(said(flow(add, gate, names))).toEqual(lost('up'));
+    expect(said(flow(add, gate, use({ delegate_to: 'fw-09' })))).toEqual(lost('fw-09'));
+    // A text that is compared is no group, and the step made again after the approval is there.
+    const compared = use({ when: "'up' == state and groups['site'] | length > 0" });
+    expect(said(flow(add, gate, compared))).toEqual([]);
+    expect(said(flow(either, gate, { ...either, key: 'again' }, when))).toEqual([]);
+  });
+
   it('inside a subflow on either side', () => {
     const doc = flow(read(), gate, show('use', '{{ cfg.stdout }}'));
     const wrap = (at: number, n: number) => {

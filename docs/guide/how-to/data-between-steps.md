@@ -114,7 +114,8 @@ flow:
   and an input (**Add as input**), or gather the facts again after the approval.
 - Groups made by `group_by` and hosts and groups added by `add_host` are not there after the approval
   either: the run goes on with the inventory as it is. Problems names a step that uses one
-  (`groups['x']`, `group_names`, a target). Put the step that makes it after the approval, or decide
+  (`groups['x']`, `group_names`, a host pattern, a target, `delegate_to`), also when `group_by`
+  chooses the name by an `if` in its key. Put the step that makes it after the approval, or decide
   on an output.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.

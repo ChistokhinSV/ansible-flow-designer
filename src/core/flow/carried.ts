@@ -7,7 +7,7 @@ import { resolveFrom, upstreamNodes } from './dataRefs';
 import { disabledBy } from './disabled';
 import { setFactNames } from './facts';
 import { flowOutputExpr } from './flowOutputs';
-import { singleRef, tags } from './jinja';
+import { singleRef, tags, unwrapped } from './jinja';
 import { runsHiddenTasks } from './lastHosts';
 import { type FlowModel, ROOT } from './model';
 import { flowInputSecret } from './secretInput';
@@ -252,10 +252,33 @@ const FACTS_MODULE = /(^|\.)(setup|gather_facts|(?!set_)\w+_facts)$/;
 const FACTS =
   /\b(ansible_facts|ansible_(?:net_\w+|distribution\w*|os_family|kernel\w*|hostname|fqdn|nodename|default_ipv[46]|all_ipv[46]_addresses|architecture|machine|processor\w*|mem(?:total|free)_mb|memory_mb|mounts|devices|interfaces|date_time|pkg_mgr|service_mgr|selinux|virtualization_\w+|product_\w+|uptime_seconds))\b/;
 
+/** The one text a literal is; undefined for anything else, or with an escape in it. */
+const literal = (text: string): string | undefined => {
+  const m = /^\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*$/.exec(text);
+  return m?.[1] ?? m?.[2];
+};
+
+/** The texts an expression chooses between, by an `if` or `ternary`; undefined when not all show. */
+function textsOf(expr: string): string[] | undefined {
+  const S = `'[^'\\\\]*'|"[^"\\\\]*"`;
+  const chosen =
+    new RegExp(`\\|\\s*ternary\\(\\s*(${S})\\s*,\\s*(${S})\\s*\\)\\s*$`).exec(expr) ??
+    new RegExp(`^\\s*(${S})\\s+if\\s[^]*\\selse\\s+(${S})\\s*$`).exec(expr);
+  if (!chosen) {
+    const one = literal(expr);
+    return one === undefined ? undefined : [one];
+  }
+  // 'a' if x else 'b' if y else 'c': the ones in the middle too.
+  const between = [...expr.matchAll(new RegExp(`\\selse\\s+(${S})\\s+if\\s`, 'g'))];
+  if (expr.includes('~') || (expr.match(/\selse\s/g)?.length ?? 1) !== between.length + 1)
+    return undefined;
+  return [chosen[1], chosen[2], ...between.map((m) => m[1])].flatMap((t) => literal(t ?? '') ?? []);
+}
+
 /**
  * The groups group_by makes and the groups and hosts add_host adds, by name: R3T1-3. Where part of a
- * name is known only in a run (`os_{{ … }}`), what stands round it tells the name; nothing round it
- * tells none (`open`).
+ * name is known only in a run (`os_{{ … }}`), what stands round it tells the name; so do the texts a
+ * whole template chooses between (R4T1-4). Nothing of these tells none (`open`).
  */
 function groupsMade(n: FlowNode): { is: (name: string) => boolean; open: boolean } | undefined {
   const module = /(?:^|\.)(group_by|add_host)$/.exec(n.impl?.ref ?? '')?.[1];
@@ -267,7 +290,11 @@ function groupsMade(n: FlowNode): { is: (name: string) => boolean; open: boolean
       : [p.groups, p.group, p.groupname, p.name, p.hostname, p.host].flatMap((v) =>
           typeof v === 'string' && !v.includes('{{') ? v.split(',') : v,
         );
-  const names = given.flatMap((v) => (typeof v === 'string' && v.trim() ? [v.trim()] : []));
+  const names = given.flatMap((v): string[] => {
+    if (typeof v !== 'string' || !v.trim()) return [];
+    const one = unwrapped(v.trim());
+    return (one !== undefined && textsOf(one)) || [v.trim()];
+  });
   const known = names.flatMap((name) => {
     const around: string[] = [];
     let at = 0;
@@ -286,15 +313,38 @@ function groupsMade(n: FlowNode): { is: (name: string) => boolean; open: boolean
   return { is: (name) => known.some((re) => re.test(name)), open: known.length < names.length };
 }
 
-/** The groups and hosts a step names: in `groups`, `group_names`, `hostvars`, or as its target. */
+const KEYED = /\b(?:groups|hostvars)\s*(?:\[|\.get\()\s*(?:'([^']+)'|"([^"]+)")/g;
+const IN_GROUPS = /(?:'([^']+)'|"([^"]+)")\s+(?:not\s+)?in\s+groups\b/g;
+const PATTERN = /\binventory_hostnames['"]\s*,\s*(?:'([^']+)'|"([^"]+)")/g;
+/** A text beside `==` is compared with something else than a group. */
+const NAMED = /(?<![=!]=\s*)(?:'([^']+)'|"([^"]+)")(?!\s*[=!]=)/g;
+
+/** The groups of a pattern (`all:&up:!old`). */
+const patternNames = (pattern: string) =>
+  pattern.split(/[,:]/).map((s) => s.trim().replace(/^[&!]/, ''));
+
+/**
+ * The groups and hosts a step names: in `groups`, `group_names`, `hostvars`, a host pattern, as its
+ * target or as the host it is delegated to.
+ */
 function groupsRead(n: FlowNode): string[] {
-  const out = jinjaOf(n)
-    .filter((t) => /\b(?:groups|group_names|hostvars)\b/.test(t))
-    .flatMap((t) => [...t.matchAll(/\bgroups\.(?!get\b)(\w+)|'([^']+)'|"([^"]+)"/g)])
-    .map((m) => m[1] ?? m[2] ?? m[3] ?? '');
+  const texts = jinjaOf(n);
+  const all = (re: RegExp, from = texts) =>
+    from.flatMap((t) => [...t.matchAll(re)].map((m) => m[1] ?? m[2] ?? ''));
+  const out = [
+    ...all(/\bgroups\.(?!get\b)(\w+)/g),
+    ...all(KEYED),
+    ...all(IN_GROUPS),
+    ...all(PATTERN).flatMap(patternNames),
+    ...all(
+      NAMED,
+      texts.filter((t) => /\bgroup_names\b/.test(t)),
+    ),
+  ];
+  const to = n.impl?.keywords?.delegate_to;
+  if (typeof to === 'string' && !to.includes('{{')) out.push(to.trim());
   const target = n.settings?.inventory_target;
-  if (typeof target === 'string' && !target.includes('{{'))
-    out.push(...target.split(/[,:]/).map((s) => s.trim().replace(/^[&!]/, '')));
+  if (typeof target === 'string' && !target.includes('{{')) out.push(...patternNames(target));
   return out.filter(Boolean);
 }
 
