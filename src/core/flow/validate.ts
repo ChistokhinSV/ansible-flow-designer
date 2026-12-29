@@ -365,7 +365,7 @@ function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
 function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, path } of model.nodes.values()) {
     if (node.type === 'decision' && typeof node.condition === 'string') {
-      const { kept, unsure } = readBackslashes(node.condition);
+      const { kept, unsure, broken } = readBackslashes(node.condition);
       const say = (message: string) =>
         add({
           code: 'condition-backslash',
@@ -380,8 +380,9 @@ function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
         );
       for (const { written } of unsure)
         say(
-          `reads the backslash in ${written} as a when: does: with the letter after it, it is a line break, a tab or another control character. Up to version 1.3 it was a plain backslash. Where one is meant, write it twice as often; else accept this with a reason`,
+          `reads the backslash in ${written} as a when: does: with what stands after it, it is a line break or a tab, in a regex also the edge of a word (\\b) or a dot as such (\\.). Up to version 1.3 it was a plain backslash. Where one is meant, write it twice as often; else accept this with a reason`,
         );
+      for (const { written } of broken) say(noRegex(written));
     }
     const k = node.impl?.kind === 'playbook' ? undefined : node.impl?.keywords;
     const bare: [Path, unknown][] = [
@@ -402,8 +403,24 @@ function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
             path: [...path, ...at],
             node: node.id,
           });
+    for (const [at, value] of bare)
+      for (const text of [value].flat(2))
+        for (const { written } of typeof text === 'string'
+          ? readBackslashes(text, true).broken
+          : [])
+          add({
+            code: 'when-backslash',
+            severity: 'warning',
+            message: `${label(node)} ${at.at(-1) === 'params' ? 'test' : at.at(-1)}: ${noRegex(written)}`,
+            path: [...path, ...at],
+            node: node.id,
+          });
   }
 }
+
+/** R5T1-5: a regex that gives an error on every host, which up to 1.3 a decision could read. */
+const noRegex = (written: string) =>
+  `has the regex ${written}, which Ansible cannot read: \\\\ in quotes is one backslash, and in a regex that changes the character after it. Every host that is asked fails. For a plain backslash in a regex write four: '\\\\\\\\'`;
 
 const UNKNOWN_READ = /^(binding|condition|setting)-unknown-var$/;
 
@@ -472,7 +489,7 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, level, path } of model.nodes.values()) {
     const limit = node.settings?.max_fail_percentage;
-    checkLimitCounts(node, path, add);
+    checkLimitCounts(node, model.levels.get(level)?.nodes ?? [], path, add);
     if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
       continue;
     if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
@@ -490,7 +507,12 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 /** R4T1-2: a limit where nothing counts the failures, so it never stops anything. */
-function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+function checkLimitCounts(
+  node: FlowNode,
+  beside: readonly FlowNode[],
+  path: Path,
+  add: (f: Finding) => void,
+): void {
   const { settings } = node;
   if (settings?.max_fail_percentage === undefined) return;
   // A subflow with steps: setting-ignored says it.
@@ -498,13 +520,17 @@ function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void)
   // On a target of its own the step's result counts, for a playbook too.
   const playbook = node.impl?.kind === 'playbook' && !settings.inventory_target?.trim();
   if (node.type === 'task' && !playbook) return;
+  // R5T1-7: an earlier import gave every step of an any_errors_fatal play this limit.
+  const imported = (n: FlowNode) => n?.origin?.task && n.settings?.max_fail_percentage === 0;
+  if (node.type === 'approval' && settings.max_fail_percentage === 0 && beside.some(imported))
+    return;
   add({
     code: 'fail-limit-not-counted',
     severity: 'warning',
     message: `${label(node)} has max_fail_percentage ${settings.max_fail_percentage}, which ${
       playbook
         ? 'does nothing for a playbook: its failed and lost hosts stop there, and the others go on, however many fail. Set max_fail_percentage in the plays of the playbook, or import it as steps'
-        : `counts the hosts of a step only: on a ${node.type} it does nothing. Set it on ${node.type === 'subflow' ? 'the steps inside' : 'the step that can fail'}`
+        : `counts the hosts of a step only: on ${/^[ai]/.test(node.type) ? 'an' : 'a'} ${node.type} it does nothing. Set it on ${node.type === 'subflow' ? 'the steps inside' : 'the step that can fail'}`
     }`,
     path: [...path, 'settings', 'max_fail_percentage'],
     node: node.id,

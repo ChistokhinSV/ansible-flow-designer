@@ -18,7 +18,7 @@ How to work with them:
 1. `flow_scenarios` (list) shows each scenario, what it plants, and its verdict in the simulation, which works out where hosts go from the generated code in milliseconds. It also shows the last run in Ansible and whether it is out of date.
 2. `add` with a name, `hosts` and `force`. Leave `expect` out: it becomes where the simulation sends each host, so the scenario passes and guards that routing. Give `expect` when you know where hosts must end; if the scenario then fails, the flow does not do what it should.
 3. After changing the flow, `check`. A failing scenario is either a mistake in the flow (fix the flow) or a routing change you meant (`update` with `accept_ends: true`).
-4. `verify` runs them in Ansible, the verdict to trust. A scenario marked *best effort* uses what the simulator does not model: a host pattern, a regex or slice in an inventory_target, Jinja a stub run renders, or serial with max_fail_percentage.
+4. `verify` runs them in Ansible, the verdict to trust. A scenario marked *best effort* uses what the simulator does not model: a host pattern, a regex or slice in an inventory_target, Jinja a stub run renders, or max_fail_percentage with a serial from a template.
 
 Renaming a step or moving steps into a subflow with flow_edit renames them in the scenarios file too. Deleting a step leaves its key there, and flow_validate names it.
 

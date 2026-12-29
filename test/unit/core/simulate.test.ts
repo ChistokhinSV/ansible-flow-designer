@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { optionA } from '../../../src/core/engine/optionA';
 import { completeIds } from '../../../src/core/flow/completeIds';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
@@ -157,6 +158,41 @@ describe('the scenario simulator (AFD-114)', () => {
         'Flow stopped at [gate]: 3 of 5 hosts failed',
       ]),
     );
+  });
+
+  it('takes the batches of serial one after another up to the limit (R5T5-2)', () => {
+    const hosts = ['h01', 'h02', 'h03', 'h04', 'h05'];
+    const run = (settings: object, failed: string[]) => {
+      const doc = structuredClone(LEVELS);
+      const gate = doc.nodes.find((n) => n.key === 'gate');
+      if (gate) gate.settings = { serial: 2, max_fail_percentage: 49, ...settings };
+      const s = simulateRun(doc, { inputs: { devices: hosts }, force: { gate: { failed } } });
+      return { ports: s.summary?.nodes[gate?.id as string], needs: s.needsAnsible, s: s.summary };
+    };
+    // One of two is over 49 % of its batch, and 20 % of all.
+    const batch = run({ max_fail_per_batch: true }, ['h02']);
+    expect(batch.needs).toEqual([]);
+    expect(batch.ports).toEqual({ ok_hosts: ['h01'], failed_hosts: ['h02'] });
+    expect(batch.s?.failures.map((f) => [f.host, f.msg])).toEqual(
+      ['h01', 'h02'].map((h) => [h, 'Flow stopped at [gate]: 1 of 2 hosts of the batch failed']),
+    );
+    expect(run({}, ['h02']).ports?.ok_hosts).toEqual(['h01', 'h03', 'h04', 'h05']);
+    // Of all hosts, counted after each batch: three of five are too many behind the second one.
+    const all = run({}, ['h01', 'h02', 'h03']);
+    expect(all.ports).toEqual({ ok_hosts: ['h04'], failed_hosts: ['h01', 'h02', 'h03'] });
+    expect(run({ serial: '{{ size }}' }, []).needs.map((n) => n.code)).toEqual(['serial-max-fail']);
+  });
+
+  it('a scenario run in Ansible keeps the order of the hosts where batches have a limit (R5T5-2)', () => {
+    const order = (settings: object) => {
+      const doc = structuredClone(LEVELS);
+      const gate = doc.nodes.find((n) => n.key === 'gate');
+      if (gate) gate.settings = settings;
+      const made = optionA.generate(doc, { source: 'x.flow.yaml', stubAll: true });
+      return made.files.some((f) => f.text.includes('afd_order'));
+    };
+    expect(order({ serial: 2, max_fail_percentage: 49 })).toBe(true);
+    expect(order({ serial: 2 })).toBe(false);
   });
 
   it('past max_fail_percentage every host takes a failure way that is handled (R3T5-1)', () => {

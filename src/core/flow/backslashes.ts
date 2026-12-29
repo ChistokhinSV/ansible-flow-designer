@@ -19,11 +19,16 @@ interface Read {
   kept: Backslash[];
   /** Texts read as a `when:` does, that look as if a plain backslash is meant. */
   unsure: Backslash[];
+  /** Regexes that Ansible refuses as they are read here, whatever the host has. */
+  broken: Backslash[];
 }
 
-/** What stands before the text of a regex: a test, a filter, or the name of a test for `select`. */
+/**
+ * What stands before the text of a regex: a test, a filter, or the name of either for `select` and
+ * `map` (R5T1-5).
+ */
 const PATTERN =
-  /(?:\bis\s+(?:not\s+)?(?:ansible\.builtin\.)?(?:search|match|regex)|\bregex_(?:search|findall|replace))\s*\(?\s*(?:pattern\s*=\s*)?$|['"](?:ansible\.builtin\.)?(?:search|match|regex)['"]\s*,\s*$/;
+  /(?:\bis\s+(?:not\s+)?(?:ansible\.builtin\.)?(?:search|match|regex)|\bregex_(?:search|findall|replace))\s*\(?\s*(?:pattern\s*=\s*)?$|['"](?:ansible\.builtin\.)?(?:search|match|regex(?:_(?:search|findall|replace))?)['"]\s*,\s*$/;
 
 /** One escape: `\x41`, `\101`, `\N{DASH}`, or a backslash and a character. */
 const ESCAPE =
@@ -63,6 +68,43 @@ function regexOnly(written: string, after: string, regex: boolean): boolean {
   return regex && rest.length > 1 && /^[.^$*+?()[\]{}|]$/.test(meant(written) ?? '');
 }
 
+/**
+ * R5T1-5: regexes with `\\` that say something nobody means, where up to 1.3 it was a backslash:
+ * `LAB\\nadia`; `CORP\\backup` and `CORP\\.*` (an edge of a word inside a word, and any number of
+ * dots); `[A-Z]:\\t`; `\\\\srv01`. A `\\s`, `\\d` or `\\w` there may well be meant.
+ */
+const REGEX_UNSURE =
+  /[\w-]{2}\\\\[afnrtv][a-z]{2}|[A-Za-z_-]{2}\\\\\.\*|(?<!\\)\w\\\\b\w|\[[A-Za-z-]+\]:\\\\[abfnrtv]|^\^?\\{4}\w/;
+
+/** What a `when:` makes of a text between its quotes. */
+const asRead = (inner: string) => inner.replaceAll(ESCAPE, (e) => meant(e) ?? e);
+
+/**
+ * Whether Python refuses a regex for certain: it ends in a backslash, takes the bracket behind one
+ * for a plain character, or has an escape Python does not know (`\g`).
+ */
+function refused(regex: string): boolean {
+  // Comments and the verbose form have rules of their own.
+  if (/\(\?(?:#|[a-zA-Z]*x)/.test(regex)) return false;
+  let depth = 0;
+  let list = false;
+  for (let i = 0; i < regex.length; i++) {
+    const c = regex.charAt(i);
+    if (c === '\\') {
+      i++;
+      if (i >= regex.length || /[ceg-mo-qyCE-MO-RTVXY]/.test(regex.charAt(i))) return true;
+    } else if (list) list = c !== ']';
+    else if (c === '[') {
+      list = true;
+      if (regex.charAt(i + 1) === '^') i++;
+      // The first one in a list is a character of it.
+      if (regex.charAt(i + 1) === ']') i++;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth < 0) return true;
+  }
+  return list || depth !== 0;
+}
+
 /** A text between its quotes, read; `asWhen` writes it so that a decision reads what a `when:` does. */
 function readText(inner: string, regex: boolean, asWhen: boolean) {
   const path = (regex ? PATH_REGEX : PATH).test(inner);
@@ -79,17 +121,16 @@ function readText(inner: string, regex: boolean, asWhen: boolean) {
       : char;
   });
   const unsure =
-    !kept &&
-    (regex
-      ? /[\w-]{2}\\\\[afnrtv][a-z]{2}|^\^?\\{4}\w/.test(inner)
-      : /^[\w.-]{2,}\\[nrt0][\w.$-]{2,}$/.test(inner));
-  return { said: kept ? said : inner, kept, unsure };
+    !kept && (regex ? REGEX_UNSURE.test(inner) : /^[\w.-]{2,}\\[nrt0][\w.$-]{2,}$/.test(inner));
+  const text = kept ? said : inner;
+  return { said: text, kept, unsure, broken: regex && refused(asRead(text)) };
 }
 
 /** A bare expression (a decision's condition, a `when:`) with its texts read as a decision reads them. */
 export function readBackslashes(expr: string, asWhen = false): Read {
   const kept: Backslash[] = [];
   const unsure: Backslash[] = [];
+  const broken: Backslash[] = [];
   let text = '';
   let at = 0;
   if (expr.includes('\\') && unwrapped(expr.trim()) === undefined)
@@ -100,11 +141,13 @@ export function readBackslashes(expr: string, asWhen = false): Read {
       const quote = written.charAt(0);
       const write = quote + read.said + quote;
       if (read.kept) kept.push({ written, write });
-      if (read.unsure) unsure.push({ written });
+      // A part of a longer text (`'CORP\\' ~ name`) is not the whole regex.
+      if (read.broken && !/^\s*[~+%|.[*]/.test(expr.slice(end))) broken.push({ written });
+      else if (read.unsure) unsure.push({ written });
       text += expr.slice(at, start) + write;
       at = end;
     }
-  return { text: text + expr.slice(at), kept, unsure };
+  return { text: text + expr.slice(at), kept, unsure, broken };
 }
 
 /** A `when:` as the condition of a decision that gives the same answer. */

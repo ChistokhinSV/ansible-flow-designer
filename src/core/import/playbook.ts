@@ -720,12 +720,17 @@ class PlaybookImporter {
       // R3T5-1: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
       // Ansible does not count a failure that a rescue takes, so only the failed hosts roll back.
       const { max_fail_percentage: limit, ...rest } = settings;
+      // R5T5-2: Ansible holds the failed hosts of a batch against that batch, not against all.
+      const batch =
+        play.serial !== undefined && limit && limit < 100 ? { max_fail_per_batch: true } : {};
       const uncounted =
         limit === undefined || play.anyErrorsFatal
           ? []
           : own.filter((s) => this.rescued.has(s.node.id));
       for (const s of own) {
-        const set = { ...(uncounted.includes(s) ? rest : settings), ...s.node.settings };
+        // R5T1-7: no host fails at an approval, so it has no limit.
+        const free = uncounted.includes(s) || s.node.type === 'approval';
+        const set = { ...(free ? rest : { ...settings, ...batch }), ...s.node.settings };
         if (Object.keys(set).length) s.node.settings = set;
       }
       const handled = own.some((s) => this.rescued.has(s.node.id));
@@ -738,9 +743,18 @@ class PlaybookImporter {
           uncounted.length
             ? ' The steps of a block with a rescue got no max_fail_percentage: Ansible does not count a failure that is rescued, and only the failed hosts take the rescue.'
             : ''
+        }${
+          batch.max_fail_per_batch && uncounted.length < own.length
+            ? ' As in the playbook, max_fail_percentage is a share of each batch (max_fail_per_batch); the failures of each step count for themselves.'
+            : ''
         }${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );
     }
+    const lists = own.filter((s, i) => i > 0 && READS_ALL_HOSTS.test(JSON.stringify(s.node)));
+    if (lists.length)
+      this.notes.push(
+        `${lists.map((s) => s.node.key).join(', ')}: ansible_play_hosts_all has the hosts that come to the step. In the playbook it also has those that failed or ended earlier in the play.`,
+      );
     if (play.batches)
       this.notes.push(
         `Play "${play.name}": serial with a list of batches (${play.batches}) has no place in a flow and was left out, so every step runs on all hosts at once. ${BATCHES}`,
@@ -1710,6 +1724,7 @@ const isDone = (n: FlowNode): boolean =>
       ? n.status === 'implemented'
       : n.type !== 'approval';
 
+const READS_ALL_HOSTS = /\bansible_play_hosts_all\b/;
 const BATCHES =
   'The playbook took one batch of hosts through all its steps before the next, and stopped when a batch failed. Here a step that fails no longer keeps the steps before it from the other hosts: run the flow on a few hosts first, then on the rest.';
 

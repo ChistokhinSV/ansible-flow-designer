@@ -5,6 +5,8 @@
 export interface PlaybookCase {
   name: string;
   playbook: string;
+  /** Files beside it, by path: roles. */
+  files?: Record<string, string>;
   /** What the flow runs on: the hosts of the first play (default: all). */
   devices?: string;
   /** More arguments of both runs, such as a limit. */
@@ -69,6 +71,11 @@ const between = (tasks: string[], keywords: string[] = [], on = 'web') =>
   play('Last', 'all', [does('z')]);
 const rest = { h3: ['a', 'z'], h4: ['a', 'z'] };
 
+/** Does it, and fails on that host. */
+const doesBut = (word: string, host: string) =>
+  `- {name: "${word}", ansible.builtin.shell: "echo ${word} >> {{ out }}/{{ inventory_hostname }}; test {{ inventory_hostname }} != ${host}"}`;
+const IN_ROLE = '- {name: Up, ansible.builtin.include_role: {name: up}}';
+
 export const PLAYBOOK_CASES: PlaybookCase[] = [
   {
     name: 'any_errors_fatal: one failed host rolls all of them back',
@@ -91,6 +98,40 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     logs: { h1: back, h2: back, h3: good, h4: good },
     // Each step takes all batches: h3 and h4 had the change when h2 failed its check.
     flow: { h1: back, h2: back, h3: back, h4: back },
+  },
+  ...[doesBut('a', 'h2'), IN_ROLE].map((task, i) => ({
+    name: `max_fail_percentage in batches: a batch over it stops the ones behind${i ? ', in a role' : ''} (R5T5-2)`,
+    playbook: play('Roll out', 'all', [task], ['serial: 2', 'max_fail_percentage: 49']),
+    ...(i ? { files: { 'roles/up/tasks/main.yml': `${doesBut('a', 'h2')}\n` } } : {}),
+    logs: { h1: ['a'], h2: ['a'] },
+  })),
+  {
+    name: 'max_fail_percentage in batches: the second of four, in a role (R5T5-2)',
+    playbook: play('Roll out', 'all', [IN_ROLE], ['serial: 1', 'max_fail_percentage: 49']),
+    files: { 'roles/up/tasks/main.yml': `${doesBut('a', 'h2')}\n` },
+    logs: { h1: ['a'], h2: ['a'] },
+  },
+  {
+    name: 'max_fail_percentage in batches: each batch counts for itself (R5T5-2)',
+    playbook: play(
+      'Roll out',
+      'all',
+      [doesBut('a', 'h1'), does('z')],
+      ['serial: "50%"', 'max_fail_percentage: 50'],
+    ),
+    logs: { h1: ['a'], h2: ['a', 'z'], h3: ['a', 'z'], h4: ['a', 'z'] },
+  },
+  {
+    name: 'max_fail_percentage in batches: the last batch is over it (R5T5-2)',
+    playbook: play(
+      'Roll out',
+      'all',
+      [doesBut('a', 'h4'), does('z')],
+      ['serial: 3', 'max_fail_percentage: 60'],
+    ),
+    logs: { h1: ['a', 'z'], h2: ['a', 'z'], h3: ['a', 'z'], h4: ['a'] },
+    // Each step takes all batches: the run stops at the first one.
+    flow: { h1: ['a'], h2: ['a'], h3: ['a'], h4: ['a'] },
   },
   {
     name: 'a play on other hosts runs on them',
@@ -140,6 +181,20 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     ]),
     logs: { h1: ['a', 'z'], h2: ['a', 'up', 'z'], ...rest },
   },
+  ...[[], [', tags: [install]']].map(
+    ([tags = '']): PlaybookCase => ({
+      name: `own hosts: a role that ends a host itself does not fail it${tags && ', with a tag'} (R5T1-4)`,
+      playbook: between([
+        `- {name: Upgrade, ansible.builtin.include_role: {name: upgrade}${tags}}`,
+        does('up'),
+      ]),
+      files: {
+        'roles/upgrade/tasks/main.yml': `- {name: Already there, ansible.builtin.meta: end_host, when: inventory_hostname == 'h1'}\n${does('new')}\n`,
+      },
+      logs: { h1: ['a', 'z'], h2: ['a', 'new', 'up', 'z'], ...rest },
+      said: { h1: 'changed', h2: 'changed', h3: 'changed', h4: 'changed' },
+    }),
+  ),
   {
     name: 'own hosts: end_play asks one host and ends it for all',
     playbook: between([

@@ -1,6 +1,6 @@
 // AFD-275: a script step runs a repository script through Ansible: on the targets with `script`,
 // on the controller with `command`; inputs go in as JSON, outputs come from the JSON it prints.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -112,6 +112,9 @@ describe('script step code', () => {
     expect(each.find((t) => t.name === '[collect] Collect facts')?.ignore_errors).toBeUndefined();
   });
 
+  // R5T1-1: `stdin:` alone failed the task when the script ended without reading it.
+  const FEED = `sh -c 'AFD_INPUT=$(cat); export AFD_INPUT; printf "%s\\n" "\${AFD_INPUT-}" 2>/dev/null | "$@"' sh`;
+
   it('on the controller: command, delegated to localhost, inputs on stdin and in AFD_INPUT', () => {
     const tasks = stepTasks(
       flowWith(
@@ -121,12 +124,13 @@ describe('script step code', () => {
     expect(tasks.find((t) => t.name === '[collect] Collect facts')).toEqual({
       name: '[collect] Collect facts',
       'ansible.builtin.command': {
-        cmd: "{{ ansible_playbook_python }} '{{ afd_repo_root }}/scripts/collect.py' --site {{ site }}",
+        cmd: `${FEED} {{ ansible_playbook_python }} '{{ afd_repo_root }}/scripts/collect.py' --site {{ site }}`,
         chdir: '{{ afd_repo_root }}',
         stdin: INPUT_JSON,
       },
       delegate_to: 'localhost',
-      environment: { AFD_INPUT: INPUT_JSON, AFD_CHECK_MODE: CHECK_MODE },
+      // Not the inputs: Ansible writes these into a command line.
+      environment: { AFD_CHECK_MODE: CHECK_MODE },
       changed_when: false,
       register: 'collect_result',
       ignore_unreachable: true,
@@ -274,9 +278,39 @@ describe('script step code', () => {
     const step = stepOf(text);
     const task = bindingTask(step, step.impl as ImplBinding);
     expect((task['ansible.builtin.command'] as Record<string, unknown>).cmd).toBe(
-      "bash '{{ afd_repo_root }}/tools/x.sh'",
+      `${FEED} bash '{{ afd_repo_root }}/tools/x.sh'`,
     );
+    // Without an interpreter the file itself.
+    const own = stepOf(flowWith('{kind: script, ref: tools/x, params: {run_on: controller}}'));
+    expect(bindingTask(own, own.impl as ImplBinding)['ansible.builtin.command']).toMatchObject({
+      cmd: `${FEED} '{{ afd_repo_root }}/tools/x'`,
+    });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'a script that ends without reading its input is not cut off, however long that is (R5T1-1)',
+    () => {
+      const step = stepOf(
+        flowWith('{kind: script, ref: x.sh, params: {run_on: controller, interpreter: sh -c}}'),
+      );
+      const task = bindingTask(step, step.impl as ImplBinding);
+      const { cmd } = task['ansible.builtin.command'] as Record<string, string>;
+      const input = `{"a": "%s ${'x'.repeat(100_000)}"}`;
+      const go = (script: string) =>
+        spawnSync(
+          'sh',
+          ['-c', (cmd as string).replace("'{{ afd_repo_root }}/x.sh'", '"$SCRIPT"')],
+          {
+            env: { ...process.env, SCRIPT: script },
+            input,
+            encoding: 'utf8',
+          },
+        );
+      expect(go('echo done; exit 4')).toMatchObject({ stdout: 'done\n', stderr: '', status: 4 });
+      expect(go('cat')).toMatchObject({ stdout: `${input}\n`, status: 0 });
+      expect(go('printf %s "$AFD_INPUT"')).toMatchObject({ stdout: input, status: 0 });
+    },
+  );
 
   it('leaves a flow without script steps as it was', () => {
     const text = optionA.generate(docOf(flowWith('{kind: module, ref: ansible.builtin.ping}')), {

@@ -45,6 +45,18 @@ export function prepare(doc: FlowDocument): GenerateResult {
   return build;
 }
 
+/** The batches Ansible makes of a play's hosts; undefined: the size is known when it runs. */
+function inBatches(hosts: string[], serial: string | number | undefined): string[][] | undefined {
+  if (serial === undefined) return [hosts];
+  const [, n, share] = /^\s*(\d+)\s*(%?)\s*$/.exec(String(serial)) ?? [];
+  if (n === undefined) return undefined;
+  const size = share ? Math.floor((Number(n) * hosts.length) / 100) || 1 : Number(n);
+  if (!size) return [hosts];
+  return Array.from({ length: Math.ceil(hosts.length / size) }, (_, i) =>
+    hosts.slice(i * size, (i + 1) * size),
+  );
+}
+
 const JINJA = /\{\{|\{%/;
 const PATTERN = /[*?![\]&~]/;
 
@@ -169,6 +181,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
     );
     const hosts = named.filter((h) => !lost.has(h));
     if (hosts.length === 0) continue;
+    const first = new Set(hosts.filter((h) => !seen.has(h)));
     for (const h of hosts) seen.add(h);
     const p = step.ports;
     switch (step.kind) {
@@ -186,12 +199,6 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
           aborted = named.every((h) => failing.has(h)) && hosts.length === named.length;
           break;
         }
-        if (step.serial && step.maxFail)
-          needs.push({
-            code: 'serial-max-fail',
-            node: step.node,
-            message: `${step.label} has serial and max_fail_percentage: the limit is checked per batch`,
-          });
         const timedOut = forcedHere(step, 'timeout', hosts);
         const failing = new Set([
           ...forcedHere(step, 'failed', hosts),
@@ -200,28 +207,53 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         const unreachable = forcedHere(step, 'unreachable', hosts);
         const unchanged = forcedHere(step, 'unchanged', hosts);
         // AFD-144: what max_fail_percentage counts: the hosts this step fails, unreachable included.
-        const failedHere = hosts.filter(
-          (h) => failing.has(h) || (p.unreachable && unreachable.has(h)),
-        ).length;
-        const { limit = 100, handled = false } = step.maxFail ?? {};
-        const over = failedHere * 100 > limit * named.length;
+        const { limit = 100, handled = false, serial, perBatch } = step.maxFail ?? {};
+        const batches = inBatches(hosts, serial);
+        if (!batches || (serial !== undefined && hosts.length < named.length))
+          needs.push({
+            code: 'serial-max-fail',
+            node: step.node,
+            message: `${step.label} has max_fail_percentage and serial ${serial}: which hosts are in a batch is Ansible's`,
+          });
+        // R5T5-2: batch by batch: past the limit the ones behind do not start the work.
+        const worked: string[] = [];
+        let failedHere = 0;
+        let total = named.length;
+        let over = false;
+        let lastBatch = 0;
+        for (const batch of batches ?? [hosts]) {
+          if (over) break;
+          worked.push(...batch);
+          lastBatch = batch.length;
+          const n = batch.filter((h) => failing.has(h) || (p.unreachable && unreachable.has(h)));
+          failedHere = perBatch ? n.length : failedHere + n.length;
+          if (perBatch) total = batch.length;
+          over = failedHere * 100 > limit * total;
+        }
+        const works = new Set(worked);
+        const gone = handled ? [] : hosts.filter((h) => !works.has(h));
+        for (const h of gone) if (first.has(h)) seen.delete(h);
+        const share = perBatch
+          ? `Too many hosts of a batch`
+          : `${failedHere} of ${named.length} hosts`;
         // R3T5-1: past the limit the hosts it did not fail take the failure route too.
         const all = `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`;
         for (const h of hosts) {
-          if (failing.has(h)) {
+          if (!works.has(h) && !handled) continue;
+          if (works.has(h) && failing.has(h)) {
             problem(step.attribute, h, {
               task: `[${keyOf(step)}] TODO`,
               status: 'failed',
               msg: step.todo,
             });
             add(p.timeout && timedOut.has(h) ? p.timeout : p.failed_hosts, h);
-          } else if (p.unreachable && unreachable.has(h)) {
+          } else if (works.has(h) && p.unreachable && unreachable.has(h)) {
             add(p.unreachable, h);
           } else if (over && handled) {
             problem(step.attribute, h, {
               task: all,
               status: 'failed',
-              msg: `${failedHere} of ${named.length} hosts failed at [${keyOf(step)}], more than max_fail_percentage ${limit} allows: every host of the step goes on as failed`,
+              msg: `${share} failed at [${keyOf(step)}], more than max_fail_percentage ${limit} allows: every host of the step goes on as failed`,
             });
             add(p.failed_hosts, h);
           } else if (p.unchanged && unchanged.has(h)) add(p.unchanged, h);
@@ -231,9 +263,11 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         if (over && !handled) {
           abort(
             step,
-            hosts,
+            // The batches before are through the step; Ansible fails the hosts of this one.
+            worked.slice(worked.length - lastBatch),
             all,
-            () => `Flow stopped at [${keyOf(step)}]: ${failedHere} of ${named.length} hosts failed`,
+            () =>
+              `Flow stopped at [${keyOf(step)}]: ${failedHere} of ${total} hosts${perBatch ? ' of the batch' : ''} failed`,
           );
           aborted = true;
         }

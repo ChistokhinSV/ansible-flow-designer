@@ -64,7 +64,7 @@ now ends at Validate's open failed_hosts; expected Done").
   - a host pattern among the hosts;
   - a regex or slice in an `inventory_target`;
   - Jinja in a title, intent or output default that a stub run renders;
-  - `serial` with `max_fail_percentage`;
+  - `max_fail_percentage` with a `serial` given by a template;
   - `serial` with an outcome forced on a step that runs once.
 
   Verify those in Ansible.

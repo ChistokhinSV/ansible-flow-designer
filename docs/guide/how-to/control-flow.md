@@ -33,6 +33,9 @@ condition: fw_version == target_version
   `'C:\temp'` a path. A `when:` with such a text never matches. Problems names both
   (`condition-backslash`, `when-backslash`). Write the backslash twice, `'\\bIOS\\b'`: that reads the
   same in both. A name such as `'LAB\nadia'` has a line break in it, and Problems says so too.
+- For a plain backslash in a regex write four: `'CORP\\\\backup'`. Version 1.3 read two as one; now
+  `'CORP\\backup'` has the edge of a word in it and never matches, and `'CORP\\'` is no regex, so every host
+  fails. Problems names those, but not `\\s`, `\\d` or `\\w` after a name, which may be meant.
 
 ## Parallel and join
 

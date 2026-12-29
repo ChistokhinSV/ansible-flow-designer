@@ -215,6 +215,17 @@ const OVER_SSH =
 const HANG_UP =
   'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
 
+/**
+ * R5T1-1: a script on the controller gets its inputs from this shell, in `AFD_INPUT` and on standard
+ * input. Ansible writes `stdin:` once the command has started, and fails the task with "Broken pipe"
+ * when that ended without reading it: a script that needs no input did its work and still failed.
+ * The shell reads all of it first; what the script does not read is dropped, and the exit code is
+ * the script's. Not by `environment:`, which Ansible writes into a command line that every user of
+ * the controller can see. The `-` in `${AFD_INPUT-}` keeps Ansible, which puts environment variables
+ * into a command's arguments itself, from doing so here.
+ */
+const FEED = `sh -c 'AFD_INPUT=$(cat); export AFD_INPUT; printf "%s\\n" "\${AFD_INPUT-}" 2>/dev/null | "$@"' sh`;
+
 /** Whether a step on the targets runs its script beside the watcher, where the host allows it. */
 const watched = (node: FlowNode, keywords: OutMap, timeout?: number | string): boolean =>
   (Object.keys(node.outputs ?? {}).length > 0 || !!timeout) &&
@@ -237,7 +248,7 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
   delete keywords.environment;
   const environment: OutMap = {
     ...(own && typeof own === 'object' && !Array.isArray(own) ? (own as OutMap) : {}),
-    AFD_INPUT: json,
+    ...(p.run_on === 'controller' ? {} : { AFD_INPUT: json }),
     AFD_CHECK_MODE: "{{ ansible_check_mode | ternary('true', 'false') }}",
   };
   const line = (head: string) => [head, file, p.args].filter(Boolean).join(' ');
@@ -246,7 +257,7 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
     const interpreter = p.interpreter ?? controllerInterpreter(impl.ref);
     action = {
       'ansible.builtin.command': {
-        cmd: interpreter ? line(interpreter) : [file, p.args].filter(Boolean).join(' '),
+        cmd: line(interpreter ? `${FEED} ${interpreter}` : FEED),
         chdir: '{{ afd_repo_root }}',
         stdin: json,
         creates: p.creates,

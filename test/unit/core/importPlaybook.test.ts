@@ -259,6 +259,62 @@ describe('mappings', () => {
     );
   });
 
+  it('a share of failed hosts is of each batch, as Ansible counts it (R5T5-2)', async () => {
+    const book = (keywords: string) =>
+      load(
+        memory({
+          'p.yml': `- name: P\n  hosts: all\n  gather_facts: no\n${keywords}  tasks:\n    - ping:\n`,
+        }),
+        'p.yml',
+      );
+    const r = await book('  serial: 2\n  max_fail_percentage: 49\n');
+    expect(node(check(r).doc, 'ping').settings).toEqual({
+      serial: 2,
+      max_fail_percentage: 49,
+      max_fail_per_batch: true,
+    });
+    expect(r.notes.join()).toContain('max_fail_percentage is a share of each batch');
+    const plain = await book('  max_fail_percentage: 49\n');
+    expect(node(check(plain).doc, 'ping').settings).toEqual({ max_fail_percentage: 49 });
+    expect(plain.notes.join()).not.toContain('share of each batch');
+  });
+
+  it('a pause in an any_errors_fatal play gets no limit, so no Problem (R5T1-7)', async () => {
+    const { doc } = await load(
+      memory({
+        'p.yml':
+          '- name: P\n  hosts: all\n  gather_facts: no\n  any_errors_fatal: true\n  tasks:\n    - {name: Change, ping: }\n    - {name: Go on?, pause: {prompt: Go on?}}\n    - {name: Activate, ping: }\n',
+      }),
+      'p.yml',
+    );
+    const limits = () => doc.nodes.map((n) => n.settings?.max_fail_percentage);
+    const said = () =>
+      validateFlow(doc).findings.filter((f) => f.code === 'fail-limit-not-counted');
+    const ask = doc.nodes.find((n) => n.type === 'approval') as FlowNode;
+    expect(ask.settings).toBeUndefined();
+    expect(limits().filter((l) => l === 0)).toHaveLength(2);
+    expect(said()).toEqual([]);
+    // As an earlier import left it; a limit someone sets there is named.
+    ask.settings = { max_fail_percentage: 0 };
+    expect(said()).toEqual([]);
+    ask.settings = { max_fail_percentage: 20 };
+    expect(said()[0]?.message).toContain('on an approval it does nothing');
+  });
+
+  it('a later step that reads every host of the play is named: here failed hosts are left out (R5T1-8)', async () => {
+    const step = (name: string, text: string) =>
+      `    - {name: ${name}, shell: "echo {{ ${text} | join('-') }}"}\n`;
+    const { notes } = await load(
+      memory({
+        'p.yml': `- name: P\n  hosts: all\n  gather_facts: no\n  tasks:\n${step('First', 'ansible_play_hosts_all')}${step('Batch', 'ansible_play_hosts')}${step('Whole', 'ansible_play_hosts_all')}`,
+      }),
+      'p.yml',
+    );
+    expect(notes.filter((n) => n.includes('ansible_play_hosts_all'))).toEqual([
+      expect.stringMatching(/^whole: .*those that failed or ended earlier in the play/),
+    ]);
+  });
+
   it('any_errors_fatal sends every host into the rescue, a share of failed hosts does not (R3T5-1)', async () => {
     const window = (keyword: string) => `
 - name: Change window

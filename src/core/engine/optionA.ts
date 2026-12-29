@@ -20,7 +20,7 @@ import {
 } from '../flow/dataNames';
 import { enclosing } from '../flow/dataRefs';
 import { portAccepted } from '../flow/decisions';
-import { limitIsHandled } from '../flow/failLimit';
+import { limitIsHandled, limitPerBatch } from '../flow/failLimit';
 import { flowOutputExpr } from '../flow/flowOutputs';
 import { privilegeOf } from '../flow/inherit';
 import { conditionExpr, conditionMayBeText, unwrapped } from '../flow/jinja';
@@ -129,6 +129,25 @@ interface SegmentRun {
   outcome: OutcomeEntry[];
 }
 
+/** What is asked of max_fail_percentage, as Jinja: `over`, at the end of the step's play. */
+interface FailLimit {
+  limit: number;
+  /** The group of the hosts the step failed. */
+  failedHere: string;
+  count: string;
+  over: string;
+  /** Hosts it is a share of, where those are not all of the step (R5T5-2). */
+  total?: string;
+  /** The group of the hosts the step started on, where its own count misses the lost ones. */
+  started?: string;
+  /** The same with the lost hosts, asked in the play of the next batch or after the step. */
+  all?: string;
+  totalAll?: string;
+  overAll?: string;
+  /** Per batch: the last one, asked after the step. */
+  last?: { count: string; total: string; over: string };
+}
+
 class Generator {
   private readonly model: FlowModel;
   private readonly findings: Finding[] = [];
@@ -175,7 +194,7 @@ class Generator {
     this.overrides = workTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
     this.clashes = this.sharedNames();
-    this.ordered = opts.stubAll ? new Set() : this.orderedSteps();
+    this.ordered = this.orderedSteps();
   }
 
   /** The steps that need the order, but those the start leads to: they run on its own pattern. */
@@ -194,9 +213,13 @@ class Generator {
       }
     }
     const out = new Set<Ulid>();
+    // A stub does nothing the order could change, but which hosts share a batch decides its limit.
+    const matters = this.opts.stubAll
+      ? ({ settings: s }: FlowNode) =>
+          s?.serial !== undefined && (s.max_fail_percentage ?? 100) < 100
+      : hostOrderMatters;
     for (const { node } of this.model.nodes.values())
-      if (hostOrderMatters(node) && !first.has(node.id) && !this.overrides.has(node.id))
-        out.add(node.id);
+      if (matters(node) && !first.has(node.id) && !this.overrides.has(node.id)) out.add(node.id);
     return out;
   }
 
@@ -797,7 +820,10 @@ class Generator {
           parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
-      if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
+      if (node.type === 'task' || node.impl?.ref) {
+        parts.add('unreachable').add('ended').add('took');
+        if (settings.tags?.length) parts.add('started').add('left');
+      }
       if (settings.rolling !== undefined) parts.add('through').add('unreached');
       if (settings.max_fail_percentage !== undefined)
         parts.add('failed_here').add('started').add('over_limit');
@@ -1018,7 +1044,9 @@ class Generator {
   /**
    * R1T8-11: the hosts a role or task file ended itself (`meta: end_host`, end_play, end_batch)
    * took no port: they stop in the outcome play, by name. Where no step follows there is nothing
-   * they miss, and they go on to the end. `arrived`: in a rolling play, who came to the step.
+   * they miss, and they go on to the end. R5T1-4: in a subflow whose target's hosts go their own way
+   * they have left that play, or that job, without a failure, as in the playbook: a group for the run
+   * view, and the later plays have them. `arrived`: in a rolling play, who came to the step.
    */
   private endedTasks(ctx: LevelCtx, node: FlowNode, edges: Edge[], arrived?: string): Out[] {
     if (!this.hidden(node)) return [];
@@ -1040,18 +1068,32 @@ class Generator {
       group = this.group(ctx.path, node.key, 'ended');
       this.routes[group] = { node: node.id, port: 'ended' };
       // R2T1-9: by its own tag the step can be left out, and its hosts then took no port either.
-      const skipped = node.settings?.tags?.length ? ', or --skip-tags left the step out' : '';
-      this.outcome.push({
-        order: this.order,
-        groups: [group],
-        name: `[${node.key}] ended by its own code`,
-        msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${skipped}, so no later step ran for it`,
-      });
+      const tagged = !!node.settings?.tags?.length;
+      const own = this.inOwnWay(node);
+      if (tagged || !own)
+        this.outcome.push({
+          order: this.order,
+          groups: [group],
+          name: `[${node.key}] ended by its own code`,
+          msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: its own code ended the host there (meta end_host, end_play or end_batch)${tagged ? ', or --skip-tags left the step out' : ''}, so no later step ran for it`,
+        });
+      if (tagged && own) {
+        const left = this.group(ctx.path, node.key, 'left');
+        this.routes[left] = { node: node.id, port: 'ended' };
+        const began = `groups['${this.group(ctx.path, node.key, 'started')}'] | default([])`;
+        group = `{{ '${left}' if inventory_hostname in ${began} else '${group}' }}`;
+      }
     }
     return [
       ...(always ? [{ ...route(node, 'always', always), when }] : []),
       { ...route(node, last ? 'ok_hosts' : 'ended', group), when },
     ];
+  }
+
+  /** Whether a step is in a subflow whose target's hosts go their own way. */
+  private inOwnWay(node: FlowNode): boolean {
+    const level = this.model.nodes.get(node.id)?.level;
+    return !!level && enclosing(this.model, level).some((n) => ownWay(n));
   }
 
   /**
@@ -1125,11 +1167,12 @@ class Generator {
   }
 
   /** What is asked of max_fail_percentage: the hosts the step failed, and whether they are too many. */
-  private limitOf(ctx: LevelCtx, node: FlowNode) {
+  private limitOf(ctx: LevelCtx, node: FlowNode): FailLimit | undefined {
     const limit = node.settings?.max_fail_percentage;
     if (typeof limit !== 'number') return undefined;
     const failedHere = this.group(ctx.path, node.key, 'failed_here');
     const count = `groups['${failedHere}'] | default([]) | length`;
+    if (limitPerBatch(node)) return this.batchLimit(ctx, node, limit, failedHere);
     const over = (n: string) => `(${n}) * 100 > ${limit} * (ansible_play_hosts_all | length)`;
     if (!this.hidden(node) || limit >= 100) return { limit, failedHere, count, over: over(count) };
     // R4T1-2: a host lost in the middle of a role leaves the play at once, so no task of its own
@@ -1138,6 +1181,41 @@ class Generator {
     const started = this.group(ctx.path, node.key, 'started');
     const all = `(groups['${failedHere}'] | default([])) | union((groups['${started}'] | default([])) | difference(ansible_play_hosts)) | length`;
     return { limit, failedHere, started, count, over: over(count), all, overAll: over(all) };
+  }
+
+  /**
+   * R5T5-2: the same with the share of each batch for itself. What a batch lost inside a role is
+   * known behind it (R4T1-2), and by then the play has other hosts: each host keeps who was in the
+   * batch with it. `overAll` judges the batch before, `overLast` the last one.
+   */
+  private batchLimit(ctx: LevelCtx, node: FlowNode, limit: number, failedHere: string): FailLimit {
+    const failed = `groups['${failedHere}'] | default([])`;
+    const judge = (hosts: string, batch: string) => ({
+      count: `(${hosts}) | intersect(${batch}) | length`,
+      total: `${batch} | length`,
+      over: `((${hosts}) | intersect(${batch}) | length) * 100 > ${limit} * (${batch} | length)`,
+    });
+    const now = judge(failed, this.hidden(node) ? 'afd_batch' : 'ansible_play_batch');
+    const base = { limit, failedHere, ...now };
+    if (limit >= 100 || (!this.hidden(node) && !limitIsHandled(this.model, node))) return base;
+    const started = this.group(ctx.path, node.key, 'started');
+    const began = `(groups['${started}'] | default([]))`;
+    const lost = this.hidden(node)
+      ? `(${failed}) | union(${began} | difference(ansible_play_hosts))`
+      : failed;
+    const batchOf = (hosts: string) =>
+      `(${hosts} | map('extract', hostvars, 'afd_batch') | list | last | default([]))`;
+    // Not difference(): it goes through a set, and the last of the list was then any host.
+    const before = judge(lost, batchOf(`${began} | reject('in', ansible_play_batch)`));
+    const last = judge(lost, batchOf(began));
+    return {
+      ...base,
+      started,
+      all: before.count,
+      totalAll: before.total,
+      overAll: before.over,
+      last,
+    };
   }
 
   /**
@@ -1172,7 +1250,12 @@ class Generator {
       batches && enabled.has('always')
         ? [{ ...route(node, 'always', this.target(ctx, node, 'always')), when: isHeld }]
         : [];
-    const over = asked.overAll ?? asked.over;
+    const over = asked.last
+      ? `${own('held_back')} | length > 0 or ${asked.last.over}`
+      : (asked.overAll ?? asked.over);
+    const failed = asked.last
+      ? 'Too many hosts of a batch'
+      : `{{ ${asked.all ?? asked.count} }} of {{ ansible_play_hosts_all | length }} hosts`;
     return [
       {
         ...base,
@@ -1184,7 +1267,7 @@ class Generator {
               {
                 name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
                 'ansible.builtin.fail': {
-                  msg: `{{ ${asked.all ?? asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed at [${node.key}], more than max_fail_percentage ${asked.limit} allows: every host of the step goes on as failed`,
+                  msg: `${failed} failed at [${node.key}], more than max_fail_percentage ${asked.limit} allows: every host of the step goes on as failed`,
                 },
                 when: batches ? `(${over}) or ${isHeld}` : over,
               },
@@ -1214,11 +1297,20 @@ class Generator {
   }
 
   /** Past a limit whose failure leads nowhere the run stops for every host. */
-  private limitStop(node: FlowNode, limit: number, over: string, count: string): OutMap {
+  private limitStop(
+    node: FlowNode,
+    limit: number,
+    over: string,
+    count: string,
+    batch?: string,
+  ): OutMap {
+    const of = batch
+      ? `${batch} }} hosts of the batch`
+      : 'ansible_play_hosts_all | length }} hosts';
     return {
       name: `[${node.key}] max_fail_percentage ${limit} exceeded`,
       'ansible.builtin.fail': {
-        msg: `Flow stopped at [${node.key}]: {{ ${count} }} of {{ ansible_play_hosts_all | length }} hosts failed`,
+        msg: `Flow stopped at [${node.key}]: {{ ${count} }} of {{ ${of} failed`,
       },
       when: over,
     };
@@ -1228,12 +1320,7 @@ class Generator {
    * The same behind a role, with the hosts lost in it. Ansible ends the run when all hosts of a
    * play fail, so the hosts that are left stop in a play that the lost ones are not in.
    */
-  private limitStopPlays(
-    ctx: LevelCtx,
-    node: FlowNode,
-    base: OutMap,
-    asked: { limit: number; failedHere: string; started?: string; overAll?: string },
-  ): OutMap[] {
+  private limitStopPlays(ctx: LevelCtx, node: FlowNode, base: OutMap, asked: FailLimit): OutMap[] {
     const left = this.group(ctx.path, node.key, 'over_limit');
     const started = `groups['${asked.started}']`;
     return [
@@ -1243,7 +1330,7 @@ class Generator {
           {
             name: `[${node.key}] count the hosts lost in it`,
             'ansible.builtin.group_by': { key: left },
-            when: asked.overAll,
+            when: asked.last?.over ?? asked.overAll,
           },
         ],
       },
@@ -1254,7 +1341,9 @@ class Generator {
           {
             name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
             'ansible.builtin.fail': {
-              msg: `Flow stopped at [${node.key}]: {{ (groups['${asked.failedHere}'] | default([])) | union(${started} | difference(ansible_play_hosts_all)) | length }} of {{ ${started} | length }} hosts failed`,
+              msg: asked.last
+                ? `Flow stopped at [${node.key}]: {{ ${asked.last.count} }} of {{ ${asked.last.total} }} hosts of the batch failed`
+                : `Flow stopped at [${node.key}]: {{ (groups['${asked.failedHere}'] | default([])) | union(${started} | difference(ansible_play_hosts_all)) | length }} of {{ ${started} | length }} hosts failed`,
             },
           },
         ],
@@ -2199,6 +2288,8 @@ class Generator {
                 maxFail: {
                   limit,
                   ...(limitIsHandled(this.model, node) ? { handled: true as const } : {}),
+                  ...(node.settings?.serial !== undefined ? { serial: node.settings.serial } : {}),
+                  ...(limitPerBatch(node) ? { perBatch: true as const } : {}),
                 },
               }
             : {}),
@@ -2553,19 +2644,40 @@ class Generator {
       tasks.unshift({
         name: `[${node.key}] keep this batch from the work after too many failures`,
         'ansible.builtin.group_by': { key: back },
-        when: asked.overAll ?? asked.over,
+        when: asked.last
+          ? `groups['${back}'] | default([]) | length > 0 or ${asked.overAll}`
+          : (asked.overAll ?? asked.over),
       });
       block.when = `inventory_hostname not in groups['${back}'] | default([])`;
     } else if (asked && !later) {
-      tasks.push(this.limitStop(node, asked.limit, asked.over, asked.count));
+      tasks.push(this.limitStop(node, asked.limit, asked.over, asked.count, asked.total));
       // The batches before may have lost hosts.
       if (asked.overAll && node.settings?.serial !== undefined)
-        tasks.unshift(this.limitStop(node, asked.limit, asked.overAll, asked.all));
+        tasks.unshift(
+          this.limitStop(
+            node,
+            asked.limit,
+            asked.overAll,
+            asked.all ?? asked.count,
+            asked.totalAll,
+          ),
+        );
     }
-    if (asked?.started)
+    // With a tag of its own the step may be left out: its hosts have not left the play then.
+    const starts =
+      asked?.started ??
+      (this.hidden(node) && node.settings?.tags?.length && this.inOwnWay(node)
+        ? this.group(ctx.path, node.key, 'started')
+        : undefined);
+    if (starts)
       tasks.unshift({
         name: `[${node.key}] count the hosts it starts on`,
-        'ansible.builtin.group_by': { key: asked.started },
+        'ansible.builtin.group_by': { key: starts },
+      });
+    if (asked?.last)
+      tasks.unshift({
+        name: `[${node.key}] count the batch`,
+        'ansible.builtin.set_fact': { afd_batch: '{{ ansible_play_batch }}' },
       });
     return tasks;
   }

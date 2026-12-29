@@ -80,6 +80,7 @@ export const RESERVED_KEYWORDS: Readonly<Record<string, string>> = {
 /** The fields of a node's settings; the schema describes them (AFD-517). */
 export const SETTINGS: readonly string[] = [
   'max_fail_percentage',
+  'max_fail_per_batch',
   'serial',
   'rolling',
   'timeout',

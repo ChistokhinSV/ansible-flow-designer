@@ -24,6 +24,10 @@ export function portLeadsTo(model: FlowModel, id: Ulid, port: string): FlowNode[
   return exits.flatMap((out) => portLeadsTo(model, parent.id, out));
 }
 
+/** R5T5-2: its share is of each batch, as Ansible counts it, and not of all hosts of the step. */
+export const limitPerBatch = (node: FlowNode): boolean =>
+  node.settings?.max_fail_per_batch === true && node.settings.serial !== undefined;
+
 /** The step has a limit on failures, and past it its hosts go on to steps that handle it. */
 export function limitIsHandled(model: FlowModel, node: FlowNode): boolean {
   const limit = node.settings?.max_fail_percentage;

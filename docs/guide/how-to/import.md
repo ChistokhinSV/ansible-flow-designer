@@ -109,7 +109,9 @@ ready to run:
   block: Ansible does not count a failure that a rescue takes, so only the failed hosts roll back;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step. The playbook
   takes a batch of hosts through all steps before the next and stops when a batch fails; in the flow
-  a step that fails no longer keeps the steps before it from the other hosts. A `serial` with
+  a step that fails no longer keeps the steps before it from the other hosts. With `serial`,
+  `max_fail_percentage` is a share of each batch, as in the playbook (`max_fail_per_batch`), counted at
+  each step for itself. A `serial` with
   several batches (`[1, "100%"]`) is left out. A lost device counts for the limit of a step; in a
   playbook it does for `any_errors_fatal` and not for `max_fail_percentage`. Run the flow on a few hosts first, then on the rest;
 - `become`, `any_errors_fatal`, `max_fail_percentage` or `gather_facts` given by a template: left out;
@@ -122,6 +124,8 @@ ready to run:
 - hosts added with `add_host`: a later play on the same hosts as the first one runs in the flow only on
   the hosts it started with. The note names the play and the step; with an **Inventory target** and
   `target_mode: play` on its subflow the added hosts are in it;
+- `ansible_play_hosts_all` in a step: the hosts that come to the step, without those that failed or
+  ended earlier in the play. The note names the steps; roles and task files are not searched for it;
 - a role named twice, or needed by two roles: Ansible runs it once in a play, the flow each time;
 - a file loop (`with_fileglob`, `with_first_found`, `with_file`) or an `include_vars` folder whose path
   is not there, or is known only at run time. Paths that are found are written from the repository root;
