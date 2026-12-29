@@ -47,6 +47,17 @@ describe('flow outputs', () => {
     expect(doc(text).flow.outputs?.line?.from).toBe('make.text');
   });
 
+  it('are set on a flow with no inputs, and beside the outputs it has (CR-D13)', () => {
+    const bare = DATA.replace(/^ {2}inputs:\n(?: {4}.*\n)+/m, '');
+    expect(doc(bare).flow.inputs).toBeUndefined();
+    for (const text of [bare, DATA]) {
+      const one = withOutput(text, 'line', 'produce.line');
+      expect(doc(one).flow.outputs).toEqual({ line: { type: 'string', from: 'produce.line' } });
+      const two = withOutput(one, 'again', 'produce.line');
+      expect(Object.keys(doc(two).flow.outputs ?? {})).toEqual(['line', 'again']);
+    }
+  });
+
   it('are checked: a step and an output that exist; one before an approval is carried', () => {
     expect(codes(withOutput(DATA, 'line', 'nobody.line'))).toContain('flow-output-unresolved');
     expect(codes(withOutput(DATA, 'line', 'produce.nothing'))).toContain('flow-output-unresolved');

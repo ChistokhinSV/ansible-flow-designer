@@ -2250,7 +2250,7 @@ function setContractField(
   }
   const after_ = state(tx);
   const side =
-    cmd.target === 'flow' ? after_.doc.flow.inputs : nodeAt(after_, cmd.target).node[cmd.side];
+    cmd.target === 'flow' ? after_.doc.flow[cmd.side] : nodeAt(after_, cmd.target).node[cmd.side];
   if (side) tx.apply((f) => setIn(f, [...base, cmd.side, name], value));
   else setField(tx, base, cmd.side, { [name]: value }, order);
   if (cmd.target !== 'flow') liftPathRefs(tx, cmd.target, notes);
