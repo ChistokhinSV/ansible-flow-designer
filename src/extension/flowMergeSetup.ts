@@ -2,28 +2,18 @@
 // repository (.afd/afd-merge.js, to commit), tells git which files it merges (.gitattributes, to
 // commit) and sets this clone's git to call it (git settings are per clone: others run the command
 // too, or the two `git config` lines of the guide).
-import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import {
   DRIVER_FILE,
-  driverRevision,
-  MERGE_DRIVER,
   MERGE_NODE,
   mergeDriverProblem,
   OWN_REVISION,
   renewDriverFile,
   renewMergeDriver,
-  withMergeAttributes,
+  setUpRepository,
 } from '../node/flowMerge';
 import { GitNotTrusted } from '../node/gitTrusted';
-
-const git = (cwd: string, args: string[]) =>
-  new Promise<void>((done, fail) =>
-    execFile('git', args, { cwd, timeout: 15_000, windowsHide: true }, (e) =>
-      e ? fail(e) : done(),
-    ),
-  );
 
 export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Uri): Promise<void> {
   const folder =
@@ -36,9 +26,9 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     void vscode.window.showErrorMessage(new GitNotTrusted().message);
     return;
   }
-  const script = vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js');
+  const script = vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js').fsPath;
   // R2T7-4: a driver git cannot run loses the other side's changes; nothing is set up then.
-  const problem = await mergeDriverProblem(script.fsPath);
+  const problem = await mergeDriverProblem(script);
   if (problem) {
     const renewed = await renewMergeDriver(folder.uri.fsPath);
     void vscode.window.showErrorMessage(
@@ -46,41 +36,13 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     );
     return;
   }
-  const file = vscode.Uri.joinPath(folder.uri, DRIVER_FILE);
-  // One a later designer put there stays: an earlier one would merge worse for everybody.
-  const later = await vscode.workspace.fs.readFile(file).then(
-    (b) => (driverRevision(new TextDecoder().decode(b)) ?? 0) > OWN_REVISION,
-    () => false,
-  );
-  if (!later)
-    try {
-      await vscode.workspace.fs.copy(script, file, { overwrite: true });
-    } catch (e) {
-      void vscode.window.showErrorMessage(
-        `Flow merging is not set up: ${DRIVER_FILE} cannot be written (${(e as Error).message})`,
-      );
-      return;
-    }
-  const attributes = vscode.Uri.joinPath(folder.uri, '.gitattributes');
-  const before = await vscode.workspace.fs.readFile(attributes).then(
-    (b) => new TextDecoder().decode(b),
-    () => '',
-  );
-  const after = withMergeAttributes(before);
-  if (after !== undefined)
-    await vscode.workspace.fs.writeFile(attributes, new TextEncoder().encode(after));
-  try {
-    const cwd = folder.uri.fsPath;
-    await git(cwd, ['config', 'merge.ansible-flow.name', 'Ansible Flow Designer flow merge']);
-    await git(cwd, ['config', 'merge.ansible-flow.driver', MERGE_DRIVER]);
-  } catch (e) {
-    void vscode.window.showErrorMessage(
-      `${DRIVER_FILE} is there, but git could not be set up here: ${(e as Error).message}`,
-    );
+  const done = await setUpRepository(folder.uri.fsPath, script);
+  if ('failed' in done) {
+    void vscode.window.showErrorMessage(`Flow merging is not set up: ${done.failed}`);
     return;
   }
   void vscode.window.showInformationMessage(
-    `Flows now merge by their steps in this clone.${later ? ` ${DRIVER_FILE} is of a later version than this designer and stays.` : ''} Commit .afd/afd-merge.js and .gitattributes; in each other clone run Set Up Flow Merging once. A clone without it merges flows as text.`,
+    `Flows now merge by their steps in this clone.${done.later ? ` ${DRIVER_FILE} is of a later version than this designer and stays.` : ''} Commit .afd/afd-merge.js and .gitattributes in ${done.root}; in each other clone run Set Up Flow Merging once. A clone without it merges flows as text.`,
   );
 }
 

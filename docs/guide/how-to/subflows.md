@@ -58,6 +58,8 @@ The steps and the wires between them move into the new subflow, with their IDs, 
 - wires in must reach one step, which becomes the entry;
 - wires out become exits through the subflow's ports; normal hosts that leave for two places
   get a named exit for the second one (named after the step and port, such as `check_true`);
+- so does a wired fail port when another of the steps has nothing on its fail port of that name: its
+  hosts leave by the subflow's own port and end where they did;
 - outputs that steps outside read become subflow outputs, and those references are rewritten.
 
 It works inside subflows too. The reverse is **Dissolve Subflow** in a subflow's right-click menu

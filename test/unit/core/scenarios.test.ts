@@ -52,6 +52,26 @@ describe('scenario files (AFD-58)', () => {
     );
   });
 
+  it('a field nothing reads is named, and stops nothing (R5T3-4)', () => {
+    const file = parseScenarios(`flow: routing-levels
+steps: 3
+scenarios:
+  - name: gate fails
+    inputs: {devices: [h01]}
+    forces: {gate: {failed: [h01]}}
+    expect: {h01: done}
+`).file as NonNullable<ReturnType<typeof parseScenarios>['file']>;
+    file.flow = LEVELS.flow.key;
+    expect(checkScenarios(LEVELS, file).map((p) => [p.scenario, p.severity, p.message])).toEqual([
+      [-1, 'warning', 'Nothing reads "steps" here: the fields are flow, scenarios'],
+      [
+        0,
+        'warning',
+        'Nothing reads "forces" here: the fields are name, inputs, groups, force, approvals, expect',
+      ],
+    ]);
+  });
+
   it('turns into extra vars and a local-connection inventory', () => {
     const s = FILE.scenarios[2] as Scenario;
     expect(scenarioVars(s)).toEqual({

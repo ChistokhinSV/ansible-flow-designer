@@ -259,6 +259,45 @@ interface Work extends Omit<WorkGroup, 'hosts' | 'cut'> {
   wrote?: true;
 }
 
+/** What a step may have done to a host it did not run on: when, and whether it was for real. */
+interface Mark {
+  first: number;
+  last: number;
+  real?: true;
+  going: boolean;
+}
+const markOf = (w: Work, going: boolean): Mark => ({
+  first: w.first,
+  last: w.last,
+  ...(w.real ? { real: true as const } : {}),
+  going,
+});
+const bothMarks = (a: Mark | undefined, b: Mark | undefined): Mark | undefined =>
+  a && b
+    ? {
+        first: Math.min(a.first, b.first),
+        last: Math.max(a.last, b.last),
+        ...(a.real || b.real ? { real: true as const } : {}),
+        going: a.going || b.going,
+      }
+    : (a ?? b);
+/**
+ * CR-D11: the marks of many hosts as one, for each host without its own. Taken pair by pair, a
+ * thousand hosts nobody can tell apart took seconds, twice a second.
+ */
+function marksWithout(list: readonly (readonly [host: string, mark: Mark])[]) {
+  const after: (Mark | undefined)[] = [undefined];
+  for (let i = list.length - 1; i >= 0; i--) after.push(bothMarks(after.at(-1), list[i]?.[1]));
+  const total = after.at(-1);
+  const without = new Map<string, Mark | undefined>();
+  let before: Mark | undefined;
+  for (const [i, [host, mark]] of list.entries()) {
+    without.set(host, bothMarks(before, after[list.length - 1 - i]));
+    before = bothMarks(before, mark);
+  }
+  return (host: string) => (without.has(host) ? without.get(host) : total);
+}
+
 /** AFD-341: an input as the run view keeps it; a name that looks secret never keeps a value. */
 function recorded(name: string, r: unknown): RecordedInput {
   if (SECRET.test(name)) return { missing: 'secret' };
@@ -519,33 +558,77 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     };
     for (const [host, w] of work.get('') ?? []) add(host, w);
     const hosts = new Set([...work.values()].flatMap((byHost) => [...byHost.keys()]));
+    const leave = (host: string, m: Mark | undefined) => {
+      if (m) add(host, { first: m.first, last: m.last, trace: true, real: m.real }, m.going);
+    };
+    const isGoing = (w: Work) => !!jobs.get(w)?.size;
+    const byMachine = new Map<string, [string, Mark][]>();
     for (const { on, by, w } of marks.values()) {
+      const list = byMachine.get(on) ?? [];
+      byMachine.set(on, list);
+      list.push([by, markOf(w, isGoing(w))]);
+    }
+    for (const [on, list] of byMachine) {
       const known = !on || hosts.has(on);
-      if (!known) add(on, w);
+      if (!known) for (const [, m] of list) leave(on, m);
       // Without a word on the machine, a name that is no host of the run may be any of them.
       const any = !on || (!places && !known && on !== 'localhost');
+      const from = marksWithout(list);
+      const root = rootOf(near, on);
       for (const host of hosts)
-        if (host !== by && (any || rootOf(near, host) === rootOf(near, on) || unseen(host, on)))
-          add(host, w);
+        if (any || rootOf(near, host) === root || unseen(host, on)) leave(host, from(host));
     }
+    if (!twins.size && !blind.size && !alike.size) return out;
     // What a device did under one of its names it did under the others. AFD-516: also where two
     // names only may be one device.
-    const both = (a: string, b: string) =>
-      rootOf(twins, a) === rootOf(twins, b) || unseen(a, b) || !!alike.get(a)?.has(b);
+    const named = new Map<string, string[]>();
+    if (twins.size)
+      for (const host of hosts) {
+        const root = rootOf(twins, host);
+        named.set(root, [...(named.get(root) ?? []), host]);
+      }
     // One command, which each of them ran in the same step: its own says the same of it. A check
     // of all the hosts at once would undo itself otherwise.
-    const lone = (w: Work | undefined) =>
-      w?.open === 'command' && w.acts === 1 && !jobs.get(w)?.size;
-    if (twins.size || blind.size || alike.size)
-      for (const byHost of work.values())
-        for (const [host, w] of byHost)
-          for (const other of w.wrote ? hosts : []) {
-            if (other === host || !both(other, host)) continue;
-            const own = byHost.get(other);
-            if (lone(w) && lone(own) && (own?.last ?? 0) >= w.last) continue;
-            const { first, last, real } = w;
-            add(other, { first, last, trace: true, real }, !!jobs.get(w)?.size);
+    const lone = (w: Work | undefined) => w?.open === 'command' && w.acts === 1 && !isGoing(w);
+    for (const byHost of work.values()) {
+      const wrote = [...byHost].filter(([, w]) => w.wrote);
+      for (const [host, w] of twins.size || alike.size ? wrote : [])
+        for (const other of [
+          ...(named.get(rootOf(twins, host)) ?? []),
+          ...(alike.get(host) ?? []),
+        ]) {
+          if (other === host || !hosts.has(other)) continue;
+          const own = byHost.get(other);
+          if (lone(w) && lone(own) && (own?.last ?? 0) >= w.last) continue;
+          leave(other, markOf(w, isGoing(w)));
+        }
+      if (!blind.size || !wrote.length) continue;
+      /** The marks of these hosts on another; a lone command counts where one's own was before. */
+      const marksOf = (of: typeof wrote) => {
+        const all = of.map(([host, w]) => [host, markOf(w, isGoing(w))] as const);
+        const more = marksWithout(all.filter((_, i) => !lone(of[i]?.[1])));
+        const alone = all.filter((_, i) => lone(of[i]?.[1])).sort((a, b) => b[1].last - a[1].last);
+        const upTo: Mark[] = [];
+        for (const [, m] of alone) upTo.push(bothMarks(upTo.at(-1), m) as Mark);
+        const from = marksWithout(alone);
+        return (host: string): Mark | undefined => {
+          const own = byHost.get(host);
+          if (!lone(own)) return bothMarks(more(host), from(host));
+          let [low, high] = [0, alone.length];
+          while (low < high) {
+            const mid = (low + high) >> 1;
+            if ((alone[mid]?.[1].last ?? 0) > (own?.last ?? 0)) low = mid + 1;
+            else high = mid;
           }
+          return bothMarks(more(host), upTo[low - 1]);
+        };
+      };
+      const devices = wrote.filter(([host]) => host !== 'localhost');
+      const ofAny = marksOf(devices);
+      const ofBlind = marksOf(devices.filter(([host]) => blind.has(host)));
+      for (const host of hosts)
+        if (host !== 'localhost') leave(host, (blind.has(host) ? ofAny : ofBlind)(host));
+    }
     return out;
   };
   /**

@@ -76,13 +76,16 @@ describe('extract into a subflow', () => {
       in: keyed(after, 'backup-config').id,
       outputs: {
         ok_hosts: [{ node: keyed(after, 'drain-traffic').id, port: 'ok_hosts' }],
-        failed_hosts: [{ node: keyed(after, 'drain-traffic').id, port: 'failed_hosts' }],
+        // Backup config's failure is open on purpose: it does not go where this one goes.
+        drain_traffic_failed_hosts: [
+          { node: keyed(after, 'drain-traffic').id, port: 'failed_hosts' },
+        ],
       },
     });
     const top = wires(after.nodes, after.edges, after);
     expect(top).toContain('change-approval.approved -> prepare');
     expect(top).toContain('prepare.ok_hosts -> upgrade-os');
-    expect(top).toContain('prepare.failed_hosts -> notify-on-call');
+    expect(top).toContain('prepare.drain_traffic_failed_hosts -> notify-on-call');
     expect(top.some((w) => w.startsWith('drain-traffic') || w.endsWith('backup-config'))).toBe(
       false,
     );
@@ -271,6 +274,83 @@ describe('Run in batches (AFD-445): a rolling subflow from a selection', () => {
     const ids = ['change-approval', 'backup-config'].map((k) => keyed(doc, k).id);
     expect(batchObstacles(buildModel(doc), ids).map((o) => o.node.key)).toEqual([
       'change-approval',
+    ]);
+  });
+});
+
+// CR-D6: hosts that failed Check, which has nothing on its failure, ran Restore after an extract.
+describe('a fail port nothing takes, beside one that is wired', () => {
+  const n = (i: number) => `01K00000000000000000000N0${i}`;
+  const step = (i: number, key: string, more = '') =>
+    `  - {id: ${n(i)}, key: ${key}, type: task, title: ${key}, status: implemented, impl: {kind: module, ref: ansible.builtin.ping}${more}}\n`;
+  const wire = (i: number, from: number, port: string, to: number) =>
+    `  - {id: 01K00000000000000000000E0${i}, from: {node: ${n(from)}, port: ${port}}, to: {node: ${n(to)}, port: in}}\n`;
+  const flow = (port: string, decided: boolean) => `schema_version: 2
+flow: {id: 01K00000000000000000000F01, key: up, name: Up, version: 1, inputs: {devices: {type: host_list, required: true, targets: true}}}
+nodes:
+  - {id: ${n(1)}, key: start, type: start, title: Start}
+${step(2, 'check')}${step(3, 'change', port === 'unreachable' ? ', ports: [unreachable]' : '')}${step(4, 'restore')}  - {id: ${n(5)}, key: done, type: end, outcome: success, title: Done}
+  - {id: ${n(6)}, key: back, type: end, outcome: failed, title: Restored}
+edges:
+${wire(1, 1, 'ok_hosts', 2)}${wire(2, 2, 'ok_hosts', 3)}${wire(3, 3, 'ok_hosts', 5)}${wire(4, 3, port, 4)}${wire(5, 4, 'ok_hosts', 6)}${decided ? `decisions:\n  - {kind: accepted, node: ${n(2)}, finding: 'port:${port}', reason: Looked at by hand}\n` : ''}`;
+
+  it.each([
+    ['failed_hosts', 'failed', false],
+    ['failed_hosts', 'failed', true],
+    ['unreachable', 'unreachable', false],
+  ] as const)(
+    '%s: hosts end where they did (%s, left open on purpose: %s)',
+    (port, how, decided) => {
+      const text = flow(port, decided);
+      const doc = parse(text) as FlowDocument;
+      const r = planCommand(
+        text,
+        { kind: 'extractSubflow', nodes: [n(2), n(3)], title: 'Work' },
+        { newId: createIdFactory() },
+      );
+      const after = parse(r.text) as FlowDocument;
+      expect(schema(after)).toEqual([]);
+      const ends = (d: FlowDocument, at: string) =>
+        simulatedEnds(d, {
+          name: 'x',
+          inputs: { devices: ['fw-01', 'sw-edge-01'] },
+          force: {
+            [`${at}check`]: { [how]: ['fw-01'] },
+            [`${at}change`]: { [how]: ['sw-edge-01'] },
+          },
+        });
+      const before = ends(doc, '');
+      if (port === 'unreachable') {
+        // Check does not show the port (nothing to force there): a lost host of it stops where it
+        // is, unless the subflow around it has the port.
+        const sub = after.nodes.find((x) => x.id === r.created);
+        expect(sub?.ports ?? []).not.toContain('unreachable');
+        expect(ends(after, 'work/')).toEqual(before);
+      } else {
+        expect(before).toEqual({ 'fw-01': 'check.failed_hosts', 'sw-edge-01': 'back' });
+        // It leaves by the subflow's own port, which nothing takes either.
+        expect(ends(after, 'work/')).toEqual({
+          'fw-01': 'work.failed_hosts',
+          'sw-edge-01': 'back',
+        });
+        const open = (d: FlowDocument) => openFailPorts(buildModel(d)).length;
+        expect(open(after)).toBe(open(doc));
+      }
+      expect(r.say?.join()).toContain(`change leaves the new subflow by change_${port}`);
+    },
+  );
+
+  it('the port keeps its name where nothing else would leave by it', () => {
+    const text = flow('failed_hosts', false);
+    const r = planCommand(
+      text,
+      { kind: 'extractSubflow', nodes: [n(3)], title: 'Work' },
+      { newId: createIdFactory() },
+    );
+    const sub = (parse(r.text) as FlowDocument).nodes.find((x) => x.id === r.created);
+    expect(Object.keys(sub?.subflow?.boundary?.outputs ?? {}).sort()).toEqual([
+      'failed_hosts',
+      'ok_hosts',
     ]);
   });
 });

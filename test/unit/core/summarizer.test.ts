@@ -193,3 +193,53 @@ describe('a host Ansible left out of the outcome play', () => {
     expect(s.outcome).toEqual({});
   });
 });
+
+describe('hosts nobody can tell apart (CR-D11)', () => {
+  const run = (count: number, steps: number) => {
+    const s = createSummarizer({});
+    const push = (e: object) => s.push(JSON.stringify(e));
+    const all = Array.from({ length: count }, (_, i) => `sw-${i}`);
+    push({ event: 'start', tells: 2 });
+    for (const host of all) push({ event: 'blind', host });
+    for (let i = 0; i < steps; i++) {
+      push({ event: 'play', node: `s${i}`, name: `[x] s${i}`, ts: i });
+      for (const host of all)
+        push({
+          event: 'result',
+          status: 'ok',
+          changed: true,
+          host,
+          node: `s${i}`,
+          task: 'Push',
+          action: 'ansible.builtin.copy',
+        });
+    }
+    return s;
+  };
+
+  it('each of them may have been changed by any step on another, one by one or in a crowd', () => {
+    // The step on the host itself is told by its own work.
+    const few = run(3, 2).summary({ partial: true }).work?.steps[''];
+    expect(few?.flatMap((g) => g.hosts).sort()).toEqual(['sw-0', 'sw-1', 'sw-2']);
+    expect(few?.every((g) => g.trace)).toBe(true);
+    const many = run(300, 2).summary({ partial: true }).work?.steps[''];
+    expect(many?.map(({ hosts: _hosts, ...g }) => g)).toEqual(
+      few?.map(({ hosts: _hosts, ...g }) => g),
+    );
+  });
+
+  it('a summary takes about as much more time as there are more hosts', () => {
+    const time = (count: number) => {
+      const s = run(count, 10);
+      const took = [0, 1, 2].map(() => {
+        const from = performance.now();
+        s.summary({ partial: true });
+        return performance.now() - from;
+      });
+      return Math.min(...took);
+    };
+    time(200);
+    // Eight times the hosts: pair by pair this was over 40 times the work.
+    expect(time(1600)).toBeLessThan(25 * time(200) + 50);
+  });
+});

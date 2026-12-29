@@ -377,6 +377,7 @@ async function runInCopy(
     quiet = false;
     if (paused) tick();
   });
+  let restUntil = 0;
   const tick = () => {
     const step = stepView();
     // A run paused for its driver is not quiet: it waits for Step, Continue or Stop.
@@ -386,14 +387,17 @@ async function runInCopy(
       changed = true;
       hooks.quiet?.();
     }
-    if (!changed) return;
+    // CR-D11: a slow summary (thousands of hosts) leaves most of the time to everything else here.
+    if (!changed || (!step?.paused && Date.now() < restUntil)) return;
     changed = false;
+    const began = Date.now();
     hooks.report({
       ...running,
       summary: live.summary({ partial: true }),
       ...(quiet ? { quiet } : {}),
       ...(step ? { step } : {}),
     });
+    restUntil = Date.now() + 4 * (Date.now() - began);
   };
   const ticker = setInterval(tick, LIVE_MS);
   // ADR-0040: how the run goes on after a Retry (as the driver went before it).

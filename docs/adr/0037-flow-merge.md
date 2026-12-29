@@ -53,6 +53,9 @@
 ## Consequences
 
 - Without the driver setting a clone merges flows as text, as before; the setting is one line.
+- Branches merged both ways have several common versions, which git merges into one with the same
+  driver first. A second driver (`merge.ansible-flow.recursive`) writes that one: where they
+  disagree it keeps both, and the merge itself takes a value only when it is right for each of them.
 - The driver needs Node.js on the path of whoever merges (developers, CI that merges).
 - The driver is a copy in each repository and ages there. It carries a number (`MERGE_DRIVER_MARK`),
   raised when merging changes; the designer renews an earlier copy, after asking where git tracks

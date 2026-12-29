@@ -2,20 +2,33 @@
 // failure as "not merged" and kept our version alone: the other branch's changes were gone.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { build, transformSync } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { waitingMerge } from '../../../src/extension/flowMerge';
 import {
+  ANCESTOR_DRIVER,
   driverRevision,
+  MERGE_ATTRIBUTES,
   MERGE_DRIVER,
   mergeDriverProblem,
+  mergeFlowTexts,
   OLD_MERGE_DRIVER,
   OWN_REVISION,
   readMergeState,
   renewDriverFile,
   renewMergeDriver,
+  setUpRepository,
 } from '../../../src/node/flowMerge';
 import { readExample } from './helpers';
 
@@ -128,6 +141,18 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
     git(dir, ['config', 'merge.ansible-flow.driver', OLD_MERGE_DRIVER]);
     expect(await renewMergeDriver(dir)).toBe(true);
     expect(line()).toBe(MERGE_DRIVER);
+    // R5T3-1: a clone that had this line already lacks how common versions are merged.
+    const more = () =>
+      ['ansible-flow.recursive', 'ansible-flow-ancestor.driver'].map((k) =>
+        git(dir, ['config', `merge.${k}`]).stdout.trim(),
+      );
+    expect(more()).toEqual(['ansible-flow-ancestor', ANCESTOR_DRIVER]);
+    git(dir, ['config', '--unset', 'merge.ansible-flow.recursive']);
+    expect(await renewMergeDriver(dir)).toBe(true);
+    expect(more()[0]).toBe('ansible-flow-ancestor');
+    git(dir, ['config', 'merge.ansible-flow.recursive', 'text']);
+    expect(await renewMergeDriver(dir)).toBe(false);
+    expect(more()[0]).toBe('text');
     git(dir, ['config', 'merge.ansible-flow.driver', 'mine %A']);
     expect(await renewMergeDriver(dir)).toBe(false);
     expect(line()).toBe('mine %A');
@@ -139,6 +164,9 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
       'utf8',
     );
     expect(guide).toContain(`git config merge.ansible-flow.driver '${MERGE_DRIVER}'\n`);
+    expect(guide).toContain(
+      `git config merge.ansible-flow-ancestor.driver '${ANCESTOR_DRIVER}'\ngit config merge.ansible-flow.recursive ansible-flow-ancestor\n`,
+    );
   });
 
   it('setup knows whether git can run it', async () => {
@@ -151,6 +179,184 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
       expect(await mergeDriverProblem(script)).toBe('Node.js is not on the path');
     } finally {
       process.env.PATH = PATH;
+    }
+  });
+});
+
+describe('branches that were merged both ways (R5T3-1)', { timeout: 120_000 }, () => {
+  const file = 'edge.flow.yaml';
+  const titled = (text: string, from: string, to: string) => {
+    const out = text.replace(`  title: ${from}\n`, `  title: ${to}\n`);
+    expect(out).not.toBe(text);
+    return out;
+  };
+  /**
+   * prod and lab each change the flow, are merged into each other, and each settles the merge as
+   * `settle` says; then each goes on. Both merges after that.
+   */
+  function crossed(
+    name: string,
+    o: {
+      set: (run: (...a: string[]) => void, dir: string) => unknown;
+      first: [string, string];
+      settle?: [string, string];
+      last?: [string, string];
+      keepDriver?: boolean;
+    },
+  ) {
+    const dir = join(top, name);
+    mkdirSync(join(dir, '.afd'), { recursive: true });
+    const run = (...a: string[]) => void execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.name', 'Dana Whitfield');
+    run('config', 'user.email', 'dana@example.com');
+    run('config', 'core.autocrlf', 'false');
+    writeFileSync(join(dir, '.gitattributes'), '*.flow.yaml merge=ansible-flow\n');
+    if (!o.keepDriver) writeFileSync(join(dir, '.afd/afd-merge.js'), readFileSync(script));
+    const put = (text: string) => writeFileSync(join(dir, file), text);
+    const commit = (text: string) => {
+      put(text);
+      run('add', '-A');
+      run('commit', '-q', '--allow-empty', '-m', 'x');
+    };
+    const go = async () => {
+      await o.set(run, dir);
+      commit(BASE);
+      run('checkout', '-q', '-b', 'prod');
+      commit(o.first[0]);
+      run('checkout', '-q', '-b', 'lab', 'main');
+      commit(o.first[1]);
+      run('branch', 'prod1', 'prod');
+      const settle = o.settle ?? o.first;
+      for (const [i, [here, other]] of [
+        ['prod', 'lab'],
+        ['lab', 'prod1'],
+      ].entries()) {
+        run('checkout', '-q', here as string);
+        git(dir, ['merge', '-q', '--no-commit', other as string]);
+        commit(settle[i] as string);
+      }
+      if (o.last)
+        for (const [i, b] of ['prod', 'lab'].entries()) {
+          run('checkout', '-q', b);
+          commit(o.last[i] as string);
+        }
+      return ['prod lab', 'lab prod'].map((pair) => {
+        const [here = '', other = ''] = pair.split(' ');
+        run('checkout', '-q', '-B', 'try', here);
+        rmSync(join(dir, '.git/afd-merge'), { recursive: true, force: true });
+        const r = git(dir, ['merge', '--no-edit', other]);
+        const out = {
+          status: r.status,
+          said: r.stderr,
+          text: readFileSync(join(dir, file), 'utf8'),
+          waiting: readMergeState(join(dir, '.git'), file),
+        };
+        if (r.status !== 0) run('merge', '--abort');
+        return out;
+      });
+    };
+    return go();
+  }
+  const [keep, reset] = [
+    retitle('Validate', 'Install, keep the config'),
+    retitle('Validate', 'Install, factory reset'),
+  ];
+  const setUp = (_run: unknown, dir: string) => setUpRepository(dir, script);
+  /** As a clone was set up before: the driver line alone. */
+  const before = (run: (...a: string[]) => void) =>
+    run('config', 'merge.ansible-flow.driver', MERGE_DRIVER);
+
+  it('what each branch settled its own way is a conflict, in both directions', async () => {
+    const out = await crossed('crossed', { set: setUp, first: [keep, reset] });
+    for (const [i, own] of [keep, reset].entries()) {
+      expect(out[i]).toMatchObject({ status: 1, text: own });
+      const state = out[i]?.waiting;
+      expect(state).toBeDefined();
+      if (!state) continue;
+      const again = mergeFlowTexts(state.base, state.ours, state.theirs);
+      expect(again.kind === 'merged' && again.merge.conflicts.map((c) => c.field)).toEqual([
+        'title',
+      ]);
+    }
+  });
+
+  it('the rest still merges by steps, without a question', async () => {
+    const out = await crossed('crossed, agreed', {
+      set: setUp,
+      first: [keep, reset],
+      settle: [keep, keep],
+      last: [titled(keep, 'Backup config', 'Back up'), titled(keep, 'Push baseline', 'Push it')],
+    });
+    for (const m of out) {
+      expect(m).toMatchObject({ status: 0, waiting: undefined });
+      expect(m.text).toContain('title: Back up\n');
+      expect(m.text).toContain('title: Push it\n');
+    }
+  });
+
+  it('one branch going back to the version before both is no answer for the other', async () => {
+    const out = await crossed('crossed, back', {
+      set: setUp,
+      first: [keep, reset],
+      settle: [BASE, reset],
+    });
+    for (const [i, own] of [BASE, reset].entries()) {
+      expect(out[i]).toMatchObject({ status: 1, text: own });
+      expect(out[i]?.waiting).toBeDefined();
+    }
+  });
+
+  it.each([
+    ['a clone set up before, with this driver', before, false],
+    ['a clone set up now, with the driver of 1.x', setUp, true],
+  ])('%s stops too', async (name, set, old) => {
+    const out = await crossed(name, {
+      set: async (run, dir) => {
+        await set(run, dir);
+        // What an earlier driver did: ours at every conflict, and text where one is no flow.
+        if (old)
+          writeFileSync(
+            join(dir, '.afd/afd-merge.js'),
+            "const a=process.argv.slice(2);if(!a[2])process.exit(2);const r=(p)=>require('fs').readFileSync(p,'utf8');const b=r(a[0]);r(a[1]);r(a[2]);process.exit(b.includes('<<<<<<<')?require('child_process').spawnSync('git',['merge-file','-L','ours','-L','base','-L','theirs',a[1],a[0],a[2]]).status:1);\n",
+          );
+      },
+      first: [keep, reset],
+      keepDriver: old,
+    });
+    for (const m of out) expect(m.status).toBe(1);
+    for (const m of out) expect(m.text).toMatch(/<<<<<<< ours\n/);
+  });
+});
+
+describe('the repository and the merge that waits', { timeout: 60_000 }, () => {
+  it('is set up at its top when a folder inside is open', async () => {
+    const dir = join(top, 'inside');
+    mkdirSync(join(dir, 'ansible/flows'), { recursive: true });
+    const no = await setUpRepository(join(dir, 'ansible'), script);
+    expect(no).toEqual({ failed: 'the folder is not in a git repository' });
+    expect(existsSync(join(dir, 'ansible/.afd'))).toBe(false);
+    git(dir, ['init', '-q']);
+    writeFileSync(join(dir, '.gitattributes'), '*.png binary\n');
+    expect(await setUpRepository(join(dir, 'ansible'), script)).toMatchObject({ later: false });
+    expect(readFileSync(join(dir, '.afd/afd-merge.js'), 'utf8')).toBe(readFileSync(script, 'utf8'));
+    expect(existsSync(join(dir, 'ansible/.afd'))).toBe(false);
+    const attributes = readFileSync(join(dir, '.gitattributes'), 'utf8');
+    for (const line of ['*.png binary', ...MERGE_ATTRIBUTES]) expect(attributes).toContain(line);
+  });
+
+  it('waits no longer after git merge --abort, or once the file is added', async () => {
+    const both = [retitle('Validate', 'Validate it'), retitle('Validate', 'Check it')] as const;
+    for (const end of [
+      ['merge', '--abort'],
+      ['add', FLOW],
+    ]) {
+      const name = `ended by ${end[0]}`;
+      expect(merged(name, ...both).waiting).toBe(true);
+      const dir = join(top, name);
+      expect((await waitingMerge(join(dir, FLOW)))?.file).toBe(FLOW);
+      git(dir, end);
+      expect(await waitingMerge(join(dir, FLOW))).toBeUndefined();
     }
   });
 });
@@ -245,7 +451,7 @@ describe('the driver file of an earlier version (R4T7-3)', { timeout: 60_000 }, 
     // number was in a release, raise MERGE_DRIVER_MARK, so that repositories get the new driver.
     // Then put the new hash here.
     expect(`r${OWN_REVISION} ${createHash('sha256').update(code).digest('hex').slice(0, 12)}`).toBe(
-      'r2 46e34224ccc8',
+      'r2 2e161271c083',
     );
   });
 });
