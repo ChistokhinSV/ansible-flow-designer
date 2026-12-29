@@ -200,6 +200,18 @@ export function runPassed(run: RunView | null): boolean {
   );
 }
 
+/** Whether a host ran the step: a play with none has a time too, and one skipped did not. */
+function wasRun(s: RunSummary, id: Ulid): boolean {
+  const hosts = [
+    ...Object.values(nodePorts(s, id) ?? {}).flat(),
+    ...(s.work?.steps[id] ?? []).flatMap((g) => (g.did ? g.hosts : [])),
+  ];
+  const t = s.timings?.[id];
+  return hosts.length || s.work
+    ? hosts.some((h) => !s.skipped?.[id]?.includes(h))
+    : !!t && t.end > t.start;
+}
+
 /**
  * Decision 15: after a passing run of the current flow.version, the implemented nodes it ran
  * become tested (proposed; the user applies and saves the edit). A node whose design changed after
@@ -216,7 +228,7 @@ export function testedCandidates(doc: FlowDocument, run: RunView | null): Ulid[]
         n.status === 'implemented' &&
         // Its hosts went by: nothing of it ran.
         !s.passedOver?.[n.id] &&
-        (nodePorts(s, n.id) || s.timings?.[n.id]) &&
+        wasRun(s, n.id) &&
         (!now || run.design?.[n.id] === now[n.id]),
     )
     .map((n) => n.id);
