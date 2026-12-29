@@ -627,6 +627,11 @@ button's tooltip and **Run for Real…** name `here`; **Run on Server** reads
 them later. Designers before 1.4 ignore both. A viewer host that runs flows itself has no need
 of it.
 
+A run in `runs` may carry `place`, which flow it ran in words (`branch lab, commit 9111590ab3d4`):
+the list of runs shows it. A run in `run` says it in `environment`. The canvas draws a run on the
+flow shown by step id, whatever version it ran: a host whose runs may be of another branch or commit
+sends only those that had the same steps. Designers before 2.0.0 ignore `place`.
+
 What a viewer host answers:
 
 | The designer sends          | The host answers                                                                                                       |

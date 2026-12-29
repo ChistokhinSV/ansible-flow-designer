@@ -21,6 +21,8 @@ export interface PastRun {
   missing?: number;
   /** AFD-244: what a partial run ran. */
   partial?: string;
+  /** Which flow it ran, when the host says it: a server's "branch lab, commit 9111590ab3d4". */
+  place?: string;
   /** AFS-139: a run of a host (Ansible Flow Server) that has not ended yet. */
   running?: boolean;
   /**
@@ -113,7 +115,8 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
           : 'real run';
   const hosts = hostsWord(run.hosts);
   // AFS-139: a run still going has no result yet, and its hosts are not counted until it goes.
-  if (run.running) return `${at} · ${kind} · running`;
+  const place = run.place ? ` · ${run.place}` : '';
+  if (run.running) return `${at} · ${kind} · running${place}`;
   const result = !run.ok
     ? (run.ended ?? (server ? 'failed' : 'did not finish'))
     : run.failed
@@ -123,5 +126,5 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
         : server
           ? 'went well'
           : 'all passed';
-  return `${at} · ${kind} · ${hosts}, ${result}`;
+  return `${at} · ${kind} · ${hosts}, ${result}${place}`;
 }
