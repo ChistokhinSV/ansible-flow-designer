@@ -7,6 +7,7 @@
 // Every word that reaches the host is quoted here. The connection is the user's own OpenSSH setup
 // (the host is an alias or a name from their config, with their keys or agent): BatchMode keeps it
 // from ever asking for a password, and host keys are checked as their config says.
+import { fnv1a } from '../flow/semantic';
 
 /** Shell-quotes one word for `sh -c`. */
 export function shQuote(word: string): string {
@@ -34,6 +35,8 @@ export interface SshTarget {
   host: string;
   /** The folder on the host this workspace uses: absolute, or starting with `$HOME/`. */
   dir: string;
+  /** CR-C5: who copies there: the person and the machine, `dana@laptop`. Only its hash is sent. */
+  who?: string;
 }
 
 /** A host name ssh takes as a destination, never as an option. */
@@ -59,12 +62,32 @@ export function remoteDir(setting: string, workspace: string): string | { error:
   return `${REMOTE_HOME}/${dir.replace(/^~\//, '')}`;
 }
 
-/** Where things are on the host, under the workspace's folder there. */
-export function remotePaths(target: SshTarget, runDir?: string) {
+/**
+ * The name of a folder's copy on the host. The folder there can be shared (two checkouts with one
+ * name, two people on one account, one `sshDir` for several projects), so each folder of each
+ * person and machine has a copy of its own: no run finds the files of another one, also while
+ * both run.
+ */
+function copyName(kind: string, from: string, who = ''): string {
+  // VS Code writes a drive letter small, a shell mostly not: the same folder.
+  const path = from
+    .replaceAll('\\', '/')
+    .replace(/\/+$/, '')
+    .replace(/^[A-Z]:/, (d) => d.toLowerCase());
+  const id = `${who}\n${path}`;
+  return `${kind}-${fnv1a(id)}${fnv1a(`2 ${id}`)}`;
+}
+
+/** Where things are on the host, under the workspace's folder there. `from`: the folders here. */
+export function remotePaths(
+  target: SshTarget,
+  runDir?: string,
+  from?: { root: string; probe: string },
+) {
   const run = runDir?.replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop();
   return {
-    root: `${target.dir}/repo`,
-    probe: `${target.dir}/probe`,
+    root: `${target.dir}/${from ? copyName('repo', from.root, target.who) : 'repo'}`,
+    probe: `${target.dir}/${from ? copyName('probe', from.probe, target.who) : 'probe'}`,
     cache: `${target.dir}/cache`,
     /** Files the user copied there by hand (a vault password file). */
     files: `${target.dir}/files`,
@@ -113,7 +136,7 @@ export function readFromInput(names: readonly string[]): string {
 }
 
 export interface SyncRequest {
-  /** `repo` or `probe`: the folder under the workspace's folder on the host. */
+  /** The copy (`remotePaths`): the folder under the workspace's folder on the host. */
   into: string;
   /** Nothing is known of what is there: files the archive does not bring are deleted. */
   clean: boolean;

@@ -159,7 +159,7 @@ export function insidePaths(
         run: CONTAINER.run,
         cache: CONTAINER.cache,
       };
-    const there = remotePaths(env, paths.run);
+    const there = remotePaths(env, paths.run, paths);
     return { root: there.root, probe: there.probe, run: there.run, cache: there.cache };
   }
   return paths;
@@ -198,10 +198,10 @@ const sshStop = (host: string, name: string) => {
 /** AFD-247: `docker run` words for a container on the host, over the copies there. */
 function remoteContainer(
   env: Extract<Environment, { kind: 'ssh' }>,
+  paths: Paths,
   name: string,
-  runDir?: string,
 ): string[] {
-  const there = remotePaths(env, runDir);
+  const there = remotePaths(env, undefined, paths);
   const words = ['run', '--rm', '--name', name, '-v', `${there.root}:${CONTAINER.root}:ro`];
   words.push('-v', `${there.probe}:${CONTAINER.probe}:ro`, '-w', CONTAINER.root);
   return words;
@@ -231,10 +231,10 @@ export function probeProcess(env: Environment, paths: Paths, name: string): Proc
   }
   if (env.kind === 'ssh') {
     // AFD-247: the probe over the copies on the host; its input and output are the connection's.
-    const there = remotePaths(env);
+    const there = remotePaths(env, undefined, paths);
     if (env.container) {
       const c = env.container;
-      const words = remoteContainer(env, name);
+      const words = remoteContainer(env, paths, name);
       words.splice(1, 0, '-i');
       words.push('-v', `${there.cache}:${CONTAINER.cache}`);
       words.push('-e', `PYTHONPATH=${CONTAINER.probe}`, '-e', 'PYTHONDONTWRITEBYTECODE=1');
@@ -527,7 +527,7 @@ export function runProcess(
     if (env.container) {
       const c = env.container;
       const there = remotePaths(env, request.runDir);
-      const dockerWords = remoteContainer(env, name, request.runDir);
+      const dockerWords = remoteContainer(env, paths, name);
       dockerWords.push('-v', `${there.run}:${CONTAINER.run}`);
       for (const [k, v] of Object.entries(variables)) dockerWords.push('-e', `${k}=${v}`);
       for (const n of input) dockerWords.push('-e', n);

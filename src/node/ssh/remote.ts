@@ -34,11 +34,13 @@ export async function syncWorkspace(
    */
   snapshot = false,
 ): Promise<string | undefined> {
-  for (const [from, into] of [
-    [paths.probe, 'probe'],
-    [paths.root, 'repo'],
+  const there = remotePaths(env, undefined, paths);
+  for (const [from, to] of [
+    [paths.probe, there.probe],
+    [paths.root, there.root],
   ] as const) {
-    const r = await syncFolder(env, from, into, into === 'repo' ? include : [], snapshot);
+    const into = to.slice(env.dir.length + 1);
+    const r = await syncFolder(env, from, into, from === paths.root ? include : [], snapshot);
     if (!r.ok) return r.error;
   }
   return undefined;

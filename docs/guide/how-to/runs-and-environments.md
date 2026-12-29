@@ -85,11 +85,14 @@ host is a setting of its own. By hand:
   of a login shell, with the collections your flows use), or an execution environment image with
   the host's Docker or Podman. An image runs as it does on your machine: the copy mounted
   read-only at `/work`.
-- **The folder on the host** (`afd.environment.sshDir`) holds the copy (`repo/`), the helper
-  (`probe/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied (`files/`).
-  It is made readable by the account alone. On an account several people share, two people with
-  the same folder overwrite each other's copy: give each person, or each purpose (testing,
-  production), a folder of its own.
+- **The folder on the host** (`afd.environment.sshDir`) holds the copies (`repo-…/`), the helper
+  (`probe-…/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied
+  (`files/`). It is made readable by the account alone. Each folder of each person and machine has
+  a copy of its own there, so two folders with the same name (production and staging, say), or two
+  people on one account, never run each other's files. The files in `files/` are shared by all who
+  use the folder. Versions before 2.0 kept one copy in `repo/` and `probe/`: these are not used
+  any more. Delete them once nobody uses the older version there; the copies of folders you no
+  longer work with can go too.
 - **Secrets:** a vault password and secret inputs go to the host on the connection's input, never
   as command arguments, into files only the account reads, removed when the run ends. Other
   inputs are written to the run's folder there and removed with it.

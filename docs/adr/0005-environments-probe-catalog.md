@@ -87,6 +87,10 @@ host's PATH and in an image there are both supported; real runs from the first v
   the lists then the files (bsdtar and GNU tar differ on two source folders with a name list),
   unpacked with `tar -xif -`. On Windows the system `tar.exe` is used (a GNU tar on the PATH reads
   `C:\x` as a remote host), and the executable bit comes from Git's index, since Windows has none.
+- **Whose copy (2.0, CR-C5):** the copies are `repo-<hash>` and `probe-<hash>`, a hash of the
+  person, the machine and the folder's path here. With one `repo` two folders of one name, or two
+  people on one account, ran each other's files, since what was sent is remembered per folder
+  here. `sshDir` and its default did not change, so `files/` and paths to it still work.
 - **Permissions:** the workspace's folder on the host is 0700; the copies inside are made with
   umask 022, because an image's own user reads them through its mounts, which do not pass through
   the folder above. A run folder an image writes to is opened for that (the events), as the

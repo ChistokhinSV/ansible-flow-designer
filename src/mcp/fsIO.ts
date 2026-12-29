@@ -33,6 +33,7 @@ import { type LayoutDirection, layoutLevel, shownPositions } from '../node/autoL
 import { canvasDirection, environmentSettings, runInventory } from '../node/env/userSettings';
 import { withFileLock } from '../node/fileLock';
 import { limitedReplace } from '../node/limitedReplace';
+import { copiesOf } from '../node/ssh/copies';
 
 const MAX_BYTES = SOURCE_MAX_BYTES;
 const SKIP = new Set(SKIP_DIRS);
@@ -503,7 +504,7 @@ export class FsFlowIO implements FlowIO {
     const root = this.roots.find((r) => inside(r, file)) ?? dirname(file);
     const settings = await environmentSettings(root);
     const { afd, redhat } = settingsFromJson(settings.json);
-    const env = resolveEnvironment(afd, redhat, process.platform, basename(root));
+    const env = resolveEnvironment(afd, redhat, process.platform, basename(root), copiesOf());
     if (!env.ok) {
       const ignored = settings.ignoredWorkspace
         ? ` ${this.show(join(root, '.vscode', 'settings.json'))} sets one, which the server uses only when started with AFD_MCP_WORKSPACE_ENVIRONMENT=1.`

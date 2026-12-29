@@ -34,6 +34,7 @@ import type { Execution } from '../node/run/exec';
 import { launchFacts, type RunProbe, repositoryCallbacks } from '../node/run/facts';
 import { runFlow } from '../node/run/runFlow';
 import { keepAgentVerdicts } from '../node/scenario/verdictFile';
+import { copiesOf } from '../node/ssh/copies';
 import { syncWorkspace } from '../node/ssh/remote';
 import type { FsFlowIO } from './fsIO';
 
@@ -165,7 +166,13 @@ export class HeadlessRuns implements AgentRunBackend {
     const { preflight, doc } = read;
     const settings = await environmentSettings(target.root);
     const { afd, redhat } = settingsFromJson(settings.json);
-    const env = resolveEnvironment(afd, redhat, process.platform, basename(target.root));
+    const env = resolveEnvironment(
+      afd,
+      redhat,
+      process.platform,
+      basename(target.root),
+      copiesOf(),
+    );
     const inventory = (await runInventory(target.root)) || undefined;
     preflight.inventory = inventory ?? 'the default of ansible.cfg';
     const context: Context = {

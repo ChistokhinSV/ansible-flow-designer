@@ -148,7 +148,7 @@ describe.skipIf(!HOST)(`an SSH host as the environment (${HOST || 'no host'})`, 
       const ready = await client.start();
       expect(ready.kind).toBe('ready');
       expect(ready.ansible_core).toMatch(/^2\./);
-      expect(ready.root).toMatch(IMAGE ? /^\/work$/ : new RegExp(`/${dir}/repo$`));
+      expect(ready.root).toMatch(IMAGE ? /^\/work$/ : new RegExp(`/${dir}/repo-[0-9a-f]{16}$`));
     } finally {
       client.dispose();
     }
