@@ -64,6 +64,7 @@ import { autoPositions, type LayoutDirection, layoutLevel, shownLayout } from '.
 import { checkBindings } from '../node/catalog/bindingCheck';
 import { notAsChosen } from '../node/flowMerge';
 import { sameKeyFindings } from '../node/flowSiblings';
+import { withChoice } from '../node/mergeChoice';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
 import { sharedFindings } from '../node/sharedRefs';
@@ -75,8 +76,8 @@ import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
 import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
 import {
-  choose,
   finish,
+  keepChoice,
   mergeView,
   missingComments,
   type WaitingMerge,
@@ -1907,7 +1908,7 @@ export class FlowSession implements vscode.Disposable {
   /** AFD-283: the merge git left for this flow, read again (test API and panels). */
   async mergeState(): Promise<MergeView | undefined> {
     await this.showMerge();
-    return this.merge ? mergeView(this.merge, this.document.getText()).view : undefined;
+    return this.merge ? mergeView(this.merge, this.document.getText()) : undefined;
   }
 
   /** After the commands and choices before it (R2T7-5: Finish staged a file without the choice). */
@@ -1920,10 +1921,68 @@ export class FlowSession implements vscode.Disposable {
   /** AFD-283: Mine or Theirs for one conflict; the file follows. */
   chooseMerge(id: string, side: MergeSide): Promise<void> {
     return this.inTurn(async () => {
-      if (!this.merge) return;
-      choose(this.merge, id, side);
-      await this.applyMerge();
+      const w = await this.sameMerge();
+      if (w) await this.chooseNow(w, id, side);
     });
+  }
+
+  /** The merge the note shows, if it still waits: git can have ended it, or merged again, since. */
+  private async sameMerge(): Promise<WaitingMerge | undefined> {
+    const shown = this.merge;
+    if (!shown) return undefined;
+    await this.showMerge();
+    if (this.merge?.state.at === shown.state.at) return this.merge;
+    if (!this.merge) this.broadcast({ type: 'mergeConflicts', merge: null });
+    void vscode.window.showWarningMessage(
+      this.merge
+        ? `Git merged ${shown.file} again since. Choose in the new list`
+        : `The merge of ${shown.file} no longer waits`,
+    );
+    return undefined;
+  }
+
+  /**
+   * R4T7-2: the choice changes what belongs to its conflict, in one edit (one undo step). Where that
+   * is something written by hand since the merge, the person says whether it goes.
+   */
+  private async chooseNow(w: WaitingMerge, id: string, side: MergeSide): Promise<void> {
+    const name = side === 'ours' ? 'Mine' : 'Theirs';
+    const no = (why: string) =>
+      void vscode.window.showErrorMessage(`${name} is not taken, the flow stays as it is: ${why}`);
+    for (;;) {
+      const text = this.document.getText();
+      const next = withChoice(w.state, id, side, text);
+      if ('refused' in next) return no(next.refused);
+      if (next.edits.length) {
+        const take = `Take ${name}`;
+        const more = next.edits.length - 12;
+        const answer = await vscode.window.showWarningMessage(
+          `${name} replaces something you changed by hand during this merge`,
+          {
+            modal: true,
+            detail: `${next.edits.slice(0, 12).join('\n')}${more > 0 ? `\n... and ${more} more` : ''}\n\nCancel keeps your changes and the choice as it was.`,
+          },
+          take,
+        );
+        if (answer !== take) return;
+        // Changed while the question stood: asked again, about the flow as it is then.
+        if (this.document.getText() !== text) continue;
+      }
+      if (next.text !== text) {
+        const edit = new vscode.WorkspaceEdit();
+        this.ownText = next.text;
+        for (const e of diffEdits(text, next.text))
+          edit.replace(
+            this.uri,
+            new vscode.Range(this.document.positionAt(e.start), this.document.positionAt(e.end)),
+            e.newText,
+          );
+        if (!(await vscode.workspace.applyEdit(edit))) return no('VS Code did not apply the edit');
+      }
+      keepChoice(w, id, side);
+      this.broadcast({ type: 'mergeConflicts', merge: mergeView(w, this.document.getText()) });
+      return;
+    }
   }
 
   /** AFD-283: Finish merge: saved, the waiting state gone, the file added to git's index. */
@@ -1932,27 +1991,29 @@ export class FlowSession implements vscode.Disposable {
   }
 
   private async finishNow(): Promise<boolean> {
-    if (!this.merge) return false;
-    const w = this.merge;
+    const w = await this.sameMerge();
+    if (!w) return false;
     const stay = (why: string) => {
       void vscode.window.showErrorMessage(`The merge is not finished: ${why}`);
       return false;
     };
+    if (!parseFlow(this.document.getText()).doc)
+      return stay('the flow does not read as it is now. Correct its YAML first');
     // The same as at a choice, for a note drawn before the file said something else.
     const other = notAsChosen(w.state, this.document.getText());
     if (other.length)
       return stay(
         `the flow does not have the side you chose for ${other.join(', ')} (an undo, or an edit). Choose Mine or Theirs again, then Finish merge`,
       );
-    // Still as merged, with what the note says is wrong: finished only when the person says so.
-    const { view, text: asMerged } = mergeView(w, this.document.getText());
-    if (view.broken.length && asMerged === this.document.getText()) {
+    // What the note says is wrong, also in a flow edited since: finished only when the person says so.
+    const { broken } = mergeView(w, this.document.getText());
+    if (broken.length) {
       const anyway = 'Finish Anyway';
       const answer = await vscode.window.showWarningMessage(
         `${w.file} is not right as merged. Finish the merge?`,
         {
           modal: true,
-          detail: `${view.broken.join('\n')}\n\nCancel to put it right in the flow first.`,
+          detail: `${broken.join('\n')}\n\nCancel to put it right in the flow first; if you have, finish.`,
         },
         anyway,
       );
@@ -1988,28 +2049,9 @@ export class FlowSession implements vscode.Disposable {
     if (this.uri.scheme !== 'file') return;
     this.merge = await waitingMerge(this.uri.fsPath);
     if (!this.merge) return;
-    const { view } = mergeView(this.merge, this.document.getText());
+    const view = mergeView(this.merge, this.document.getText());
     if (panel) this.post(panel, { type: 'mergeConflicts', merge: view });
     else this.broadcast({ type: 'mergeConflicts', merge: view });
-  }
-
-  /** AFD-283: the file says what the merge's choices say, in one edit (one undo step). */
-  private async applyMerge(): Promise<void> {
-    if (!this.merge) return;
-    const text = this.document.getText();
-    const { view, text: next } = mergeView(this.merge, text);
-    this.broadcast({ type: 'mergeConflicts', merge: view });
-    if (next === undefined || next === text) return;
-    const edit = new vscode.WorkspaceEdit();
-    this.ownText = next;
-    for (const e of diffEdits(text, next))
-      edit.replace(
-        this.uri,
-        new vscode.Range(this.document.positionAt(e.start), this.document.positionAt(e.end)),
-        e.newText,
-      );
-    if (!(await vscode.workspace.applyEdit(edit)))
-      void vscode.window.showErrorMessage('VS Code did not apply the merge choice');
   }
 
   /** Test mode: resolves once an open panel has rendered `version` or later. */

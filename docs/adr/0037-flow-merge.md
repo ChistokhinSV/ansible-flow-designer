@@ -47,15 +47,16 @@
   file. A merged flow that breaks a rule neither side broke is also left for a person. Something
   that is not a readable flow goes to `git merge-file`.
 - **Resolve on the canvas:** a flow with a waiting merge shows a Merge note (Mine / Theirs per
-  conflict). Each choice is one edit of the document (one undo step), recomputed from the three
-  stored versions; Finish saves, removes the state and runs `git add`.
+  conflict). Each choice is one edit of the document (one undo step); Finish saves,
+  removes the state and runs `git add`.
 
 ## Consequences
 
 - Without the driver setting a clone merges flows as text, as before; the setting is one line.
 - The driver needs Node.js on the path of whoever merges (developers, CI that merges).
-- Choices are applied from the stored versions: edits made by hand in the file during the merge
-  are kept only where the merge does not decide.
+- A choice is itself a three-way merge onto the file as it is (`node/mergeChoice.ts`): from the
+  stored merge with the other side at that conflict, to the one with the chosen side. So hand edits
+  made during the merge stay; where the choice would take one away, the designer names it and asks.
 - Ansible Flow Server can call `mergeFlows` / `mergeFlowTexts` for pushes it passes on and for
   live sessions.
 

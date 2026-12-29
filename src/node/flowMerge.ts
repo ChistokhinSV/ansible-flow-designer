@@ -140,10 +140,14 @@ function places(v: unknown, at = '', out = new Map<string, string>()): Map<strin
 }
 
 /**
- * R2T7-5: the conflicts whose place in `text` holds the side that was not chosen: an undone
- * choice, or one that never reached the file. A place written by hand since is the person's.
+ * The conflicts whose place in `text` holds the side that was not chosen (`side`: the one it has):
+ * an undone choice, or one that never reached the file. A place written by hand since is the
+ * person's, and is none of them.
  */
-export function notAsChosen(state: MergeState, text: string): string[] {
+export function otherSides(
+  state: MergeState,
+  text: string,
+): { id: string; label: string; side: MergeSide }[] {
   const now = parseFlow(text).doc;
   const [b, o, t] = [state.base, state.ours, state.theirs].map((x) => parseFlow(x).doc);
   if (!now || !b || !o || !t) return [];
@@ -157,9 +161,15 @@ export function notAsChosen(state: MergeState, text: string): string[] {
     const apart = [...new Set([...chosen.keys(), ...other.keys()])].filter(
       (k) => chosen.get(k) !== other.get(k),
     );
-    return apart.length > 0 && apart.every((k) => here.get(k) === other.get(k)) ? [c.label] : [];
+    return apart.length > 0 && apart.every((k) => here.get(k) === other.get(k))
+      ? [{ id: c.id, label: c.label, side }]
+      : [];
   });
 }
+
+/** R2T7-5: the same, by their names: Finish merge does not take such a flow. */
+export const notAsChosen = (state: MergeState, text: string): string[] =>
+  otherSides(state, text).map((c) => c.label);
 
 // --- setting a repository up (Set Up Flow Merging in Repository)
 

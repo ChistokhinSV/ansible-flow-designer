@@ -6,6 +6,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as vscode from 'vscode';
+import { parse } from 'yaml';
+import type { FlowDocument } from '../../src/core/flow/types';
 import { MERGE_DRIVER } from '../../src/node/flowMerge';
 import { closeAll, openDesigner, testApi } from './helpers';
 
@@ -101,6 +103,18 @@ describe('AFD-283: flows merge in git by their steps', () => {
     await api.mergeChoose(flow, c?.id as string, 'ours');
     assert.ok(doc.getText().includes('  title: Validate it\n'), 'a choice can be taken back');
 
+    // R4T7-2: an edit by hand between two choices stays, saved, and is staged.
+    const backup = (parse(doc.getText()) as FlowDocument).nodes.find(
+      (n) => n.title === 'Back up the config',
+    );
+    assert.ok(backup);
+    const renamed = await api.run(flow, {
+      kind: 'updateNode',
+      id: backup.id,
+      patch: { title: 'Back up by hand' },
+    });
+    assert.ok(renamed.ok, renamed.error);
+
     // R2T7-5: Finish right after a choice, as fast as two clicks: it waits for the choice.
     // The flow is clean before (as opened, or saved): Finish then saw nothing to save.
     assert.ok(await doc.save());
@@ -114,6 +128,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
       / {2}title: Check it\n/,
       'what is staged is what was chosen',
     );
+    assert.match(git('show', ':flows/edge-baseline.flow.yaml').stdout, /title: Back up by hand\n/);
     assert.equal(doc.isDirty, false, 'Finish saves');
     assert.ok(readFileSync(flow.fsPath, 'utf8').includes('  title: Check it\n'));
     assert.equal(

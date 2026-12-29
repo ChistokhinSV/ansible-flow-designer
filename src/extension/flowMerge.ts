@@ -3,9 +3,10 @@
 // applied to the file, and Finish takes it as merged (git add).
 import { execFile } from 'node:child_process';
 import { dirname, relative, resolve } from 'node:path';
+import { parseFlow } from '../core/flow/document';
 import type { MergeSide } from '../core/flow/merge';
 import { lostComments, lostWords } from '../core/flow/mergeComments';
-import { writeMergedFlow } from '../core/flow/mergeText';
+import { validateFlow } from '../core/flow/validate';
 import type { MergeView } from '../core/protocol';
 import {
   type MergeState,
@@ -28,8 +29,6 @@ export interface WaitingMerge {
   gitDir: string;
   file: string;
   state: MergeState;
-  /** The choices before the last one: a file that still says those takes the new merge whole. */
-  before?: MergeState['choices'];
 }
 
 /** The merge waiting for the flow at `fsPath`, if git left one. */
@@ -49,35 +48,27 @@ export async function waitingMerge(fsPath: string): Promise<WaitingMerge | undef
   return state ? { root, gitDir: absGitDir, file, state } : undefined;
 }
 
-/** The merge as the designer shows it, and the file's text with the choices made. */
-export function mergeView(w: WaitingMerge, current: string): { view: MergeView; text?: string } {
+/** The merge as the designer shows it, for the flow as it is now. */
+export function mergeView(w: WaitingMerge, current: string): MergeView {
   const { base, ours, theirs, choices } = w.state;
   const merged = mergeFlowTexts(base, ours, theirs, choices);
-  if (merged.kind !== 'merged')
-    return { view: { file: w.file, conflicts: [], broken: [merged.why] } };
-  const view: MergeView = {
+  if (merged.kind !== 'merged') return { file: w.file, conflicts: [], broken: [merged.why] };
+  let { broken } = merged;
+  const now = broken.length ? parseFlow(current).doc : undefined;
+  if (now) {
+    // A broken rule put right by hand since is no more; nothing tells that of a wire without a place.
+    const left = new Set(validateFlow(now).findings.map((f) => f.message));
+    broken = broken.filter((b) => merged.merge.unplaced.includes(b) || left.has(b));
+  }
+  return {
     file: w.file,
     conflicts: merged.merge.conflicts.map((c) => ({ ...c, chosen: choices[c.id] ?? 'ours' })),
-    broken: merged.broken,
+    broken,
   };
-  // Written over the file as it is now (its comments and formatting stay); the merge decides the
-  // content, so a choice can be changed back. A file nobody edited since takes the merge as it is,
-  // with the comments of the side chosen.
-  let text: string | undefined;
-  try {
-    const last = w.before && mergeFlowTexts(base, ours, theirs, w.before);
-    text =
-      last?.kind === 'merged' && last.text === current
-        ? merged.text
-        : writeMergedFlow(current, merged.merge.doc);
-  } catch {
-    text = undefined;
-  }
-  return { view, ...(text !== undefined ? { text } : {}) };
 }
 
-export function choose(w: WaitingMerge, id: string, side: MergeSide): void {
-  w.before = w.state.choices;
+/** Keeps a choice the flow now has. */
+export function keepChoice(w: WaitingMerge, id: string, side: MergeSide): void {
   w.state = { ...w.state, choices: { ...w.state.choices, [id]: side } };
   writeMergeState(w.gitDir, w.state);
 }
