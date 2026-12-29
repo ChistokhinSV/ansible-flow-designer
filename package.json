@@ -1285,7 +1285,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "The folder on the SSH host that holds the copy of this repository, the probe and the runs. Relative to the account's home folder, or absolute. Empty: `.afd/<workspace folder name>`. On an account several people use, give each person, or each purpose, a folder of its own."
+          "markdownDescription": "The folder on the SSH host that holds the copy of this repository, the probe and the runs. Relative to the account's home folder, or absolute. Empty: `.afd/<workspace folder name>`. Projects and people can share it: each has a copy of its own in it."
         },
         "afd.environment.sshImage": {
           "type": "string",

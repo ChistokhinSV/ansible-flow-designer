@@ -16,7 +16,7 @@ the [guide](../README.md).
 | `afd.environment.containerOptions` | `[]`        | Extra `docker run` / `podman run` arguments, one per item, e.g. `["-v", "/home/jane/.ssh:/home/ansible/.ssh:ro"]`.                                                                                                                                                                                                      |
 | `afd.environment.python`           | (empty)     | Python with ansible-core 2.19+ for local mode and inside WSL. Empty: local uses `ansible.python.interpreterPath`, else `python3`; WSL the one that runs `ansible-playbook`.                                                                                                                                             |
 | `afd.environment.sshHost`          | (empty)     | The remote Linux host for `afd.environment.kind: ssh`: a `Host` of your SSH config, or `user@host`. Your own OpenSSH setup connects (keys or an agent; never a password prompt). With `afd.environment.sshImage` set, Ansible runs in that image on the host; without it, the `ansible-playbook` on the account's PATH. |
-| `afd.environment.sshDir`           | (empty)     | The folder on the SSH host for the copy of the repository, the probe and the runs: relative to the home folder, or absolute. Empty: `.afd/<workspace folder name>`.                                                                                                                                                     |
+| `afd.environment.sshDir`           | (empty)     | The folder on the SSH host for the copies of the repository, the probe and the runs: relative to the home folder, or absolute. Empty: `.afd/<workspace folder name>`.                                                                                                                                                   |
 | `afd.environment.sshImage`         | (not set)   | The execution environment image Ansible runs in on the SSH host, with the host's Docker or Podman. Empty: the `ansible-playbook` on the account's PATH. Apart from `afd.environment.image`, the image for a container on this machine. Not set at all: `afd.environment.image` is used on the host, as 0.83 wrote it.   |
 | `afd.environment.wslDistro`        | (empty)     | The WSL distribution for `afd.environment.kind: wsl`, as `wsl -l` lists it (e.g. `Ubuntu-24.04`). Empty: WSL default, maybe `docker-desktop`.                                                                                                                                                                           |
 | `afd.run.inventory`                | (empty)     | Inventory for runs, relative to the repository root. Empty: the default from `ansible.cfg`.                                                                                                                                                                                                                             |
@@ -47,6 +47,9 @@ Local runs and the Ansible probe (module catalog, lenses, Re-sync) use the repos
 The workspace's values of the `afd.environment.*` and `afd.awx.*` settings are ignored there, so
 an untrusted repository cannot choose the program that runs or the AWX your token goes to: only
 your user settings apply.
+
+Git waits for trust too, because a repository's own git settings can name programs that git starts:
+the **History** view, Commit & Push, Pull and the merge note are there once you trust the workspace.
 
 Setting up and launching AWX templates wait for trust too, because the flow chooses the template,
 its extra vars and (format 2) its credentials. Importing from AWX only reads, and works anyway.

@@ -18,6 +18,7 @@ import type {
   StepCommand,
 } from '../../core/run/step';
 import { cleartextTo } from '../awx/client';
+import { mayBeSent } from '../requestSent';
 import { TIMEOUTS } from '../timeouts';
 
 export class RunnerError extends Error {
@@ -28,6 +29,8 @@ export class RunnerError extends Error {
     readonly code?: string,
     /** A launch's problems, by field. */
     readonly problems?: { field?: string; message: string }[],
+    /** CR-D3: the request may have reached the server, and its answer did not come. */
+    readonly lost = false,
   ) {
     super(message);
     this.name = 'RunnerError';
@@ -247,6 +250,9 @@ export const RUNNER_API = 'v2';
 const API = `/api/${RUNNER_API}`;
 /** How long what `/api/meta` said is trusted before it is read again. */
 const META_TTL_MS = 60_000;
+
+/** CR-D3: the error code of a launch nobody answered: the run may have started. */
+export const UNKNOWN_START = 'unknown_start';
 
 /** The error code of a server that does not speak this client's API. */
 export const OLD_SERVER = 'server_too_old';
@@ -502,12 +508,31 @@ export class RunnerClient {
           res.on('end', () =>
             resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
           );
-          res.on('error', reject);
+          res.on('error', (e) =>
+            reject(
+              new RunnerError(
+                `The server at ${this.base} did not finish its answer: ${e.message}`,
+                undefined,
+                undefined,
+                undefined,
+                true,
+              ),
+            ),
+          );
         },
       );
+      const sent = mayBeSent(req, url.protocol === 'https:');
       req.on('timeout', () => req.destroy(new Error('no answer in time')));
       req.on('error', (e) =>
-        reject(new RunnerError(`The server at ${this.base} does not answer: ${e.message}`)),
+        reject(
+          new RunnerError(
+            `The server at ${this.base} does not answer: ${e.message}`,
+            undefined,
+            undefined,
+            undefined,
+            sent(),
+          ),
+        ),
       );
       req.end(data);
     });
@@ -666,6 +691,47 @@ export class RunnerClient {
     this.request<RunnerRun>('POST', `${API}/operations/${enc(config)}/launch`, req, undefined, {
       'Idempotency-Key': key,
     });
+  /**
+   * CR-D3: a launch whose answer may be lost: it is sent again with the same key, which the server
+   * answers with the run it made then, so there is never a second one. When no answer comes at
+   * all the error says that nobody knows (`UNKNOWN_START`), not that nothing started.
+   */
+  launchOnce = async (
+    config: string,
+    req: LaunchRequest,
+    /** Called before each time it is sent again. */
+    again?: () => void,
+  ): Promise<RunnerRun> => {
+    const key = randomUUID();
+    // Read first: a server that is not there started nothing.
+    await this.meta();
+    let open: Error | undefined;
+    for (const wait of [...TIMEOUTS.runnerResend, undefined]) {
+      try {
+        return await this.launch(config, req, key);
+      } catch (e) {
+        const { lost, status = 0, code } = e as RunnerError;
+        // A proxy's error page, or the server's own failure in the middle, says nothing either.
+        const unsure = lost || status >= 500 || code === 'idempotency_in_progress';
+        // A refusal says that nothing started: the server looked for the key before it. After a
+        // lost answer only its own refusals do, not those made before that look (the token, a
+        // limit, an address that is not the server any more).
+        const looked = !!code && status >= 400 && ![401, 403, 429].includes(status);
+        if (!unsure && (!open || (looked && code !== OLD_SERVER))) throw e;
+        open = e as Error;
+      }
+      if (wait === undefined) break;
+      again?.();
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    throw new RunnerError(
+      `It is not known whether the run started: ${open?.message}. Look at the runs on the server (${this.base}/runs) before you run it again`,
+      undefined,
+      UNKNOWN_START,
+      undefined,
+      true,
+    );
+  };
   /** AFD-438: the workspace's environments (servers with the `environments` feature say `pull`). */
   environments = (workspace: string) =>
     this.request<RunnerEnvironment[]>('GET', `${API}/workspaces/${enc(workspace)}/environments`);

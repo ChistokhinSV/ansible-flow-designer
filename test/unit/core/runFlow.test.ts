@@ -239,6 +239,24 @@ describe('AFD-271: runFlow without VS Code', () => {
     });
   });
 
+  it('CR-D2: a stop while the run is prepared keeps the process from starting', async () => {
+    const asked = new AbortController();
+    let executed = 0;
+    // Stopped before runFlow, and at its last moment: when the run is shown as running.
+    for (const when of ['before', 'late']) {
+      const signal = when === 'before' ? AbortSignal.abort() : asked.signal;
+      const done = await runFlow(request({ signal, id: `${stamp()}-${when}` }), {
+        report: () => asked.abort(),
+        execute: () => {
+          executed++;
+          return { exit: Promise.resolve(0), terminate: () => undefined };
+        },
+      });
+      expect(done).toMatchObject({ state: 'error', errorCode: 'cancelled' });
+    }
+    expect(executed).toBe(0);
+  });
+
   // AFD-418: stopped in a step's first task, before any result: the run names the step it was
   // stopped in and counts the host the step had started on.
   it('a run stopped in a step names that step and counts its host', async () => {

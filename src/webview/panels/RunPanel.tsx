@@ -146,7 +146,8 @@ function describeRun(run: RunView, words: RunWords): string {
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;
   // AFD-244: what a partial run ran, and what it left out.
   if (run.partial) return `Local skeleton run of part of the flow. ${run.partial.line}`;
-  if (run.source === 'awx' && run.awx) return `${awxRunWord(run.awx)} · ${run.awx.template}`;
+  if (run.source === 'awx')
+    return run.awx ? `${awxRunWord(run.awx)} · ${run.awx.template}` : 'AWX launch';
   // AFS-139: a run on Ansible Flow Server is not a local run.
   if (run.source === 'runner') {
     const check = words === 'server' ? 'Check run' : 'Skeleton run';

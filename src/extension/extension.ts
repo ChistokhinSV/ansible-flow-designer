@@ -3,6 +3,7 @@
 import * as vscode from 'vscode';
 import type { RunTools } from '../core/ai/runToolNames';
 import { parseFlow } from '../core/flow/document';
+import { gitWaitsForTrust } from '../node/gitTrusted';
 import { KEEP_RUNS, sweepRuns } from '../node/run/storage';
 import { hostSummary, showAiDiagnostics } from './ai/diagnostics';
 import { HostIntegration } from './ai/hostIntegration';
@@ -46,6 +47,8 @@ function hasSteps(text: string): boolean {
 }
 
 export function activate(context: vscode.ExtensionContext): AfdTestApi | undefined {
+  // CR-D5: before anything can ask git: a repository's config names programs git starts.
+  gitWaitsForTrust(() => vscode.workspace.isTrusted);
   const host = new Host(context);
   // AFD-73: first-flow progress for the walkthrough and the designer's checklist.
   initTour(context.globalState);
@@ -242,6 +245,10 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     // AFD-320: History, and the files of a commit as read-only documents.
     registerPastDocuments(),
     registerGeneratedPreview(),
+    // A merge that waits was not looked for before.
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      for (const s of host.sessions.values()) void s.mergeState().catch(() => undefined);
+    }),
     ...registerHistoryView(host),
     ...registerInventoryView(host),
   );

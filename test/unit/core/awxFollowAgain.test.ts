@@ -96,7 +96,7 @@ const kept = (doc: FlowDocument, awx: NonNullable<RunView['awx']>): RunView =>
   );
 
 // Polls without waiting: the answers are recorded.
-const timeouts = TIMEOUTS as Record<keyof typeof TIMEOUTS, number>;
+const timeouts = TIMEOUTS as { awxPoll: number; awxEventsGrace: number };
 const { awxPoll, awxEventsGrace } = TIMEOUTS;
 beforeAll(() => {
   timeouts.awxPoll = 0;
@@ -269,6 +269,7 @@ describe('AWX runs followed again after a reload (AFD-399)', () => {
   it('AFD-405: Stop Run on a run followed again cancels its workflow or its job in AWX', async () => {
     const cancelled: string[] = [];
     const awx = {
+      base: BASE,
       cancel: async (id: number) => {
         cancelled.push(`job ${id}`);
       },
@@ -287,6 +288,36 @@ describe('AWX runs followed again after a reload (AFD-399)', () => {
       unfinishedView(base, { jobId: 42, url, template: 't', status: 'running' }),
     )();
     expect(cancelled).toEqual(['workflow 179', 'job 42']);
+  });
+
+  it('CR-D1: a run of another AWX is not read or cancelled on the one set now', async () => {
+    const doc = flow('awx-e2e');
+    const run = kept(doc, {
+      jobId: 31,
+      url: 'https://awx-lab.example.com/#/jobs/playbook/31/output',
+      template: 'AFD · awx-e2e',
+      status: 'running',
+    });
+    const outcome = await followAgain({
+      awx: recordedAwx().awx,
+      doc,
+      run,
+      routes: {},
+      stop: never,
+      report: () => undefined,
+    });
+    // Job 31 exists on this AWX too: its result is not this run's.
+    expect(outcome.ended).toBe(false);
+    expect(outcome.run.awx).toEqual(run.awx);
+    expect(outcome.run.error).toContain('was launched on https://awx-lab.example.com');
+    const cancelled: number[] = [];
+    const awx = { base: BASE, cancel: async (id: number) => void cancelled.push(id) };
+    await expect(cancelOf(awx as unknown as AwxClient, run)()).rejects.toThrow(/set the address/);
+    expect(cancelled).toEqual([]);
+    // The same AWX, its address written another way.
+    const same = kept(doc, { ...(run.awx as object), url: 'https://awx.example.com/#/x' } as never);
+    await cancelOf({ ...awx, base: 'https://AWX.example.com:443' } as never, same)();
+    expect(cancelled).toEqual([31]);
   });
 
   it('AFD-406: a workflow cancelled in AWX ends as stopped, as the top bar says it', () => {

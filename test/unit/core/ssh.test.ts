@@ -24,6 +24,10 @@ const image: Ssh = {
   container: { engine: 'podman', image: 'reg.example.net/ee:2.19', options: ['--network', 'host'] },
 };
 const paths = { root: 'C:\\repo', probe: 'C:\\ext\\dist\\probe' };
+/** The names of these folders' copies on the host. */
+const copies = remotePaths(host, undefined, paths);
+const REPO = copies.root.split('/').at(-1);
+const PROBE = copies.probe.split('/').at(-1);
 const request = {
   playbook: 'flows/x/generated/x.yml',
   inventory: 'inventory/lab.ini',
@@ -85,17 +89,17 @@ describe('the probe on the host', () => {
   it("ansible on the PATH: the login profile, its Python, the copy's root", () => {
     const s = script(probeProcess(host, paths, 'afd-probe-1'));
     expect(s).toMatch(/^sh -c '/);
-    expect(s).toContain('cd "$HOME"/.afd/netops/repo');
-    expect(s).toContain('PYTHONPATH="$HOME"/.afd/netops/probe');
-    expect(s).toContain('-m afd_probe serve --root "$HOME"/.afd/netops/repo');
-    expect(insidePaths(host, paths).root).toBe('$HOME/.afd/netops/repo');
+    expect(s).toContain(`cd "$HOME"/.afd/netops/${REPO}`);
+    expect(s).toContain(`PYTHONPATH="$HOME"/.afd/netops/${PROBE}`);
+    expect(s).toContain(`-m afd_probe serve --root "$HOME"/.afd/netops/${REPO}`);
+    expect(insidePaths(host, paths).root).toBe(`$HOME/.afd/netops/${REPO}`);
   });
 
   it('in an image: mounts over the copies, removed by name on stop', () => {
     const spec = probeProcess(image, paths, 'afd-probe-2');
     const s = script(spec);
     expect(s).toContain('exec podman run -i --rm --name afd-probe-2');
-    expect(s).toContain('-v "$HOME"/.afd/netops/repo:/work:ro');
+    expect(s).toContain(`-v "$HOME"/.afd/netops/${REPO}:/work:ro`);
     expect(s).toContain('-v "$HOME"/.afd/netops/cache:/afd-cache');
     expect(s).toContain('--network host reg.example.net/ee:2.19 python3 -m afd_probe serve');
     expect(script(spec.stop as never)).toBe(`sh -c 'podman rm -f afd-probe-2'`);
@@ -112,9 +116,9 @@ describe('a run on the host', () => {
     expect(s.indexOf('read -r afd_in')).toBeGreaterThan(0);
     expect(s.indexOf('AFD_VAULT_PASSWORD=$(')).toBeLessThan(s.indexOf('AFD_SECRET_VARS=$('));
     expect(s).toContain('base64 -d');
-    expect(s).toContain('cd "$HOME"/.afd/netops/repo');
+    expect(s).toContain(`cd "$HOME"/.afd/netops/${REPO}`);
     expect(s).toContain('AFD_EVENTS="$HOME"/.afd/netops/runs/20261112T140200Z/events.jsonl');
-    expect(s).toContain('ANSIBLE_CONFIG="$HOME"/.afd/netops/repo/ansible.cfg');
+    expect(s).toContain(`ANSIBLE_CONFIG="$HOME"/.afd/netops/${REPO}/ansible.cfg`);
     expect(s).toContain('ansible-playbook -i inventory/lab.ini');
     expect(s).toContain('--check');
     // The run's name is the shell's $0: the stop finds it there, in two halves.

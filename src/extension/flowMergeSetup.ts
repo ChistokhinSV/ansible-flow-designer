@@ -16,6 +16,7 @@ import {
   renewMergeDriver,
   withMergeAttributes,
 } from '../node/flowMerge';
+import { GitNotTrusted } from '../node/gitTrusted';
 
 const git = (cwd: string, args: string[]) =>
   new Promise<void>((done, fail) =>
@@ -29,6 +30,10 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     void vscode.window.showErrorMessage('Open a folder to set up flow merging in');
+    return;
+  }
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showErrorMessage(new GitNotTrusted().message);
     return;
   }
   const script = vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js');

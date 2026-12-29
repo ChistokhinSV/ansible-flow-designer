@@ -15,11 +15,13 @@ import type { DebugRunHooks } from '../../node/debug/adapter';
 import {
   type RunnerClient as Client,
   incompatible,
+  type LaunchRequest,
   RunnerClient,
   type RunnerConfig,
   RunnerError,
   type RunnerGate,
   type RunnerRun,
+  UNKNOWN_START,
 } from '../../node/runner/client';
 import { configChoices, freeConfigName, inventoryQuestion } from '../../node/runner/configChoice';
 import { devBundle } from '../../node/runner/devBundle';
@@ -33,7 +35,7 @@ import { appendAudit } from '../run/audit';
 import { collectInputs, targetsOf } from '../run/inputs';
 import { auditHeader, prepareRun, stamp } from '../run/prepare';
 import { stepReported, stepStarted } from '../run/stepRun';
-import { runStarted } from '../run/stop';
+import { runPreparing, runStarted } from '../run/stop';
 import { relativeTo } from '../sync/codeSync';
 
 export type RunnerDeps = Pick<
@@ -574,25 +576,43 @@ function viewOf(
 export async function launchOnServer(
   document: vscode.TextDocument,
   deps: RunnerDeps,
-  options: {
-    inputs?: Record<string, unknown>;
-    yes?: boolean;
-    mode?: 'check' | 'real';
-    config?: string;
-    /** AFD-282: send the local work and check it (a dev run), without asking. */
-    dev?: boolean;
-    /**
-     * AFD-438: for a dev run: the server environment (its name) and the inventory (a path in the
-     * repository) the work runs in, in place of the operation's.
-     */
-    environment?: string;
-    inventory?: string;
-    /**
-     * AFD-446: a debug run for a debug session: the work is sent when it differs from the
-     * server's (check mode), without the question a plain run asks; a real run still asks.
-     */
-    debug?: ServerDebug;
-  } = {},
+  options: ServerLaunch = {},
+): Promise<RunView> {
+  // CR-D2: Stop holds while the launch is prepared too.
+  const preparing = runPreparing(document.uri);
+  const signals = [preparing.signal, options.debug?.stopSignal].filter((s) => s !== undefined);
+  try {
+    return await prepareAndLaunch(document, deps, options, AbortSignal.any(signals));
+  } finally {
+    preparing.done();
+  }
+}
+
+export interface ServerLaunch {
+  inputs?: Record<string, unknown>;
+  yes?: boolean;
+  mode?: 'check' | 'real';
+  config?: string;
+  /** AFD-282: send the local work and check it (a dev run), without asking. */
+  dev?: boolean;
+  /**
+   * AFD-438: for a dev run: the server environment (its name) and the inventory (a path in the
+   * repository) the work runs in, in place of the operation's.
+   */
+  environment?: string;
+  inventory?: string;
+  /**
+   * AFD-446: a debug run for a debug session: the work is sent when it differs from the
+   * server's (check mode), without the question a plain run asks; a real run still asks.
+   */
+  debug?: ServerDebug;
+}
+
+async function prepareAndLaunch(
+  document: vscode.TextDocument,
+  deps: RunnerDeps,
+  options: ServerLaunch,
+  signal: AbortSignal,
 ): Promise<RunView> {
   const id = stamp();
   const startedAt = new Date().toISOString();
@@ -722,6 +742,7 @@ export async function launchOnServer(
       ? `The server runs ${launch.commit.slice(0, 7)}, not your HEAD ${git.commit}: push your work so the server runs it`
       : undefined;
 
+  if (signal.aborted) return fail(CANCELLED, 'cancelled', mode);
   // AFD-282: work the server does not have can be checked there as a dev run (check mode only).
   const mayDev = !!drift && features.includes('dev-runs');
   let devRun = options.dev === true;
@@ -815,9 +836,10 @@ export async function launchOnServer(
     }
   }
 
+  if (signal.aborted) return fail(CANCELLED, 'cancelled', mode);
   let run: RunnerRun;
   try {
-    run = await client.launch(config.id, {
+    const request: LaunchRequest = {
       mode,
       inputs: asText,
       ...(dev ? { dev, ...chosen } : {}),
@@ -834,11 +856,34 @@ export async function launchOnServer(
             },
           }
         : {}),
-    });
+    };
+    run = await client.launchOnce(config.id, request, () =>
+      vscode.window.setStatusBarMessage(
+        'Ansible Flow Server did not answer the launch: asking again…',
+        5000,
+      ),
+    );
   } catch (e) {
+    // CR-D3: a launch nobody answered may run: the audit log says so.
+    if ((e as RunnerError).code === UNKNOWN_START)
+      await appendAudit(deps.storage, {
+        event: 'launch',
+        run: id,
+        ...(await auditHeader(document, doc)),
+        mode,
+        source: 'runner',
+        runner: { url: client.base, config: config.name, commit: launch.commit },
+        hosts: launch.targets.length,
+        started: 'not known',
+      });
     return fail((e as Error).message, undefined, mode);
   }
   const url = client.runUrl(run.id);
+  // CR-D2: stopped while the server started it: it is stopped there, and followed to its end.
+  if (signal.aborted)
+    await client.cancel(run.id).catch((e: Error) => {
+      void vscode.window.showErrorMessage(`The run on the server was not stopped: ${e.message}`);
+    });
   await appendAudit(deps.storage, {
     event: 'launch',
     run: id,

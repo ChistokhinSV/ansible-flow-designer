@@ -7,6 +7,7 @@
 // Every word that reaches the host is quoted here. The connection is the user's own OpenSSH setup
 // (the host is an alias or a name from their config, with their keys or agent): BatchMode keeps it
 // from ever asking for a password, and host keys are checked as their config says.
+import { fnv1a } from '../flow/semantic';
 
 /** Shell-quotes one word for `sh -c`. */
 export function shQuote(word: string): string {
@@ -34,6 +35,10 @@ export interface SshTarget {
   host: string;
   /** The folder on the host this workspace uses: absolute, or starting with `$HOME/`. */
   dir: string;
+  /** CR-C5: who copies there: the person and the machine, `dana@laptop`. Only its hash is sent. */
+  who?: string;
+  /** CR-C5: a run's own copy, beside the folder's (`run1`); none: the copy the probe reads. */
+  copy?: string;
 }
 
 /** A host name ssh takes as a destination, never as an option. */
@@ -59,17 +64,48 @@ export function remoteDir(setting: string, workspace: string): string | { error:
   return `${REMOTE_HOME}/${dir.replace(/^~\//, '')}`;
 }
 
-/** Where things are on the host, under the workspace's folder there. */
-export function remotePaths(target: SshTarget, runDir?: string) {
+/**
+ * The name of a folder's copy on the host. The folder there can be shared (two checkouts with one
+ * name, two people on one account, one `sshDir` for several projects), so each folder of each
+ * person and machine has a copy of its own: no run finds the files of another one, also while
+ * both run.
+ */
+function copyName(kind: string, from: string, { who = '', copy }: SshTarget): string {
+  // VS Code writes a drive letter small, a shell mostly not: the same folder.
+  const path = from
+    .replaceAll('\\', '/')
+    .replace(/\/+$/, '')
+    .replace(/^[A-Z]:/, (d) => d.toLowerCase());
+  const id = `${who}\n${path}`;
+  return `${kind}-${fnv1a(id)}${fnv1a(`2 ${id}`)}${copy ? `-${copy}` : ''}`;
+}
+
+/** Where things are on the host, under the workspace's folder there. `from`: the folders here. */
+export function remotePaths(
+  target: SshTarget,
+  runDir?: string,
+  from?: { root: string; probe: string },
+) {
   const run = runDir?.replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop();
   return {
-    root: `${target.dir}/repo`,
-    probe: `${target.dir}/probe`,
+    root: `${target.dir}/${from ? copyName('repo', from.root, target) : 'repo'}`,
+    probe: `${target.dir}/${from ? copyName('probe', from.probe, target) : 'probe'}`,
     cache: `${target.dir}/cache`,
     /** Files the user copied there by hand (a vault password file). */
     files: `${target.dir}/files`,
     run: run ? `${target.dir}/runs/${run}` : undefined,
   };
+}
+
+/**
+ * What the probe said of the repository's config, for a run in its own copy: the paths in the
+ * folder's copy are the same ones in the run's.
+ */
+export function inCopy<T>(said: T, from: string, to: string): T {
+  // The names are letters, digits and dashes: nothing to escape in JSON or in a pattern.
+  const name = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+  const there = new RegExp(`/${name(from)}(?![\\w-])`, 'g');
+  return JSON.parse(JSON.stringify(said).replace(there, () => `/${name(to)}`)) as T;
 }
 
 /** `ssh` up to the command the host runs. No terminal, no questions, a connection that gives up. */
@@ -113,41 +149,70 @@ export function readFromInput(names: readonly string[]): string {
 }
 
 export interface SyncRequest {
-  /** `repo` or `probe`: the folder under the workspace's folder on the host. */
+  /** The copy (`remotePaths`): the folder under the workspace's folder on the host. */
   into: string;
   /** Nothing is known of what is there: files the archive does not bring are deleted. */
   clean: boolean;
   /** The files come from Windows, which keeps no executable bit: set it from the lists sent. */
   fixModes: boolean;
+  /** Start from this copy beside it (a copy on the host, not through the connection). */
+  seed?: string;
+  /** Change nothing, and exit with COPY_USED, when a run on the host still uses the folder. */
+  unlessUsed?: boolean;
 }
 
-/** Deletes the files of the current folder that `.afd-sent` does not name, then empty folders. */
+/** The exit code of a sync that found the folder in use. */
+export const COPY_USED = 75;
+
+/**
+ * Whether an ansible-playbook of the account works in the folder, or a container client has it
+ * mounted: a run that nobody here follows any more. Only those: the connections Ansible keeps open
+ * for a minute after a run stay in the folder too. The name is taken apart, so that this script
+ * never finds itself.
+ */
+const usedCheck = (into: string) =>
+  [
+    `afd_n=${shQuote(into)}`,
+    `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s#.* /proc/\\([0-9]*\\)/cwd -> .*/$afd_n\\(/.*\\)\\{0,1\\}\\$#\\1#p")`,
+    `do if grep -qa ansible-playbook "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi; done`,
+    `if cat /proc/[0-9]*/cmdline 2>/dev/null | grep -qaF "/$afd_n:/work"; then exit ${COPY_USED}; fi`,
+  ].join('; ');
+
+/** Deletes the files of the current folder that `.afd-all` does not name, then empty folders. */
 const MIRROR = [
   "find . -type f ! -name '.afd-*' -printf '%P\\0' | LC_ALL=C sort -z > .afd-have",
-  'LC_ALL=C sort -z .afd-sent > .afd-keep',
+  'LC_ALL=C sort -z .afd-all > .afd-keep',
   'LC_ALL=C comm -z -23 .afd-have .afd-keep | xargs -0 -r rm -f --',
   'find . -mindepth 1 -type d -empty -delete',
   'rm -f .afd-have .afd-keep',
 ].join(' && ');
 
 /** Names of the lists that travel in the archive with the files, removed once used. */
-export const SYNC_LISTS = { remove: '.afd-remove', sent: '.afd-sent', exec: '.afd-exec' } as const;
+export const SYNC_LISTS = {
+  remove: '.afd-remove',
+  sent: '.afd-sent',
+  exec: '.afd-exec',
+  /** Every file the folder holds then, sent now or not. */
+  all: '.afd-all',
+} as const;
 
 /**
  * Unpacks the archive on the connection's input into a folder on the host. The archive brings
- * three lists of its own (NUL-separated): files to delete, the files it holds, and those that are
- * executable. The workspace's folder is the account's alone.
+ * lists of its own (NUL-separated): files to delete, the files it holds, those that are executable,
+ * and every file the folder has then. The workspace's folder is the account's alone.
  */
 export function syncCommand(target: SshTarget, r: SyncRequest) {
   const dir = `${target.dir}/${r.into}`;
   const lists = Object.values(SYNC_LISTS).join(' ');
   const steps = [
+    ...(r.unlessUsed ? [usedCheck(r.into)] : []),
     'umask 077',
     `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)}`,
     // Inside that folder the copies are readable: an image's own user reads them through its
     // mounts, which do not pass through the folder above.
     'umask 022',
     `mkdir -p ${rq(dir)} && cd ${rq(dir)}`,
+    ...(r.seed ? [`find . -mindepth 1 -delete && cp -a ${rq(`${target.dir}/${r.seed}`)}/. .`] : []),
     // Files, not modes or owners, from the archive: the modes below are the ones that count.
     // -i: the lists and the files are two archives, one after the other.
     'tar -xif - --no-same-owner',

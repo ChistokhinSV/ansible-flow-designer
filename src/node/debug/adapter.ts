@@ -84,6 +84,8 @@ export interface DebugRunHooks {
   failures: FailureFilters;
   started(driver: StepDriver): void;
   report(run: RunView): void;
+  /** CR-D2: aborts when the session is stopped; a run not started yet must not start then. */
+  stopSignal?: AbortSignal;
 }
 
 /** What the adapter needs of the editor around it. */
@@ -341,6 +343,8 @@ export class FlowDebugAdapter {
     this.event('initialized');
   }
 
+  private readonly stopAsked = new AbortController();
+
   /** The points VS Code's breakpoints make, one per step. */
   points(): PointSpec[] {
     const out = new Map<Ulid, PointSpec>();
@@ -358,6 +362,7 @@ export class FlowDebugAdapter {
   }
 
   private start(): void {
+    if (this.ended) return;
     if (!this.flow) {
       this.event('terminated');
       return;
@@ -377,6 +382,7 @@ export class FlowDebugAdapter {
           this.driver = driver;
         },
         report: (view) => this.report(view),
+        stopSignal: this.stopAsked.signal,
       })
       .then(
         (view) => this.finish(view),
@@ -413,6 +419,8 @@ export class FlowDebugAdapter {
       return;
     }
     if (this.running && !this.ended) {
+      // A run that goes has its driver: it is stopped at its step, not cut off.
+      if (!this.driver) this.stopAsked.abort();
       if (this.driver?.paused()) await this.driver.send('stop');
       else await this.host.stop();
       await Promise.race([this.running, new Promise((r) => setTimeout(r, END_WAIT_MS))]);

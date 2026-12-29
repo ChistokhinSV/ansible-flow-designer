@@ -592,6 +592,42 @@ describe('AFD-369: the debug adapter', () => {
     expect(t.events('terminated')).toHaveLength(1);
   });
 
+  it('CR-D2: Stop while the run is prepared holds: it does not start after it', async () => {
+    const t = setup();
+    // As VS Code's host: it prepares the run (the inventory, a copy to a host), then starts it.
+    let ready: () => void = () => undefined;
+    const prepared = new Promise<void>((r) => {
+      ready = r;
+    });
+    let started = false;
+    t.host.start = async (_args, hooks) => {
+      await prepared;
+      if (hooks.stopSignal?.aborted)
+        return { ...view(), state: 'error', error: 'Cancelled', errorCode: 'cancelled' };
+      started = true;
+      hooks.started(t.driver);
+      return view();
+    };
+    t.host.stop = async () => undefined;
+    await t.req('launch', { flow: FLOW });
+    await t.req('configurationDone');
+    const ending = t.req('disconnect');
+    ready();
+    await ending;
+    expect(started).toBe(false);
+    expect(t.events('terminated')).toHaveLength(1);
+    // A run that goes and is paused is stopped at its step, not cut off.
+    const u = setup();
+    await u.req('launch', { flow: FLOW });
+    await u.req('configurationDone');
+    u.driver.pause = { id: 'p1' } as StepPause;
+    const stopping = u.req('disconnect');
+    u.finish({ ...view(), state: 'error', error: 'Stopped' });
+    await stopping;
+    expect(u.driver.sent).toEqual(['stop']);
+    expect(u.hooks().stopSignal?.aborted).toBe(false);
+  });
+
   it('disconnect while paused stops the run at its step; while going, stops it', async () => {
     await t.req('configurationDone');
     t.driver.pause = failure;

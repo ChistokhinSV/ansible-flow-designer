@@ -79,17 +79,24 @@ host is a setting of its own. By hand:
   module catalog, the launch dialog's host counts), the repository is copied to the host: the
   files Git tracks and the untracked ones no `.gitignore` names, as they are on disk, so
   uncommitted work runs. After the first copy only changed files travel, and files you deleted
-  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run` folder
+  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run-…` folder
   too.
+- **A run keeps the files it started with.** Each run reads a copy of its own there
+  (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
+  nothing under it. The copy is used again by the next run. A file a playbook writes into the
+  repository folder on the host stays in that copy; keep such files outside of it, or fetch them.
 - **Ansible on the host:** either its own (`pipx install ansible-core`, 2.19 or later, on the PATH
   of a login shell, with the collections your flows use), or an execution environment image with
   the host's Docker or Podman. An image runs as it does on your machine: the copy mounted
   read-only at `/work`.
-- **The folder on the host** (`afd.environment.sshDir`) holds the copy (`repo/`), the helper
-  (`probe/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied (`files/`).
-  It is made readable by the account alone. On an account several people share, two people with
-  the same folder overwrite each other's copy: give each person, or each purpose (testing,
-  production), a folder of its own.
+- **The folder on the host** (`afd.environment.sshDir`) holds the copies (`repo-…/`), the helper
+  (`probe-…/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied
+  (`files/`). It is made readable by the account alone. Each folder of each person and machine has
+  a copy of its own there, so two folders with the same name (production and staging, say), or two
+  people on one account, never run each other's files. The files in `files/` are shared by all who
+  use the folder. Versions before 2.0 kept one copy in `repo/` and `probe/`: these are not used
+  any more. Delete them once nobody uses the older version there; the copies of folders you no
+  longer work with can go too.
 - **Secrets:** a vault password and secret inputs go to the host on the connection's input, never
   as command arguments, into files only the account reads, removed when the run ends. Other
   inputs are written to the run's folder there and removed with it.
@@ -98,7 +105,9 @@ host is a setting of its own. By hand:
   machine there, readable by the account alone, to a path you choose (it proposes the `files/`
   folder); name that path where it is used, for example `vault_password_file` in `ansible.cfg`.
   Typing the vault password at each run, as with every other environment, needs no file.
-- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host.
+- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host. Stop
+  also holds while a run is still being prepared (the inventory is read, the copy is made): it does
+  not start then.
 - **Limits:**
   - This machine needs OpenSSH's `ssh` and `tar` on its PATH: Windows 10 (1803) or later has
     both; older Windows does not.
@@ -152,7 +161,7 @@ there: a bound step that reads one of them runs as its TODO stub instead, and th
 which steps those were. This is why a part of a flow cannot be run for real. The same question about steps that change
 hosts in a check run comes first.
 
-The run uses a trimmed copy of the flow, generated into a folder `.afd-run` beside `generated/`
+The run uses a trimmed copy of the flow, generated into a folder `.afd-run-<run>` beside `generated/`
 for the time of the run and removed after it; the flow's own generated code is not touched. The
 folder ignores itself in Git.
 
