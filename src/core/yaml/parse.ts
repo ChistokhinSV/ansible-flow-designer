@@ -8,7 +8,6 @@ import {
   isSeq,
   type Node,
   type Pair,
-  parseDocument,
   type Scalar,
   visit,
   type YAMLMap,
@@ -41,10 +40,7 @@ export type Reads = 'flow' | 'ansible' | 'tasks';
 
 export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
   const options = { keepSourceTokens: true, prettyErrors: false };
-  const doc =
-    reads === 'tasks'
-      ? parseDocument(afterMark(text), { ...options, uniqueKeys: false })
-      : parseUnique(afterMark(text), options);
+  const doc = parseUnique(afterMark(text), options, reads === 'tasks');
   if (reads === 'flow') readFlowValues(doc, text);
   else readFile(doc, text);
   const found = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));

@@ -183,7 +183,7 @@ describe('includes and imports', () => {
       vars: { step: a }
 `,
         'pb/phases/poll.yml':
-          '- command: "{{ playbook_dir }}/tool.py"\n- include_tasks: callbacks/event.yml\n',
+          '- command: "{{ playbook_dir }}/tool.py"\n- include_tasks: callbacks/event.yml\n- block:\n    - cisco.ios.ios_config: { src: base.j2 }\n',
         'pb/callbacks/event.yml': '- ping:\n',
       },
       'pb/play.yml',
@@ -192,6 +192,7 @@ describe('includes and imports', () => {
     expect(poll?.vars).toEqual({ step: 'a' });
     expect(poll?.portability).toEqual([
       'reads playbook_dir',
+      'names base.j2 relative to the playbook',
       'includes callbacks/event.yml relative to the playbook',
     ]);
   });

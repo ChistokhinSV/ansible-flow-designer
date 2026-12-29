@@ -49,6 +49,11 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
     // A path that climbs out of the repository is not checked here.
     if (relative(root, full).startsWith('..')) continue;
     if (existsSync(full)) continue;
+    const inTemplates = `templates/${file.path}`;
+    const beside =
+      impl.kind === 'module' && file.param === 'src' && existsSync(join(root, inTemplates))
+        ? inTemplates
+        : undefined;
     out.push({
       code: 'binding-file-missing',
       severity: 'warning',
@@ -59,6 +64,8 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
       ...(impl.kind === 'script'
         ? { fix: 'Write the path from the repository root (scripts/check.py), or add it there.' }
         : {}),
+      // Ansible found it there when the run started at the root; a step names the whole path.
+      ...(beside ? { fix: `Write the path from the repository root: ${beside}.` } : {}),
     });
   }
   return out;

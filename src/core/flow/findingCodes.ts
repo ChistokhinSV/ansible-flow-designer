@@ -305,7 +305,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'binding-file-missing': {
     meaning:
-      'A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',
+      'A step reads a repository file (a template or copy source, the src of a network module such as ios_config, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',
     fix: 'Write the path from the repository root (templates/motd.j2), or add the file there.',
   },
   'script-binding': {

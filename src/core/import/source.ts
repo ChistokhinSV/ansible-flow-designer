@@ -6,7 +6,7 @@
 // arguments, conditions and loops; this reader works anywhere and keeps them.
 import { templated } from '../flow/jinja';
 import { isAllowedKeyword } from '../flow/keywords';
-import { LOCAL_FILES } from '../flow/localFiles';
+import { LOCAL_FILES, localFileOf, NETWORK_FILE } from '../flow/localFiles';
 import { builtinFqcn, shortName } from './builtins';
 import { fromRoot } from './paths';
 import {
@@ -1567,7 +1567,8 @@ class Reader {
 
   /**
    * AFD-177: why a task file would not work from generated/: it reads playbook_dir, or includes a
-   * file Ansible finds only next to the playbook (not next to the file itself).
+   * file Ansible finds only next to the playbook (not next to the file itself), or gives a network
+   * module one, which is looked for only there.
    */
   private async portability(path: string, playDir: string): Promise<string[]> {
     const text = (await this.io.read(path)) ?? '';
@@ -1583,7 +1584,11 @@ class Reader {
             const f = typeof x === 'string' ? x : isMapping(x) ? (x.file ?? x._raw_params) : '';
             if (typeof f === 'string' && f && !isTemplated(f) && !f.startsWith('/'))
               nested.add(f.trim());
-          } else walk(x);
+          } else {
+            const src = LOCAL_FILES[shortName(k)] === NETWORK_FILE && localFileOf(k, x)?.path;
+            if (src) found.push(`names ${src} relative to the playbook`);
+            walk(x);
+          }
         }
     };
     walk(data);
