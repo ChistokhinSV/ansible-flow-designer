@@ -13,7 +13,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { lostWords } from '../core/flow/mergeComments';
-import { mergeFlowTexts, removeMergeState, writeMergeState } from '../node/flowMerge';
+import {
+  MERGE_DRIVER_MARK,
+  mergeFlowTexts,
+  removeMergeState,
+  writeMergeState,
+} from '../node/flowMerge';
 
 const [basePath, oursPath, theirsPath, named] = process.argv.slice(2);
 if (!basePath || !oursPath || !theirsPath) {
@@ -21,6 +26,7 @@ if (!basePath || !oursPath || !theirsPath) {
   console.error(
     'A git merge driver: set it up with Ansible Flow: Set Up Flow Merging in Repository',
   );
+  console.error(MERGE_DRIVER_MARK);
   process.exit(2);
 }
 

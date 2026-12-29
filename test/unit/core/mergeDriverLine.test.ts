@@ -1,16 +1,20 @@
 // R2T7-4: the merge driver's line in real git. Where Node.js cannot run the script, git took the
 // failure as "not merged" and kept our version alone: the other branch's changes were gone.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  driverRevision,
   MERGE_DRIVER,
   mergeDriverProblem,
   OLD_MERGE_DRIVER,
+  OWN_REVISION,
   readMergeState,
+  renewDriverFile,
   renewMergeDriver,
 } from '../../../src/node/flowMerge';
 import { readExample } from './helpers';
@@ -148,5 +152,100 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
     } finally {
       process.env.PATH = PATH;
     }
+  });
+});
+
+describe('the driver file of an earlier version (R4T7-3)', { timeout: 60_000 }, () => {
+  // What every driver before this one says when it is called without a flow.
+  const OLD = 'console.error("Usage: afd-merge.js <base> <ours> <theirs> [<path>]");\n';
+  const own = () => readFileSync(script, 'utf8');
+  /** A repository with this driver file, and whether somebody was asked. */
+  const repo = (name: string, text: string, tracked: boolean) => {
+    const dir = join(top, name);
+    const file = join(dir, '.afd/afd-merge.js');
+    mkdirSync(join(dir, 'flows'), { recursive: true });
+    mkdirSync(join(dir, '.afd'));
+    writeFileSync(file, text);
+    git(dir, ['init', '-q']);
+    if (tracked) git(dir, ['add', '-A']);
+    const asked: string[] = [];
+    return {
+      file,
+      asked,
+      text: () => readFileSync(file, 'utf8'),
+      // From a folder inside: git starts the driver at the top.
+      renew: (answer = true, during?: () => void) =>
+        renewDriverFile(join(dir, 'flows'), script, async (root) => {
+          asked.push(root);
+          during?.();
+          return answer;
+        }),
+    };
+  };
+
+  it('the built driver says which it is, also minified', async () => {
+    expect(driverRevision(own())).toBe(OWN_REVISION);
+    const small = transformSync(own(), { minify: true }).code;
+    expect(driverRevision(small)).toBe(OWN_REVISION);
+    expect(driverRevision(OLD.replaceAll('\n', '\r\n'))).toBe(1);
+    expect(driverRevision('// our own merge script\n')).toBeUndefined();
+  });
+
+  it('one in the repository is renewed only when a person says so', async () => {
+    const r = repo('tracked', OLD, true);
+    expect(await r.renew(false)).toBe('left');
+    expect(r.text()).toBe(OLD);
+    expect(await r.renew()).toEqual({ renewed: expect.stringContaining('afd-merge.js') });
+    expect(r.text()).toBe(own());
+    expect(await r.renew()).toBe('current');
+    expect(r.asked).toHaveLength(2);
+  });
+
+  it('one git does not track is renewed at once', async () => {
+    const r = repo('untracked', OLD, false);
+    expect(await r.renew(false)).toHaveProperty('renewed');
+    expect(r.asked).toEqual([]);
+    expect(r.text()).toBe(own());
+  });
+
+  it("a later driver and somebody else's script stay, unasked", async () => {
+    const later = `// ansible-flow merge driver r${OWN_REVISION + 1}\n${OLD}`;
+    for (const [name, text] of Object.entries({ later, other: '// our own\n' })) {
+      const r = repo(name, text, true);
+      expect(await r.renew()).toBe('current');
+      expect(r.asked).toEqual([]);
+      expect(r.text()).toBe(text);
+    }
+    const r = repo('pulled', OLD, true);
+    expect(await r.renew(true, () => writeFileSync(r.file, later))).toBe('current');
+    expect(r.text()).toBe(later);
+  });
+
+  it('a file that cannot be written, or a Node.js that cannot run the new one, is said', async () => {
+    const r = repo('read-only', OLD, true);
+    chmodSync(r.file, 0o444);
+    // Root writes a read-only file all the same.
+    if (process.getuid?.() !== 0)
+      expect(await r.renew()).toMatchObject({ why: expect.stringMatching(/cannot be written/) });
+    chmodSync(r.file, 0o644);
+    const bad = join(top, 'later-node.js');
+    writeFileSync(bad, 'syntax of a later Node.js');
+    expect(await renewDriverFile(dirname(r.file), bad, async () => true)).toMatchObject({
+      why: expect.stringMatching(/cannot run it\. The new one needs Node\.js 22/),
+    });
+    expect([OLD, own()]).toContain(r.text());
+  });
+
+  it('its number goes up when merging changes', () => {
+    const code = ['merge', 'mergeWires', 'mergeCopies', 'mergeComments', 'mergeText']
+      .map((f) => readFileSync(resolve(__dirname, `../../../src/core/flow/${f}.ts`), 'utf8'))
+      .map((t) => transformSync(t, { loader: 'ts', minifyWhitespace: true }).code)
+      .join('\n');
+    // Not the hash you see here: the merge code changed. If flows can now merge otherwise and this
+    // number was in a release, raise MERGE_DRIVER_MARK, so that repositories get the new driver.
+    // Then put the new hash here.
+    expect(`r${OWN_REVISION} ${createHash('sha256').update(code).digest('hex').slice(0, 12)}`).toBe(
+      'r2 46e34224ccc8',
+    );
   });
 });

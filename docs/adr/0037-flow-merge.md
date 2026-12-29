@@ -54,6 +54,9 @@
 
 - Without the driver setting a clone merges flows as text, as before; the setting is one line.
 - The driver needs Node.js on the path of whoever merges (developers, CI that merges).
+- The driver is a copy in each repository and ages there. It carries a number (`MERGE_DRIVER_MARK`),
+  raised when merging changes; the designer renews an earlier copy, after asking where git tracks
+  it, and never replaces a later one.
 - A choice is itself a three-way merge onto the file as it is (`node/mergeChoice.ts`): from the
   stored merge with the other side at that conflict, to the one with the chosen side. So hand edits
   made during the merge stay; where the choice would take one away, the designer names it and asks.

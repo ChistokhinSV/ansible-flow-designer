@@ -5,6 +5,7 @@
 // designer reads that state, lets the person choose, and writes the file again.
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseFlow } from '../core/flow/document';
 import { type FlowMerge, type MergeSide, mergeFlows } from '../core/flow/merge';
@@ -212,6 +213,66 @@ export async function renewMergeDriver(cwd: string): Promise<boolean> {
   const { out } = await execute('git', ['config', '--local', '--get', key], cwd);
   if (out !== OLD_MERGE_DRIVER) return false;
   return (await execute('git', ['config', '--local', key, MERGE_DRIVER], cwd)).code === 0;
+}
+
+/** Where the driver is, from the top of the repository: git starts it there. */
+export const DRIVER_FILE = '.afd/afd-merge.js';
+/**
+ * R4T7-3: which driver a file is, printed by it and read from its text. Raise the number when the
+ * same three versions of a flow can merge otherwise than before: repositories with an earlier
+ * driver are then told. One literal, so that it is in the built file as it stands here.
+ */
+export const MERGE_DRIVER_MARK = 'ansible-flow merge driver r2';
+
+/** The number of the driver that `text` is; 1: before they had one; undefined: another script. */
+export function driverRevision(text: string): number | undefined {
+  const mark = /ansible-flow merge driver r(\d+)/.exec(text);
+  if (mark) return Number(mark[1]);
+  return text.includes('afd-merge.js <base> <ours> <theirs>') ? 1 : undefined;
+}
+export const OWN_REVISION = driverRevision(MERGE_DRIVER_MARK) as number;
+
+export type DriverRenewal =
+  /** Nothing to do: no driver there, this one or a later one, or a script of somebody else's. */
+  | 'current'
+  /** `ask` said no. */
+  | 'left'
+  | { renewed: string }
+  /** It stays the earlier one. */
+  | { failed: string; why: string };
+
+/**
+ * The driver file of the repository around `cwd`, brought to `script` if it is an earlier one. A
+ * file git tracks is somebody's to commit, so `ask` is asked first; one git does not track is
+ * written over.
+ */
+export async function renewDriverFile(
+  cwd: string,
+  script: string,
+  ask: (root: string) => Promise<boolean>,
+): Promise<DriverRenewal> {
+  const top = await execute('git', ['rev-parse', '--show-toplevel'], cwd);
+  if (top.code !== 0 || !top.out) return 'current';
+  const path = join(top.out, DRIVER_FILE);
+  const revision = async () =>
+    driverRevision(await readFile(path, 'utf8').catch(() => '')) ?? OWN_REVISION;
+  if ((await revision()) >= OWN_REVISION) return 'current';
+  const listed = await execute('git', ['ls-files', '--error-unmatch', '--', DRIVER_FILE], top.out);
+  // 1: not tracked. Any other failure tells nothing, so it is asked about too.
+  if (listed.code !== 1) {
+    if (!(await ask(top.out))) return 'left';
+    // A pull or another branch can have brought a later one while the question stood.
+    if ((await revision()) >= OWN_REVISION) return 'current';
+  }
+  const problem = await mergeDriverProblem(script);
+  if (problem)
+    return { failed: path, why: `${problem}. The new one needs Node.js ${MERGE_NODE} or later` };
+  try {
+    await writeFile(path, await readFile(script));
+  } catch (e) {
+    return { failed: path, why: `it cannot be written (${(e as Error).message})` };
+  }
+  return { renewed: path };
 }
 
 /** `.gitattributes` with the flow lines it lacks, or undefined when it has them all. */
