@@ -59,6 +59,18 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('says in the note why Finish did not finish, and the note goes with the merge', () => {
+  const merge = useUi.getState().merge;
+  render(<MergeNote />);
+  expect(screen.queryByRole('alert')).toBeNull();
+  act(() => useUi.getState().setMerge(merge && { ...merge, unfinished: 'choose Goal first' }));
+  expect(screen.getByRole('alert').textContent).toBe(
+    'The merge is not finished: choose Goal first',
+  );
+  act(() => useUi.getState().setMerge(null));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 describe('the Merge note (AFD-283)', () => {
   it('lists each conflict with Mine and Theirs, the choice pressed', () => {
     render(<MergeNote />);

@@ -889,4 +889,6 @@ export interface MergeView {
   conflicts: (MergeConflict & { chosen?: MergeSide })[];
   /** Rules the merged flow breaks that neither side broke. */
   broken: string[];
+  /** Why Finish did not finish it just now. */
+  unfinished?: string;
 }
