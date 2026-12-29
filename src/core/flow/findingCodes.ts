@@ -459,7 +459,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'step-can-end-run': {
     meaning:
-      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included.',
+      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches when all hosts of one batch are unreachable): the other batches and the hosts of other branches then get no later step, a rollback included.',
     fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
   },
   'once-per-part': {

@@ -334,6 +334,15 @@ describe('role and task file steps', () => {
     ).toHaveLength(1);
     expect(ends(changed(role))).toEqual([]);
     expect(ends(flow({ verify: playbook as never }, ['start.ok_hosts>verify']))).toEqual([]);
+    // R4T1-5: the batches before and after wait too, with no other branch in the flow.
+    const batches = { impl: role, settings: { serial: 1 } } as Partial<FlowNode>;
+    const line = ['start.ok_hosts>change', 'change.ok_hosts>verify', 'verify.ok_hosts>done'];
+    const [f] = ends(flow({ change: batches, verify: module }, line));
+    expect(f?.message).toContain('the batches before and after it');
+    expect(ends(flow({ change: role, verify: module }, line))).toEqual([]);
+    expect(
+      ends(flow({ change: batches }, ['start.ok_hosts>change', 'change.ok_hosts>done'])),
+    ).toEqual([]);
   });
 
   it('a host the role ends itself fails by name, unless no step follows (R1T8-11)', () => {
