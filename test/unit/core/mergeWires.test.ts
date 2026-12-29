@@ -74,8 +74,8 @@ const rewire =
     to: { node: ids[to] as string, port: 'in' },
   });
 
-/** The steps hosts go through from start by ok ports, through every level. */
-function line(d: FlowDocument): string {
+/** The steps hosts go through from start, or from a step's port, by ok ports, through every level. */
+function line(d: FlowDocument, from?: string, port = 'ok_hosts'): string {
   const out: string[] = [];
   const at = new Map<string, { node: FlowNode; level: SubflowBody; parent?: FlowNode }>();
   const visit = (level: SubflowBody, parent?: FlowNode) => {
@@ -94,7 +94,7 @@ function line(d: FlowDocument): string {
     )?.[0];
     return exit && next(parent.id, exit);
   };
-  let id = ids.start as string | undefined;
+  let id = from ? next(ids[from] as string, port) : ids.start;
   while (id && out.length < 20) {
     const node = at.get(id)?.node as FlowNode;
     if (node.subflow) id = node.subflow.boundary?.in;
@@ -152,6 +152,28 @@ describe('wires over the border of a subflow the other side made (R4T5-1)', () =
     }
   });
 
+  it('an open fail port one side grouped and the other wired is no lost wire', () => {
+    const open = run(BASE, (d) => ({ kind: 'disconnect', edge: edge(d, 'b', 'failed_hosts') }));
+    const [grouped, wired] = [
+      run(open, group('Group', 'b', 'c')),
+      run(open, () => ({
+        kind: 'connect',
+        from: { node: ids.b as string, port: 'failed_hosts' },
+        to: { node: ids.d as string, port: 'in' },
+      })),
+    ];
+    for (const [o, t] of [
+      [grouped, wired],
+      [wired, grouped],
+    ] as const) {
+      const m = mergeFlows(doc(open), doc(o), doc(t));
+      expect(m.conflicts).toEqual([]);
+      expect(m.unplaced).toEqual([]);
+      expect(line(m.doc, 'b', 'failed_hosts')).toBe('d done');
+      expect(line(m.doc, 'c', 'failed_hosts')).toBe('bad');
+    }
+  });
+
   it('two groups that overlap are one question, and each answer keeps the line whole', () => {
     for (const { merge } of bothWays(
       run(BASE, group('One', 'a', 'b')),
@@ -204,6 +226,87 @@ describe('wires over the border of a subflow the other side made (R4T5-1)', () =
         const m = merge(Object.fromEntries(conflicts.map((c) => [c.id, side])));
         expect(line(m.doc)).toMatch(/^start a b (c )?d done$/);
         expect(errors(m.doc)).toEqual([]);
+      }
+    }
+  });
+
+  it('a removed step kept by an answer does not take the wire its subflow got from it', () => {
+    const grouped = run(BASE, group('Group', 'b', 'c'));
+    for (const { first, merge } of bothWays(
+      run(grouped, () => ({ kind: 'deleteNodes', ids: [ids.b as string], heal: true })),
+      run(BASE, () => ({ kind: 'updateNode', id: ids.b as string, patch: { title: 'Other' } })),
+    )) {
+      const asked = merge().conflicts;
+      expect(asked).toHaveLength(1);
+      for (const side of ['ours', 'theirs'] as const) {
+        const m = merge({ [asked[0]?.id as string]: side });
+        expect(line(m.doc)).toBe(side === first ? 'start a c d done' : 'start a b c d done');
+        expect(line(m.doc, 'c', 'failed_hosts')).toBe('bad');
+        if (side !== first) expect(line(m.doc, 'b', 'failed_hosts')).toBe('bad');
+        expect(errors(m.doc)).toEqual([]);
+      }
+    }
+  });
+
+  it('a removed step kept by an answer: the wire that closed its gap goes', () => {
+    for (const { first, merge } of bothWays(
+      run(run(BASE, group('Group', 'b')), () => ({
+        kind: 'deleteNodes',
+        ids: [ids.c as string],
+        heal: true,
+      })),
+      run(BASE, () => ({ kind: 'updateNode', id: ids.c as string, patch: { title: 'Other' } })),
+    )) {
+      const asked = merge().conflicts;
+      expect(asked).toHaveLength(1);
+      const kept = merge({ [asked[0]?.id as string]: first === 'ours' ? 'theirs' : 'ours' });
+      expect(line(kept.doc)).toBe('start a b c d done');
+      expect(errors(kept.doc)).toEqual([]);
+    }
+  });
+
+  it('a dissolved subflow kept by an answer keeps its fail wire for the steps left in it', () => {
+    // Step c leaves the subflow by itself: only the fail port of step b is tied to it.
+    const open = run(BASE, (d) => ({ kind: 'disconnect', edge: edge(d, 'c', 'failed_hosts') }));
+    const base = run(open, group('Group', 'b', 'c'));
+    const sub = key(doc(base), 'group').id;
+    const [regrouped, renamed] = [
+      run(base, () => ({ kind: 'dissolveSubflow', id: sub }), group('Other', 'b')),
+      run(base, () => ({ kind: 'updateNode', id: sub, patch: { title: 'Changed' } })),
+    ];
+    for (const [o, t, keep] of [
+      [regrouped, renamed, 'theirs'],
+      [renamed, regrouped, 'ours'],
+    ] as const) {
+      const asked = mergeFlows(doc(base), doc(o), doc(t)).conflicts;
+      expect(asked).toHaveLength(1);
+      const m = mergeFlows(doc(base), doc(o), doc(t), { [asked[0]?.id as string]: keep });
+      expect(all(m.doc).some((n) => n.id === sub)).toBe(true);
+      expect(line(m.doc)).toBe('start a b c d done');
+      expect(m.doc.edges?.some((e) => e.from.node === sub && e.from.port === 'failed_hosts')).toBe(
+        true,
+      );
+    }
+  });
+
+  it('a wire cut on one side while the other put a step after it: the new step is wired on', () => {
+    for (const { merge } of bothWays(
+      run(run(BASE, insert('New', 'b')), (d) => ({
+        kind: 'extractSubflow',
+        nodes: [ids.b as string, key(d, 'new').id],
+        title: 'Group',
+      })),
+      run(BASE, (d) => ({ kind: 'disconnect', edge: edge(d, 'b') })),
+    )) {
+      const { conflicts } = merge();
+      expect(conflicts).toHaveLength(1);
+      for (const side of ['ours', 'theirs'] as const) {
+        const { doc: d } = merge({ [conflicts[0]?.id as string]: side });
+        const sub = key(d, 'group');
+        expect(sub.subflow?.boundary?.outputs?.ok_hosts?.[0]?.node).toBe(key(d, 'new').id);
+        expect(
+          d.edges?.find((e) => e.from.node === sub.id && e.from.port === 'ok_hosts'),
+        ).toMatchObject({ to: { node: ids.c } });
       }
     }
   });

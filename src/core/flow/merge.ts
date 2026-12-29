@@ -345,8 +345,11 @@ function withBack(base: Flat, side: Flat, ids: ReadonlySet<Ulid>): Flat {
         outputs[port]?.some((x) => x.node === from.node && x.port === from.port),
       );
       const port = exit ?? (isFailPort(from.port) ? from.port : undefined);
-      if (port && leadsTo(port) === to.node) edges.delete(id);
-      else if (exit)
+      if (port && leadsTo(port) === to.node) {
+        edges.delete(id);
+        // It left by itself: said here, as in this side it does not stand in the subflow.
+        if (!exit) outputs[port] = [...(outputs[port] ?? []), { node: from.node, port: from.port }];
+      } else if (exit)
         outputs[exit] = (outputs[exit] ?? []).filter(
           (x) => x.node !== from.node || x.port !== from.port,
         );
@@ -355,7 +358,24 @@ function withBack(base: Flat, side: Flat, ids: ReadonlySet<Ulid>): Flat {
   }
   for (const [sub, n] of own) nodes.set(sub, n);
   for (const e of wires) free(e.edge.from.node, e.edge.from.port);
-  for (const e of wires) edges.set(e.edge.id, e);
+  /** Whether a step other than the one of `of` leaves by a port too: by a subflow's, several can. */
+  const shared = (port: FlatEdge['edge']['from'], of: FlatEdge['edge']['from']): boolean => {
+    const body = nodes.get(port.node)?.body;
+    if (!body) return port.node !== of.node || port.port !== of.port;
+    return (body.boundary?.outputs?.[port.port] ?? []).some(
+      (r) => nodes.get(r.node)?.level === port.node && shared(r, of),
+    );
+  };
+  for (const e of wires) {
+    // A subflow the side made took over the wire of a step in it, ID and all: both are wires now,
+    // where the subflow's port is another step's too.
+    const taken = edges.get(e.edge.id);
+    if (taken && shared(taken.edge.from, e.edge.from)) {
+      const id = stableId(`wire|${taken.edge.from.node}.${taken.edge.from.port}|${e.edge.id}`);
+      edges.set(id, { ...taken, edge: { ...taken.edge, id } });
+    }
+    edges.set(e.edge.id, e);
+  }
   const healed = (r: { node: Ulid; port: string }) =>
     wires.some((e) => e.edge.from.node === r.node && e.edge.from.port === r.port);
   for (const [id, n] of nodes) {
@@ -784,7 +804,25 @@ export function mergeFlows(
     );
   };
   const chosen = new Map<string, Way[]>();
-  for (const key of new Set([...wires.o.ways.keys(), ...wires.t.ways.keys()])) {
+  // Ports of a subflow one side made come last, the inner ones first: they stand for the ports in it.
+  const depth = (key: string) => {
+    const { node } = splitKey(key);
+    return base.nodes.has(node) || !nodes.get(node)?.body ? 0 : 1 / levelsUp(nodes, node).length;
+  };
+  const allKeys = [...new Set([...wires.o.ways.keys(), ...wires.t.ways.keys()])]
+    .map((key) => ({ key, at: depth(key) }))
+    .sort((x, y) => x.at - y.at);
+  /** Whether hosts take such a port from a step that did not in the base: its wire is a new one. */
+  const newlyFed = (key: string) => {
+    const { node, port } = splitKey(key);
+    return [...chosen].some(
+      ([from, ways]) =>
+        nodes.get(splitKey(from).node)?.level === node &&
+        ways.some((w) => w.kind === 'exit' && w.exit === port) &&
+        !wires.b.ways.get(from)?.some((w) => w.kind === 'exit' && w.exit === port),
+    );
+  };
+  for (const { key, at: late } of allKeys) {
     const [b, o, t] = [wires.b.ways.get(key), wires.o.ways.get(key), wires.t.ways.get(key)];
     const at = splitKey(key);
     const isLost = (side: typeof wires.o, ways?: Way[]) =>
@@ -802,6 +840,8 @@ export function mergeFlows(
       if (!ways?.some((w) => w.kind === 'exit' || (w.kind === 'wire' && reaches(flat, w.to, past))))
         val.b = `past:${past}`;
     }
+    // The other side cut the wire of the step that left by it, and another step leaves by it now.
+    if (late && val.b && !val.o !== !val.t && newlyFed(key)) val.b = '';
     const ways = choose(
       val,
       { b: isLost(wires.b, b), o: isLost(wires.o, o), t: isLost(wires.t, t) },
@@ -811,7 +851,7 @@ export function mergeFlows(
         const [newHere, newThere] = [onlyBy(wires.o, o), onlyBy(wires.t, t)];
         const without = (ids: Ulid[], side: string) =>
           ids.length ? `; no other wire leads to ${ids.map(titleOf).join(', ')} (${side})` : '';
-        for (const id of [at.node, ...newHere, ...newThere]) asked.add(id);
+        asked.add(at.node);
         return m.conflict({
           id: `port:${at.node}.${at.port}`,
           kind: 'wire',

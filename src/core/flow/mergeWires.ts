@@ -523,6 +523,8 @@ interface Trace {
   meets: Ulid[];
   /** The subflow ports they pass on the way. */
   by: Set<string>;
+  /** The subflows they leave by themselves: by a fail port nothing in the subflow is tied to. */
+  self: Ulid[];
 }
 
 /** Where every port of a version leads, through all levels. */
@@ -535,6 +537,7 @@ function traces(flat: Flat): { keys: Set<string>; get: (key: string) => Trace | 
   }
   const follow = (key: string): Trace | undefined => {
     const by = new Set<string>();
+    const self: Ulid[] = [];
     for (let at = key; ; ) {
       const e = wires.get(at);
       if (e) {
@@ -544,16 +547,17 @@ function traces(flat: Flat): { keys: Set<string>; get: (key: string) => Trace | 
           meets.push(id);
           id = flat.nodes.get(id)?.body?.boundary?.in;
         }
-        return meets.length ? { meets, by } : undefined;
+        return meets.length ? { meets, by, self } : undefined;
       }
       const ref = splitKey(at);
       const sub = flat.nodes.get(ref.node)?.level;
       const parent = sub && flat.nodes.get(sub);
-      if (!sub || !parent) return by.size ? { meets: [], by } : undefined;
+      if (!sub || !parent) return by.size ? { meets: [], by, self } : undefined;
+      const tied = v.exitsOf(sub, ref)[0];
       const exit =
-        v.exitsOf(sub, ref)[0] ??
-        (isFailPort(ref.port) && hasPort(asNode(parent), ref.port) ? ref.port : undefined);
-      if (!exit || by.has(portKey(sub, exit))) return by.size ? { meets: [], by } : undefined;
+        tied ?? (isFailPort(ref.port) && hasPort(asNode(parent), ref.port) ? ref.port : undefined);
+      if (!exit || by.has(portKey(sub, exit))) return by.size ? { meets: [], by, self } : undefined;
+      if (!tied) self.push(sub);
       at = portKey(sub, exit);
       by.add(at);
     }
@@ -608,8 +612,10 @@ export function lostWires(
           on && ('node' in on ? w?.meets.includes(on.node) : w?.by.has(portKey(on.sub, on.exit)))
         );
       });
+    // An open fail port a side put into a subflow leaves with the subflow's: nobody wired it.
+    const byItself = (w?: Trace) => !wb && !!w?.self.some((id) => !base.nodes.has(id));
     const changed = (f: Flat, w?: Trace) =>
-      has(f) && (!has(base) || !(same(w, wb) || shares(w, wb) || closed(w)));
+      has(f) && !byItself(w) && (!has(base) || !(same(w, wb) || shares(w, wb) || closed(w)));
     const [byOurs, byTheirs] = [changed(ours, wo), changed(theirs, wt)];
     const wanted: [Trace | undefined, LostWire['side']][] = byOurs
       ? byTheirs
@@ -624,7 +630,7 @@ export function lostWires(
     const fits = (w: Trace) =>
       same(w, wm) ||
       // Neither side moved the port itself, one moved the subflow port it leaves by.
-      (!byOurs && !byTheirs && !!wm?.meets.length && (same(wo, wm) || same(wt, wm))) ||
+      (!byOurs && !byTheirs && ((has(ours) && same(wo, wm)) || (has(theirs) && same(wt, wm)))) ||
       !w.meets.some((id) => merged.nodes.has(id)) ||
       shares(w, wm);
     const [way, side] = wanted.find(([w]) => w && !fits(w)) ?? [];
