@@ -192,8 +192,9 @@ describe('AWX workflow → flow', () => {
         'Switched off by the import: AWX runs it with only the tasks tagged precheck; here it would run all of it for real. Check reachability and free flash before the upgrade',
       status: 'implemented',
       impl: { kind: 'playbook', ref: PLAYBOOK, params: { min_flash_mb: 512 } },
-      settings: { inventory_target: 'edge' },
     });
+    // The workflow's limit goes before the node's in AWX, and the flow starts on it.
+    expect(node('precheck').settings?.inventory_target).toBeUndefined();
     expect(node('install', inner)).toMatchObject({ status: 'implemented' });
     expect(node('install', inner).settings?.become).toBe(true);
     expect(node('reload', inner).settings?.timeout).toBe('15m');

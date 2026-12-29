@@ -137,6 +137,20 @@ describe('the hosts of a job go their own way (R4T5-2)', () => {
     expect(node(wide.doc, 'report').settings?.inventory_target).toBe('db');
     expect(wide.notes.join()).toContain('AWX limits those too');
   });
+
+  it('R6T8-1: the limit of a workflow is on them only when the job takes it', async () => {
+    for (const [ask, hosts] of [
+      [true, 'db:&web'],
+      [false, 'db'],
+      [undefined, 'db:&web'],
+    ] as const) {
+      const src = job('web');
+      const [n] = src.nodes;
+      if (n?.job) n.job.asks = ask === undefined ? {} : { limit: ask };
+      const { doc } = await load(src, 'awx_workflow');
+      expect([ask, node(doc, 'report').settings?.inventory_target]).toEqual([ask, hosts]);
+    }
+  });
 });
 
 describe('AWX job templates', () => {
@@ -425,7 +439,8 @@ describe('what AWX runs of a job, and with what (CR-D18)', () => {
       const off = Object.fromEntries(
         ['dry', 'real', 'part', 'whole', 'vars'].map((k) => [k, !!node(doc, k).disabled]),
       );
-      expect(off).toEqual({ dry: true, real: false, part: true, whole: false, vars: false });
+      // `real`: whether its template takes the node's job type is not said.
+      expect(off).toEqual({ dry: true, real: true, part: true, whole: false, vars: false });
       expect(node(doc, 'dry').intent).toMatch(
         /^Switched off by the import: AWX runs it as a check/,
       );
@@ -462,12 +477,120 @@ describe('what AWX runs of a job, and with what (CR-D18)', () => {
     expect(node(doc, 'plain').impl?.params).toEqual({ level: 'inner', from_node: 1 });
   });
 
-  it('the limits of the workflows hold for the jobs in them', () => {
+  it('a source that does not say what a template asks for: only hosts in all the limits', () => {
     const { doc, notes } = load(workflowFromExport(file, 'Outer'));
     expect(node(doc, 'vars').settings?.inventory_target).toBe('edge:&web:&lab');
     expect(node(doc, 'plain').settings?.inventory_target).toBe('web:&lab');
     expect(node(doc, 'whole').settings?.inventory_target).toBeUndefined();
-    expect(notes.join('\n')).toContain('The limit of the workflow (lab) also holds');
+    expect(notes.join('\n')).toMatch(/does not say whether these templates ask.*"nest", "vars"/);
+  });
+
+  // AWX 24.6.1, WorkflowJobNode.get_job_kwargs and _accept_or_ignore_job_kwargs.
+  describe('R6T8-1: a template takes only what it asks for at launch', () => {
+    const asks = (on: boolean) =>
+      Object.fromEntries(
+        ['limit', 'tags', 'skip_tags', 'job_type', 'inventory', 'variables', 'scm_branch'].map(
+          (k) => [`ask_${k}_on_launch`, on],
+        ),
+      );
+    const inv = (name: string) => ({ inventory: { name, type: 'inventory' } });
+    const own = { limit: 'core', extra_vars: { v: 'own' }, ...inv('Core site') };
+    const nest = (identifier: string, name: string, more: object = {}) => ({
+      identifier,
+      unified_job_template: { name, type: 'workflow_job_template' },
+      ...more,
+    });
+    const given = { limit: 'node', job_tags: 'one', extra_data: { v: 'node' } };
+    const jobs = [nodeOf('core', 'Core', given), nodeOf('any', 'Any', given)];
+    const inner = (name: string, on: boolean) => ({
+      name,
+      limit: 'edge',
+      job_tags: 'ntp',
+      extra_vars: { w: name },
+      ...asks(on),
+      related: { workflow_nodes: jobs },
+    });
+    const data = {
+      job_templates: [
+        template('Core', { ...own, ...asks(false) }),
+        template('Any', { ...own, ...asks(true) }),
+      ],
+      workflow_job_templates: [
+        { name: 'Bare', related: { workflow_nodes: jobs } },
+        {
+          name: 'Top',
+          limit: 'lab',
+          scm_branch: 'dev',
+          extra_vars: { w: 'top' },
+          ...inv('Lab site'),
+          related: {
+            workflow_nodes: [...jobs, nodeOf('real', 'Any', { job_type: 'check' })],
+          },
+        },
+        {
+          name: 'Outer',
+          extra_vars: { w: 'top' },
+          related: {
+            workflow_nodes: [
+              nest('asks', 'Asks', { limit: 'node', job_tags: 'all', job_type: 'check' }),
+            ],
+          },
+        },
+        {
+          name: 'Outer2',
+          extra_vars: { w: 'top' },
+          related: { workflow_nodes: [nest('keeps', 'Keeps', { limit: 'node', job_tags: 'all' })] },
+        },
+        inner('Asks', true),
+        inner('Keeps', false),
+      ],
+    } as unknown as AwxExport;
+    const of = (name: string) => {
+      const { doc, notes } = load(workflowFromExport(data, name));
+      const step = (key: string) => {
+        const n = node(doc, key);
+        return [n.settings?.inventory_target, !!n.disabled, n.impl?.params];
+      };
+      return { step, notes: notes.join('\n') };
+    };
+
+    it('of its node', () => {
+      const { step, notes } = of('Bare');
+      expect(step('core')).toEqual(['core', false, { v: 'own' }]);
+      expect(step('any')).toEqual(['node', true, { v: 'node' }]);
+      expect(notes).toMatch(/these do not: "core" \(core, not node\)/);
+      expect(notes).toContain('"core" does not take v in AWX');
+    });
+
+    it('of the workflow, which goes before the node, and never as a limit in a limit', () => {
+      const { step, notes } = of('Top');
+      expect(step('core')).toEqual(['core', false, { v: 'own' }]);
+      // The hosts of the flow are the workflow's limit.
+      expect(step('any')).toEqual([undefined, true, { v: 'node' }]);
+      expect(step('real')).toEqual([undefined, true, { v: 'own' }]);
+      expect(notes).toContain('another inventory than the flow: "core" (Core site)');
+      expect(notes).toMatch(/a branch of their own: "any" \(dev\), "real" \(dev\)\./);
+      expect(notes).not.toContain(':&');
+    });
+
+    it('of nested workflows, which take only what they ask for too', () => {
+      const asked = of('Outer');
+      expect(asked.step('core')).toEqual(['core', false, { v: 'own' }]);
+      // The tags of the outer node, `all`, are in place of `ntp`; a workflow has no job type.
+      expect(asked.step('any')).toEqual(['node', false, { v: 'node' }]);
+      const kept = of('Outer2');
+      expect(kept.step('core')).toEqual(['core', false, { v: 'own', w: 'Keeps' }]);
+      expect(kept.step('any')).toEqual(['edge', true, { v: 'node', w: 'Keeps' }]);
+      expect(kept.notes).toContain('"keeps" does not take w in AWX');
+    });
+
+    it('also after an export made for an assistant', () => {
+      for (const name of ['Bare', 'Top', 'Outer', 'Outer2']) {
+        const src = workflowFromExport(data, name);
+        const again = workflowFromExport(sanitizedExport(src, 'workflow'), name);
+        expect(load(again).notes).toEqual(load(src).notes);
+      }
+    });
   });
 
   it('an export made for an assistant keeps them', () => {

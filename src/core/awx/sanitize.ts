@@ -4,9 +4,10 @@
 // leaves the extension.
 import { ENCRYPTED, isSecret } from '../import/secrets';
 import type {
+  Asks,
   AwxExport,
-  JobPart,
   JobTemplateInfo,
+  LaunchFields,
   SurveyQuestion,
   WorkflowSource,
 } from './workflow';
@@ -34,11 +35,15 @@ function survey(spec: SurveyQuestion[] | undefined): { spec: SurveyQuestion[] } 
   };
 }
 
-const partFields = (p: JobPart | undefined) => ({
+const launchFields = ({ limit, inventory, branch, part: p }: LaunchFields, asks?: Asks) => ({
+  ...(limit ? { limit } : {}),
+  ...(inventory ? { inventory: { name: inventory, type: 'inventory' } } : {}),
+  ...(branch ? { scm_branch: branch } : {}),
   ...(p?.check !== undefined ? { job_type: p.check ? 'check' : 'run' } : {}),
   ...(p?.tags ? { job_tags: p.tags } : {}),
   ...(p?.skipTags ? { skip_tags: p.skipTags } : {}),
   ...(p?.startAt ? { start_at_task: p.startAt } : {}),
+  ...Object.fromEntries(Object.entries(asks ?? {}).map(([k, v]) => [`ask_${k}_on_launch`, v])),
 });
 
 const KIND: Record<string, string> = {
@@ -71,8 +76,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
       name,
       ...(info.description ? { description: info.description } : {}),
       ...(info.playbook ? { playbook: info.playbook } : {}),
-      ...(info.limit ? { limit: info.limit } : {}),
-      ...partFields(info.part),
+      ...launchFields(info, info.asks),
       ...(info.timeout ? { timeout: info.timeout } : {}),
       ...(info.become ? { become_enabled: true } : {}),
       ...(extra ? { extra_vars: scrub(extra) } : {}),
@@ -102,8 +106,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
       name: w.name,
       ...(w.description ? { description: w.description } : {}),
       ...(w.extraVars ? { extra_vars: scrub(w.extraVars) } : {}),
-      ...(w.limit ? { limit: w.limit } : {}),
-      ...partFields(w.part),
+      ...launchFields(w, w.asks),
       ...(s ? { survey_enabled: true } : {}),
       related: {
         ...(s ? { survey_spec: s } : {}),
@@ -119,8 +122,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
                 : { name: n.name, type: KIND[n.kind] },
             all_parents_must_converge: n.converge,
             ...(n.extraData ? { extra_data: scrub(n.extraData) } : {}),
-            ...(n.limit ? { limit: n.limit } : {}),
-            ...partFields(n.part),
+            ...launchFields(n),
             related: {
               success_nodes: refs(n.success),
               failure_nodes: refs(n.failure),
@@ -149,7 +151,7 @@ export function sanitizedExport(src: WorkflowSource, kind: 'workflow' | 'job'): 
     if (node?.job)
       job(
         src.name,
-        { ...node.job, ...(src.limit ? { limit: src.limit } : {}) },
+        { ...node.job, limit: src.limit, inventory: src.inventory },
         src.extraVars,
         src.survey,
       );

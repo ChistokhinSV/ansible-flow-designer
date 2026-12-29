@@ -472,6 +472,14 @@ function nodeLine(n: WorkflowNodeSource, present: Set<string>): string {
     `${n.identifier}: ${what}`,
     n.converge ? 'converge all' : '',
     n.limit ? `limit ${n.limit}` : '',
+    n.job?.asks
+      ? `asks at launch for ${
+          Object.entries(n.job.asks)
+            .filter(([, v]) => v)
+            .map(([k]) => k)
+            .join(', ') || 'nothing'
+        }`
+      : '',
     n.extraData ? `extra_data ${Object.keys(n.extraData).join(', ')}` : '',
     n.job?.extraVars ? `template variables ${Object.keys(n.job.extraVars).join(', ')}` : '',
     n.job?.survey?.length
@@ -499,8 +507,9 @@ async function awxOutline(io: SourceIO, req: OutlineRequest): Promise<string> {
     for (const ref of playbooksOf(src))
       if (await exists(io, ref.replace(/^\.?\//, ''))) present.add(ref);
     lines.push(`${indent}${kind} "${src.name}"${src.description ? `: ${src.description}` : ''}`);
-    if (src.limit) lines.push(`${indent}  limit ${src.limit}`);
-    for (const w of partWords(src.part ?? {})) lines.push(`${indent}  AWX runs its jobs ${w}`);
+    if (src.limit) lines.push(`${indent}  limit ${src.limit} (for its jobs that ask for one)`);
+    for (const w of partWords(src.part ?? {}))
+      lines.push(`${indent}  AWX runs its jobs that ask for that ${w}`);
     if (src.survey?.length)
       lines.push(
         `${indent}  survey: ${src.survey.map((q) => `${q.variable} (${q.type}${q.type === 'password' ? ', secret' : ''})`).join(', ')}`,

@@ -12,13 +12,31 @@ export type WorkflowNodeKind =
   | 'system_job'
   | 'missing';
 
-export interface JobTemplateInfo {
+/** What a template, a node or a workflow sets, and can give on. */
+export interface LaunchFields {
+  limit?: string;
+  /** AFD-396: the AWX inventory, by name. */
+  inventory?: string;
+  /** The branch of the project. */
+  branch?: string;
+  /** What runs of the playbook, when that is not all of it, for real. `check: false`: for real. */
+  part?: JobPart;
+}
+
+/**
+ * R6T8-1: what a template asks for at launch, by AWX's own words (`ask_limit_on_launch` is
+ * `limit`). It takes only that from the node and the workflow it is in, in place of its own. A
+ * name that is missing is one the source does not say.
+ */
+export type Asks = Partial<Record<string, boolean>>;
+
+export interface JobTemplateInfo extends LaunchFields {
+  asks?: Asks;
   playbook?: string;
   project?: string;
   /** The project's SCM URL without credentials, to tell where a missing playbook lives (AFD-26). */
   scmUrl?: string;
   description?: string;
-  limit?: string;
   /** Seconds; 0 is no timeout. */
   timeout?: number;
   become?: boolean;
@@ -29,8 +47,6 @@ export interface JobTemplateInfo {
   /** CR-D18: of a workflow's job template, its own variables; a node's go over them. */
   extraVars?: Record<string, unknown>;
   survey?: SurveyQuestion[];
-  /** What it runs of its playbook, when that is not all of it, for real. */
-  part?: JobPart;
 }
 
 /** `--check`, `--tags`, `--skip-tags` and `--start-at-task`, on a template or given by a node. */
@@ -48,7 +64,7 @@ export interface SurveyQuestion {
   default?: unknown;
 }
 
-export interface WorkflowNodeSource {
+export interface WorkflowNodeSource extends LaunchFields {
   /** Unique in its workflow; AWX assigns a UUID when the author gave none. */
   identifier: string;
   kind: WorkflowNodeKind;
@@ -66,10 +82,7 @@ export interface WorkflowNodeSource {
   /** AWX convergence "all": runs only when every parent took its edge. */
   converge: boolean;
   extraData?: Record<string, unknown>;
-  limit?: string;
   jobTags?: string;
-  /** What the node gives its template; `check: false` is a run for real. */
-  part?: JobPart;
   credentials?: string[];
   /** Child identifiers per edge type. */
   success: string[];
@@ -77,17 +90,13 @@ export interface WorkflowNodeSource {
   always: string[];
 }
 
-export interface WorkflowSource {
+export interface WorkflowSource extends LaunchFields {
+  asks?: Asks;
   name: string;
   id?: number;
   description?: string;
   extraVars?: Record<string, unknown>;
-  limit?: string;
-  /** AFD-396: the AWX inventory the template runs on, by name. */
-  inventory?: string;
   survey?: SurveyQuestion[];
-  /** Tags a workflow gives its jobs. */
-  part?: JobPart;
   nodes: WorkflowNodeSource[];
 }
 
@@ -117,36 +126,77 @@ const imageOf = (image: unknown) => {
   const t = text(image);
   return t ? { executionEnvironmentImage: t } : {};
 };
-const inventoryOf = (name: unknown) => {
-  const t = text(name);
-  return t ? { inventory: t } : {};
-};
-interface PartFields {
+interface ApiLaunch {
+  limit?: string | null;
+  scm_branch?: string | null;
   job_type?: string | null;
   job_tags?: string | null;
   skip_tags?: string | null;
   start_at_task?: string | null;
 }
-const partOf = (t: PartFields, node = false): { part?: JobPart } => {
+const launchOf = (t: ApiLaunch, inventoryName: unknown, node = false): LaunchFields => {
   const tags = text(t.job_tags);
   const skipTags = text(t.skip_tags);
   const startAt = text(t.start_at_task);
+  const inventory = text(inventoryName);
+  const branch = text(t.scm_branch);
   const part: JobPart = {
     ...(t.job_type === 'check' ? { check: true } : node && t.job_type ? { check: false } : {}),
     ...(tags ? { tags } : {}),
     ...(skipTags ? { skipTags } : {}),
     ...(startAt ? { startAt } : {}),
   };
-  return Object.keys(part).length ? { part } : {};
+  return {
+    limit: text(t.limit),
+    ...(inventory ? { inventory } : {}),
+    ...(branch ? { branch } : {}),
+    ...(Object.keys(part).length ? { part } : {}),
+  };
 };
+const asksOf = (t: object): { asks?: Asks } => {
+  const asks: Asks = {};
+  for (const [k, v] of Object.entries(t)) {
+    const of = /^ask_(.+)_on_launch$/.exec(k)?.[1];
+    if (of && typeof v === 'boolean') asks[of] = v;
+  }
+  return Object.keys(asks).length ? { asks } : {};
+};
+interface ApiTemplate extends ApiLaunch {
+  playbook?: string;
+  description?: string;
+  timeout?: number;
+  become_enabled?: boolean;
+  extra_vars?: unknown;
+  survey_enabled?: boolean;
+}
+type Named = { name: string } | null | undefined;
+/** A job template of either source, the names of what it refers to found by the caller. */
+const jobInfo = (
+  t: ApiTemplate,
+  project: Named,
+  ee: Named,
+  image: unknown,
+  inventory: Named,
+  credentials: { name: string; kind?: string }[],
+  survey: SurveyQuestion[] | undefined,
+): JobTemplateInfo => ({
+  playbook: text(t.playbook),
+  project: project?.name,
+  description: text(t.description),
+  timeout: t.timeout,
+  become: t.become_enabled,
+  executionEnvironment: ee?.name,
+  ...imageOf(image),
+  credentials,
+  ...ownVars(t.extra_vars, survey),
+  ...launchOf(t, inventory?.name),
+  ...asksOf(t),
+});
 /** A job template's own variables, for a workflow's node. */
 const ownVars = (extra: unknown, survey: SurveyQuestion[] | undefined) => {
   const extraVars = varsOf(extra);
   return { ...(extraVars ? { extraVars } : {}), ...(survey?.length ? { survey } : {}) };
 };
-const exportImage = (data: AwxExport, name: string | undefined) =>
-  name ? data.execution_environments?.find((e) => e?.name === name)?.image : undefined;
-
 // ---- AWX API -----------------------------------------------------------------------------------
 
 export interface AwxReader {
@@ -154,17 +204,16 @@ export interface AwxReader {
   all<T>(path: string): Promise<T[]>;
 }
 
-interface ApiWorkflow extends PartFields {
+interface ApiWorkflow extends ApiLaunch {
   id: number;
   name: string;
   description?: string;
   extra_vars?: unknown;
-  limit?: string | null;
   survey_enabled?: boolean;
   summary_fields?: { inventory?: { name: string } };
 }
 
-interface ApiNode extends PartFields {
+interface ApiNode extends ApiLaunch {
   id: number;
   identifier?: string;
   summary_fields?: {
@@ -175,26 +224,19 @@ interface ApiNode extends PartFields {
       unified_job_type: string;
       timeout?: number;
     };
+    inventory?: { name: string };
   };
   success_nodes: number[];
   failure_nodes: number[];
   always_nodes: number[];
   all_parents_must_converge?: boolean;
   extra_data?: unknown;
-  limit?: string | null;
 }
 
-interface ApiJobTemplate extends PartFields {
+interface ApiJobTemplate extends ApiTemplate {
   id?: number;
   name?: string;
   project?: number | null;
-  extra_vars?: unknown;
-  survey_enabled?: boolean;
-  playbook?: string;
-  description?: string;
-  limit?: string;
-  timeout?: number;
-  become_enabled?: boolean;
   ask_credential_on_launch?: boolean;
   summary_fields?: {
     project?: { name: string };
@@ -213,6 +255,24 @@ const API_KIND: Record<string, WorkflowNodeKind> = {
   system_job: 'system_job',
 };
 
+/** A template with the questions it asks. */
+async function withSurvey<T extends { survey_enabled?: boolean }>(
+  reader: AwxReader,
+  at: string,
+): Promise<T & { spec?: SurveyQuestion[] }> {
+  const t = await reader.get<T>(at);
+  return t.survey_enabled
+    ? { ...t, spec: (await reader.get<{ spec?: SurveyQuestion[] }>(`${at}survey_spec/`)).spec }
+    : t;
+}
+
+const apiJob = (t: ApiJobTemplate & { spec?: SurveyQuestion[] }): JobTemplateInfo => {
+  const f = t.summary_fields;
+  const ee = f?.execution_environment;
+  const credentials = (f?.credentials ?? []).map(({ name, kind }) => ({ name, kind }));
+  return jobInfo(t, f?.project, ee, ee?.image, f?.inventory, credentials, t.spec);
+};
+
 /** A workflow job template and every workflow it nests, read through the AWX API. */
 export async function workflowFromApi(
   reader: AwxReader,
@@ -220,14 +280,7 @@ export async function workflowFromApi(
   seen: number[] = [],
   jobTemplates = new Map<number, Promise<ApiJobTemplate & { spec?: SurveyQuestion[] }>>(),
 ): Promise<WorkflowSource> {
-  const wf = await reader.get<ApiWorkflow>(`/api/v2/workflow_job_templates/${id}/`);
-  const survey = wf.survey_enabled
-    ? (
-        await reader.get<{ spec?: SurveyQuestion[] }>(
-          `/api/v2/workflow_job_templates/${id}/survey_spec/`,
-        )
-      ).spec
-    : undefined;
+  const wf = await withSurvey<ApiWorkflow>(reader, `/api/v2/workflow_job_templates/${id}/`);
   const raw = await reader.all<ApiNode>(`/api/v2/workflow_job_templates/${id}/workflow_nodes/`);
   const ident = new Map(raw.map((n) => [n.id, n.identifier || String(n.id)]));
   const ids = (list: number[]) => list.map((i) => ident.get(i)).filter((i): i is string => !!i);
@@ -246,9 +299,8 @@ export async function workflowFromApi(
         : undefined,
       converge: !!n.all_parents_must_converge,
       extraData: varsOf(n.extra_data),
-      limit: text(n.limit),
       jobTags: text(n.job_tags),
-      ...partOf(n, true),
+      ...launchOf(n, n.summary_fields?.inventory?.name, true),
       success: ids(n.success_nodes),
       failure: ids(n.failure_nodes),
       always: ids(n.always_nodes),
@@ -257,34 +309,11 @@ export async function workflowFromApi(
     if (kind === 'job' && ujt) {
       let jt = jobTemplates.get(ujt.id);
       if (!jt) {
-        jt = (async () => {
-          const at = `/api/v2/job_templates/${ujt.id}/`;
-          const t = await reader.get<ApiJobTemplate>(at);
-          if (!t.survey_enabled) return t;
-          return {
-            ...t,
-            spec: (await reader.get<{ spec?: SurveyQuestion[] }>(`${at}survey_spec/`)).spec,
-          };
-        })();
+        jt = withSurvey<ApiJobTemplate>(reader, `/api/v2/job_templates/${ujt.id}/`);
         jobTemplates.set(ujt.id, jt);
       }
       const t = await jt;
-      node.job = {
-        playbook: text(t.playbook),
-        project: t.summary_fields?.project?.name,
-        description: text(t.description),
-        limit: text(t.limit),
-        timeout: t.timeout,
-        become: t.become_enabled,
-        executionEnvironment: t.summary_fields?.execution_environment?.name,
-        ...imageOf(t.summary_fields?.execution_environment?.image),
-        credentials: (t.summary_fields?.credentials ?? []).map((c) => ({
-          name: c.name,
-          kind: c.kind,
-        })),
-        ...ownVars(t.extra_vars, t.spec),
-        ...partOf(t),
-      };
+      node.job = apiJob(t);
       // Only a template that prompts for credentials lets a node carry its own.
       if (t.ask_credential_on_launch)
         node.credentials = (
@@ -305,10 +334,9 @@ export async function workflowFromApi(
     id: wf.id,
     description: text(wf.description),
     extraVars: varsOf(wf.extra_vars),
-    limit: text(wf.limit),
-    ...inventoryOf(wf.summary_fields?.inventory?.name),
-    survey,
-    ...partOf(wf),
+    ...launchOf(wf, wf.summary_fields?.inventory?.name),
+    ...asksOf(wf),
+    survey: wf.spec,
     nodes,
   };
 }
@@ -320,12 +348,12 @@ interface ExportRef {
   type?: string;
 }
 
-interface ExportNode extends PartFields {
+interface ExportNode extends ApiLaunch {
   identifier: string;
   unified_job_template?: ExportRef | null;
   all_parents_must_converge?: boolean;
   extra_data?: unknown;
-  limit?: string | null;
+  inventory?: ExportRef | null;
   related?: {
     success_nodes?: { identifier: string }[];
     failure_nodes?: { identifier: string }[];
@@ -335,11 +363,10 @@ interface ExportNode extends PartFields {
   };
 }
 
-interface ExportWorkflow extends PartFields {
+interface ExportWorkflow extends ApiLaunch {
   name: string;
   description?: string;
   extra_vars?: unknown;
-  limit?: string | null;
   survey_enabled?: boolean;
   inventory?: ExportRef | null;
   related?: {
@@ -348,15 +375,8 @@ interface ExportWorkflow extends PartFields {
   };
 }
 
-interface ExportJobTemplate extends PartFields {
+interface ExportJobTemplate extends ApiTemplate {
   name: string;
-  description?: string;
-  extra_vars?: unknown;
-  survey_enabled?: boolean;
-  playbook?: string;
-  limit?: string;
-  timeout?: number;
-  become_enabled?: boolean;
   project?: ExportRef | null;
   execution_environment?: ExportRef | null;
   inventory?: ExportRef | null;
@@ -392,6 +412,17 @@ export function exportWorkflows(data: unknown): string[] | string {
   return names.length ? names : 'The export file has no workflow job templates';
 }
 
+const fileJob = (data: AwxExport, t: ExportJobTemplate): JobTemplateInfo =>
+  jobInfo(
+    t,
+    t.project,
+    t.execution_environment,
+    data.execution_environments?.find((e) => e?.name === t.execution_environment?.name)?.image,
+    t.inventory,
+    (t.related?.credentials ?? []).map((c) => ({ name: c.name, kind: c.credential_type?.kind })),
+    t.survey_enabled ? t.related?.survey_spec?.spec : undefined,
+  );
+
 /** One workflow of an export file, with the workflows it nests that the file also has. */
 export function workflowFromExport(
   data: AwxExport,
@@ -418,9 +449,8 @@ export function workflowFromExport(
       description: text(approval?.description),
       converge: !!n.all_parents_must_converge,
       extraData: varsOf(n.extra_data),
-      limit: text(n.limit),
       jobTags: text(n.job_tags),
-      ...partOf(n, true),
+      ...launchOf(n, n.inventory?.name, true),
       success: ids(n.related?.success_nodes),
       failure: ids(n.related?.failure_nodes),
       always: ids(n.related?.always_nodes),
@@ -431,22 +461,7 @@ export function workflowFromExport(
     const t = kind === 'job' && ujt ? jts.get(ujt.name) : undefined;
     if (t) {
       node.description = text(t.description);
-      node.job = {
-        playbook: text(t.playbook),
-        project: t.project?.name,
-        description: text(t.description),
-        limit: text(t.limit),
-        timeout: t.timeout,
-        become: t.become_enabled,
-        executionEnvironment: t.execution_environment?.name,
-        ...imageOf(exportImage(data, t.execution_environment?.name)),
-        credentials: (t.related?.credentials ?? []).map((c) => ({
-          name: c.name,
-          kind: c.credential_type?.kind,
-        })),
-        ...ownVars(t.extra_vars, t.survey_enabled ? t.related?.survey_spec?.spec : undefined),
-        ...partOf(t),
-      };
+      node.job = fileJob(data, t);
     }
     if (kind === 'workflow' && ujt) {
       if (path.includes(ujt.name)) node.unresolved = 'it nests a workflow that contains it';
@@ -464,10 +479,9 @@ export function workflowFromExport(
     name: wf.name,
     description: text(wf.description),
     extraVars: varsOf(wf.extra_vars),
-    limit: text(wf.limit),
-    ...inventoryOf(wf.inventory?.name),
+    ...launchOf(wf, wf.inventory?.name),
+    ...asksOf(wf),
     survey: wf.survey_enabled ? wf.related?.survey_spec?.spec : undefined,
-    ...partOf(wf),
     nodes,
   };
 }
@@ -497,23 +511,16 @@ export function safeUrl(url: string | undefined): string | undefined {
  * A job template as an import source: a workflow of one job node. The template's limit is where the
  * flow runs (its targets), not a node target; its survey and extra vars become flow inputs.
  */
-function jobSource(
-  name: string,
-  id: number | undefined,
-  description: string | undefined,
-  job: JobTemplateInfo,
-  extraVars: Record<string, unknown> | undefined,
-  survey: SurveyQuestion[] | undefined,
-  inventory?: string,
-): WorkflowSource {
-  const { limit, ...rest } = job;
+function jobSource(name: string, id: number | undefined, job: JobTemplateInfo): WorkflowSource {
+  const { limit, inventory, extraVars, survey, ...rest } = job;
+  const { description } = job;
   return {
     name,
     ...(id !== undefined ? { id } : {}),
     description,
     extraVars,
     limit,
-    ...inventoryOf(inventory),
+    ...(inventory ? { inventory } : {}),
     survey,
     nodes: [
       {
@@ -533,41 +540,17 @@ function jobSource(
 
 /** A job template read through the AWX API, with its survey and its project's SCM URL. */
 export async function jobTemplateFromApi(reader: AwxReader, id: number): Promise<WorkflowSource> {
-  const t = await reader.get<ApiJobTemplate>(`/api/v2/job_templates/${id}/`);
-  const survey = t.survey_enabled
-    ? (await reader.get<{ spec?: SurveyQuestion[] }>(`/api/v2/job_templates/${id}/survey_spec/`))
-        .spec
-    : undefined;
+  const t = await withSurvey<ApiJobTemplate>(reader, `/api/v2/job_templates/${id}/`);
   const project =
     typeof t.project === 'number'
       ? await reader
           .get<{ scm_url?: string }>(`/api/v2/projects/${t.project}/`)
           .catch(() => undefined)
       : undefined;
-  return jobSource(
-    t.name ?? `Job template ${id}`,
-    id,
-    text(t.description),
-    {
-      playbook: text(t.playbook),
-      project: t.summary_fields?.project?.name,
-      scmUrl: safeUrl(project?.scm_url),
-      description: text(t.description),
-      limit: text(t.limit),
-      timeout: t.timeout,
-      become: t.become_enabled,
-      executionEnvironment: t.summary_fields?.execution_environment?.name,
-      ...imageOf(t.summary_fields?.execution_environment?.image),
-      credentials: (t.summary_fields?.credentials ?? []).map((c) => ({
-        name: c.name,
-        kind: c.kind,
-      })),
-      ...partOf(t),
-    },
-    varsOf(t.extra_vars),
-    survey,
-    t.summary_fields?.inventory?.name,
-  );
+  return jobSource(t.name ?? `Job template ${id}`, id, {
+    ...apiJob(t),
+    scmUrl: safeUrl(project?.scm_url),
+  });
 }
 
 /** One job template of an export file. */
@@ -575,30 +558,7 @@ export function jobTemplateFromExport(data: AwxExport, name: string): WorkflowSo
   const t = data.job_templates?.find((j) => j.name === name);
   if (!t) throw new Error(`The export file has no job template "${name}"`);
   const project = data.projects?.find((p) => p.name === t.project?.name);
-  return jobSource(
-    t.name,
-    undefined,
-    text(t.description),
-    {
-      playbook: text(t.playbook),
-      project: t.project?.name,
-      scmUrl: safeUrl(project?.scm_url),
-      description: text(t.description),
-      limit: text(t.limit),
-      timeout: t.timeout,
-      become: t.become_enabled,
-      executionEnvironment: t.execution_environment?.name,
-      ...imageOf(exportImage(data, t.execution_environment?.name)),
-      credentials: (t.related?.credentials ?? []).map((c) => ({
-        name: c.name,
-        kind: c.credential_type?.kind,
-      })),
-      ...partOf(t),
-    },
-    varsOf(t.extra_vars),
-    t.survey_enabled ? t.related?.survey_spec?.spec : undefined,
-    t.inventory?.name,
-  );
+  return jobSource(t.name, undefined, { ...fileJob(data, t), scmUrl: safeUrl(project?.scm_url) });
 }
 
 /** The workflow and job template names in an export file, or why the data is not one. */
