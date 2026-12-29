@@ -5,8 +5,8 @@
 // designer reads that state, lets the person choose, and writes the file again.
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parseFlow } from '../core/flow/document';
 import { type FlowMerge, type MergeSide, mergeFlows } from '../core/flow/merge';
 import { type LostComment, lostComments, writeMerge } from '../core/flow/mergeComments';
@@ -79,6 +79,8 @@ export function mergeFlowTexts(
   ours: string,
   theirs: string,
   choices: Record<string, MergeSide> = {},
+  /** The common version whose comments and lines count, where it is not `base` (mergeBases.ts). */
+  written = base,
 ): Merged {
   const docs = [base, ours, theirs].map((t) => parseFlow(t));
   const names = ['the common version', 'ours', 'theirs'];
@@ -89,7 +91,7 @@ export function mergeFlowTexts(
     FlowDocument,
     FlowDocument,
   ];
-  if (ours === theirs || theirs === base || ours === base) {
+  if (written === base && (ours === theirs || theirs === base || ours === base)) {
     const [text, doc] = theirs === base ? [ours, o] : [theirs, t];
     return {
       kind: 'merged',
@@ -102,7 +104,7 @@ export function mergeFlowTexts(
   const merge = mergeFlows(b, o, t, choices);
   let text: string;
   try {
-    text = writeMerge(base, ours, theirs, merge.doc);
+    text = writeMerge(written, ours, theirs, merge.doc);
   } catch (e) {
     return {
       kind: 'not-flows',
@@ -121,12 +123,12 @@ export function mergeFlowTexts(
     text,
     merge,
     broken: [...new Set([...merge.unplaced, ...broken])],
-    lost: lostComments(base, ours, theirs, text),
+    lost: lostComments(written, ours, theirs, text),
   };
 }
 
 /** A flow as its values by place, steps and wires by their IDs. */
-function places(v: unknown, at = '', out = new Map<string, string>()): Map<string, string> {
+export function places(v: unknown, at = '', out = new Map<string, string>()): Map<string, string> {
   if (v === undefined) return out;
   const entries: [string, unknown][] | undefined = Array.isArray(v)
     ? v.length > 0 && v.every((x) => typeof (x as { id?: unknown } | null)?.id === 'string')
@@ -189,6 +191,23 @@ export const MERGE_DRIVER = [
   'else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2;',
   'git merge-file -L ours -L base -L theirs %A %O %B; fi',
 ].join(' ');
+/**
+ * R5T3-1: how git merges the common versions of two branches that were merged both ways (it calls
+ * the driver named here for them). A driver file of an earlier version does not know `--ancestor`,
+ * writes nothing and fails: git's text merge, whose markers make the real merge a conflict.
+ */
+export const MERGE_RECURSIVE_KEY = 'merge.ansible-flow.recursive';
+const ANCESTOR_KEY = 'merge.ansible-flow-ancestor.driver';
+export const ANCESTOR_DRIVER =
+  'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B';
+/** What the setup writes into a clone's git settings. */
+export const MERGE_SETTINGS: readonly (readonly [key: string, value: string])[] = [
+  ['merge.ansible-flow.name', 'Ansible Flow Designer flow merge'],
+  ['merge.ansible-flow.driver', MERGE_DRIVER],
+  // Before the key that names it: git would merge as text with one it does not find.
+  [ANCESTOR_KEY, ANCESTOR_DRIVER],
+  [MERGE_RECURSIVE_KEY, 'ansible-flow-ancestor'],
+];
 export const MERGE_NODE = 22;
 
 const execute = (file: string, args: string[], cwd?: string) =>
@@ -207,12 +226,23 @@ export async function mergeDriverProblem(script: string): Promise<string | undef
   return `Node.js ${out ? `${out} ` : ''}on the path cannot run it`;
 }
 
-/** A clone set up before R2T7-4 gets the line that falls back to a text merge. */
+/**
+ * A clone set up before gets the settings it lacks: the line that falls back to a text merge
+ * (R2T7-4), and how common versions are merged (R5T3-1). Settings somebody wrote stay.
+ */
 export async function renewMergeDriver(cwd: string): Promise<boolean> {
-  const key = 'merge.ansible-flow.driver';
-  const { out } = await execute('git', ['config', '--local', '--get', key], cwd);
-  if (out !== OLD_MERGE_DRIVER) return false;
-  return (await execute('git', ['config', '--local', key, MERGE_DRIVER], cwd)).code === 0;
+  const get = async (key: string) =>
+    (await execute('git', ['config', '--local', '--get', key], cwd)).out;
+  const driver = await get('merge.ansible-flow.driver');
+  if (driver !== OLD_MERGE_DRIVER && driver !== MERGE_DRIVER) return false;
+  let renewed = false;
+  for (const [key, value] of MERGE_SETTINGS.slice(1)) {
+    const now = await get(key);
+    if (now === value || (now && now !== OLD_MERGE_DRIVER)) continue;
+    if ((await execute('git', ['config', '--local', key, value], cwd)).code !== 0) return renewed;
+    renewed = true;
+  }
+  return renewed;
 }
 
 /** Where the driver is, from the top of the repository: git starts it there. */
@@ -283,4 +313,42 @@ export function withMergeAttributes(text: string): string | undefined {
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const head = text === '' || text.endsWith('\n') ? text : `${text}${eol}`;
   return `${head}# Flows merge by their steps, not their lines (Ansible Flow Designer)${eol}${missing.join(eol)}${eol}`;
+}
+
+/**
+ * The repository around `cwd` set up: the driver and .gitattributes at its top, where git looks
+ * for them whatever folder is open, and this clone's settings. `later`: the driver there is of a
+ * later version and stays, as an earlier one would merge worse for everybody.
+ */
+export async function setUpRepository(
+  cwd: string,
+  script: string,
+): Promise<{ root: string; later: boolean } | { failed: string }> {
+  const { code, out: root } = await execute('git', ['rev-parse', '--show-toplevel'], cwd);
+  if (code !== 0 || !root)
+    return {
+      failed:
+        code === 'ENOENT' ? 'git is not on the path' : 'the folder is not in a git repository',
+    };
+  const path = join(root, DRIVER_FILE);
+  const later = (driverRevision(await readFile(path, 'utf8').catch(() => '')) ?? 0) > OWN_REVISION;
+  let at = DRIVER_FILE;
+  try {
+    if (!later) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, await readFile(script));
+    }
+    at = '.gitattributes';
+    const attributes = join(root, at);
+    const after = withMergeAttributes(
+      existsSync(attributes) ? await readFile(attributes, 'utf8') : '',
+    );
+    if (after !== undefined) await writeFile(attributes, after);
+  } catch (e) {
+    return { failed: `${at} cannot be written (${(e as Error).message})` };
+  }
+  for (const [key, value] of MERGE_SETTINGS)
+    if ((await execute('git', ['config', '--local', key, value], root)).code !== 0)
+      return { failed: `${DRIVER_FILE} is there, but git does not take the setting ${key}` };
+  return { root, later };
 }

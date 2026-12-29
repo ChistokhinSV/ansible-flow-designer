@@ -9,18 +9,24 @@
 // git calls it with the common version, ours (where the result goes), theirs and the file's path.
 // Exit 0: merged. Exit 1: the file is left for a person, with no text markers: a flow the
 // designer opens, saying what to choose. A file that is not a flow is merged as text by git.
+// `--ancestor` before them: git merges two common versions with each other (mergeBases.ts). Exit 0:
+// the result is there. Anything else: it is not, and the line merges the text.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { lostWords } from '../core/flow/mergeComments';
 import {
   MERGE_DRIVER_MARK,
-  mergeFlowTexts,
+  MERGE_RECURSIVE_KEY,
   removeMergeState,
   writeMergeState,
 } from '../node/flowMerge';
+import { ancestorOf, type DriverMerge, mergeForGit, readAncestors } from '../node/mergeBases';
 
-const [basePath, oursPath, theirsPath, named] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const ancestor = args[0] === '--ancestor';
+if (ancestor) args.shift();
+const [basePath, oursPath, theirsPath, named] = args;
 if (!basePath || !oursPath || !theirsPath) {
   console.error('Usage: afd-merge.js <base> <ours> <theirs> [<path in the repository>]');
   console.error(
@@ -33,12 +39,46 @@ if (!basePath || !oursPath || !theirsPath) {
 const file = named ?? oursPath;
 const read = (p: string) => readFileSync(p, 'utf8');
 const [base, ours, theirs] = [read(basePath), read(oursPath), read(theirsPath)];
-const merged = (() => {
+if (ancestor) {
+  const text = ancestorOf(base, ours, theirs);
+  if (text !== undefined) writeFileSync(oursPath, text);
+  process.exit(text === undefined ? 1 : 0);
+}
+
+/**
+ * Whether git can be merging two common versions here without saying so: a clone set up before
+ * R5T3-1, in a merge of branches with more than one. What is written then is no flow.
+ */
+const canBeAncestor = (): boolean => {
+  const git = (...a: string[]) => {
+    const { status, stdout } = spawnSync('git', a, { encoding: 'utf8' });
+    return status === 0 ? stdout.trim() : '';
+  };
+  if (readAncestors(base) || git('config', '--get', MERGE_RECURSIVE_KEY)) return false;
+  // `git merge` names what it merges in the environment.
+  return Object.keys(process.env).some((name) => {
+    const head = /^GITHEAD_([0-9a-f]{40,})$/i.exec(name)?.[1]?.toLowerCase();
+    return !!head && git('merge-base', '--all', 'HEAD', head).includes('\n');
+  });
+};
+
+const merged = ((): DriverMerge => {
   try {
-    return mergeFlowTexts(base, ours, theirs);
+    const out = mergeForGit(base, ours, theirs);
+    if (
+      out.kind === 'merged' &&
+      (out.merge.conflicts.length || out.merge.unplaced.length) &&
+      canBeAncestor()
+    )
+      return {
+        kind: 'not-flows',
+        why: 'the branches were merged both ways before, and this clone is set up for an earlier version (run Ansible Flow: Set Up Flow Merging in Repository again)',
+        doubt: true,
+      };
+    return out;
   } catch (e) {
     // R2T7-4: a fault here must not leave our version alone, as if there were nothing to merge.
-    return { kind: 'not-flows' as const, why: (e as Error).message };
+    return { kind: 'not-flows', why: (e as Error).message };
   }
 })();
 
@@ -50,7 +90,15 @@ if (merged.kind === 'not-flows') {
     ['merge-file', '-L', 'ours', '-L', 'base', '-L', 'theirs', oursPath, basePath, theirsPath],
     { stdio: 'inherit' },
   );
-  process.exit(text.status === 0 ? 0 : 1);
+  if (text.status === 0 && merged.doubt) {
+    // Its lines fit together, its steps do not: a person looks at both.
+    const whole = (t: string) => (t.endsWith('\n') ? t : `${t}\n`);
+    writeFileSync(
+      oursPath,
+      `<<<<<<< ours\n${whole(ours)}=======\n${whole(theirs)}>>>>>>> theirs\n`,
+    );
+  } else if (text.status === 0) process.exit(0);
+  process.exit(1);
 }
 
 writeFileSync(oursPath, merged.text);
@@ -73,7 +121,7 @@ if (!conflicts.length && !merged.broken.length) {
 if (gitDir)
   writeMergeState(gitDir, {
     file,
-    base,
+    base: merged.base,
     ours,
     theirs,
     choices: {},

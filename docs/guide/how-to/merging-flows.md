@@ -9,8 +9,9 @@ set up, git merges a flow by its steps instead. Back to the [guide](../README.md
 
 Run **Ansible Flow: Set Up Flow Merging in Repository** once in the repository. It:
 
-- copies the merge driver to `.afd/afd-merge.js`,
-- adds to `.gitattributes`:
+- copies the merge driver to `.afd/afd-merge.js` at the top of the repository, also when only a folder
+  inside it is open,
+- adds to `.gitattributes` there:
 
   ```
   *.flow.yaml merge=ansible-flow
@@ -21,11 +22,17 @@ Run **Ansible Flow: Set Up Flow Merging in Repository** once in the repository. 
 
 Commit `.afd/afd-merge.js` and `.gitattributes`. Git keeps the driver setting per clone, so each
 person runs the command once in their clone. Where there is no VS Code (a CI machine that merges),
-set it with git, in one line:
+set it with git, in three lines:
 
 ```bash
 git config merge.ansible-flow.driver 'node .afd/afd-merge.js 2>/dev/null; if test $? = 2; then node .afd/afd-merge.js %O %A %B %P; else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2; git merge-file -L ours -L base -L theirs %A %O %B; fi'
+git config merge.ansible-flow-ancestor.driver 'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B'
+git config merge.ansible-flow.recursive ansible-flow-ancestor
 ```
+
+The last two are for branches that were merged both ways (below). Clones set up before 2.0 do not
+have them: the designer adds them when it starts with the repository open; on other machines run the
+lines again.
 
 Node.js 22 or later must be on the path git sees. Without it, setup says so and sets nothing. A
 clone without the setting merges flows as text, as before, with markers where both sides changed a
@@ -70,6 +77,13 @@ same step. Then, field by field:
   and the message after **Finish merge** name it.
 - A copy of a shared subflow that both sides updated to the same version is one copy.
 
+## Branches merged both ways
+
+Two long-lived branches (`prod` and `lab`) that were merged into each other can each have settled a
+conflict its own way. When they are merged again, such a place is a conflict again, and neither side
+wins by itself. The rest merges by steps as before. Where the steps do not fit one version, the file
+gets git's text markers instead of the **Merge** note.
+
 ## Conflicts
 
 A conflict is a place both sides changed differently:
@@ -100,6 +114,8 @@ or not. Where it would replace something you changed by hand, it names that and 
 When all is as it should be, **Finish
 merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
 stops and says so when the flow does not have a side you chose, for example after an undo.
+
+The note goes when the merge ends another way: `git merge --abort`, or `git add` of the file.
 
 The three versions wait in the repository's git folder (`.git/afd-merge/`), never in the work
 tree. A merged flow that breaks a rule neither side broke, or has no place for a wire of one side, is
