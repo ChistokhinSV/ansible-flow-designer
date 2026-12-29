@@ -62,9 +62,7 @@ import { parseYaml, type YamlFile } from '../core/yaml/parse';
 import { YamlEditError } from '../core/yaml/transaction';
 import { autoPositions, type LayoutDirection, layoutLevel, shownLayout } from '../node/autoLayout';
 import { checkBindings } from '../node/catalog/bindingCheck';
-import { notAsChosen } from '../node/flowMerge';
 import { sameKeyFindings } from '../node/flowSiblings';
-import { withChoice } from '../node/mergeChoice';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
 import { sharedFindings } from '../node/sharedRefs';
@@ -75,14 +73,7 @@ import { CMD } from './commands/ids';
 import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
 import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
-import {
-  finish,
-  keepChoice,
-  mergeView,
-  missingComments,
-  type WaitingMerge,
-  waitingMerge,
-} from './flowMerge';
+import { finish, keepChoice, type WaitingMerge, waitingMerge } from './flowMerge';
 import { authorName } from './gitHead';
 import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
@@ -188,6 +179,8 @@ export interface CommandOutcome {
   created?: Ulid;
   pasted?: Ulid[];
 }
+
+const mergeParts = () => import('./mergeParts');
 
 export class FlowSession implements vscode.Disposable {
   private readonly panels = new Set<vscode.WebviewPanel>();
@@ -1908,7 +1901,7 @@ export class FlowSession implements vscode.Disposable {
   /** AFD-283: the merge git left for this flow, read again (test API and panels). */
   async mergeState(): Promise<MergeView | undefined> {
     await this.showMerge();
-    return this.merge ? mergeView(this.merge, this.document.getText()) : undefined;
+    return this.merge ? this.viewOf(this.merge) : undefined;
   }
 
   /** After the commands and choices before it (R2T7-5: Finish staged a file without the choice). */
@@ -1955,6 +1948,10 @@ export class FlowSession implements vscode.Disposable {
       if ('refused' in next) return no(next.refused);
       if (next.edits.length) {
         const take = `Take ${name}`;
+  private async viewOf(w: WaitingMerge): Promise<MergeView> {
+    return (await mergeParts()).mergeView(w, this.document.getText());
+  }
+
         const more = next.edits.length - 12;
         const answer = await vscode.window.showWarningMessage(
           `${name} replaces something you changed by hand during this merge`,
@@ -1978,9 +1975,10 @@ export class FlowSession implements vscode.Disposable {
             e.newText,
           );
         if (!(await vscode.workspace.applyEdit(edit))) return no('VS Code did not apply the edit');
+    const { withChoice } = await mergeParts();
       }
       keepChoice(w, id, side);
-      this.broadcast({ type: 'mergeConflicts', merge: mergeView(w, this.document.getText()) });
+      this.broadcast({ type: 'mergeConflicts', merge: await this.viewOf(w) });
       return;
     }
   }
@@ -2006,7 +2004,7 @@ export class FlowSession implements vscode.Disposable {
         `the flow does not have the side you chose for ${other.join(', ')} (an undo, or an edit). Choose Mine or Theirs again, then Finish merge`,
       );
     // What the note says is wrong, also in a flow edited since: finished only when the person says so.
-    const { broken } = mergeView(w, this.document.getText());
+    const { broken } = await this.viewOf(w);
     if (broken.length) {
       const anyway = 'Finish Anyway';
       const answer = await vscode.window.showWarningMessage(
@@ -2028,6 +2026,7 @@ export class FlowSession implements vscode.Disposable {
       await finish(w);
     } catch (e) {
       return stay(`git add failed: ${(e as Error).message}`);
+    const { missingComments, notAsChosen } = await mergeParts();
     }
     this.merge = undefined;
     this.broadcast({ type: 'mergeConflicts', merge: null });
@@ -2049,7 +2048,7 @@ export class FlowSession implements vscode.Disposable {
     if (this.uri.scheme !== 'file') return;
     this.merge = await waitingMerge(this.uri.fsPath);
     if (!this.merge) return;
-    const view = mergeView(this.merge, this.document.getText());
+    const view = await this.viewOf(this.merge);
     if (panel) this.post(panel, { type: 'mergeConflicts', merge: view });
     else this.broadcast({ type: 'mergeConflicts', merge: view });
   }
