@@ -100,6 +100,28 @@ describe('files a step reads from the repository', () => {
       expect(at(path)).toBe(path);
   });
 
+  // R6T1-1: found from generated/ by Ansible 2.19 and 2.21; from the root it is another file.
+  it('a path that climbs is left as written where the generated code always had it so', () => {
+    for (const [module, param] of [
+      ['template', 'src'],
+      ['copy', 'src'],
+      ['include_vars', 'file'],
+      ['script', 'cmd'],
+      ['cisco.ios.ios_config', 'src'],
+    ] as const) {
+      const params = { [param]: '../../../configs/{{ inventory_hostname }}.cfg' };
+      expect(rootedParams(module, params)).toBe(params);
+    }
+    for (const module of ['cisco.ios.ios_config', 'net_put']) {
+      const params = { src: '../../../configs/r1.cfg' };
+      expect(rootedParams(module, params)).toBe(params);
+    }
+    // Always from the root before: a folder beside the repository.
+    expect(rootedParams('template', { src: '../common/motd.j2' })).toEqual({
+      src: '{{ afd_repo_root }}/../common/motd.j2',
+    });
+  });
+
   it('a script keeps its arguments, net_put the name on the device, with a template too', () => {
     expect(rootedParams('script', { cmd: 'scripts/{{ os }}.sh --to {{ x }}' })).toEqual({
       cmd: '{{ afd_repo_root }}/scripts/{{ os }}.sh --to {{ x }}',
@@ -246,6 +268,49 @@ edges: []
         'Write the path from the repository root: templates/edge/{{ inventory_hostname }}.j2.',
       ],
     ]);
+  });
+
+  it('R6T1-1: says when a path that climbs leads nowhere', () => {
+    const top = mkdtempSync(join(tmpdir(), 'afd-climb-'));
+    try {
+      const at = join(top, 'repo');
+      for (const path of ['repo/configs/fw-01.cfg', 'common/motd.j2']) {
+        mkdirSync(join(top, path, '..'), { recursive: true });
+        writeFileSync(join(top, path), 'x');
+      }
+      const said = (ref: string, src: string, flow?: string) => {
+        const doc = parseFlow(`schema_version: 2
+flow: {id: 01M6GPM95NZM7QW2BDFB073CNN, key: f, name: F, version: 1}
+nodes:
+- {id: 01M6GPM979RJPCDJ0XFF22GBSA, key: push, type: task, title: Push,
+  impl: {kind: module, ref: ${ref}, params: {src: "${src}"}}}
+edges: []
+`).doc;
+        if (!doc) throw new Error('does not parse');
+        return repoFileFindings(doc, at, flow).map((f) => [f.message, f.fix]);
+      };
+      const each = 'configs/{{ inventory_hostname }}.cfg';
+      expect(said('template', `../../../${each}`)).toEqual([]);
+      expect(said('ios_config', '../../../configs/fw-01.cfg')).toEqual([]);
+      expect(said('template', '../common/motd.j2')).toEqual([]);
+      expect(said('template', `{{ afd_repo_root }}/../common/{{ x }}.j2`)).toEqual([]);
+      // Generated code one folder deeper.
+      expect(said('template', `../../../${each}`, join(at, 'a', 'flows', 'f'))).toEqual([
+        [
+          `"Push" reads ../../../${each}, but the folder ../../../configs is not there: this path is taken from the folder of the generated code when the flow runs`,
+          `Write the path from the repository root: ${each}.`,
+        ],
+      ]);
+      expect(said('copy', '../../../configs/fw-01.cfg')).toEqual([
+        [
+          '"Push" reads ../../../configs/fw-01.cfg, which is not there: this path is from the repository root when the flow runs',
+          'Write the path from the repository root: configs/fw-01.cfg.',
+        ],
+      ]);
+      expect(said('copy', '../gone.cfg')).toHaveLength(1);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
   });
 
   it('says when a network step sends another file than the code generated before', () => {
