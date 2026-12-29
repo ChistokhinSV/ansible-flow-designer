@@ -3,7 +3,16 @@
 // and a WSL distribution sees this machine's drives under /mnt (AFD-75).
 import { SECRET } from '../import/secrets';
 import type { Environment } from './environment';
-import { LOGIN_PROFILE, onHost, readFromInput, remotePaths, rq, shQuote, stampCheck } from './ssh';
+import {
+  LOGIN_PROFILE,
+  ofRun,
+  onHost,
+  readFromInput,
+  remotePaths,
+  rq,
+  shQuote,
+  stampCheck,
+} from './ssh';
 import { STEP_CONTROL } from './step';
 
 export { shQuote };
@@ -56,11 +65,14 @@ const containerStop = (env: Extract<Environment, { kind: 'container' }>, name: s
   args: ['rm', '-f', name],
 });
 
-/** A pattern for a run's name that does not match the command line it is itself in. */
-const seen = (name: string) => `[${name[0]}]${name.slice(1)}`;
+/**
+ * A pattern (ERE) for a run's shell, by its name, and for its ansible-playbook, which goes on when
+ * the shell was killed. It does not match the command line it is itself in.
+ */
+const seen = (name: string, runDir: string) => `[${name[0]}]${name.slice(1)}|${ofRun(runDir)}`;
 
 /** Prints the processes whose command line has the pattern `$1`. */
-const NAMED = 'grep -la -- "$1" /proc/[0-9]*/cmdline 2>/dev/null';
+const NAMED = 'grep -laE -- "$1" /proc/[0-9]*/cmdline 2>/dev/null';
 
 /**
  * AFD-131: ends a run in WSL or on an SSH host. Killing wsl.exe or ssh leaves ansible-playbook
@@ -88,14 +100,17 @@ const STOP_RUN = [
   `printf '%s\\n' "$d" | while IFS= read -r p; do [ -z "$p" ] || rm -rf -- "$p"; done`,
 ].join('; ');
 
+/** `ps` where there is no /proc (macOS). */
+const LOOK = `g=$(${NAMED} || ps -Aww -o args= 2>/dev/null | grep -E -- "$1"); [ "$g" ] && echo going || echo gone`;
+
 const wslDo = (
   env: Extract<Environment, { kind: 'wsl' }>,
   script: string,
   what: string,
-  name: string,
+  pattern: string,
 ) => ({
   command: 'wsl.exe',
-  args: [...(env.distro ? ['-d', env.distro] : []), '-e', 'sh', '-c', script, what, seen(name)],
+  args: [...(env.distro ? ['-d', env.distro] : []), '-e', 'sh', '-c', script, what, pattern],
 });
 
 export interface Paths {
@@ -204,20 +219,20 @@ const WSL_PROFILE = LOGIN_PROFILE;
 const WSL_ANSIBLE_PYTHON = `p=$(sed -n '1s/^#! *//p' "$(command -v ansible-playbook)" 2>/dev/null); [ -n "$p" ] || p=python3`;
 
 /** AFD-247: the same stop on the host. Its mark is first: a run that begins just now sees it. */
-const sshStop = (host: string, name: string, marks: string, engine?: string) =>
+const sshStop = (host: string, name: string, find: string, marks: string, engine?: string) =>
   onHost(
     host,
     `: > ${rq(`${marks}/stop`)}; ` +
       (engine
         ? `${engine} rm -f ${shQuote(name)}`
-        : `sh -c ${shQuote(STOP_RUN)} afd-stop ${shQuote(seen(name))}`),
+        : `sh -c ${shQuote(STOP_RUN)} afd-stop ${shQuote(find)}`),
   );
 
 /** Looked at in this order: a run writes its exit code before its process is gone. */
-const sshLook = (host: string, name: string, marks: string, engine?: string) =>
+const sshLook = (host: string, name: string, find: string, marks: string, engine?: string) =>
   onHost(
     host,
-    `set -- ${shQuote(seen(name))}; g=$(${engine ? `${engine} ps -q -f ${shQuote(`name=^${name}$`)}` : NAMED}); ` +
+    `set -- ${shQuote(find)}; g=$(${engine ? `${engine} ps -q -f ${shQuote(`name=^${name}$`)}` : NAMED}); ` +
       `cd ${rq(marks)} 2>/dev/null || { echo gone; exit; }; ` +
       `if [ -s exit ]; then echo "exit $(cat exit)"; elif [ "$g" ]; then echo going; else echo gone; fi`,
   );
@@ -301,6 +316,8 @@ export function probeProcess(env: Environment, paths: Paths, name: string): Proc
 }
 
 export interface RunRequest {
+  /** One line said first in the run's output. */
+  note?: string;
   /** Root playbook, relative to the repository root (forward slashes). */
   playbook: string;
   /** Inventory relative to the repository root; empty = ansible.cfg default. */
@@ -535,7 +552,9 @@ export function runProcess(
   const marks = `"\${AFD_EVENTS%/*}"`;
   const clean = temps.length ? `rm -rf ${temps.join(' ')}; ` : '';
   const trap = `trap 'c=$?; ${clean}{ echo $c > ${marks}/exit; } 2>/dev/null' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
-  const script = `${trap}; [ ! -e ${marks}/stop ] || exit 143; ${[...setup, line].join(' && ')}`;
+  const note = request.note ? `echo ${shQuote(request.note)}; ` : '';
+  const find = seen(name, request.runDir);
+  const script = `${trap}; [ ! -e ${marks}/stop ] || exit 143; ${note}${[...setup, line].join(' && ')}`;
   const here = request.eventsDir ? join(request.runDir, request.eventsDir) : request.runDir;
   const variables = runEnv(probeDir, runDir, root, request);
   if (own) variables.TMPDIR = variables.ANSIBLE_LOCAL_TEMP = tempIn(env, runDir);
@@ -570,8 +589,8 @@ export function runProcess(
       ...(env.stamp ? [`{ ${stampCheck(there.root, env.stamp)}; }`] : []),
     ];
     const ends = {
-      stop: sshStop(env.host, name, at, env.container?.engine),
-      look: sshLook(env.host, name, at, env.container?.engine),
+      stop: sshStop(env.host, name, find, at, env.container?.engine),
+      look: sshLook(env.host, name, find, at, env.container?.engine),
     };
     if (env.container) {
       const c = env.container;
@@ -610,8 +629,8 @@ export function runProcess(
       // The name is the shell's $0, which STOP_RUN finds it by (AFD-131).
       args: [...wslArgs(env, root), 'env', ...vars, 'sh', '-c', `${WSL_PROFILE}; ${script}`, name],
       env: pass.length ? { WSLENV: pass.join(':') } : {},
-      stop: wslDo(env, STOP_RUN, 'afd-stop', name),
-      look: wslDo(env, `g=$(${NAMED}); [ "$g" ] && echo going || echo gone`, 'afd-look', name),
+      stop: wslDo(env, STOP_RUN, 'afd-stop', find),
+      look: wslDo(env, LOOK, 'afd-look', find),
       marks: here,
       // The folder is inside the distribution: the trap and STOP_RUN remove it there.
     };
@@ -621,6 +640,7 @@ export function runProcess(
     args: ['-c', script],
     env: variables,
     cwd: paths.root,
+    look: { command: 'sh', args: ['-c', LOOK, 'afd-look', find] },
     temp: join(request.runDir, 'tmp'),
     marks: here,
   };

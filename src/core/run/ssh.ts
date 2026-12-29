@@ -150,6 +150,10 @@ export function readFromInput(names: readonly string[]): string {
     .join(' && ');
 }
 
+/** A pattern (ERE) for ansible-playbook of the run in this folder, by its inputs' file. */
+export const ofRun = (runDir: string) =>
+  `[/]${runDir.replace(/^.*[\\/]/, '').replace(/[^\w-]/g, '.')}/vars\\.json`;
+
 export interface SyncRequest {
   /** The copy (`remotePaths`): the folder under the workspace's folder on the host. */
   into: string;
@@ -161,19 +165,23 @@ export interface SyncRequest {
 
 /** The exit code of a sync that found the folder in use. */
 export const COPY_USED = 75;
+/** The one of a sync that found an earlier one, whose connection was cut, still waiting there. */
+export const COPY_BUSY = 76;
 
 /**
  * Whether an ansible-playbook of the account works in the folder, or a container has it mounted: a
  * run that nobody here follows any more. Only those: the connections Ansible keeps open
- * for a minute after a run stay in the folder too. The name is taken apart, and no
- * program is given it as an argument, so that this script never finds itself: a `grep` for it did,
- * and each run then made a copy more.
+ * for a minute after a run stay in the folder too. A program is known by a whole argument of its
+ * own: this script, left waiting there by a connection that was cut, has the name in its text. The
+ * folder's name is taken apart, and no program is given it as an argument, so that this script never
+ * finds itself: a `grep` for it did, and each run then made a copy more.
  */
 const usedCheck = (dir: string, into: string, engine?: string) =>
   [
     `afd_n=${shQuote(into)}`,
     `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s#.* /proc/\\([0-9]*\\)/cwd -> .*/$afd_n\\(/.*\\)\\{0,1\\}\\$#\\1#p")`,
-    `do if grep -qa ansible-playbook "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi; done`,
+    `do if grep -qzxE '(.*/)?ansible-playbook|afd-run-[^ ]*' "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi`,
+    `if grep -qa afd_b= "/proc/$p/cmdline" 2>/dev/null; then afd_b=1; fi; done`,
     `case "$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n')" in *"/$afd_n:/work"*) exit ${COPY_USED};; esac`,
     // Its client went with the connection, the container did not.
     ...(engine
@@ -181,6 +189,7 @@ const usedCheck = (dir: string, into: string, engine?: string) =>
           `if [ "$(${engine} ps -q --filter "volume=$(cd ${rq(dir)} 2>/dev/null && pwd)/$afd_n" 2>/dev/null)" ]; then exit ${COPY_USED}; fi`,
         ]
       : []),
+    `[ -z "$afd_b" ] || exit ${COPY_BUSY}`,
   ].join('; ');
 
 /** The stamp of a whole copy: the digest of what it holds, and how many files that was there. */
@@ -298,8 +307,12 @@ export function fetchDirCommand(target: SshTarget, dir: string) {
   return onHost(target.host, `mkdir -p ${rq(dir)} && tar -cf - -C ${rq(dir)} .`);
 }
 
-export function removeCommand(target: SshTarget, path: string) {
-  return onHost(target.host, `rm -rf ${rq(path)}`);
+export function removeCommand(target: SshTarget, path: string, run = false) {
+  // R7D-2: not under a run that goes on. It reads its inputs there and says there how it ends.
+  const goes = run
+    ? `grep -qaE -- ${shQuote(ofRun(path))} /proc/[0-9]*/cmdline 2>/dev/null || `
+    : '';
+  return onHost(target.host, `${goes}rm -rf ${rq(path)}`);
 }
 
 /**

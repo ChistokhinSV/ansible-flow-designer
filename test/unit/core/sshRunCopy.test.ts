@@ -13,17 +13,20 @@ vi.mock('../../../src/node/ssh/exec', async (original) =>
 );
 vi.mock('../../../src/node/ssh/remote', async (original) => ({
   ...(await original<object>()),
-  followRunFile: () => ({ stop: async () => undefined }),
+  // Ansible's last event: without it the host is asked how the run ended.
+  followRunFile: (_env: unknown, _dir: string, _name: string, local: string) => ({
+    stop: async () => writeFileSync(local, '{"event": "stats"}\n'),
+  }),
 }));
 
 import { optionA } from '../../../src/core/engine/optionA';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import type { ProcessSpec } from '../../../src/core/run/command';
-import { remotePaths } from '../../../src/core/run/ssh';
+import { remotePaths, syncCommand } from '../../../src/core/run/ssh';
 import { stamp } from '../../../src/node/run/ids';
 import { runFlow } from '../../../src/node/run/runFlow';
 import { type SshEnv, syncWorkspace } from '../../../src/node/ssh/remote';
-import { copyNote } from '../../../src/node/ssh/runCopy';
+import { copyForRun, copyNote } from '../../../src/node/ssh/runCopy';
 import { forgetSynced } from '../../../src/node/ssh/sync';
 import { base, HOST, wire } from './sshHere';
 
@@ -162,6 +165,35 @@ describe('what a going run reads on an SSH host', () => {
     expect(b.script).not.toContain(`${shared}/callbacks`);
   });
 
+  // R7D-3: the shell of a copying whose connection was cut waits there, for as long as sshd lets it.
+  it.skipIf(process.platform !== 'linux')(
+    'only a run counts as one beside it, not a copying that was cut',
+    async () => {
+      const a = await start('.afd-run-a');
+      await a.end();
+      const into = a.dir.split('/').at(-1) as string;
+      const script = syncCommand(env, { into, unlessUsed: true }).args.at(-1) as string;
+      const cut = spawn('sh', ['-c', script], { env: { ...process.env, HOME: HOST } });
+      const over = new Promise((r) => cut.once('exit', r));
+      const answer = await new Promise((r) => cut.stdout.once('data', (d) => r(String(d))));
+      expect(answer).toMatch(/^afd-copy /);
+      const copy = await copyForRun(env, { root, probe });
+      expect(copy).toMatchObject({ beside: false });
+      // Not into the one the other may still write.
+      expect('env' in copy && copy.env.copy).toBe('run2');
+      if ('release' in copy) copy.release();
+      cut.stdin.end();
+      await over;
+
+      writeFileSync(join(base, 'ansible-playbook'), 'sleep 60; :');
+      const run = spawn('sh', [join(base, 'ansible-playbook')], { cwd: a.dir });
+      const next = await copyForRun(env, { root, probe });
+      run.kill();
+      expect(next).toMatchObject({ beside: true });
+      if ('release' in next) next.release();
+    },
+  );
+
   it('another process that has a copy keeps it, one that is gone does not', async () => {
     const a = await start('.afd-run-a');
     await a.end();
@@ -189,7 +221,7 @@ describe('what a going run reads on an SSH host', () => {
     'a run nobody follows any more keeps its copy',
     async () => {
       const a = await start('.afd-run-a');
-      const left = spawn('sh', ['-c', 'echo up; sleep 60; : ansible-playbook'], { cwd: a.dir });
+      const left = spawn('sh', ['-c', 'echo up; sleep 60; :', 'afd-run-1'], { cwd: a.dir });
       try {
         await new Promise((r) => left.stdout.once('data', r));
         // Its connection broke: the run has ended for this side only.

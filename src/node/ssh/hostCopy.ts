@@ -4,18 +4,20 @@
 // extension.js loads in every window. One module for all bundles of a process, so what was sent
 // and the runs' copies are known to all of them.
 import type { Environment } from '../../core/run/environment';
+import type { Reads } from './linksOut';
 import * as sync from './sync';
 
 export { type Fate, settle } from '../run/settle';
 export { copyForRun } from './runCopy';
 export { syncFolder } from './sync';
 
-/** Why a local container would not have a file of the folder that is a link, in words. */
+/** The links of the folder that lead elsewhere in a local container (`sync.missingInMount`). */
 export function missingInMount(
   env: Extract<Environment, { kind: 'container' }>,
   root: string,
   snapshot: boolean,
-): Promise<string | undefined> {
+  reads?: Reads,
+): ReturnType<typeof sync.missingInMount> {
   // `-v from:to`, `--volume=from:to`, `--mount type=bind,target=to`: what the user mounts too.
   const own = env.options.flatMap(
     (o) =>
@@ -23,5 +25,6 @@ export function missingInMount(
       /(?:target|destination|dst)=([^,]+)/.exec(o)?.[1] ??
       [],
   );
-  return sync.missingInMount(root, '/work', [...env.mounts.map((m) => m.dest), ...own], snapshot);
+  const mounted = [...env.mounts.map((m) => m.dest), ...own];
+  return sync.missingInMount(root, '/work', mounted, snapshot, reads);
 }

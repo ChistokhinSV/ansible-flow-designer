@@ -81,11 +81,15 @@ host is a setting of its own. By hand:
   uncommitted work runs. The files of submodules and of repositories inside the folder come too,
   and links, with what they lead to. `.git` is not copied. A run of part of a flow copies its
   `.afd-run-…` folder too.
-- **Something that cannot be copied stops the run before it starts,** by name: a link that leads
-  out of the folder, a file that cannot be read. Put the files into the folder, or name the link in
-  `.gitignore` when the playbooks do not need it.
-  A run in a container on this machine looks at the links too: it has the folder mounted, not what is
-  outside of it.
+- **Something the run needs that cannot be copied stops it before it starts,** by name: a file that
+  cannot be read, or a link that leads out of the folder where Ansible would read it (inventory,
+  `group_vars`, `host_vars`, roles, collections, library and plugin folders, `files`, `templates`,
+  `tasks`, `ansible.cfg`, a path the flow or `ansible.cfg` names). Put the files into the folder; or,
+  when the run does not need the link, name it in `.gitignore` and, if Git has it, take it out with
+  `git rm --cached <link>`. Any other link that leads out is left out, and the first line of the
+  run's output names it. A path that only a playbook or a script of yours names is not looked at.
+  A run in a container on this machine looks at the links too: it has the folder mounted, and what
+  is outside of it is another file there, or none.
 - **The host is asked each time whether its copy is still the one that was sent.** Then only the
   changes travel. A copy that was put back from a snapshot, changed or deleted there is made new.
 - **A run keeps the files it started with.** Each run reads a copy of its own there

@@ -492,10 +492,16 @@ describe('a run whose inventory lacks hosts', () => {
     expect(wrong.error).toContain('vault password');
     expect((await none({})).error).toMatch(/^Nothing ran/);
     expect((await none({})).error).not.toContain('vault');
+    const cutOff = await runFlow(request(), {
+      report: () => undefined,
+      execute: writesEvents(events, 120).execute,
+    });
+    expect(cutOff).toMatchObject({ state: 'error', rc: 120 });
+    expect(cutOff.error).toContain('later steps may not have run');
     // Not a success either: Ansible's last event is missing.
     expect(await none({}, 0)).toMatchObject({ state: 'error', rc: 0 });
     expect((await none({}, 0)).error).toMatch(/the record of the steps is not complete/);
-  });
+  }, 20_000);
 
   it('did not go well when a host it was started for is not there, though Ansible ends with 0', async () => {
     const all = writesEvents(events);

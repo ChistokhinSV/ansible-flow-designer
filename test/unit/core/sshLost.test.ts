@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -142,8 +143,8 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
       `for c; do :; done; HOME=${home}; export HOME`,
       // Only a run's own connection can be cut here: the stop and the look carry a pattern.
       'case "$c" in *" afd-run-"*) ;; *) exec sh -c "$c";; esac',
-      `: > ${base}/run.$$; trap "exit 255" TERM`,
-      'setsid sh -c "$c" > /dev/null 2>&1 < /dev/null & wait $!',
+      `: > ${base}/run.$$; trap "exit $(cat ${base}/says 2>/dev/null || echo 255)" TERM`,
+      `setsid sh -c "$c" > ${base}/out 2>&1 < /dev/null & wait $!`,
     ]);
     ansible(4);
     writeFileSync(join(home, '.profile'), 'PATH="$HOME/bin:$PATH"\n');
@@ -205,6 +206,38 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
     await until(() => said().includes('end'));
     await until(() => existsSync(join(run.there, 'exit')));
     expect(readFileSync(join(run.there, 'exit'), 'utf8').trim()).toBe('0');
+  });
+
+  it('that a killed shell here calls done is asked about, and its folder stays while it goes', async () => {
+    writeFileSync(join(base, 'says'), '0');
+    ansible(30, 2);
+    const run = start();
+    await until(() => said().length > 1);
+    // The run's shell on the host too: its ansible-playbook is known by itself then.
+    sh(
+      `kill -9 $(grep -la '[a]fd-run-' /proc/[0-9]*/cmdline | xargs grep -L bin/ssh | tr -dc '0-9\\n')`,
+    );
+    cut();
+    const before = said().length;
+    await pause(400);
+    expect(existsSync(join(run.there, 'vars.json'))).toBe(true);
+    const done = await run.done;
+    rmSync(join(base, 'says'));
+    expect(before).toBeLessThan(30);
+    expect(said().at(-1)).toBe('end');
+    expect(done.state === 'done' && done.rc === 0).toBe(false);
+    expect(existsSync(run.there)).toBe(false);
+  });
+
+  it('says in its output which links it goes without', async () => {
+    mkdirSync(join(root, 'docs'), { recursive: true });
+    symlinkSync('/etc/hosts', join(root, 'docs/hosts'));
+    const done = await start().done;
+    rmSync(join(root, 'docs'), { recursive: true });
+    expect(done).toMatchObject({ state: 'done', rc: 0 });
+    expect(readFileSync(join(base, 'out'), 'utf8')).toContain(
+      'Links that lead out of this folder, not there for this run: docs/hosts',
+    );
   });
 
   it('that was killed there is no success either', async () => {

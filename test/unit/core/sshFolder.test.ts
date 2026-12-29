@@ -27,7 +27,7 @@ vi.mock('../../../src/node/ssh/exec', async (original) =>
 import { remotePaths } from '../../../src/core/run/ssh';
 import { sshWhy } from '../../../src/node/ssh/exec';
 import { type SshEnv, syncWorkspace } from '../../../src/node/ssh/remote';
-import { forgetSynced, missingInMount } from '../../../src/node/ssh/sync';
+import { forgetSynced, missingInMount, syncFolder } from '../../../src/node/ssh/sync';
 import { base, HOST, net, wire } from './sshHere';
 
 const env = { kind: 'ssh', host: 'ops1', dir: '$HOME/.afd/net', label: 'ops1' } as SshEnv;
@@ -123,8 +123,11 @@ describe('links and repositories in the folder', () => {
       expect(said).toContain('inventory/group_vars is a link to ');
       expect(said).toContain('outside of this folder');
       expect(readFileSync(join(there(), 'site.yml'), 'utf8')).toBe('site');
-      // The way out it names, and the interpreter of a Python environment, which is only of here.
+      // The way out it names, for a link Git has too, and the interpreter of a Python environment.
+      git('add', '.');
       put('.gitignore', 'inventory/group_vars\n');
+      expect(await sync()).toContain('git rm --cached "inventory/group_vars"');
+      git('rm', '-q', '--cached', 'inventory/group_vars');
       put('venv/pyvenv.cfg', '');
       link(process.execPath, 'venv/bin/python3');
       expect(await sync()).toBeUndefined();
@@ -140,17 +143,57 @@ describe('links and repositories in the folder', () => {
       put('all.yml', 'mtu: 9000', join(root, '../common'));
       link('../shared', 'inventory/group_vars');
       link('gone.yml', 'later.yml');
-      expect(await missingInMount(root, '/work', [])).toBeUndefined();
+      expect(await missingInMount(root, '/work', [])).toEqual({ left: [] });
       link('../common', 'group_vars');
-      expect(await missingInMount(root, '/work', [])).toContain(
+      expect((await missingInMount(root, '/work', [])).error).toContain(
         'group_vars is a link to ../common',
       );
       // Mounted there by an option of the user.
-      expect(await missingInMount(root, '/work', ['/common'])).toBeUndefined();
-      link(join(root, 'shared'), 'absolute');
-      expect(await missingInMount(root, '/work', ['/common'])).toContain('absolute is a link to ');
+      expect(await missingInMount(root, '/work', ['/common'])).toEqual({ left: [] });
+      link('/etc/hosts', 'docs/hosts');
+      expect(await missingInMount(root, '/work', ['/common'])).toEqual({ left: ['docs/hosts'] });
+      link(join(root, 'shared'), 'roles');
+      const { error } = await missingInMount(root, '/work', ['/common']);
+      expect(error).toContain('there the link leads to another file, or to none');
+      expect(error).toContain('Make it a relative link');
     },
   );
+
+  it.skipIf(windows)('a link out that the run does not need is left out, by name', async () => {
+    put('all.yml', 'mtu: 9000', join(root, '../common'));
+    link('/etc/hosts', 'docs/hosts');
+    link('../common', 'latest');
+    git('add', '.');
+    const copy = (reads: object = {}) => syncFolder(env, root, 'repo', [], false, { reads });
+    const flow = (impl: object, title = '') =>
+      ({ nodes: [{ title, impl }], annotations: [{ text: 'see docs/hosts' }] }) as never;
+    const left = ['docs/hosts', 'latest'];
+    // Words for people name it, and `latest` is a state of a package.
+    const packages = flow({ apt: { name: 'ntp', state: 'latest' } }, 'As in docs/hosts');
+    expect(await copy({ doc: packages })).toMatchObject({ ok: true, left });
+    expect(existsSync(join(HOST, '.afd/net/repo/docs'))).toBe(false);
+    // What the flow, the inventory of the run or ansible.cfg names is needed.
+    for (const impl of [
+      { copy: { src: 'docs/hosts' } },
+      { copy: { src: '{{ playbook_dir }}/../docs/' } },
+      { copy: { src: 'latest' } },
+      { shell: 'grep fw-01 docs/hosts' },
+      { 'ansible.builtin.debug': { msg: "{{ lookup('file', 'latest/all.yml') }}" } },
+      { x: "with_fileglob: ['docs/*']" },
+    ])
+      expect(await copy({ doc: flow(impl) }), JSON.stringify(impl)).toMatchObject({ ok: false });
+    expect(await copy({ inventory: 'latest/all.yml' })).toMatchObject({ ok: false });
+    put('ansible.cfg', '[defaults]\n# roles_path = latest\n');
+    expect(await copy()).toMatchObject({ ok: true, left });
+    put('ansible.cfg', '[defaults]\nroles_path = latest\n');
+    expect((await copy()).error).toContain('latest is a link to ');
+    // Read through another link: group_vars -> vendor, with a link out in it.
+    put('ansible.cfg', '');
+    link('../../common/all.yml', 'vendor/all.yml');
+    expect(await copy()).toMatchObject({ left: [...left, 'vendor/all.yml'] });
+    link('vendor', 'group_vars');
+    expect((await copy()).error).toContain('vendor/all.yml is a link to ');
+  });
 
   it('links that Git wrote as plain files on Windows are links there', async () => {
     put('shared/group_vars/all.yml', 'mtu: 9000');
