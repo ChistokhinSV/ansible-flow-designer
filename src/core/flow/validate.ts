@@ -489,7 +489,7 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, level, path } of model.nodes.values()) {
     const limit = node.settings?.max_fail_percentage;
-    checkLimitCounts(node, path, add);
+    checkLimitCounts(node, model.levels.get(level)?.nodes ?? [], path, add);
     if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
       continue;
     if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
@@ -507,7 +507,12 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
 }
 
 /** R4T1-2: a limit where nothing counts the failures, so it never stops anything. */
-function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+function checkLimitCounts(
+  node: FlowNode,
+  beside: readonly FlowNode[],
+  path: Path,
+  add: (f: Finding) => void,
+): void {
   const { settings } = node;
   if (settings?.max_fail_percentage === undefined) return;
   // A subflow with steps: setting-ignored says it.
@@ -515,13 +520,17 @@ function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void)
   // On a target of its own the step's result counts, for a playbook too.
   const playbook = node.impl?.kind === 'playbook' && !settings.inventory_target?.trim();
   if (node.type === 'task' && !playbook) return;
+  // R5T1-7: an earlier import gave every step of an any_errors_fatal play this limit.
+  const imported = (n: FlowNode) => n?.origin?.task && n.settings?.max_fail_percentage === 0;
+  if (node.type === 'approval' && settings.max_fail_percentage === 0 && beside.some(imported))
+    return;
   add({
     code: 'fail-limit-not-counted',
     severity: 'warning',
     message: `${label(node)} has max_fail_percentage ${settings.max_fail_percentage}, which ${
       playbook
         ? 'does nothing for a playbook: its failed and lost hosts stop there, and the others go on, however many fail. Set max_fail_percentage in the plays of the playbook, or import it as steps'
-        : `counts the hosts of a step only: on a ${node.type} it does nothing. Set it on ${node.type === 'subflow' ? 'the steps inside' : 'the step that can fail'}`
+        : `counts the hosts of a step only: on ${/^[ai]/.test(node.type) ? 'an' : 'a'} ${node.type} it does nothing. Set it on ${node.type === 'subflow' ? 'the steps inside' : 'the step that can fail'}`
     }`,
     path: [...path, 'settings', 'max_fail_percentage'],
     node: node.id,

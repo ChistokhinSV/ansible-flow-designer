@@ -122,6 +122,8 @@ ready to run:
 - hosts added with `add_host`: a later play on the same hosts as the first one runs in the flow only on
   the hosts it started with. The note names the play and the step; with an **Inventory target** and
   `target_mode: play` on its subflow the added hosts are in it;
+- `ansible_play_hosts_all` in a step: the hosts that come to the step, without those that failed or
+  ended earlier in the play. The note names the steps; roles and task files are not searched for it;
 - a role named twice, or needed by two roles: Ansible runs it once in a play, the flow each time;
 - a file loop (`with_fileglob`, `with_first_found`, `with_file`) or an `include_vars` folder whose path
   is not there, or is known only at run time. Paths that are found are written from the repository root;

@@ -714,7 +714,9 @@ class PlaybookImporter {
           ? []
           : own.filter((s) => this.rescued.has(s.node.id));
       for (const s of own) {
-        const set = { ...(uncounted.includes(s) ? rest : settings), ...s.node.settings };
+        // R5T1-7: no host fails at an approval, so it has no limit.
+        const free = uncounted.includes(s) || s.node.type === 'approval';
+        const set = { ...(free ? rest : settings), ...s.node.settings };
         if (Object.keys(set).length) s.node.settings = set;
       }
       const handled = own.some((s) => this.rescued.has(s.node.id));
@@ -730,6 +732,11 @@ class PlaybookImporter {
         }${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );
     }
+    const lists = own.filter((s, i) => i > 0 && READS_ALL_HOSTS.test(JSON.stringify(s.node)));
+    if (lists.length)
+      this.notes.push(
+        `${lists.map((s) => s.node.key).join(', ')}: ansible_play_hosts_all has the hosts that come to the step. In the playbook it also has those that failed or ended earlier in the play.`,
+      );
     if (play.batches)
       this.notes.push(
         `Play "${play.name}": serial with a list of batches (${play.batches}) has no place in a flow and was left out, so every step runs on all hosts at once. ${BATCHES}`,
@@ -1629,6 +1636,7 @@ const isDone = (n: FlowNode): boolean =>
       ? n.status === 'implemented'
       : n.type !== 'approval';
 
+const READS_ALL_HOSTS = /\bansible_play_hosts_all\b/;
 const BATCHES =
   'The playbook took one batch of hosts through all its steps before the next, and stopped when a batch failed. Here a step that fails no longer keeps the steps before it from the other hosts: run the flow on a few hosts first, then on the rest.';
 
