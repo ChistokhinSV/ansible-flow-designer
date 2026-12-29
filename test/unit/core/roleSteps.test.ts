@@ -472,6 +472,40 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(names(decide?.rescue)).toContain('[change] route always');
   });
 
+  it('max_fail_per_batch holds the failed hosts of a batch against that batch (R5T5-2)', () => {
+    const settings = { max_fail_percentage: 49, serial: 2, max_fail_per_batch: true };
+    const batch = "hostvars, 'afd_batch') | list | last";
+    const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
+    const whens = (doc: FlowDocument) =>
+      build(doc)
+        .plays.flatMap((p) => p.tasks)
+        .filter((t) => /max_fail|keep this batch|lost in it/.test(String(t.name)))
+        .map((t) => String(t.when));
+    // It stops there: a module step sees its batch, a role is judged behind it too (lost devices).
+    const [stops, ...none] = whens(limited(settings, {}, ends));
+    expect(stops).toContain('> 49 * (ansible_play_batch | length)');
+    expect(none).toEqual([]);
+    const inRole = whens(limited(settings, { impl: role }, ends));
+    expect(inRole.filter((w) => w.includes(batch))).toHaveLength(2);
+    expect(inRole.filter((w) => w.includes('> 49 * (afd_batch | length)'))).toHaveLength(1);
+    // `difference` loses the order, and then the last batch is any of them.
+    expect(inRole.join()).toContain("| reject('in', ansible_play_batch) | map('extract', hostvars");
+    // Handled: the batches behind one that is over it do no work, and all take the failure way.
+    const { play } = build(limited(settings));
+    expect(names(play('[change] change').tasks).slice(0, 3)).toEqual([
+      '[change] count the batch',
+      '[change] count the hosts it starts on',
+      '[change] keep this batch from the work after too many failures',
+    ]);
+    expect(isGenerated('[change] count the batch')).toBe(true);
+    const [decide] = play('[change] change: route').tasks;
+    expect(String(decide?.block?.[0]?.when)).toContain("groups['flow_change_held_back']");
+    // Without serial there is one batch: as without the setting.
+    const { serial: _s, ...one } = settings;
+    const { max_fail_per_batch: _m, ...plain } = one;
+    expect(build(limited(one)).plays).toEqual(build(limited(plain)).plays);
+  });
+
   it('a device lost inside a role counts, though it is in no group of the step (R4T1-2)', () => {
     const lost = "((groups['flow_change_started'] | default([])) | difference(ansible_play_hosts))";
     const { play, routes } = build(limited({ max_fail_percentage: 0 }, { impl: role }));

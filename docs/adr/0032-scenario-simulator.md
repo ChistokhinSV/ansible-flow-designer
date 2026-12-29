@@ -54,7 +54,7 @@ Product-owner decisions (2026-11-07):
   canvas and the run panel read both the same way. A scenario result says `engine: 'simulated'`
   or `engine: 'ansible'`.
 - **What it does not model** is listed in `needsAnsible`, and that verdict is a best effort:
-  - `serial-max-fail`: Ansible checks the limit per batch.
+  - `serial-max-fail`: the batches are known only when it runs (`serial` from a template).
   - `target-pattern`: regex (`~`), ranges or slices.
   - `start-pattern`: the hosts to run on include a pattern.
   - `jinja-text`: a title, intent or output default that a stub run renders.

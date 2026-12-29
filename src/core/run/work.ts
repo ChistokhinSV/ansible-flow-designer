@@ -260,8 +260,7 @@ export const isGenerated = (task: string): boolean =>
  * R5T5-1: those that put a host in a group before the step's work: it is not through the step by
  * them, also where they were skipped. A host cut off in the work would else read as never touched.
  */
-const STARTS =
-  /^\[[^\]]*\] (keep this batch from the work |count the hosts it starts on$|target is here$)/;
+const STARTS = /^\[[^\]]*\] (keep this batch |count the hosts it |target is here)/;
 /** A group_by of the generator that sends a host on, past the step's work. */
 export const endsStep = (task: string): boolean => isGenerated(task) && !STARTS.test(task);
 

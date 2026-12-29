@@ -259,6 +259,26 @@ describe('mappings', () => {
     );
   });
 
+  it('a share of failed hosts is of each batch, as Ansible counts it (R5T5-2)', async () => {
+    const book = (keywords: string) =>
+      load(
+        memory({
+          'p.yml': `- name: P\n  hosts: all\n  gather_facts: no\n${keywords}  tasks:\n    - ping:\n`,
+        }),
+        'p.yml',
+      );
+    const r = await book('  serial: 2\n  max_fail_percentage: 49\n');
+    expect(node(check(r).doc, 'ping').settings).toEqual({
+      serial: 2,
+      max_fail_percentage: 49,
+      max_fail_per_batch: true,
+    });
+    expect(r.notes.join()).toContain('max_fail_percentage is a share of each batch');
+    const plain = await book('  max_fail_percentage: 49\n');
+    expect(node(check(plain).doc, 'ping').settings).toEqual({ max_fail_percentage: 49 });
+    expect(plain.notes.join()).not.toContain('share of each batch');
+  });
+
   it('a pause in an any_errors_fatal play gets no limit, so no Problem (R5T1-7)', async () => {
     const { doc } = await load(
       memory({

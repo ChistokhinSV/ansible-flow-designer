@@ -83,6 +83,13 @@ export const EXECUTION_SETTINGS: readonly SettingField[] = [
     help: 'When more hosts fail, all of the step take failed_hosts; the run stops where that leads to no step',
   },
   {
+    key: 'max_fail_per_batch',
+    group: 'Targeting',
+    label: 'Max fail per batch',
+    kind: 'bool',
+    help: 'With Serial: of each batch, as in a playbook',
+  },
+  {
     key: 'become',
     group: 'Privilege',
     label: 'Become',

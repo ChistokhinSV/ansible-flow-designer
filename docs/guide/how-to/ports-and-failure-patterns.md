@@ -288,6 +288,11 @@ all. Past it, what comes next depends on the step's wires, or those of a subflow
   not yet started do not do the work and take the same way.
 - It leads to no step: the run stops there for every host.
 
+The limit is a share of all hosts of the step. With `serial`, the failed hosts are counted after each
+batch. **Max fail per batch** (`max_fail_per_batch`) makes it a share of each batch, counted for that
+batch alone, as in a playbook: with two hosts at a time and a limit of 49, one failed host stops the
+batches behind it.
+
 A device that is lost counts as a failed one, in a module step and inside a role or a task file. A
 playbook step counts nothing (set the limit in the playbook's own plays), nor does a subflow (set it
 on the steps inside): Problems names a limit there (`fail-limit-not-counted`).

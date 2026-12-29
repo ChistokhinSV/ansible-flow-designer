@@ -146,7 +146,13 @@ export type PlanStep =
        * max_fail_percentage: the limit, against the hosts this step fails (AFD-144). `handled`: past
        * it every host takes the step's failure route; without it the run stops there.
        */
-      maxFail?: { limit: number; handled?: true };
+      maxFail?: {
+        limit: number;
+        handled?: true;
+        /** The batches of the play; `perBatch`: the limit is a share of each (R5T5-2). */
+        serial?: string | number;
+        perBatch?: true;
+      };
       /** R2T7-2: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
       playbook?: true;
       once?: RunOnce;

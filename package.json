@@ -1984,6 +1984,10 @@
                             "type": "number",
                             "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
                           },
+                          "max_fail_per_batch": {
+                            "type": "boolean",
+                            "description": "With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it."
+                          },
                           "serial": {
                             "type": [
                               "string",
@@ -2704,6 +2708,13 @@
                               "null"
                             ],
                             "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
+                          },
+                          "max_fail_per_batch": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it."
                           },
                           "serial": {
                             "type": [

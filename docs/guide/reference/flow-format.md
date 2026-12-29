@@ -80,6 +80,7 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 How the node runs (play keywords).
 
 - `max_fail_percentage` (number): Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step.
+- `max_fail_per_batch` (boolean): With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it.
 - `serial` (string | integer): Batch size or percentage for rolling execution.
 - `rolling` (string | integer): Subflows: hosts per batch (a number, or a percentage like 25%) through every step inside, one batch after another. The steps run in one play with this serial; a step that needs plays of its own (a subflow, approval, parallel, join, playbook binding, inventory_target, or its own serial or max_fail_percentage) stops it (rolling-unsupported).
 - `timeout` (string): Limit for one try, e.g. 300, 30s or 5m; a try that runs over ends the step, and its hosts leave through the timeout port. On a step it may be given at run time as a Jinja template of whole seconds, e.g. "{{ drain_limit }}" reading a node input; an approval's timeout is always a duration.

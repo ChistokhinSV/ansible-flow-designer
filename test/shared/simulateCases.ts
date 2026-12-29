@@ -88,6 +88,13 @@ function withEmptyTargets(doc: FlowDocument): FlowDocument {
   return copy;
 }
 
+function withSettings(doc: FlowDocument, key: string, settings: object): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.key === key) node.settings = { ...node.settings, ...settings };
+  return copy;
+}
+
 /** A copy whose subflows of steps have hosts of their own that go their own way (R4T5-2). */
 function withOwnWays(
   doc: FlowDocument,
@@ -146,6 +153,42 @@ export function simulateCases(fuzz = 60): Case[] {
     inputs: { devices: FIVE },
     force: { gate: { failed: ['h01', 'h02', 'h03'] } },
   });
+  // R5T5-2: with serial: the batches behind too many failures, of all hosts or of one batch.
+  for (const max_fail_per_batch of [false, true])
+    for (const serial of [2, '40%', 1]) {
+      const at = `serial ${serial}${max_fail_per_batch ? ', per batch' : ''}`;
+      const settings = { serial, max_fail_percentage: 49, max_fail_per_batch };
+      for (const failed of [['h02'], ['h01', 'h02'], ['h05'], ['h02', 'h03', 'h04']])
+        add(
+          `levels: ${at}, a limit that stops, ${failed.join(' ')}`,
+          withSettings(levels, 'gate', settings),
+          {
+            inputs: { devices: FIVE },
+            force: { gate: { failed } },
+          },
+        );
+      for (const [port, failed] of [
+        ['failed', ['h02']],
+        ['failed', ['h05']],
+        ['unreachable', ['h01', 'h03', 'h05']],
+      ] as const)
+        add(
+          `ports: ${at}, a limit that is handled, ${port} ${failed.join(' ')}`,
+          withSettings(load(PORTS), 'probe', settings),
+          {
+            inputs: { devices: FIVE },
+            force: { probe: { [port]: [...failed], unchanged: ['h04'] } },
+          },
+        );
+    }
+  add(
+    'levels: serial 2, per batch, hosts named in another order',
+    withSettings(levels, 'gate', { serial: 2, max_fail_percentage: 49, max_fail_per_batch: true }),
+    {
+      inputs: { devices: ['h05', 'h03', 'h01', 'h04', 'h02'] },
+      force: { gate: { failed: ['h03'] } },
+    },
+  );
   add('levels: rolled stage', load(LEVELS, rolled('stage', 2)), {
     inputs: { devices: FIVE },
     force: { 'stage/prepare': { failed: ['h02'] }, 'stage/connect': { failed: ['h04'] } },

@@ -64,6 +64,8 @@ export interface ImplBinding {
 
 export interface NodeSettings {
   max_fail_percentage?: number;
+  /** R5T5-2: with serial, that share is of each batch, as in a playbook; else of all the hosts. */
+  max_fail_per_batch?: boolean;
   serial?: string | number;
   /**
    * Subflows (AFD-55): hosts per batch through every step inside, one batch after another (a

@@ -709,6 +709,9 @@ class PlaybookImporter {
       // R3T5-1: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
       // Ansible does not count a failure that a rescue takes, so only the failed hosts roll back.
       const { max_fail_percentage: limit, ...rest } = settings;
+      // R5T5-2: Ansible holds the failed hosts of a batch against that batch, not against all.
+      const batch =
+        play.serial !== undefined && limit && limit < 100 ? { max_fail_per_batch: true } : {};
       const uncounted =
         limit === undefined || play.anyErrorsFatal
           ? []
@@ -716,7 +719,7 @@ class PlaybookImporter {
       for (const s of own) {
         // R5T1-7: no host fails at an approval, so it has no limit.
         const free = uncounted.includes(s) || s.node.type === 'approval';
-        const set = { ...(free ? rest : settings), ...s.node.settings };
+        const set = { ...(free ? rest : { ...settings, ...batch }), ...s.node.settings };
         if (Object.keys(set).length) s.node.settings = set;
       }
       const handled = own.some((s) => this.rescued.has(s.node.id));
@@ -728,6 +731,10 @@ class PlaybookImporter {
         }${
           uncounted.length
             ? ' The steps of a block with a rescue got no max_fail_percentage: Ansible does not count a failure that is rescued, and only the failed hosts take the rescue.'
+            : ''
+        }${
+          batch.max_fail_per_batch && uncounted.length < own.length
+            ? ' As in the playbook, max_fail_percentage is a share of each batch (max_fail_per_batch); the failures of each step count for themselves.'
             : ''
         }${play.serial !== undefined ? ` ${BATCHES}` : ''}`,
       );

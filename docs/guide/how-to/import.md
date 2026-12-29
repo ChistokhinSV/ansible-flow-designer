@@ -109,7 +109,9 @@ ready to run:
   block: Ansible does not count a failure that a rescue takes, so only the failed hosts roll back;
 - play `serial`, `any_errors_fatal` and `max_fail_percentage`: they apply to each step. The playbook
   takes a batch of hosts through all steps before the next and stops when a batch fails; in the flow
-  a step that fails no longer keeps the steps before it from the other hosts. A `serial` with
+  a step that fails no longer keeps the steps before it from the other hosts. With `serial`,
+  `max_fail_percentage` is a share of each batch, as in the playbook (`max_fail_per_batch`), counted at
+  each step for itself. A `serial` with
   several batches (`[1, "100%"]`) is left out. A lost device counts for the limit of a step; in a
   playbook it does for `any_errors_fatal` and not for `max_fail_percentage`. Run the flow on a few hosts first, then on the rest;
 - `become`, `any_errors_fatal`, `max_fail_percentage` or `gather_facts` given by a template: left out;
