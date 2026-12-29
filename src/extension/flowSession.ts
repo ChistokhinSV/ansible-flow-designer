@@ -199,6 +199,14 @@ export class FlowSession implements vscode.Disposable {
    */
   private ownText?: string;
   private outsideEdit = false;
+  /**
+   * R4T7-11: the text as last opened, saved or read again from disk. Going back to it (Revert File)
+   * drops the person's own unsaved edits: nothing outside. After a revert that brings what somebody
+   * wrote on disk meanwhile, `reloadedFrom` is what that is compared with, not the unsaved flow.
+   */
+  private savedText?: string;
+  private reloadedFrom?: string;
+  private shownText?: string;
   /** AFD-449: Code mode asked for the environment's facts once; a later sync reads them again. */
   private codeAsked = false;
   /** AFD-451: the workspace state last posted, and whether this flow had files edited by hand. */
@@ -256,6 +264,7 @@ export class FlowSession implements vscode.Disposable {
     readonly document: vscode.TextDocument,
     private readonly deps: SessionDeps,
   ) {
+    if (!document.isDirty) this.savedText = document.getText();
     const broadcast = (m: HostMessage) => this.broadcast(m);
     const snapshot = () => this.snapshot();
     this.lens = new LensController(document.uri, deps, broadcast, snapshot, () => this.outsideBase);
@@ -555,16 +564,22 @@ export class FlowSession implements vscode.Disposable {
     const text = this.document.getText();
     const late = this.reopening || (this.reload !== undefined && this.reload === text);
     if (this.reload === text) this.reload = undefined;
+    const from = this.reloadedFrom;
     if (this.outsideEdit && this.shownDoc && this.panels.size > 0 && !late)
       this.marks = addMarks(
         this.marks,
-        outsideChanges(this.shownDoc, doc),
+        outsideChanges(
+          (from !== undefined && from !== this.shownText && parseFlow(from).doc) || this.shownDoc,
+          doc,
+        ),
         doc,
         new Date().toISOString(),
       );
     else this.marks = keepMarks(this.marks, doc);
     this.outsideEdit = false;
+    this.reloadedFrom = undefined;
     this.shownDoc = doc;
+    this.shownText = text;
     if (!before && this.marks && was)
       this.outsideBase = { doc: was, at: this.marks.since, closed: false };
     if (!this.marks) this.outsideBase = undefined;
@@ -589,7 +604,9 @@ export class FlowSession implements vscode.Disposable {
     // typing in this file's text editor; anything else (the disk, an agent, another extension) is
     // an outside edit, marked on the canvas.
     const text = this.document.getText();
+    const clean = !this.document.isDirty;
     const own =
+      (clean && this.savedText === text) ||
       this.pendingParse?.text === text ||
       this.ownText === text ||
       // A whole-text edit takes the document's line ends.
@@ -597,7 +614,13 @@ export class FlowSession implements vscode.Disposable {
         this.ownText.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n')) ||
       reason !== undefined ||
       vscode.window.activeTextEditor?.document === this.document;
-    if (!own) this.outsideEdit = true;
+    if (!own) {
+      this.outsideEdit = true;
+      if (clean) {
+        this.reloadedFrom ??= this.savedText;
+        this.savedText = text;
+      }
+    }
     this.ownText = undefined;
     clearTimeout(this.changeTimer);
     // AFD-239: an undo or a redo says what it did: the flow before it, against the flow after.
@@ -787,6 +810,11 @@ export class FlowSession implements vscode.Disposable {
     this.edited = handEdits.length > 0;
     for (const p of panels)
       if (this.readyPanels.has(p)) this.post(p, { type: 'repoState', state, handEdits });
+  }
+
+  /** The document was saved: Revert File goes back to this. */
+  saved(): void {
+    this.savedText = this.document.getText();
   }
 
   /** AFD-92: the save's own edits (the version bump, a tested step dropping back) are not outside. */
@@ -1920,6 +1948,10 @@ export class FlowSession implements vscode.Disposable {
     });
   }
 
+  private async viewOf(w: WaitingMerge): Promise<MergeView> {
+    return (await mergeParts()).mergeView(w, this.document.getText());
+  }
+
   /** The merge the note shows, if it still waits: git can have ended it, or merged again, since. */
   private async sameMerge(): Promise<WaitingMerge | undefined> {
     const shown = this.merge;
@@ -1943,16 +1975,13 @@ export class FlowSession implements vscode.Disposable {
     const name = side === 'ours' ? 'Mine' : 'Theirs';
     const no = (why: string) =>
       void vscode.window.showErrorMessage(`${name} is not taken, the flow stays as it is: ${why}`);
+    const { withChoice } = await mergeParts();
     for (;;) {
       const text = this.document.getText();
       const next = withChoice(w.state, id, side, text);
       if ('refused' in next) return no(next.refused);
       if (next.edits.length) {
         const take = `Take ${name}`;
-  private async viewOf(w: WaitingMerge): Promise<MergeView> {
-    return (await mergeParts()).mergeView(w, this.document.getText());
-  }
-
         const more = next.edits.length - 12;
         const answer = await vscode.window.showWarningMessage(
           `${name} replaces something you changed by hand during this merge`,
@@ -1976,7 +2005,6 @@ export class FlowSession implements vscode.Disposable {
             e.newText,
           );
         if (!(await vscode.workspace.applyEdit(edit))) return no('VS Code did not apply the edit');
-    const { withChoice } = await mergeParts();
       }
       keepChoice(w, id, side);
       this.broadcast({ type: 'mergeConflicts', merge: await this.viewOf(w) });
@@ -1998,6 +2026,7 @@ export class FlowSession implements vscode.Disposable {
     };
     if (!parseFlow(this.document.getText()).doc)
       return stay('the flow does not read as it is now. Correct its YAML first');
+    const { missingComments, notAsChosen } = await mergeParts();
     // The same as at a choice, for a note drawn before the file said something else.
     const other = notAsChosen(w.state, this.document.getText());
     if (other.length)
@@ -2027,7 +2056,6 @@ export class FlowSession implements vscode.Disposable {
       await finish(w);
     } catch (e) {
       return stay(`git add failed: ${(e as Error).message}`);
-    const { missingComments, notAsChosen } = await mergeParts();
     }
     this.merge = undefined;
     this.broadcast({ type: 'mergeConflicts', merge: null });

@@ -64,6 +64,7 @@ export function registerDocuments(host: Host): vscode.Disposable[] {
       void saveFollowed(doc.uri);
       // AFD-92: saved in the designer, this is what it shows (save edits included).
       const session = sessions.get(doc.uri.toString());
+      session?.saved();
       if (session?.hasPanels) void session.rememberShown();
       if (vscode.workspace.getConfiguration('afd', doc.uri).get<boolean>('codegen.onSave', true)) {
         // AFD-164: a failure here was an unhandled rejection: no message, generated/ maybe half

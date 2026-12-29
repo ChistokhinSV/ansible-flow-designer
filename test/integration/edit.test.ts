@@ -222,6 +222,48 @@ describe('AFD-85: edits made outside the designer', () => {
       writeFileSync(EDGE.fsPath, original);
     }
   });
+
+  it("Revert File drops the person's own edits: nothing changed outside (R4T7-11)", async () => {
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    const original = readFileSync(EDGE.fsPath, 'utf8');
+    const api = await testApi();
+    await api.forgetShown();
+    const rename = async (doc: vscode.TextDocument, key: string, title: string) => {
+      const node = (parse(doc.getText()) as FlowDocument).nodes.find((n) => n.key === key);
+      assert.ok(node);
+      const outcome = await api.run(EDGE, {
+        kind: 'updateNode',
+        id: node.id,
+        patch: { title },
+      });
+      assert.ok(outcome.ok, outcome.error);
+      return node;
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    try {
+      const doc = await openDesigner(EDGE);
+      const own = await rename(doc, 'validate', 'Validate by hand');
+      await settle();
+      await vscode.commands.executeCommand('workbench.action.files.revert');
+      await settle();
+      assert.equal(doc.getText(), original);
+      assert.equal(api.outsideMarks(EDGE), undefined);
+      // An agent wrote the file while the flow had edits: only what the agent did is marked.
+      await rename(doc, 'validate', 'Validate by hand');
+      await settle();
+      const node = (parse(original) as FlowDocument).nodes.find((n) => n.key === 'precheck');
+      writeFileSync(EDGE.fsPath, original.replace(`title: ${node?.title}`, 'title: From an agent'));
+      await settle();
+      await vscode.commands.executeCommand('workbench.action.files.revert');
+      for (let i = 0; i < 50 && !api.outsideMarks(EDGE); i++)
+        await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(api.outsideMarks(EDGE)?.nodes, [node?.id]);
+      assert.notEqual(own.id, node?.id);
+    } finally {
+      await closeAll();
+      writeFileSync(EDGE.fsPath, original);
+    }
+  });
 });
 
 describe('AFD-92: edits made while the flow was closed', () => {
