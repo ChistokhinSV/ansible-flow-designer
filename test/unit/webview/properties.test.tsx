@@ -756,7 +756,7 @@ describe('Details: Execution explains itself (AFD-103)', () => {
       'Timing: timeout, retries, until, delay',
     );
     expect(fold('Targeting').querySelector('summary')?.textContent).toBe(
-      'Targeting: serial, max fail percentage, inventory target, target may be empty, delegate to, run once',
+      'Targeting: serial, max fail percentage, max fail per batch, inventory target, target may be empty, delegate to, run once',
     );
     expect([fold('Timing').open, fold('Targeting').open]).toEqual([true, false]);
     const keywords = document.querySelector('[data-keywords] > details') as HTMLDetailsElement;
