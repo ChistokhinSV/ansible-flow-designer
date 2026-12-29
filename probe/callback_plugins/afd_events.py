@@ -984,7 +984,7 @@ class CallbackModule(CallbackBase):
         self._said: set[object] = set()
         self._joined: dict[bool, dict[str, str]] = {True: {}, False: {}}
         self._items: dict[tuple[str, object], list[tuple[dict[str, object], dict[str, bool]]]] = {}
-        # R4T7-6: the same, with what failed. On core 2.21 a loop's result has no results.
+        # R4T7-6: the same, with what failed: core 2.21 does not say that in the loop's results.
         self._loops: dict[tuple[str, object], list[Mapping]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
         # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
@@ -1602,7 +1602,7 @@ class CallbackModule(CallbackBase):
             items = None
         else:
             items = self._loops.pop(self._key(result), None)
-            if isinstance(data.get("results"), list):
+            if not items and isinstance(data.get("results"), list):
                 items = data["results"]
         # AFD-401: a variable set while the run goes (set_fact, include_vars) under a
         # secret-looking name, or vaulted, is masked from here on.

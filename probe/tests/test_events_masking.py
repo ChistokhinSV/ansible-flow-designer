@@ -484,12 +484,13 @@ def test_a_loop_says_which_item_failed_and_why(run):
     hidden = item("fw-03", "Fict-Loop-88Qz", _ansible_no_log=True)
     assert said(hidden, fine) == "1 of 2 items failed"
     assert said(down, hidden) == "fw-02: peer fw-02 is down (2 of 2 items failed)"
-    # Core 2.21 says the items one by one and leaves them out of the loop's own result.
+    # Core 2.21 says one by one which items failed, not in the loop's own results.
     task = _Task("[peers] check")
     cb.v2_runner_item_on_ok(_Result(host, task, fine))
     cb.v2_runner_item_on_failed(_Result(host, task, down))
     cb.v2_runner_item_on_skipped(_Result(host, task, {"skipped": True}))
-    whole = _Result(host, task, {"msg": "One or more items failed", "failed": True})
+    silent = [{k: v for k, v in i.items() if k != "failed"} for i in (fine, down, fine)]
+    whole = _Result(host, task, {"msg": "One or more items failed", "results": silent})
     cb.v2_runner_on_failed(whole)
     assert _lines(out)[-1]["msg"] == "fw-02: peer fw-02 is down (1 of 3 items failed)"
     cb.v2_runner_on_failed(whole)

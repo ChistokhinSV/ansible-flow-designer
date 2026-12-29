@@ -544,10 +544,7 @@ class StrategyModule(LinearStrategy):
                     item["hard"] = True
                 # R4T7-6: of a loop, the event says which item failed and why.
                 failed = hf.get("afd_failed_result")
-                looped = isinstance(failed, dict) and (
-                    isinstance(failed.get("results"), list)
-                    or failed.get("msg") == "One or more items failed"  # core 2.21
-                )
+                looped = isinstance(failed, dict) and isinstance(failed.get("results"), list)
                 if not item["task"] or not item["msg"] or looped:
                     if seen is None:
                         seen = _last_failures(events, offset)
