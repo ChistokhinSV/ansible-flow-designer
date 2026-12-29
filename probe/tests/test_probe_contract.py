@@ -148,6 +148,20 @@ def test_inventory_reads_a_devices_list_name_by_name(probe):
     assert ask(["core 01"])["hosts"] == ["sw-core-01", "sw-core-02"]
 
 
+def test_inventory_has_a_group_without_hosts(probe):
+    """R4T2-1: such a group is no unknown name, nor is a pattern of such groups."""
+    inv = "probe/tests/fixtures/blank/inventory.yml"
+    targets = ["core 01", "spare", "parent", "spa*", "core:!core", "ghost", "x*"]
+    result = probe.call("inventory", inventory=inv, targets=targets, names=True)["result"]
+    assert result["hosts"] == ["core 01"]
+    assert result["empty"] == ["spare", "parent", "spa*"]
+    # Between commas Ansible does not cut a name at its colons.
+    assert result["unknown"] == ["core:!core", "ghost", "x*"]
+    for alone, there in (("core:!core", True), ("core:&spare", True), ("core:&ghost", False)):
+        got = probe.call("inventory", inventory=inv, targets=[alone])["result"]
+        assert (got["empty"], got["unknown"]) == (([alone], []) if there else ([], [alone]))
+
+
 def test_inventory_detects_production_and_vault(probe):
     inv = "probe/tests/fixtures/prod/inventory.ini"
     result = probe.call("inventory", inventory=inv, targets=["core-prd-01", "lab-sw-01"])["result"]

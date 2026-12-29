@@ -117,6 +117,18 @@ function emptyValue(type: string | undefined): unknown {
   return type === 'list' ? [] : type === 'dict' ? {} : undefined;
 }
 
+/** A map's text: JSON as it is, else YAML, which `{h1: a}` is too. A template is no map. */
+function dictOf(t: string): unknown {
+  if (t.startsWith('{')) {
+    try {
+      return parseExact(t);
+    } catch {
+      if (/^\{[{%#]/.test(t)) return undefined;
+    }
+  }
+  return parseAnsibleExact(t, exactNumber);
+}
+
 /**
  * What a field's text means for its type (AFD-82: round 1, W10). A host list or a list takes
  * comma-separated items or a JSON list; a dict takes JSON or YAML. Text that does not read as the
@@ -181,7 +193,7 @@ export function parseInput(
     case 'dict': {
       if (!t) return { value: {} };
       try {
-        const v = t.startsWith('{') ? parseExact(t) : parseAnsibleExact(t, exactNumber);
+        const v = dictOf(t);
         return v && typeof v === 'object' && !Array.isArray(v)
           ? { value: v }
           : { error: 'key: value pairs, as YAML or JSON' };

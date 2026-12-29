@@ -31,8 +31,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'setting-ignored': {
     meaning:
-      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (an error where the step would run otherwise than written, unseen, such as delegate_to, run_once or when; a warning for the others), or a name settings does not have.',
-    fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it.',
+      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (an error where the step would run otherwise than written, unseen, such as delegate_to, run_once or when; a warning for the others), a name settings does not have, or on a subflow a setting only a step has (serial, max_fail_percentage, timeout, retries, delay, until): the steps inside run without it.',
+    fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it. Set a limit on the steps inside the subflow; for batches use rolling instead of serial.',
   },
   'keyword-ignored': {
     meaning:

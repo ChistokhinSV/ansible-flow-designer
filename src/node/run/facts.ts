@@ -22,6 +22,8 @@ interface InventoryFacts {
   count: number;
   hosts: string[];
   unknown: string[];
+  /** The targets that are groups of the inventory with no host in them. */
+  empty?: string[];
   /** Inventory files Ansible could not read to their end: the run would not start. */
   unread?: { file: string; reason: string; folder?: boolean }[];
   /** Devices of the list whose name Ansible reads as an exclusion or an intersection. */
@@ -95,7 +97,10 @@ export async function launchFacts(
       error: `The inventory has a device named ${misread}, and Ansible reads the ${misread[0]} before a name as a rule about other devices: rename the device to run on it`,
     };
   if (found.count === 0)
-    return { ok: false, error: `None of the targets (${targets.join(', ')}) is in the inventory` };
+    return {
+      ok: false,
+      error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
+    };
   const uses = await targetFacts(doc, inputs, (pattern) =>
     probe.client.call<InventoryFacts>(
       'inventory',

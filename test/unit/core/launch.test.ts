@@ -114,6 +114,10 @@ describe('parseInput', () => {
       value: { vlan: 10, name: 'users' },
     });
     expect(parseInput('dict', '{"a": 1}')).toEqual({ value: { a: 1 } });
+    // R4T2-6: YAML's own short form of a map.
+    expect(parseInput('dict', '{h1: a, n: 2}')).toEqual({ value: { h1: 'a', n: 2 } });
+    for (const no of ['{h1: a', '{{ given }}', '{% if x %}', '[a]'])
+      expect(parseInput('dict', no)).toHaveProperty('error');
     expect(parseInput('dict', '- not a dict')).toHaveProperty('error');
     expect(parseInput('integer', '12')).toEqual({ value: 12 });
     expect(parseInput('integer', '1.5')).toEqual({ error: 'a whole number' });
