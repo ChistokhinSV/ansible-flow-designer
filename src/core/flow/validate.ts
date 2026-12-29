@@ -967,7 +967,7 @@ const CONTRACT_FIELDS: readonly string[] = [
   'secret',
 ];
 
-/** The settings only a step's own play or task reads. `serial` is not said: see rolling.ts. */
+/** The settings only a step's own play or task reads. */
 const OF_STEPS = /^(max_fail_percentage|timeout|retries|delay|until)$/;
 
 /** AFD-517: fields of settings nothing reads. A keyword in the wrong place is an error. */
@@ -976,6 +976,15 @@ function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): v
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
   for (const key of Object.keys(settings)) {
     // R4T2-4: a subflow is no step of its own: a limit written on it held nothing back, unsaid.
+    if (key === 'serial' && settings.rolling === undefined && node.subflow?.nodes?.length)
+      add({
+        code: 'setting-ignored',
+        severity: 'warning',
+        message: `${label(node)}: settings.serial does nothing on a subflow, so all hosts go through it together. Use Rolling batch (settings.rolling)`,
+        path: [...path, 'settings', key],
+        node: node.id,
+        subject: key,
+      });
     if (OF_STEPS.test(key) && node.subflow?.nodes?.length)
       add({
         code: 'setting-ignored',

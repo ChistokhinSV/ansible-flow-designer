@@ -207,7 +207,7 @@ nodes:
   status: specified
   intent: Install the image, wait until the device answers on the target version.
   settings:
-    serial: 1
+    rolling: 1
   subflow:
     nodes:
     - id: 01M67T3CFKMVBF5BVBNRBM9FA8

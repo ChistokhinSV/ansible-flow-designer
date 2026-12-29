@@ -72,6 +72,9 @@ describe('fields of settings nothing reads', () => {
       expect(found[0]?.[2]).toMatch(/does nothing on a subflow\. Set it on the steps inside/);
       expect(/take rolling out/.test(found[0]?.[2] as string)).toBe('rolling' in settings);
     }
+    const batches = strayIn('subflow', { serial: 1 });
+    expect(batches.map((f) => f.slice(0, 2))).toEqual([['warning', 'serial']]);
+    expect(batches[0]?.[2]).toMatch(/all hosts go through it together\. Use Rolling batch/);
     expect(strayIn('subflow', { rolling: 1, become: true, tags: ['x'] })).toEqual([]);
     expect(strayIn('task', { max_fail_percentage: 0, serial: 1 })).toEqual([]);
   });

@@ -118,7 +118,7 @@ Every step must fit in one play: tasks (bound to a module or a role, or not boun
 and end nodes. A nested subflow, an approval, a parallel or join, a playbook binding, an
 `inventory_target`, or a step's own `serial` or `max_fail_percentage` needs plays of its own: the
 validator reports `rolling-unsupported` on that step, and the code runs the steps play by play.
-`serial` on the subflow node itself batches nothing inside; use **Rolling batch**. Nor do
+`serial` on the subflow node itself batches nothing inside, so all hosts go through it together; use **Rolling batch**. Nor do
 `max_fail_percentage`, `timeout` or `retries` written on it hold for the steps inside: Problems says so
 (`setting-ignored`). A rolling subflow goes on with its next batch after a failure.
 
