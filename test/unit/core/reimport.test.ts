@@ -256,6 +256,55 @@ describe('what a re-import does not merge (CR-D22)', () => {
     expect(await said(from, to)).toContainEqual(expect.stringMatching(line));
   });
 
+  it('R6T1-3: names a play variable of two plays, and a role the source no longer has', async () => {
+    const plays = (second: string, roles = '[ntp, wipe]') => `- hosts: edge
+  gather_facts: false
+  vars: {image: v1, db_password: old}
+  tasks:
+    - name: Copy
+      ansible.builtin.debug: {msg: "{{ image }} {{ db_password }}"}
+- hosts: edge
+  gather_facts: false
+  vars: {image: ${second}, db_password: ${second}-key}
+  tasks:
+    - name: Copy again
+      ansible.builtin.debug: {msg: "{{ image }} {{ db_password }}"}
+    - name: And again
+      ansible.builtin.debug: {msg: "{{ image }}"}
+- name: Clean
+  hosts: edge
+  gather_facts: false
+  roles: ${roles}
+`;
+    const now = await book(plays('v5'));
+    expect(planReimport(now, await book(plays('v5'))).unmerged).toEqual([]);
+    const changed = planReimport(now, await book(plays('v6'))).unmerged;
+    expect(changed).toContain(
+      'Input image of "Copy again", "And again": v6 in the source, v5 here',
+    );
+    expect(changed.join()).not.toMatch(/v[56]-key/);
+    const fewer = planReimport(now, await book(plays('v5', '[ntp]'))).unmerged;
+    expect(fewer).toContain('"wipe" is not in the source');
+    // A step renamed here is read by its new key: no difference.
+    const reads = `- hosts: edge
+  gather_facts: false
+  tasks:
+    - name: Ask
+      ansible.builtin.command: id
+      register: who
+    - name: Tell
+      ansible.builtin.debug: {msg: "{{ who.stdout }}"}
+`;
+    const asked = flowText(await book(reads));
+    const renamed = run(asked, {
+      kind: 'updateNode',
+      id: step(asked, 'Ask').id,
+      patch: { key: 'asked' },
+    });
+    expect(step(renamed, 'Tell').inputs?.who_stdout?.from ?? renamed).toContain('asked');
+    expect(planReimport(doc(renamed), await book(reads)).unmerged).toEqual([]);
+  });
+
   it('leaves out steps of the designer and those the merge adds or flags', async () => {
     const mine = flowText(await book(FULL));
     const push = step(mine, 'Push');
