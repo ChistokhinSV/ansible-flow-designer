@@ -42,6 +42,8 @@ same step. Then, field by field:
   a wire, a note.
 - Both sides changed different parts of one step: both are kept (a timeout here, retries there;
   a step's settings, inputs and binding parameters are merged a few levels deep).
+- One side grouped steps into a subflow, or dissolved one, while the other wired them: the wires
+  leave and enter the subflow by its ports, and a step added between grouped steps goes inside.
 - Positions never conflict: yours win.
 - The flow's version moves past both when both moved it.
 - The file keeps the comments and formatting of both sides. Where both changed the same comment,
@@ -56,6 +58,8 @@ A conflict is a place both sides changed differently:
 - the same field of the same step (both retitled it),
 - a step removed on one side and changed or wired on the other,
 - two wires from one output port,
+- a new subflow one side made and a wire of the other side to a step inside it that is not its first
+  (hosts enter a subflow at one step): keep the subflow or the wire,
 - a copy of a shared subflow that each side updated to another version, or that one side updated and
   the other edited or unlinked: one conflict for the whole copy,
 - a different flow format on each side (upgrade both first).
@@ -72,8 +76,9 @@ merge** saves the flow and marks the file as merged (`git add`); commit to finis
 stops and says so when the flow does not have a side you chose, for example after an undo.
 
 The three versions wait in the repository's git folder (`.git/afd-merge/`), never in the work
-tree. A merged flow that breaks a rule neither side broke is also left for you, with the rule
-named in the note.
+tree. A merged flow that breaks a rule neither side broke, or has no place for a wire of one side, is
+also left for you, with what is wrong named in the note. **Finish merge** asks first while it is
+still so.
 
 A file that is not a flow the designer can read (broken YAML on either side) is merged as text, as
 git would.
