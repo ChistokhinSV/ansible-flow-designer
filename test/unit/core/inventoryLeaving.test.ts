@@ -188,3 +188,158 @@ describe('a host moved or taken out of one group', () => {
     );
   });
 });
+
+describe('a group moved', () => {
+  it('R6T1-5: keeps the address a host has in a run when the reading order changes', () => {
+    const two = yaml(`all:
+  children:
+    site_a:
+      hosts:
+        fw-01:
+          ansible_host: 192.0.2.10
+    dmz:
+      hosts:
+        fw-01:
+          ansible_host: 192.0.2.99
+`);
+    const now = edit([two], { op: 'move_group', group: 'site_a', to: 'dmz' });
+    expect([...(groupTree(now).get('site_a')?.parents ?? [])]).toEqual(['dmz']);
+    expect(vars([two], 'fw-01')).toEqual({ ansible_host: '192.0.2.99' });
+    expect(vars(now, 'fw-01')).toEqual({ ansible_host: '192.0.2.99' });
+  });
+
+  it('R6T1-6: not into itself, by the links of all the files', () => {
+    const files = [
+      yaml('all:\n  children:\n    firewalls:\n      children:\n        site_a:\n', '10-a.yml'),
+      ini('[switches]\nsw-edge-01\n\n[site_a]\nap-7\n\n[switches:children]\nfirewalls\n', '20-b'),
+    ];
+    expect(refused(files, { op: 'move_group', group: 'switches', to: 'site_a' })).toMatch(
+      /a group cannot hold itself/,
+    );
+    expect(refused(files, { op: 'add_group', group: 'switches', parent: 'site_a' })).toMatch(
+      /a group cannot hold itself/,
+    );
+  });
+});
+
+it('a vault-encrypted value is not written over: its tag would stay, and the file not be read', () => {
+  const vaulted = yaml(
+    'edge:\n  vars:\n    key: !vault |\n      $ANSIBLE_VAULT;1.1;AES256\n      3861\n    vlan: 7\n',
+  );
+  expect(refused([vaulted], { op: 'set_var', group: 'edge', key: 'key', value: 5 })).toMatch(
+    /vault-encrypted/,
+  );
+  expect(
+    edit([vaulted], { op: 'set_var', group: 'edge', key: 'vlan', value: 5 })[0]?.text,
+  ).toContain('vlan: 5');
+});
+
+describe('R6T1-7: a group that another file only names as a child', () => {
+  const files = [
+    yaml('all:\n  children:\n    firewalls:\n      hosts:\n        fw-01:\n', '10-a.yml'),
+    ini('[prod:children]\nfirewalls\n', '20-b'),
+  ];
+
+  it('is renamed there too', () => {
+    const now = edit(files, { op: 'rename_group', group: 'firewalls', to: 'fws' });
+    expect(now[1]?.text).toBe('[prod:children]\nfws\n');
+    expect([...(groupTree(now).get('fws')?.hosts ?? [])]).toEqual(['fw-01']);
+  });
+
+  it('is deleted there too', () => {
+    const now = edit(files, { op: 'remove_group', group: 'firewalls' });
+    expect(now[1]?.text).toBe('[prod:children]\n');
+    expect(groupTree(now).has('firewalls')).toBe(false);
+  });
+});
+
+describe('R6T1-8: the comments on a host moved to another group', () => {
+  const move: InventoryOp = { op: 'move_host', host: 'fw-01', from: 'site_a', to: 'site_b' };
+
+  it('YAML: above it, behind a value and between its variables', () => {
+    const now = edit(
+      [
+        yaml(`all:
+  children:
+    site_a:
+      hosts:
+        # do not reboot before 18:00
+        fw-01:
+          ansible_host: 192.0.2.10 # console on port 7
+          # serial FOC123
+          vlan: 7
+          motd: 'a # b'
+    site_b:
+      hosts:
+        fw-02: # spare
+`),
+      ],
+      move,
+    );
+    expect(now[0]?.text).toBe(`all:
+  children:
+    site_a:
+      hosts: {}
+    site_b:
+      hosts:
+        fw-02: # spare
+        # do not reboot before 18:00
+        fw-01:
+          ansible_host: 192.0.2.10 # console on port 7
+          # serial FOC123
+          vlan: 7
+          motd: 'a # b'
+`);
+  });
+
+  it('YAML: those of its neighbours stay with them; a moved group takes its own along', () => {
+    const start = yaml(`all:
+  children:
+    site_a:
+      hosts:
+        # the spare
+        fw-02:
+        # do not reboot
+        fw-01:
+        # the old one
+        fw-03:
+    # the new site
+    site_b:
+      hosts:
+        sw-01:
+`);
+    expect(edit([start], move)[0]?.text).toBe(`all:
+  children:
+    site_a:
+      hosts:
+        # the spare
+        fw-02:
+        # the old one
+        fw-03:
+    # the new site
+    site_b:
+      hosts:
+        sw-01:
+        # do not reboot
+        fw-01: {}
+`);
+    const now = edit([start], { op: 'move_group', group: 'site_b', to: 'site_a' })[0]?.text;
+    expect(now).toContain('        # the new site\n        site_b:\n          hosts:\n');
+    expect(now?.match(/the new site/g)).toHaveLength(1);
+  });
+
+  it('INI: above it and behind it; one under the header stays, and the answer says so', async () => {
+    const text = '[site_a]\nfw-02\n# do not reboot\nfw-01 vlan=7 # port 7\n\n[site_b]\nsw-01\n';
+    expect(edit([ini(text)], move)[0]?.text).toBe(
+      '[site_a]\nfw-02\n\n[site_b]\nsw-01\n# do not reboot\nfw-01 vlan=7 # port 7\n',
+    );
+    const data = await readInventory(
+      memoryFs({ hosts: '[site_a]\n# the rack\nfw-01\nfw-02\n\n[site_b]\nsw-01\n' }),
+      'hosts',
+    );
+    const plan = planInventoryChanges(data, [move]);
+    expect('lines' in plan && plan.lines).toEqual([
+      'Moved fw-01 from site_a to site_b. The comment under [site_a] stayed there.',
+    ]);
+  });
+});

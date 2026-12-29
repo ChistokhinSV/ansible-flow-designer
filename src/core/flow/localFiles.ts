@@ -46,11 +46,16 @@ export const REPO_ROOT_VAR = 'afd_repo_root';
  * none (another module, a remote source, an absolute path, one that begins with a template and may be
  * absolute). With a template after a fixed folder (`configs/{{ inventory_hostname }}.cfg`) only the
  * `folder` is known: the file is a run's to choose.
+ *
+ * `asWritten`: a path that climbs (`../../../configs/{{ x }}.cfg`) and has a template, or is a network
+ * module's. Generated code always had it as the step has it, so Ansible finds it from generated/;
+ * from the root it would be another file (R6T1-1). A template's or a copy's fixed `../` path always
+ * was from the root.
  */
 export function localFileOf(
   module: string,
   params: unknown,
-): { param: string; path: string; folder?: string } | undefined {
+): { param: string; path: string; folder?: string; asWritten?: true } | undefined {
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
   if (!spec || !params || typeof params !== 'object' || Array.isArray(params)) return undefined;
   const map = params as Record<string, unknown>;
@@ -61,8 +66,9 @@ export function localFileOf(
   const path = written.trim().replace(/^\.\//, '');
   if (/^([/~\\]|[A-Za-z]:)/.test(path)) return undefined;
   if (spec === NETWORK_FILE && /^[\w+.-]+:/.test(path)) return undefined;
-  const file = { param: spec.param, path };
   const template = path.search(/\{[{%]/);
+  const climbs = path.startsWith('../') && (template >= 0 || spec === NETWORK_FILE);
+  const file = { param: spec.param, path, ...(climbs ? { asWritten: true as const } : {}) };
   if (template < 0) return file;
   const end = path.lastIndexOf('/', template);
   return end > 0 ? { ...file, folder: path.slice(0, end) } : undefined;
@@ -71,7 +77,7 @@ export function localFileOf(
 /** The params with a relative repository file written from `{{ afd_repo_root }}`. */
 export function rootedParams(module: string, params: unknown): unknown {
   const file = localFileOf(module, params);
-  if (!file) return params;
+  if (!file || file.asWritten) return params;
   const map = { ...(params as Record<string, unknown>) };
   const rooted = `{{ ${REPO_ROOT_VAR} }}/${file.path}`;
   map[file.param] = file.param === 'cmd' ? String(map.cmd).replace(/^\s*\S+/, rooted) : rooted;

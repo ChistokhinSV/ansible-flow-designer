@@ -3,7 +3,7 @@
 // (core/flow/localFiles.ts), so it is looked for there, written as the step has it or already
 // from `{{ afd_repo_root }}` (as import writes it).
 import { existsSync, readFileSync } from 'node:fs';
-import { join, normalize, relative } from 'node:path';
+import { join, normalize } from 'node:path';
 import { LOCAL_FILES, localFileOf, NETWORK_FILE, REPO_ROOT_VAR } from '../core/flow/localFiles';
 import { modelOf } from '../core/flow/model';
 import { scriptPath, scriptPathProblem } from '../core/flow/script';
@@ -21,7 +21,8 @@ function repoPathOf(module: string, params: unknown): ReturnType<typeof localFil
   if (!spec || !params || typeof params !== 'object') return undefined;
   const value = (params as Record<string, unknown>)[spec.param];
   const path = typeof value === 'string' ? ROOTED.exec(value.trim())?.groups?.path : undefined;
-  return path ? localFileOf(module, { ...params, [spec.param]: path }) : undefined;
+  const file = path ? localFileOf(module, { ...params, [spec.param]: path }) : undefined;
+  return file && { ...file, asWritten: undefined };
 }
 
 const specOf = (module: string) =>
@@ -43,7 +44,7 @@ function sameBytes(a: string, b: string): boolean {
  */
 function otherInTemplates(module: string, params: unknown, root: string): string | undefined {
   const file = specOf(module) === NETWORK_FILE ? localFileOf(module, params) : undefined;
-  if (!file) return undefined;
+  if (!file || file.asWritten) return undefined;
   const now = join(root, file.folder ?? file.path);
   const then = join(root, 'templates', file.folder ?? file.path);
   if (!existsSync(now) || !existsSync(then) || (!file.folder && sameBytes(now, then)))
@@ -53,9 +54,23 @@ function otherInTemplates(module: string, params: unknown, root: string): string
     : `now sends ${file.path}. A run of code generated before sent templates/${file.path}, and the two files differ`;
 }
 
-/** Warnings for steps whose repository file is missing; none without a repository root. */
-export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
+/** Where Ansible looks for a path the generated code has as the step has it (`../x`). */
+function besideGenerated(module: string, known: string, root: string, generated: string): string[] {
+  const spec = specOf(module);
+  return [
+    join(generated, spec?.sub ?? '', known),
+    join(generated, known),
+    ...(spec === NETWORK_FILE ? [join(root, 'templates', known)] : []),
+  ];
+}
+
+/**
+ * Warnings for steps whose repository file is missing; none without a repository root. `flow`: the
+ * flow's folder, whose generated/ the runs start from.
+ */
+export function repoFileFindings(doc: FlowDocument, root?: string, flow?: string): Finding[] {
   if (!root) return [];
+  const generated = join(flow ?? join(root, 'flows', doc.flow.key), 'generated');
   const out: Finding[] = [];
   for (const { node, path } of modelOf(doc).nodes.values()) {
     const impl = node.impl;
@@ -77,8 +92,26 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
     const folder = 'folder' in file ? file.folder : undefined;
     const known = folder ?? file.path;
     const full = normalize(join(root, known));
-    // A path that climbs out of the repository is not checked here.
-    if (relative(root, full).startsWith('..')) continue;
+    // R6T1-1: `../../../configs/r1.cfg`, meant from generated/: the same file from the root.
+    const climbed = known.replace(/^(\.\.\/)+/, '');
+    if (known !== climbed && impl.kind === 'module') {
+      const asWritten = 'asWritten' in file && !!file.asWritten;
+      const places = asWritten ? besideGenerated(impl.ref, known, root, generated) : [full];
+      if (places.some((p) => existsSync(p))) continue;
+      out.push({
+        code: 'binding-file-missing',
+        severity: 'warning',
+        message: `"${node.title}" reads ${file.path}, ${folder ? `but the folder ${folder}` : 'which'} is not there: this path is ${asWritten ? 'taken from the folder of the generated code' : 'from the repository root'} when the flow runs`,
+        path: [...path, 'impl', 'params', file.param],
+        node: node.id,
+        ...(existsSync(join(root, climbed))
+          ? {
+              fix: `Write the path from the repository root: ${file.path.replace(/^(\.\.\/)+/, '')}.`,
+            }
+          : {}),
+      });
+      continue;
+    }
     if (existsSync(full)) {
       const other =
         impl.kind === 'module' ? otherInTemplates(impl.ref, impl.params, root) : undefined;

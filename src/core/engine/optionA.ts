@@ -2469,13 +2469,14 @@ class Generator {
     // AFD-416: a scenario build runs no binding, so the binding leaves its code (and the
     // scenario key) as it was.
     if (!impl?.ref || impl.kind === 'playbook' || this.opts.stubAll) return {};
+    const file = impl.kind === 'module' ? localFileOf(impl.ref, impl.params) : undefined;
     const reads =
       impl.kind === 'role' ||
       // AFD-275: a script is read from the repository by path.
       impl.kind === 'script' ||
       isIncludeTasks(impl.ref) ||
       // AFD-291: a relative file the step reads is written from the root.
-      (impl.kind === 'module' && !!localFileOf(impl.ref, impl.params)) ||
+      (!!file && !file.asWritten) ||
       JSON.stringify([impl.params ?? null, impl.keywords ?? null]).includes('afd_repo_root');
     if (!reads) return {};
     const root = (this.opts.root ?? '../../..').replace(/\/+$/, '');

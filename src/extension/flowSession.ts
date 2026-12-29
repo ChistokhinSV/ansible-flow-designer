@@ -375,7 +375,11 @@ export class FlowSession implements vscode.Disposable {
         // AFD-295: library copies against the server's library, as listed last.
         ...libraryFindings(parsed.doc, this.libraryFor(parsed.doc)),
         // AFD-291: files steps read from the repository.
-        ...repoFileFindings(parsed.doc, folder?.uri.fsPath),
+        ...repoFileFindings(
+          parsed.doc,
+          folder?.uri.fsPath,
+          vscode.Uri.joinPath(this.uri, '..').fsPath,
+        ),
         // R2T7-6: another flow here that writes the same generated files.
         ...(this.uri.scheme === 'file'
           ? sameKeyFindings(this.uri.fsPath, parsed.doc.flow?.key)

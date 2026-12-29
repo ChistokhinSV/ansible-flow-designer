@@ -744,11 +744,11 @@ if ('error' in plan) throw new Error(plan.error); // or offer plan.choose for an
 the way the designer reads them. AWX is read through an `AwxReader` (`get` and `all`), which
 `AwxClient` of `@ansible-flow/node` is; the readers ask for `/api/v2/` paths.
 
-| Module          | Main exports                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------ |
-| `awx/api`       | `findApiBase`, `onApiBase`, `API_BASES`; `listTemplates`, `allTemplates`, `TemplateRow`          |
-| `awx/schedules` | `scheduleFromRrule`, `schedulesFromApi`, `schedulesFromExport`, `ScheduleSource`, `ScheduleWhen` |
-| `awx/launch`    | `launchSettingsOf`, `LaunchSettings`, `splitVars`                                                |
+| Module          | Main exports                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `awx/api`       | `findApiBase`, `onApiBase`, `API_BASES`; `listTemplates`, `allTemplates`, `TemplateRow`                         |
+| `awx/schedules` | `scheduleFromRrule`, `schedulesFromApi`, `schedulesFromExport`, `ScheduleSource`, `ScheduleOwn`, `ScheduleWhen` |
+| `awx/launch`    | `launchSettingsOf`, `LaunchSettings`, `splitVars`                                                               |
 
 ```ts
 import { findApiBase, listTemplates, onApiBase } from '@ansible-flow/core/awx/api';
@@ -775,7 +775,8 @@ const schedules = await schedulesFromApi(awx, 'job', page.templates[0].id);
   `{once, at, timezone}` (AWX writes one run as `COUNT=1`), or `{unsupported}` with the reason.
   Every N days, weeks, months or years past 1, the nth weekday, `BYSETPOS`, `COUNT` past 1,
   `UNTIL` and extra dates are never guessed. A schedule's own variables come without the
-  secret-looking ones (`secretVars` names them).
+  secret-looking ones (`secretVars` names them). `own` holds what else it sets for its runs in place
+  of the template: `jobType`, `tags`, `skipTags`, `inventory`, `branch`, `environment`, `other`.
 - **Launch settings** of a template from the API or from an export file (with
   `--execution_environments` for the image): the inventory and the credentials by name (AWX
   gives no secret), the limit, the extra variables split into `extraVars` and the names left out

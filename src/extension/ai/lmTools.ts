@@ -307,7 +307,11 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
       return folder?.uri.scheme === 'file'
         ? [
             ...sameKeyFindings((await resolve(path)).fsPath, doc.flow.key),
-            ...repoFileFindings(doc, folder.uri.fsPath),
+            ...repoFileFindings(
+              doc,
+              folder.uri.fsPath,
+              vscode.Uri.joinPath(await resolve(path), '..').fsPath,
+            ),
           ]
         : [];
     },

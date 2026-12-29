@@ -399,7 +399,11 @@ export class FsFlowIO implements FlowIO {
     const { repoFileFindings, sameKeyFindings } = await import('./runBackend');
     return [
       ...sameKeyFindings(file, doc.flow.key),
-      ...repoFileFindings(doc, this.roots.find((r) => inside(r, file)) ?? dirname(file)),
+      ...repoFileFindings(
+        doc,
+        this.roots.find((r) => inside(r, file)) ?? dirname(file),
+        dirname(file),
+      ),
     ];
   }
 

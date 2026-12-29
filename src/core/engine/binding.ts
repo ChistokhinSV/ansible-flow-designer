@@ -246,11 +246,18 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
   const json = scriptInputJson(node);
   const own = keywords.environment;
   delete keywords.environment;
-  const environment: OutMap = {
-    ...(own && typeof own === 'object' && !Array.isArray(own) ? (own as OutMap) : {}),
+  const ours: OutMap = {
     ...(p.run_on === 'controller' ? {} : { AFD_INPUT: json }),
     AFD_CHECK_MODE: "{{ ansible_check_mode | ternary('true', 'false') }}",
   };
+  // R6T1-2: a template or a list of maps too. Ansible merges a list's maps in order, the last wins.
+  const environment = (
+    !own
+      ? ours
+      : typeof own === 'object' && !Array.isArray(own)
+        ? { ...(own as OutMap), ...ours }
+        : [own, ours].flat()
+  ) as Out;
   const line = (head: string) => [head, file, p.args].filter(Boolean).join(' ');
   let action: OutMap;
   if (p.run_on === 'controller') {

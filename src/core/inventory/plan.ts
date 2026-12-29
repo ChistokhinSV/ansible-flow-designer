@@ -71,7 +71,7 @@ function did(op: InventoryChangeOp, extra = ''): string {
     case 'rename_host':
       return `Renamed ${op.host} to ${op.to}.${extra}`;
     case 'move_host':
-      return `Moved ${op.host} from ${op.from} to ${op.to}.`;
+      return `Moved ${op.host} from ${op.from} to ${op.to}.${extra}`;
     case 'add_group':
       return `Added the group ${op.group}${op.parent ? ` under ${op.parent}` : ''}.`;
     case 'remove_group':
@@ -252,6 +252,7 @@ function plan(
       if (gone.length)
         extra += ` In no other group, so no longer in the inventory: ${namesOf(gone)}.`;
     }
+    if (r.note) extra += ` ${r.note}`;
     for (const f of r.files) put(f.path, f.text);
     if (op.op === 'rename_host' || op.op === 'rename_group') {
       const of = op.op === 'rename_host' ? 'host' : 'group';

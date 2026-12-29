@@ -181,6 +181,31 @@ describe('script step code', () => {
     });
   });
 
+  it('R6T1-2: an environment written as a template or a list reaches the script', () => {
+    const environment = (where: string, own: string) =>
+      stepTasks(
+        flowWith(
+          `{kind: script, ref: scripts/collect.sh, params: {run_on: ${where}}, keywords: {environment: ${own}}}`,
+        ),
+      ).find((t) => t.name === '[collect] Collect facts')?.environment;
+    // After the step's own: those names are the product's.
+    const controller = { AFD_CHECK_MODE: CHECK_MODE };
+    const targets = { AFD_INPUT: INPUT_JSON, AFD_CHECK_MODE: CHECK_MODE };
+    for (const [where, ours] of [
+      ['controller', controller],
+      ['targets', targets],
+    ] as const) {
+      expect(environment(where, '"{{ proxy_env }}"')).toEqual(['{{ proxy_env }}', ours]);
+      expect(environment(where, '["{{ proxy_env }}", {LANG: C}]')).toEqual([
+        '{{ proxy_env }}',
+        { LANG: 'C' },
+        ours,
+      ]);
+      expect(environment(where, '{LANG: C}')).toEqual({ LANG: 'C', ...ours });
+      expect(environment(where, 'null')).toEqual(ours);
+    }
+  });
+
   // AFD-492 (R1T8-10), AFD-503 (R1T6-15). Both run in test/engine/engine.test.ts too.
   it('on the targets: reads standard output alone, and runs a .py without a #! line', () => {
     const task = (impl: string) =>

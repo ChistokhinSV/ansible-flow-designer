@@ -2,8 +2,9 @@
 // the steps. Said wherever the flow and a fresh import of its source differ in them, whoever changed
 // it: the file has no place that tells (an older designer refuses a field it does not know).
 import { type FlowModel, type Level, modelOf, ROOT } from '../flow/model';
+import { fieldSecret } from '../flow/secretInput';
 import { canonical } from '../flow/semantic';
-import type { FlowDocument, FlowNode, PortRef, Ulid } from '../flow/types';
+import type { ContractField, FlowDocument, FlowNode, PortRef, Ulid } from '../flow/types';
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(canonical(a ?? null)) === JSON.stringify(canonical(b ?? null));
@@ -11,6 +12,11 @@ const text = (v: unknown): string => {
   const t = typeof v === 'string' ? v : (JSON.stringify(v) ?? 'nothing');
   return t.length > 80 ? `${t.slice(0, 79)}…` : t;
 };
+/** An input's value, without a secret one. */
+const shown = (name: string, field: ContractField | undefined): string =>
+  field?.default !== undefined && fieldSecret(name, field)
+    ? 'a secret value'
+    : text(field?.default);
 const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(', ') || 'nothing';
 
 /** The nodes both have, by the ID in the flow: a step by its task, the rest by key and level. */
@@ -34,6 +40,41 @@ function matched(mine: FlowModel, theirs: FlowModel): Map<Ulid, FlowNode> {
   };
   walk(theirs.levels.get(ROOT), mine.levels.get(ROOT));
   return out;
+}
+
+/**
+ * R6T1-3: the values a step gets, which the merge leaves alone: a play variable that is not the same
+ * in every play is given to each step that reads it. Steps that differ in the same way share a line.
+ */
+function values(
+  both: Map<Ulid, FlowNode>,
+  mine: FlowModel,
+  differ: (what: string, source: string, here: string) => void,
+) {
+  // A step renamed here is read by its new key.
+  const keys = new Map<string, string>();
+  for (const [id, f] of both) keys.set(mine.nodes.get(id)?.node.key ?? '', f.key);
+  const read = (from: string) => from.replace(/[^./]+(?=.*\.)/g, (k) => keys.get(k) ?? k);
+  const said = (name: string, v: ContractField | undefined, from = v?.from) =>
+    !v ? 'nothing' : from ? `read from ${from}` : shown(name, v);
+  const rows = new Map<string, { what: string; source: string; here: string; steps: string[] }>();
+  for (const [id, f] of both) {
+    const c = mine.nodes.get(id)?.node;
+    if (!c) continue;
+    for (const name of new Set([...Object.keys(f.inputs ?? {}), ...Object.keys(c.inputs ?? {})])) {
+      const [a, b] = [f.inputs?.[name], c.inputs?.[name]];
+      const from = b?.from && read(b.from);
+      if (a && b && a.from === from && same(a.default, b.default)) continue;
+      const row = { what: name, source: said(name, a), here: said(name, b), steps: [] };
+      const key = JSON.stringify([row, a?.default, b?.default]);
+      if (!rows.has(key)) rows.set(key, row);
+      rows.get(key)?.steps.push(c.title);
+    }
+  }
+  for (const { what, source, here, steps } of rows.values()) {
+    const more = steps.length > 3 ? ` and ${steps.length - 3} more` : '';
+    differ(`Input ${what} of ${quoted(steps.slice(0, 3))}${more}`, source, here);
+  }
 }
 
 /** The nodes both have that a port leads to, past the nodes only one of them has. */
@@ -73,8 +114,8 @@ export function unmerged(current: FlowDocument, fresh: FlowDocument): string[] {
     else if (!same(f?.default, has.default))
       differ(
         f?.targets ? 'The hosts the flow starts on' : `Input ${name}`,
-        text(f?.default),
-        text(has.default),
+        shown(name, f),
+        shown(name, has),
       );
   }
 
@@ -111,9 +152,21 @@ export function unmerged(current: FlowDocument, fresh: FlowDocument): string[] {
       differ(label, named(parent, theirs), named(entry.level, mine));
     }
   }
+  values(both, mine, differ);
   for (const { node: f, level } of theirs.nodes.values())
     if (!f.origin && f.type !== 'end' && !back.has(f.id) && (level === ROOT || back.has(level)))
       out.push(`"${f.title}" is only in the source`);
+  // Without a task to go by, one the source dropped and one drawn here look the same. A plain task is
+  // drawn here: an import notes the task each of its own comes from.
+  for (const { node: c, level } of mine.nodes.values())
+    if (
+      !c.origin &&
+      c.type !== 'end' &&
+      (c.type !== 'task' || c.impl?.kind === 'role' || c.impl?.kind === 'playbook') &&
+      !both.has(c.id) &&
+      (level === ROOT || both.has(level))
+    )
+      out.push(`"${c.title}" is not in the source`);
 
   // The order: what follows each port, on the levels both have.
   const ours = new Set(both.keys());

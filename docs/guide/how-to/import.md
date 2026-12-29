@@ -169,8 +169,8 @@ conflicts are not. **OK** applies the picked ones as one edit (one undo step). A
 unpicked is noted on the step, so it is not offered again until the playbook changes that task
 again. Wires you drew, inputs, outputs and decisions stay as they are.
 
-The hosts of a play, conditions, start values, the shape of blocks and the order of steps are not
-merged. Where the flow and the playbook differ in them, the command lists it, whoever made the
+The hosts of a play, conditions, start values, the values steps get (play variables), roles, the
+shape of blocks and the order of steps are not merged. Where the flow and the playbook differ in them, the command lists it, whoever made the
 change: check those by hand.
 
 Flows imported before 0.39 do not record their tasks: import the playbook again to re-import it

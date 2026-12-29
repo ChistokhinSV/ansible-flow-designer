@@ -81,6 +81,7 @@ call is shown under the first device.
 | The step's outputs | The script prints one JSON object; each output reads the key of its name.                          |
 | Failure            | An exit code other than 0 sends the host to `failed_hosts`.                                        |
 | Change             | The step reports no change, unless the `changed_when` task keyword says otherwise.                 |
+| More variables     | The `environment` task keyword: a map, a template, or a list of them.                              |
 
 A step with the inputs `site` and `device` and the outputs `serial_number` and `uptime` (not
 `serial`, a name Ansible keeps for itself):
