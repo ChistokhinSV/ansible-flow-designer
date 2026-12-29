@@ -35,7 +35,10 @@ const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) :
 /** Keys whose text is an expression without braces. */
 const BARE = /^(until|when|that|failed_when|changed_when|var)$/;
 const ROOTED = /^\s*\{\{\s*afd_repo_root\s*\}\}\//;
-const COMMENT = /\{#[\s\S]*?#\}/g;
+/** What Jinja does not run: comments, and what is between `raw` tags. */
+const UNREAD = /\{#[\s\S]*?#\}|\{%[-+]?\s*raw\s*[-+]?%\}[\s\S]*?\{%[-+]?\s*endraw\s*[-+]?%\}/g;
+/** Modules that render the file their `src` names: network ones do too (ansible.netcommon). */
+const RENDERS = /(^|\.)((win_)?template|\w+_config)$/;
 const LOOKUP =
   /\b(?:lookup|query|q)\(\s*['"](?:ansible\.builtin\.)?template['"]\s*,\s*((?:'[^']*'|"[^"]*"|[^,)'"])*)/g;
 
@@ -50,14 +53,29 @@ function lookupsIn(text: string): string[] {
   });
 }
 
+/** The templates a template takes in, with its variables, where the name is written out. */
+function includedIn(text: string): string[] {
+  return tags(text).flatMap(({ statement, body }) => {
+    const [, kind, rest] =
+      (statement && /^[-+]?\s*(include|extends|import|from)\b([\s\S]*)/.exec(body)) || [];
+    if (!kind || !rest || /\bwithout\s+context\b/.test(rest)) return [];
+    // An import sees the variables only when it is told to.
+    if (/import|from/.test(kind) && !/\bwith\s+context\b/.test(rest)) return [];
+    const names = /^\s*(\[[^\]]*\]|'[^']*'|"[^"]*")/.exec(rest)?.[1] ?? '';
+    return [...names.matchAll(/'([^']+)'|"([^"]+)"/g)].map((m) => (m[1] ?? m[2]) as string);
+  });
+}
+
 /** The template files a step reads itself, from the repository root. */
 export function stepTemplates(node: Pick<FlowNode, 'impl' | 'undo'>): string[] {
   const out: string[] = [];
   for (const b of [node.impl, node.undo]) {
-    if (b?.kind !== 'module' || !/(^|\.)(win_)?template$/.test(b.ref ?? '')) continue;
+    if (b?.kind !== 'module' || !RENDERS.test(b.ref ?? '')) continue;
     const src = b.params?.src;
     const params = typeof src === 'string' ? { ...b.params, src: src.replace(ROOTED, '') } : {};
-    const file = localFileOf(b.ref, params);
+    // A network device's own file is a URL (`flash:…`): not one of the repository.
+    if (/^\w+:/.test(String(src ?? ''))) continue;
+    const file = localFileOf('template', params);
     if (file) out.push(file.path);
   }
   for (const text of jinjaOf(node as FlowNode)) out.push(...lookupsIn(text));
@@ -133,7 +151,8 @@ class Scan {
     for (const n of names) if (!into.has(n)) into.set(n, file);
   }
 
-  private async text(text: string, at: Place, bare: boolean): Promise<void> {
+  private async text(written: string, at: Place, bare: boolean): Promise<void> {
+    const text = written.replace(UNREAD, '');
     if (!at.maybe) {
       const pieces = bare && !computed(text) ? [text] : undefined;
       this.put(this.names, pieces ? exprRefs(text) : parseRefs(text), at.file);
@@ -142,6 +161,8 @@ class Scan {
       if (fact) this.put(this.facts, [fact], at.file);
     }
     for (const name of lookupsIn(text)) await this.template(name, at);
+    for (const name of includedIn(text))
+      await this.template(name, { ...at, dirs: [dirOf(at.file), ...at.dirs] });
   }
 
   private async value(value: unknown, at: Place, bare = false): Promise<void> {
@@ -172,7 +193,7 @@ class Scan {
     const dirs = at ? [...(at.role ? [`${at.role}/templates`, at.role] : []), ...at.dirs] : [''];
     const got = await this.find(dirs.flatMap((d) => [`${d}/templates/${name}`, `${d}/${name}`]));
     if (!got || got === 'seen') return;
-    await this.text(got.text.replace(COMMENT, ''), { ...at, dirs, file: got.file }, false);
+    await this.text(got.text, { ...at, dirs, file: got.file }, false);
   }
 
   private yaml(text: string): unknown {
@@ -230,7 +251,7 @@ class Scan {
     else if (/^(setup|gather_facts|\w+_facts)$/.test(short)) this.gathers = true;
     else if (short === 'include_vars') this.any = true;
     else if (short === 'meta' && free === 'refresh_inventory') this.makes = true;
-    else if (/^(win_)?template$/.test(short)) {
+    else if (RENDERS.test(short)) {
       const src = of('src');
       if (typeof src === 'string') {
         const name = src.replace(/^\s*\{\{\s*role_path\s*\}\}\//, '').replace(ROOTED, '');
@@ -327,7 +348,7 @@ class Scan {
     const at: Place = { file: got.file, dirs: [dir] };
     const value = this.yaml(got.text);
     if (!Array.isArray(value) || !value.every(isMap))
-      return this.open ? undefined : this.text(got.text.replace(COMMENT, ''), at, false);
+      return this.open ? undefined : this.text(got.text, at, false);
     if (!value.some((p) => 'hosts' in p || Object.keys(p).some((k) => /import_playbook$/.test(k))))
       return this.tasks(value, at);
     for (const play of value) {
