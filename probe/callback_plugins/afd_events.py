@@ -52,6 +52,8 @@ DOCUMENTATION = """
 
 MSG_LIMIT = 500
 OUT_LIMIT = 2000
+# The failed items of a loop whose message is said; the others are counted.
+ITEMS_SAID = 3
 # The generated routing tasks: their results are the routes, not output worth showing.
 ROUTING = {
     "add_host",
@@ -1547,6 +1549,44 @@ class CallbackModule(CallbackBase):
         left = left or bool(job and data.get("started") and not data.get("finished"))
         return {"going": job or True} if left else {}
 
+    def _why(self, status: str, task, data: Mapping) -> object:
+        message = data.get("msg") or data.get("reason")
+        # AFD-359: a task its failed_when failed has no message of its own; Ansible says
+        # "Unknown error". The condition is the reason. A task with a message of its own (a
+        # TODO step's debug msg) keeps it.
+        if (
+            status == "failed"
+            and data.get("failed_when_result") is True
+            and (
+                not message
+                or "Unknown error" in str(message)
+                or "'failed_when' expression evaluated" in str(message)
+            )
+        ):
+            conditions = getattr(task, "failed_when", None) or []
+            if isinstance(conditions, str):
+                conditions = [conditions]
+            said = " and ".join(str(c) for c in conditions if c is not None)
+            message = "Its failed_when condition was true" + (f": {said}" if said else "")
+        return message
+
+    def _items_failed(self, task, items: list) -> str:
+        """R4T7-6: which items of a loop failed, and why; Ansible says "One or more items failed".
+        An item under no_log is counted, and neither its name nor its message is said."""
+        failed = [i for i in items if isinstance(i, Mapping) and i.get("failed")]
+        said = []
+        for item in failed:
+            if len(said) == ITEMS_SAID or "censored" in item or item.get("_ansible_no_log"):
+                continue
+            name = item.get(str(item.get("ansible_loop_var") or "item"))
+            name = item.get("_ansible_item_label", name)
+            if not isinstance(name, str):
+                name = json.dumps(_redact_keys(name), default=str)
+            why = self.scrub_text(str(self._why("failed", task, item) or "failed")).strip()
+            said.append(f"{self.scrub_text(name)[:80]}: {why[:200]}")
+        count = f"{len(failed)} of {len(items)} items failed"
+        return f"{'; '.join(said)} ({count})" if said else count if failed else ""
+
     def _result(self, status: str, result, **extra: object) -> None:
         if self._inputs(status, result):
             return
@@ -1580,24 +1620,10 @@ class CallbackModule(CallbackBase):
             event.update(extra)
             self._emit(**event)
             return
-        message = data.get("msg") or data.get("reason")
-        # AFD-359: a task its failed_when failed has no message of its own; Ansible says
-        # "Unknown error". The condition is the reason. A task with a message of its own (a
-        # TODO step's debug msg) keeps it.
-        if (
-            status == "failed"
-            and data.get("failed_when_result") is True
-            and (
-                not message
-                or "Unknown error" in str(message)
-                or "'failed_when' expression evaluated" in str(message)
-            )
-        ):
-            conditions = getattr(result._task, "failed_when", None) or []
-            if isinstance(conditions, str):
-                conditions = [conditions]
-            said = " and ".join(str(c) for c in conditions if c is not None)
-            message = "Its failed_when condition was true" + (f": {said}" if said else "")
+        message = self._why(status, result._task, data)
+        items = data.get("results") if status == "failed" else None
+        if isinstance(items, list):
+            message = self._items_failed(result._task, items) or message
         if status in ("failed", "unreachable") and message:
             event["msg"] = self.scrub_text(str(message))[:MSG_LIMIT]
         routing = "group" in event or "added" in event or result._task.action in ROUTING
