@@ -24,6 +24,7 @@ import { outputVar, registerName, registersResult } from './dataNames';
 import { liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { factSource, setFactNames } from './facts';
 import { exprRefs, refsIn } from './jinja';
+import { lostInFiles } from './lostInFiles';
 import type { FlowModel } from './model';
 import { fieldSecret } from './secretInput';
 import type { ContractField, FlowNode, Ulid } from './types';
@@ -819,6 +820,7 @@ export function repoFindings(model: FlowModel, index: VarIndex): RepoFinding[] {
         message: `"${node.title ?? node.key}" runs ${node.impl?.ref}, which needs a network connection, but the inventory sets ansible_connection: local (${places(local)})`,
       });
   }
+  out.push(...lostInFiles(model, index));
   return out;
 }
 
@@ -1019,7 +1021,11 @@ export function withRepoFindings<
   F extends OriginFinding & { severity: string; path?: readonly (string | number)[] },
 >(findings: readonly F[], model: FlowModel, index: VarIndex | undefined): (F | RepoFinding)[] {
   if (!index) return [...findings];
-  return [...quietRepoReads(findings, model, index), ...repoFindings(model, index)];
+  const more = repoFindings(model, index);
+  // A server's page adds them to findings that may have them from the server: said once.
+  const key = (f: OriginFinding) => `${f.code} ${f.node} ${f.subject} ${f.message}`;
+  const added = new Set(more.map(key));
+  return [...quietRepoReads(findings, model, index).filter((f) => !added.has(key(f))), ...more];
 }
 
 /** AFD-342: a step that reads a flow input. */

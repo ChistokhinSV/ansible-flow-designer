@@ -99,7 +99,8 @@ rolled back". Two settings make that count say what you mean.
 - **Verifies the recovery** (a task or a subflow, Details › Behavior): mark the step that checks a
   host after a rollback, such as a version check or a service test. A ping is enough for "recovery
   verified", where the point is that the host answers again; its effect then reads unknown, because
-  nothing looked at what is on it. Wire the step after the rollback.
+  nothing looked at what is on it. Wire the step after the rollback: inside the rollback's subflow it
+  runs before the rollback is over and verifies nothing (Problems says so).
 
 A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
 
@@ -112,7 +113,8 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   cut off (the run was stopped or lost inside it) did run, and nothing has verified it.
 - When several rollbacks run for a host, only a check after the last one verifies: a later
   rollback may undo what an earlier check saw. A rollback skipped for the host does not count.
-- Such a host is counted once, as **rolled back**, also when it goes on to a failed end.
+- Such a host is counted once, as **rolled back**, also when it goes on to a failed end. One whose
+  recovery failed is counted as **recovery failed** instead.
 - A verifying step proves something only for a host one of its own tasks ran on. It verifies nothing
   when it was skipped there (also when every task of a role was), is bound to nothing, ran once for
   another host (`run_once`) or ran on its own target, or when its playbook has no play for the host.

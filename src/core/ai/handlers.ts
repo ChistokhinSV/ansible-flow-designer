@@ -18,6 +18,7 @@ import { sceneSvg } from '../export/svg';
 import { completeIds } from '../flow/completeIds';
 import { parseFlow } from '../flow/document';
 import { SLUG, slugify } from '../flow/ids';
+import { lostInFiles } from '../flow/lostInFiles';
 import { type FlowModel, ROOT } from '../flow/model';
 import { openFailPorts } from '../flow/openPorts';
 import type { SchemaValidator } from '../flow/schema';
@@ -274,7 +275,12 @@ export async function flowValidate(
   const loaded = await load(io, input.path);
   if (isResult(loaded)) return loaded;
   const repo = await io.repoFindings?.(loaded.path, loaded.model.doc).catch(() => []);
-  const l = repo?.length ? { ...loaded, findings: [...loaded.findings, ...repo] } : loaded;
+  // R4T7-4: what a run loses at an approval, read in the files the steps run.
+  const index = await io.inventory
+    ?.varIndex?.(indexInputs(loaded.model.doc.nodes))
+    .catch(() => undefined);
+  const more = [...(repo ?? []), ...(index ? lostInFiles(loaded.model, index) : [])];
+  const l = more.length ? { ...loaded, findings: [...loaded.findings, ...more] } : loaded;
   const gaps = l.findings.some((f) => f.code === 'missing-id');
   // AFD-117: the scenarios file's problems and the scenarios the simulation fails.
   const scenarios = gaps ? undefined : await scenarioCheckOf(io, l);

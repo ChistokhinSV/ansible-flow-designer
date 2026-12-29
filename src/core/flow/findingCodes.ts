@@ -365,13 +365,23 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'rollback-not-verified': {
     meaning:
-      'The flow rolls back, and no step verifies the recovery: a run says the rollback ran, not that the host is sound again ("recovery not verified").',
-    fix: 'Add a step that checks the host after the rollback and mark it (update_node verifies_recovery: true), or accept the note.',
+      'The flow rolls back, and no step verifies the recovery after it (a check inside the rollback, or before it, does not count): a run says the rollback ran, not that the host is sound again ("recovery not verified").',
+    fix: 'Add a step that checks the host after the rollback, outside its subflow, and mark it (update_node verifies_recovery: true), or accept the note.',
   },
   'condition-braces': {
     meaning:
       'A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error.',
     fix: 'Write the expression without the braces: x == 1, not {{ x }} == 1.',
+  },
+  'condition-backslash': {
+    meaning:
+      "A text in a decision's condition has a backslash that can be read in two ways. '\\b', '\\1' and a path such as 'C:\\temp' keep the backslash as it stands, as up to version 1.3, where a when: reads a control character; a name such as 'LAB\\nadia' is read as a when: does, with a line break in it.",
+    fix: "Write each backslash that is meant twice ('\\\\bIOS\\\\b', 'C:\\\\temp'): a decision and a when: then read the same. Accept it where a line break or a tab is meant.",
+  },
+  'when-backslash': {
+    meaning:
+      "A when, until, failed_when, changed_when or assert has '\\b', '\\1' or the like in a text: Ansible reads a control character there, so a regex does not match what it looks like.",
+    fix: "Write the backslash twice: '\\\\bIOS\\\\b'.",
   },
   'condition-unknown-var': {
     meaning:
@@ -524,17 +534,17 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'value-lost-at-approval': {
     meaning:
-      'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
+      'A step, or a file it runs (its template, role, playbook or task file), reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
     fix: 'Declare it: an output of the step that makes it and an input of the step that reads it (set_io). Inputs are carried past an approval.',
   },
   'facts-lost-at-approval': {
     meaning:
-      'A step reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
+      'A step, or a file it runs (its template, role, playbook or task file), reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
     fix: 'Add a step that gathers the facts again after the approval.',
   },
   'groups-lost-at-approval': {
     meaning:
-      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+      'A step, or a file it runs (its template, role, playbook or task file), uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
     fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
   },
   'approval-carries-secret': {

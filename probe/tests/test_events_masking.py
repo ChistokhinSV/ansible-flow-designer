@@ -457,6 +457,52 @@ def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):
     assert [e.get("waits") for e in _lines(out)[-2:]] == [True, None]
 
 
+def test_a_loop_says_which_item_failed_and_why(run):
+    # R4T7-6
+    cb, host, _task, out = run
+
+    def said(*results: dict, **more) -> str:
+        data = {"msg": "One or more items failed", "failed": True, "results": list(results)}
+        task = _Task("[peers] check")
+        task.failed_when = more.get("failed_when")
+        cb.v2_runner_on_failed(_Result(host, task, data))
+        return _lines(out)[-1]["msg"]
+
+    def item(name: object, msg: str = "", **more) -> dict:
+        return {"item": name, "ansible_loop_var": "item", "failed": bool(msg), "msg": msg, **more}
+
+    fine = item("fw-01")
+    down = item("fw-02", "peer fw-02 is down")
+    assert said(fine, down) == "fw-02: peer fw-02 is down (1 of 2 items failed)"
+    # Its label, and its secrets as anywhere.
+    peer = {"name": "fw-02", "password": "Fict-Loop-88Qz"}
+    told = said(item(peer, f"bad login {VAULTED}"))
+    label = '{"name": "fw-02", "password": "********"}'
+    assert told == f"{label}: bad login ******** (1 of 1 items failed)"
+    assert said(item(peer, "down", _ansible_item_label="fw-02")).startswith("fw-02: down (")
+    # Under no_log neither the item nor its message.
+    hidden = item("fw-03", "Fict-Loop-88Qz", _ansible_no_log=True)
+    assert said(hidden, fine) == "1 of 2 items failed"
+    assert said(down, hidden) == "fw-02: peer fw-02 is down (2 of 2 items failed)"
+    # Core 2.21 says the items one by one and leaves them out of the loop's own result.
+    task = _Task("[peers] check")
+    cb.v2_runner_item_on_ok(_Result(host, task, fine))
+    cb.v2_runner_item_on_failed(_Result(host, task, down))
+    cb.v2_runner_item_on_skipped(_Result(host, task, {"skipped": True}))
+    whole = _Result(host, task, {"msg": "One or more items failed", "failed": True})
+    cb.v2_runner_on_failed(whole)
+    assert _lines(out)[-1]["msg"] == "fw-02: peer fw-02 is down (1 of 3 items failed)"
+    cb.v2_runner_on_failed(whole)
+    assert _lines(out)[-1]["msg"] == "One or more items failed"
+    # The first ones, and how many.
+    many = said(*[item(f"fw-{i}", "down") for i in range(9)])
+    assert many == "fw-0: down; fw-1: down; fw-2: down (9 of 9 items failed)"
+    unknown = item("fw-02", "Unknown error", failed_when_result=True)
+    assert "fw-02: Its failed_when condition was true: item.rc > 1" in said(
+        unknown, failed_when=["item.rc > 1"]
+    )
+
+
 def test_a_task_left_in_the_background_is_going_until_its_end_is_seen(run):
     # AFD-483: its result is only its start, also when no_log hides which job it is.
     cb, host, _task, out = run

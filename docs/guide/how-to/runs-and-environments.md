@@ -366,9 +366,11 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
+- A host that failed in a loop says which items failed and why, the first three of them
+  ("fw-02: peer fw-02 is down (1 of 3 items failed)").
 - When the run has ended, the Run panel's **Where hosts ended** counts each host once by the end
   it reached ("5 hosts: 2 upgraded · 2 skipped · 1 rolled back") and says, for each host a
-  rollback ran for, whether its recovery was verified. See
+  rollback ran for, whether its recovery was verified; a failed one counts as "recovery failed". See
   [Say what the hosts came to](ports-and-failure-patterns.md#say-what-the-hosts-came-to-and-check-a-rollback).
   When [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host), it
   names that end and says how many hosts were still going. A host whose parallel branches reached

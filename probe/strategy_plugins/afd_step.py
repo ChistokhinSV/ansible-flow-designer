@@ -542,12 +542,19 @@ class StrategyModule(LinearStrategy):
                 }
                 if hard and not rescued:
                     item["hard"] = True
-                if not item["task"] or not item["msg"]:
+                # R4T7-6: of a loop, the event says which item failed and why.
+                failed = hf.get("afd_failed_result")
+                looped = isinstance(failed, dict) and (
+                    isinstance(failed.get("results"), list)
+                    or failed.get("msg") == "One or more items failed"  # core 2.21
+                )
+                if not item["task"] or not item["msg"] or looped:
                     if seen is None:
                         seen = _last_failures(events, offset)
                     last = seen.get(name) or {}
                     item["task"] = item["task"] or str(last.get("task") or "")
-                    item["msg"] = item["msg"] or str(last.get("msg") or "")[:500]
+                    said = str(last.get("msg") or "")[:500]
+                    item["msg"] = (said or item["msg"]) if looped else (item["msg"] or said)
                 out.append(item)
             elif filters["unreachable"] and gone:
                 out.append({"host": name, "task": "", "msg": "Unreachable", "unreachable": True})

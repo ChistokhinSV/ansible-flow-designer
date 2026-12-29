@@ -27,6 +27,7 @@ import {
   mergeFailures,
   pausesAt,
   pointFromBreakpoint,
+  RETRY_AS_STARTED,
   readBreakpointName,
   reasonLine,
   retryWarning,
@@ -536,7 +537,7 @@ export class FlowDebugAdapter {
     // The run's words are whole sentences: said once, with one full stop.
     return pause.retryRefused
       ? `Retry is not offered here: ${pause.retryRefused.replace(/\.+$/, '')}.`
-      : `${retryWarning(pause, title)} Retry: the Retry button in the designer's step bar, or the command Retry Failed Step.`;
+      : `${retryWarning(pause, title)} ${RETRY_AS_STARTED} Retry: the Retry button in the designer's step bar, or the command Retry Failed Step.`;
   }
 
   private threads(): Json[] {

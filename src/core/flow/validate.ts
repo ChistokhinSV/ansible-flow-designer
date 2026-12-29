@@ -2,6 +2,7 @@
 
 import type { Path } from '../yaml/parse';
 import { successors } from './adjacency';
+import { readBackslashes } from './backslashes';
 import { fedByBubbling, levelTaken, untaken } from './bubbling';
 import { DisabledStepError, withoutDisabled } from './bypass';
 import { readsLostAtApproval, secretsCarried } from './carried';
@@ -28,6 +29,7 @@ import {
   strayPlace,
 } from './keywords';
 import { endsTheRun, runsHiddenTasks } from './lastHosts';
+import { maybeInFiles } from './lostInFiles';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import { nodeModuleProblem } from './moduleCheck';
@@ -185,6 +187,7 @@ export function validateFlow(
   checkVarNames(model, add);
   checkFlowOutputs(model, add);
   checkNumbers(doc, add);
+  checkBackslashes(model, add);
 
   const carries = portCarries(model);
   for (const open of openFailPorts(model)) {
@@ -250,7 +253,8 @@ export function validateFlow(
     if (
       findings.some(
         (f) => f.severity === 'warning' && f.node === a.node && acceptMatches(a.what, f),
-      )
+      ) ||
+      maybeInFiles(entry.node, a.what.split(':')[0] ?? '')
     )
       continue;
     findings.push({
@@ -354,6 +358,50 @@ function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
       path,
       ...(node?.id ? { node: node.id } : {}),
     });
+  }
+}
+
+/** R4T7-1: texts whose backslashes a decision, a `when:` and a reader of the flow take differently. */
+function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, path } of model.nodes.values()) {
+    if (node.type === 'decision' && typeof node.condition === 'string') {
+      const { kept, unsure } = readBackslashes(node.condition);
+      const say = (message: string) =>
+        add({
+          code: 'condition-backslash',
+          severity: 'warning',
+          message: `${label(node)} ${message}`,
+          path: [...path, 'condition'],
+          node: node.id,
+        });
+      for (const { written, write } of kept)
+        say(
+          `keeps the backslashes in ${written} as they stand, as up to version 1.3 (in a regex, \\b is the edge of a word). A when: reads them as control characters. Write ${write}, which reads the same in both`,
+        );
+      for (const { written } of unsure)
+        say(
+          `reads the backslash in ${written} as a when: does: with the letter after it, it is a line break, a tab or another control character. Up to version 1.3 it was a plain backslash. Where one is meant, write it twice as often; else accept this with a reason`,
+        );
+    }
+    const k = node.impl?.kind === 'playbook' ? undefined : node.impl?.keywords;
+    const bare: [Path, unknown][] = [
+      ...['when', 'failed_when', 'changed_when'].map((w): [Path, unknown] => [
+        ['impl', 'keywords', w],
+        k?.[w],
+      ]),
+      [['settings', 'until'], node.settings?.until],
+      ...(node.impl ? [[['impl', 'params'], bareParams(node.impl)] as [Path, unknown]] : []),
+    ];
+    for (const [at, value] of bare)
+      for (const text of [value].flat(2))
+        for (const { written, write } of typeof text === 'string' ? readBackslashes(text).kept : [])
+          add({
+            code: 'when-backslash',
+            severity: 'warning',
+            message: `${label(node)} ${at.at(-1) === 'params' ? 'test' : at.at(-1)}: Ansible reads the backslashes in ${written} as control characters (\\b is a backspace there, not the edge of a word), so it does not match what it looks like. Write ${write}`,
+            path: [...path, ...at],
+            node: node.id,
+          });
   }
 }
 
@@ -2274,16 +2322,35 @@ function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
  * rollback step, as a note. A run of it reads "recovery not verified" for every such host.
  */
 function checkRecoveryVerified(model: FlowModel, add: (f: Finding) => void): void {
-  let first: { node: FlowNode; path: Finding['path'] } | undefined;
+  const rollbacks: { node: FlowNode; path: Finding['path'] }[] = [];
+  const checks: FlowNode[] = [];
   for (const { node, path } of model.nodes.values()) {
-    if (node.verifies_recovery === true && !node.disabled) return;
-    if (!first && isRollback(node) && !node.disabled) first = { node, path };
+    if (disabledBy(model, node.id)) continue;
+    if (node.verifies_recovery === true) checks.push(node);
+    if (isRollback(node)) rollbacks.push({ node, path });
   }
+  const [first] = rollbacks;
+  // R4T7-7: a check inside the rollback, or before it, runs while the rollback is not over.
+  const within = (id: Ulid, outer: Ulid): boolean => {
+    for (let at: Ulid | undefined = id; at && at !== ROOT; at = model.nodes.get(at)?.level)
+      if (at === outer) return true;
+    return false;
+  };
+  const after = (check: FlowNode) => {
+    const before = upstreamNodes(model, check.id);
+    return rollbacks.some(
+      (r) => !within(check.id, r.node.id) && before.some((n) => within(r.node.id, n.id)),
+    );
+  };
+  if (checks.some(after)) return;
+  const [check] = checks;
   if (first)
     add({
       code: 'rollback-not-verified',
       severity: 'info',
-      message: `${label(first.node)} rolls hosts back, and no step verifies the recovery`,
+      message: check
+        ? `${label(first.node)} rolls hosts back, and ${label(check)}, which is to verify the recovery, does not come after it: a run says "recovery not verified". Wire a step that checks the host after the rollback, outside its subflow`
+        : `${label(first.node)} rolls hosts back, and no step verifies the recovery`,
       path: first.path,
       node: first.node.id,
     });

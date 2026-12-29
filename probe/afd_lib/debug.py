@@ -275,7 +275,7 @@ class Gate:
         """The answer for an expression that reads a masked value: masked whole, with the kind
         of what it reads (a filter's result keeps it: reverse, list, length, hash, ==)."""
         try:
-            why = self.masked_by(host, expr)
+            why = self.masked_by(host, render.as_decision(expr))
         except TooMany:
             return {
                 "host": host,
@@ -291,7 +291,8 @@ class Gate:
         return None
 
     def evaluate(self, host: str, expr: str, timeout: object = None) -> dict:
-        refused = render.precheck(expr, self.environment())
+        # Checked as it is read: 'C:\Users' is no Jinja before as_decision.
+        refused = render.precheck(render.as_decision(expr), self.environment())
         if refused:
             return {"host": host, "expr": expr, **render.refusal(refused)}
         # The plain texts of this host's vaulted values are learned here, before the child.
@@ -315,7 +316,7 @@ class Gate:
         exprs = [str(e) for e in (req.get("exprs") or []) if isinstance(e, str)][:50]
         hosts = [str(h) for h in (req.get("hosts") or list(self.hosts)) if str(h) in self.hosts]
         env = self.environment()
-        refused = {e: render.precheck(e, env) for e in exprs}
+        refused = {e: render.precheck(render.as_decision(e), env) for e in exprs}
         masked = {(h, e): self._masked_row(h, e) for h in hosts for e in exprs if not refused[e]}
         targets = {h: self.hosts[h] for h in hosts}
 
@@ -376,6 +377,8 @@ def at_point(session: Session, strategy, play, hosts: list, node: str, point: Ma
     Returns {pause, matched, events}: events to append (log lines, errors, the hit count)."""
     settings = point_settings(point)
     cond, hits, log = settings.get("condition"), settings.get("hits"), settings.get("log")
+    if cond:
+        cond = render.as_decision(cond)
     events: list[dict] = []
     names = [h.get_name() for h in hosts]
     matched = names

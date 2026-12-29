@@ -530,7 +530,8 @@ export interface OutcomeCount {
 /**
  * AFD-459: the run's hosts counted once each by where they ended, so the counts add up to the
  * total ("5 devices: 2 upgraded · 1 rolled back · 2 skipped"). A host a rollback ran for is
- * "rolled back", also when it then reached a failed end: the end stays in its row. The others are
+ * "rolled back", also when it then reached a failed end: the end stays in its row; one whose
+ * rollback failed, or that failed the check of its recovery, is "recovery failed" (R4T7-5). The others are
  * counted by the end of the flow they reached (keyed by the end, shown by its label), and a host
  * without one by a fixed word: unreachable, stopped, not reached, failed, or unknown (it went
  * well and the run does not say where). Ends first, in the flow's order, then the fixed words.
@@ -545,6 +546,7 @@ export function outcomeCounts(doc: FlowDocument, outcomes: readonly HostOutcome[
   for (const h of outcomes) {
     if (h.outcome === 'unreachable' || h.outcome === 'stopped' || h.outcome === 'not reached')
       add(h.outcome, h.outcome, h.name);
+    else if (h.recovery === 'failed') add('recovery failed', 'recovery failed', h.name);
     else if (h.rolledBack) add('rolled back', 'rolled back', h.name);
     else if (h.end) add(`end:${h.end.id}`, h.end.label, h.name);
     else if (h.outcome === 'failed') add('failed', 'failed', h.name);
@@ -553,6 +555,7 @@ export function outcomeCounts(doc: FlowDocument, outcomes: readonly HostOutcome[
   const order = [
     ...doc.nodes.filter((n) => n.type === 'end').map((n) => `end:${n.id}`),
     'rolled back',
+    'recovery failed',
     'failed',
     'unreachable',
     'stopped',

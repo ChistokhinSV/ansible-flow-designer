@@ -73,7 +73,7 @@ function expressions(value: unknown, bare = false): string[] {
   return [];
 }
 
-const jinjaOf = (n: FlowNode): string[] =>
+export const jinjaOf = (n: FlowNode): string[] =>
   expressions({
     impl: { params: n.impl?.params, keywords: n.impl?.keywords },
     undo: { params: n.undo?.params, keywords: n.undo?.keywords },
@@ -320,18 +320,14 @@ const PATTERN = /\binventory_hostnames['"]\s*,\s*(?:'([^']+)'|"([^"]+)")/g;
 const NAMED = /(?<![=!]=\s*)(?:'([^']+)'|"([^"]+)")(?!\s*[=!]=)/g;
 
 /** The groups of a pattern (`all:&up:!old`). */
-const patternNames = (pattern: string) =>
+export const patternNames = (pattern: string) =>
   pattern.split(/[,:]/).map((s) => s.trim().replace(/^[&!]/, ''));
 
-/**
- * The groups and hosts a step names: in `groups`, `group_names`, `hostvars`, a host pattern, as its
- * target or as the host it is delegated to.
- */
-function groupsRead(n: FlowNode): string[] {
-  const texts = jinjaOf(n);
+/** The groups and hosts expressions name: in `groups`, `group_names`, `hostvars`, a host pattern. */
+export function groupsIn(texts: string[]): string[] {
   const all = (re: RegExp, from = texts) =>
     from.flatMap((t) => [...t.matchAll(re)].map((m) => m[1] ?? m[2] ?? ''));
-  const out = [
+  return [
     ...all(/\bgroups\.(?!get\b)(\w+)/g),
     ...all(KEYED),
     ...all(IN_GROUPS),
@@ -340,7 +336,15 @@ function groupsRead(n: FlowNode): string[] {
       NAMED,
       texts.filter((t) => /\bgroup_names\b/.test(t)),
     ),
-  ];
+  ].filter(Boolean);
+}
+
+/** The first gathered fact expressions name. */
+export const factIn = (texts: string[]): string | undefined => FACTS.exec(texts.join('\n'))?.[1];
+
+/** The groups and hosts a step names itself, as its target or as the host it is delegated to too. */
+function groupsRead(n: FlowNode): string[] {
+  const out = groupsIn(jinjaOf(n));
   const to = n.impl?.keywords?.delegate_to;
   if (typeof to === 'string' && !to.includes('{{')) out.push(to.trim());
   const target = n.settings?.inventory_target;
@@ -352,11 +356,15 @@ function groupsRead(n: FlowNode): string[] {
  * A part of a run behind an approval is a run of its own: it has only the values that some input or
  * flow output reads (`carriedVars` of the generator). Tells who made a value that a step reads by
  * its bare name and that is gone there. Only what is certain: nothing in that part may set it.
+ * `sets`: whether a role, a playbook or a task file may, where its files were read.
  */
-export function readsLostAtApproval(model: FlowModel): {
+export function readsLostAtApproval(
+  model: FlowModel,
+  sets?: (n: FlowNode, what: { name: string } | 'facts' | 'groups') => boolean,
+): {
   lost: (reader: FlowNode, name: string) => LostRead | undefined;
-  facts: (reader: FlowNode) => (LostRead & { name: string }) | undefined;
-  groups: (reader: FlowNode) => (LostRead & { name: string }) | undefined;
+  facts: (reader: FlowNode, name?: string) => (LostRead & { name: string }) | undefined;
+  groups: (reader: FlowNode, names?: string[]) => (LostRead & { name: string }) | undefined;
 } {
   const segments = planSegments(model)?.segments ?? [];
   const none = { lost: () => undefined, facts: () => undefined, groups: () => undefined };
@@ -404,17 +412,16 @@ export function readsLostAtApproval(model: FlowModel): {
     }
     return undefined;
   };
-  const sets = (name: string) => (n: FlowNode) =>
+  const makesVar = (name: string) => (n: FlowNode) =>
     n.type === 'task' &&
     ((registersResult(n.impl) && registerName(n) === name) ||
       setFactNames(n.impl).includes(name) ||
       !!n.outputs?.[name]);
   // A step that notifies keeps whether it changed something, for its handler.
   const quiet = (n: FlowNode) => !n.notify?.length;
-  const hidden = (n: FlowNode) =>
-    runsHiddenTasks(n.impl) ||
-    n.impl?.kind === 'playbook' ||
-    /include_vars$/.test(n.impl?.ref ?? '');
+  const hidden = (n: FlowNode, what: { name: string } | 'facts' | 'groups') =>
+    /include_vars$/.test(n.impl?.ref ?? '') ||
+    ((runsHiddenTasks(n.impl) || n.impl?.kind === 'playbook') && (sets?.(n, what) ?? true));
   const gathers = (n: FlowNode) => n.impl?.kind === 'module' && FACTS_MODULE.test(n.impl.ref);
   return {
     lost: (reader, name) =>
@@ -422,18 +429,21 @@ export function readsLostAtApproval(model: FlowModel): {
         ? undefined
         : find(
             reader,
-            (n) => sets(name)(n) && quiet(n),
-            (n) => sets(name)(n) || hidden(n),
+            (n) => makesVar(name)(n) && quiet(n),
+            (n) => makesVar(name)(n) || hidden(n, { name }),
           ),
-    facts: (reader) => {
-      const name = FACTS.exec(jinjaOf(reader).join('\n'))?.[1];
-      const at = name ? find(reader, gathers, (n) => gathers(n) || hidden(n)) : undefined;
+    facts: (reader, name = factIn(jinjaOf(reader))) => {
+      const at = name ? find(reader, gathers, (n) => gathers(n) || hidden(n, 'facts')) : undefined;
       return at && name ? { ...at, name } : undefined;
     },
-    groups: (reader) => {
-      for (const name of new Set(groupsRead(reader))) {
+    groups: (reader, names = groupsRead(reader)) => {
+      for (const name of new Set(names)) {
         const makes = (n: FlowNode) => !!groupsMade(n)?.is(name);
-        const at = find(reader, makes, (n) => makes(n) || !!groupsMade(n)?.open || hidden(n));
+        const at = find(
+          reader,
+          makes,
+          (n) => makes(n) || !!groupsMade(n)?.open || hidden(n, 'groups'),
+        );
         if (at) return { ...at, name };
       }
       return undefined;
