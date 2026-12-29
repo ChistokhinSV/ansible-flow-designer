@@ -397,7 +397,9 @@ describe('AFD-369: the debug adapter', () => {
     expect(info.body.description).toBe(
       'Paused after Check marker: 1 of 3 hosts failed (attempt 1)',
     );
-    expect(JSON.stringify(info.body.details)).toMatch(/Changes on hosts are not undone/);
+    expect(JSON.stringify(info.body.details)).toMatch(
+      /Changes on hosts are not undone\. It runs the step as it was when the run started/,
+    );
     // Retry (a custom request: DAP has none), then the run goes on: continued.
     expect((await t.req('retry')).success).toBe(true);
     expect(t.driver.sent).toEqual(['retry']);

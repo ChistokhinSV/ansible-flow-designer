@@ -153,6 +153,10 @@ export function retryWarning(pause: StepPause, title: string): string {
   return `Retry runs ${title} again on ${hosts.length ? list(hosts) : 'the failed hosts'}. Changes on hosts are not undone.`;
 }
 
+/** R4T7-8: what Retry runs when the flow was corrected meanwhile. Said beside `retryWarning` by the hosts. */
+export const RETRY_AS_STARTED =
+  'It runs the step as it was when the run started: for a corrected flow, stop and start a new run.';
+
 /** Each failed host in a line: "edge-02: Push config: interface rejected the change". */
 export function failedLines(pause: StepPause): string[] {
   return (pause.failed ?? []).map(

@@ -22,6 +22,7 @@ import {
   failuresOf,
   maskedText,
   pausesAt,
+  RETRY_AS_STARTED,
   reasonLine,
   retryWarning,
 } from '../run/debug';
@@ -852,7 +853,7 @@ export function pauseLines(
     lines.push(
       pause.retryRefused
         ? `Retry is not offered here: ${pause.retryRefused}`
-        : `Retry: ${retryWarning(pause, title)}`,
+        : `Retry: ${retryWarning(pause, title)} ${RETRY_AS_STARTED}`,
     );
   }
   if (pause.matched?.length) lines.push(`Matched: ${names(pause.matched)}`);

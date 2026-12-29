@@ -188,7 +188,8 @@ The canvas shows a bar over the flow: "Paused after Apply config: 1 of 4 hosts f
 the same), each failed host with its task and message, and:
 
 - **Retry** runs the step again on the failed hosts. The step runs again and changes it made on the
-  hosts are not undone. If it fails again, the run pauses again (attempt 2), still with every
+  hosts are not undone. It runs the step as it was when the run started: after you correct the flow,
+  stop and start a new run. If it fails again, the run pauses again (attempt 2), still with every
   host waiting. In VS Code: the
   **Retry** button in the designer's step bar, or **Ansible Flow: Retry Failed Step**; the
   exception's text says so too.
