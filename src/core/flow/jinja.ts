@@ -353,15 +353,41 @@ const stringless = (text: string): string => outsideStrings(text, String, () => 
  */
 export function conditionMayBeText(condition: string): boolean {
   const text = stringless(conditionExpr(condition));
-  if (/\sif\s/.test(text)) return true;
-  return text
-    .split(/\s(?:and|or)\s/)
-    .some(
-      (part) =>
-        !/^[\s(]*(?:not\b|true\b|false\b)|[=!<>]=|[<>]|\s(?:is|in)\s|\|\s*(?:ansible\.builtin\.)?bool[\s)]*$/i.test(
-          part,
-        ),
+  return (
+    /\sif\s/.test(text) ||
+    text
+      .split(/\s(?:and|or)\s/)
+      .some(
+        (part) =>
+          !/^[\s(]*(?:not\b|true\b|false\b)|[=!<>]=|[<>]|\s(?:is|in)\s|\|\s*(?:ansible\.builtin\.)?bool[\s)]*$/i.test(
+            part,
+          ),
+      ) ||
+    endsAsText(text)
+  );
+}
+
+/**
+ * R4T1-3: the same of the expression as a whole: a comparison or a test inside brackets, or before
+ * a filter (`(n == 'h3') | ternary('no', 'yes')`), says nothing of what comes out at the end.
+ */
+function endsAsText(text: string): boolean {
+  let flat = text;
+  for (let was = ''; was !== flat; ) {
+    was = flat;
+    flat = flat.replace(/[([{][^()[\]{}]*[)\]}]/g, (m) => '_'.repeat(m.length));
+  }
+  let at = 0;
+  return flat.split(/(?<=\s)(?:and|or)(?=\s)/).some((part) => {
+    const start = flat.indexOf(part, at);
+    at = start + part.length;
+    const own = part.trim();
+    const whole = text.slice(start, at).trim();
+    if (whole[0] === '(' && /^_+$/.test(own)) return endsAsText(whole.slice(1, -1));
+    return !/^(?:not|true|false)\b|[=!<>]=|[<>]|\sin\s|\sis\s[^|]*$|\|\s*(?:ansible\.builtin\.)?bool\s*_*$/i.test(
+      own,
     );
+  });
 }
 
 /** Whether a condition still holds Jinja delimiters once a whole `{{ }}` wrapper is taken off. */
