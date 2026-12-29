@@ -22,8 +22,6 @@ export const CONDITIONS: [condition: string, holds: boolean][] = [
   [r`ver is search('\.4')`, true],
   [r`ver is search("\\.4")`, true],
   [r`path == 'C:\\temp'`, true],
-  [r`path == 'C:\temp'`, false],
-  [r`shown | regex_replace('(Gi)(0)', '\1') is search('Gi/')`, false],
   [r`shown | regex_replace('(Gi)(0)', '\\1') is search('Gi/')`, true],
   [r`quoted == 'it\'s'`, true],
   [r`quoted == 'it\'s' and '}}' in percent`, true],

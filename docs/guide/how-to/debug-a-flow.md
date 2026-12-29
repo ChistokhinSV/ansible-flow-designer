@@ -119,7 +119,7 @@ Every pause holds all hosts, wherever it comes from.
   a known secret (a credential's, a secret provider's, a vaulted one) says so, also under a
   secret-looking name. A copy made by a filter (`b64encode`, `to_json`, `~`) is masked too.
 - **Debug Console** and **Watch** evaluate a Jinja expression for that host, as you would write it
-  in a `when:` (`{{ }}` around it is fine). A lookup, `query`, the `vault` and `unvault` filters
+  in a decision (`{{ }}` around it is fine; a pause condition is read the same way). A lookup, `query`, the `vault` and `unvault` filters
   and names starting with `_` are refused: the console says "Refused: …" (for a lookup, "lookups are not allowed in Evaluate"). An expression that is not finished is an error, and a bracket or quote left open is named: "Error: A bracket (() is not closed". An expression stops after
   2 s. Evaluate only reads: it sets nothing and runs no task.
 - An expression that reads a masked value is masked whole, with that value's reason, whatever it

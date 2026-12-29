@@ -13,6 +13,7 @@
 // name only.
 
 import { duration } from '../engine/util';
+import { whenAsCondition } from '../flow/backslashes';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { groupPart, registerName, registersResult } from '../flow/dataNames';
 import { type IdFactory, slugify } from '../flow/ids';
@@ -1228,7 +1229,10 @@ class PlaybookImporter {
     }
   }
 
-  /** A decision that lets the hosts for which an include's `when` holds into the include. */
+  /**
+   * A decision that lets the hosts for which an include's `when` holds into the include. It gives the
+   * answer the `when` gave, also where a decision would read a backslash otherwise (R4T7-1).
+   */
   private includeGate(
     level: Level,
     title: string,
@@ -1236,7 +1240,9 @@ class PlaybookImporter {
     when: unknown[],
     as?: { title: string; note: string },
   ): FlowNode {
-    const parts = when.map((w) => (typeof w === 'string' ? w.trim() : JSON.stringify(w)));
+    const parts = when.map((w) =>
+      typeof w === 'string' ? whenAsCondition(w.trim()) : JSON.stringify(w),
+    );
     const condition =
       parts.length === 1 ? (parts[0] as string) : parts.map((p) => `(${p})`).join(' and ');
     const gate: FlowNode = {

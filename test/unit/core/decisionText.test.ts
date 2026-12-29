@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { optionA } from '../../../src/core/engine/optionA';
+import { readBackslashes, whenAsCondition } from '../../../src/core/flow/backslashes';
 import {
   bareExpr,
   conditionExpr,
@@ -13,6 +14,8 @@ import {
   renameRef,
 } from '../../../src/core/flow/jinja';
 import type { FlowDocument } from '../../../src/core/flow/types';
+import { validateFlow } from '../../../src/core/flow/validate';
+import { BACKSLASHES } from '../../shared/backslashCases';
 import { CONDITIONS } from '../../shared/conditionCases';
 import { readExample } from './helpers';
 
@@ -110,6 +113,68 @@ describe('a decision reads its condition as a when: does (R3T1-1)', () => {
 
   it('line breaks between the words become spaces, not those in a string', () => {
     expect(conditionExpr("a\nand 'x\ny' in b")).toBe("a and 'x\ny' in b");
+  });
+});
+
+describe('a backslash a decision and a when: take differently (R4T7-1)', () => {
+  const r = String.raw;
+  const problems = (condition: string) => {
+    const doc = parse(readExample('os-upgrade.flow.yaml')) as FlowDocument;
+    for (const n of doc.nodes) {
+      if (n.type === 'decision') n.condition = condition;
+      if (n.type === 'task')
+        n.impl = { kind: 'module', ref: 'ansible.builtin.debug', keywords: { when: [condition] } };
+    }
+    return validateFlow(doc).findings.filter((f) => /-backslash$/.test(f.code));
+  };
+
+  it('what only a regex or a path means stays as up to 1.3', () => {
+    for (const [as, written] of [
+      [r`shown is search('\bIOS\b')`, r`shown is search('\\bIOS\\b')`],
+      [r`x | regex_replace('(\d+)', '\1')`, r`x | regex_replace('(\d+)', '\\1')`],
+      [r`x is search('17\x2e3')`, r`x is search('17\\x2e3')`],
+      [r`x == 'C:\temp'`, r`x == 'C:\\temp'`],
+      [r`x is match('^C:\\temp')`, r`x is match('^C:\\\\temp')`],
+      [r`x == '\\srv01\share'`, r`x == '\\\\srv01\\share'`],
+      [r`x == 'LAB\admin'`, r`x == 'LAB\\admin'`],
+    ] as const)
+      expect(readBackslashes(as).text).toBe(written);
+    const key = keys(code(r`shown is search('\bIOS\b')`)).find((k) => k.includes('shown'));
+    // In a double-quoted YAML text each backslash is written twice.
+    expect(JSON.parse(key ?? '')).toContain(r`{% if not (shown is search('\\bIOS\\b')) %}`);
+  });
+
+  it('is named by Problems, in the decision and in a when:', () => {
+    for (const [c, before, when] of BACKSLASHES) {
+      const { kept, unsure } = readBackslashes(c);
+      const found = problems(c).map((f) => f.code);
+      // A true that a when: would turn is said, whichever way the decision reads it.
+      if (before === true && when !== true)
+        expect(kept.length + unsure.length, c).toBeGreaterThan(0);
+      expect(found.includes('condition-backslash'), c).toBe(kept.length + unsure.length > 0);
+      expect(found.includes('when-backslash'), c).toBe(kept.length > 0);
+    }
+    for (const c of [
+      r`x is search('\\bIOS\\b')`,
+      r`{{ x is search('\bIOS\b') }}`,
+      r`x.split('\n')`,
+    ])
+      expect(problems(c), c).toEqual([]);
+    expect(problems(r`x is search('\bIOS\b')`)[0]?.message).toContain(r`Write '\\bIOS\\b'`);
+  });
+
+  it('what Problems says to write reads the same, and is not named again', () => {
+    for (const [c] of BACKSLASHES)
+      expect(readBackslashes(readBackslashes(c).text).kept, c).toEqual([]);
+  });
+
+  it('an imported when: keeps the answer it had', () => {
+    expect(whenAsCondition(r`x is search('\bIOS')`)).toBe(r`x is search('\x08IOS')`);
+    for (const [c] of BACKSLASHES) {
+      if (c.includes(r`\Users`)) continue; // Ansible refuses it
+      const as = whenAsCondition(c);
+      expect(readBackslashes(as).text, c).toBe(as);
+    }
   });
 });
 

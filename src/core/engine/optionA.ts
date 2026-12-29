@@ -2,6 +2,7 @@
 // per node, host sets routed between plays with group_by, and a final outcome play that fails the
 // hosts left on open ports or failed end nodes (no host ever fails inside a node play).
 
+import { readBackslashes } from '../flow/backslashes';
 import {
   bubbles,
   type LevelTaken,
@@ -2640,7 +2641,8 @@ class Generator {
       name: `[${node.key}] condition error`,
       msg: `Stopped at [${node.key}] ${jinjaLiteral(oneLine(node.title))}: the condition could not be evaluated`,
     });
-    const expr = conditionExpr(condition);
+    const braces = unwrapped(condition) !== undefined;
+    const expr = braces ? conditionExpr(condition) : readBackslashes(conditionExpr(condition)).text;
     const choices = [{ test: `not (${expr})`, group: no, port: 'false' }];
     if (conditionMayBeText(condition)) {
       // The text of an INI inventory or a string input is true in Jinja whatever it says: a host
@@ -2663,14 +2665,9 @@ class Generator {
     return [
       {
         // Ansible doubles the backslashes of a string in `{{ }}`, and not in a `when:` or in `{% %}`
-        // (R3T1-1): there `'\n'` is a line break. A condition written in braces gets what it asks for.
+        // (R3T1-1): there `'\n'` is a line break; what `'\b'` is, flow/backslashes says. A condition written in braces gets what it asks for.
         block: [
-          choose(
-            node,
-            choices,
-            { group: yes, port: 'true' },
-            expr.includes('\\') && unwrapped(condition) === undefined,
-          ),
+          choose(node, choices, { group: yes, port: 'true' }, expr.includes('\\') && !braces),
         ],
         rescue: [
           {

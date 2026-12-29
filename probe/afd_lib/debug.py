@@ -421,7 +421,8 @@ def at_point(session: Session, strategy, play, hosts: list, node: str, point: Ma
                     )
                 elif cond and not bad_cond:
                     try:
-                        row["cond"] = bool(templar.evaluate_conditional(render.trusted(cond)))
+                        test = render.trusted(render.as_decision(cond))
+                        row["cond"] = bool(templar.evaluate_conditional(test))
                     except Exception as ex:  # noqa: BLE001
                         row["cond"] = gate.said(ex)
                 if log and not bad_log and row.get("cond", True) is True:

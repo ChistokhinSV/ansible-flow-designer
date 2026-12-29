@@ -344,6 +344,18 @@ function outsideStrings(
   return out + fn(text.slice(at));
 }
 
+/** Where the string literals of an expression are, with their quotes. */
+export function stringLiterals(text: string): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const end = stringEnd(text, i);
+    if (end === i) continue;
+    out.push({ start: i, end });
+    i = end - 1;
+  }
+  return out;
+}
+
 /** An expression with its string literals emptied: what is left is its own syntax. */
 const stringless = (text: string): string => outsideStrings(text, String, () => "''");
 

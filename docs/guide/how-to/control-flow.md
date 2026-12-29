@@ -28,6 +28,11 @@ condition: fw_version == target_version
 - A backslash in quotes means what it means in a `when:`: `out.split('\n')` splits at line breaks,
   and a regex can be written `'^\d+'` or `'^\\d+'`. In a condition wrapped in `{{ }}` Ansible keeps
   backslashes as they are written, so `'\n'` is a backslash and an n there.
+- Where a `when:` would read a control character nobody means, a decision keeps the backslash as it
+  stands, as version 1.3 did: `'\bIOS\b'` is a word in a regex, `'\1'` its first group,
+  `'C:\temp'` a path. A `when:` with such a text never matches. Problems names both
+  (`condition-backslash`, `when-backslash`). Write the backslash twice, `'\\bIOS\\b'`: that reads the
+  same in both. A name such as `'LAB\nadia'` has a line break in it, and Problems says so too.
 
 ## Parallel and join
 

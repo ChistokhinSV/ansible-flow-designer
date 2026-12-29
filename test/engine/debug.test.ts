@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { optionA } from '../../src/core/engine/optionA';
 import type { GenerateResult } from '../../src/core/engine/types';
+import { stringLiterals } from '../../src/core/flow/jinja';
 import { buildModel } from '../../src/core/flow/model';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { summarizeRun } from '../../src/core/run/events';
@@ -35,6 +36,7 @@ import {
 } from '../../src/core/run/step';
 import { localInspector } from '../../src/node/run/inspect';
 import { writeControl } from '../../src/node/run/stepChannel';
+import { BACKSLASHES, TEXTS } from '../shared/backslashCases';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -121,6 +123,20 @@ const cont =
   (p) =>
     answer('continue', points, p.id);
 const failures = { failed: true };
+
+/** A condition with its variables as their texts, each backslash and control character by its number. */
+const withTexts = (condition: string): string => {
+  const strings = stringLiterals(condition);
+  const text = (v: unknown) =>
+    `(${String(v)
+      .split(/([^ -[\]-~])/)
+      .map((s) => (/^[ -[\]-~]*$/.test(s) ? `'${s}'` : `'%c' % ${s.charCodeAt(0)}`))
+      .map((s) => `(${s})`)
+      .join(' ~ ')})`;
+  return condition.replaceAll(/\w+/g, (name, at: number) =>
+    name in TEXTS && !strings.some((s) => at > s.start && at < s.end) ? text(TEXTS[name]) : name,
+  );
+};
 
 /** Each reads a masked value through templates; one watch request holds them all, some twice. */
 const AGAIN = [
@@ -220,6 +236,8 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
       ],
     },
   ],
+  // R4T7-1: the probe has the generator's rules for backslashes.
+  backslashes: ['watch', { hosts: ['h01'], exprs: BACKSLASHES.map(([c]) => withTexts(c)) }],
   evalUnclosed: ['eval', { host: 'h01', expr: 'foo(' }],
   evalUnquoted: ['eval', { host: 'h01', expr: "'abc | upper" }],
   leakWatch: ['watch', { exprs: ['vault_secret | reverse | join', 'db_password | length'] }],
@@ -786,6 +804,9 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(a('evalLookup')?.error).toMatch(/lookups are not allowed in Evaluate/);
     // AFD-379: an expression not finished is an error, not a refusal.
     expect(a('readsAsWhen')?.results?.map((r) => r.value)).toEqual([2, true, true]);
+    expect(a('backslashes')?.results?.map((r, i) => [BACKSLASHES[i]?.[0], r.value])).toEqual(
+      BACKSLASHES.map(([c, , , now]) => [c, now]),
+    );
     expect(a('evalUnclosed')).toMatchObject({ error: 'A bracket (() is not closed' });
     expect(a('evalUnclosed')?.refused).toBeUndefined();
     expect(a('evalUnquoted')?.error).toBe("A quote (') is not closed");

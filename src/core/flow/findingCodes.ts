@@ -373,6 +373,16 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error.',
     fix: 'Write the expression without the braces: x == 1, not {{ x }} == 1.',
   },
+  'condition-backslash': {
+    meaning:
+      "A text in a decision's condition has a backslash that can be read in two ways. '\\b', '\\1' and a path such as 'C:\\temp' keep the backslash as it stands, as up to version 1.3, where a when: reads a control character; a name such as 'LAB\\nadia' is read as a when: does, with a line break in it.",
+    fix: "Write each backslash that is meant twice ('\\\\bIOS\\\\b', 'C:\\\\temp'): a decision and a when: then read the same. Accept it where a line break or a tab is meant.",
+  },
+  'when-backslash': {
+    meaning:
+      "A when, until, failed_when, changed_when or assert has '\\b', '\\1' or the like in a text: Ansible reads a control character there, so a regex does not match what it looks like.",
+    fix: "Write the backslash twice: '\\\\bIOS\\\\b'.",
+  },
   'condition-unknown-var': {
     meaning:
       'A decision condition or until uses a variable that is not an input (or, for until, the result).',
