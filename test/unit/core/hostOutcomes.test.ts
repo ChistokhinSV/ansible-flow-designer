@@ -414,7 +414,7 @@ describe('where hosts ended and what a rollback left known', () => {
     expect(recoveryText(host(run(), 'fw-01'))).toBeUndefined();
   });
 
-  it('the check failed: recovery failed, counted once as rolled back though it ends failed', () => {
+  it('the check failed: recovery failed, and counted as that, not as rolled back (R4T7-5)', () => {
     const s = run(
       {
         outcome: { 'fw-03': 'Failed at [verify] Verify (outcome: failed)' },
@@ -431,9 +431,30 @@ describe('where hosts ended and what a rollback left known', () => {
       recovery: 'failed',
       end: { key: 'broken', failed: true },
     });
-    expect(outcomeCountsText(outcomeCounts(flow, of(s)))).toBe(
-      '5 hosts: 2 upgraded · 2 skipped · 1 rolled back',
+    const failed = '5 hosts: 2 upgraded · 2 skipped · 1 recovery failed';
+    expect(outcomeCountsText(outcomeCounts(flow, of(s)))).toBe(failed);
+    // The rollback itself failed.
+    const broke = run(
+      {
+        nodes: {
+          [N.precheck]: { ok_hosts: ['fw-01', 'fw-02', 'fw-03'], unchanged: ['fw-04', 'fw-05'] },
+          [N.upgrade]: { ok_hosts: ['fw-01', 'fw-02'], failed_hosts: ['fw-03'] },
+          [N.rollback]: { failed_hosts: ['fw-03'] },
+        },
+        outcome: { 'fw-03': 'Failed at [rollback] Rollback (outcome: failed)' },
+        problems: {
+          [N.upgrade]: { 'fw-03': problem('Image rejected') },
+          [N.rollback]: { 'fw-03': problem('No backup') },
+        },
+      },
+      {},
     );
+    expect(outcomeCounts(flow, of(broke)).at(-1)).toEqual({
+      key: 'recovery failed',
+      label: 'recovery failed',
+      hosts: ['fw-03'],
+    });
+    expect(outcomeCountsText(outcomeCounts(flow, of(broke)))).toBe(failed);
   });
 
   it('the check was skipped for the host, or ran before the rollback: not verified', () => {
