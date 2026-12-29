@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import ipaddress
 import json
 import os
@@ -459,6 +460,50 @@ def _without_secrets(value: object, words: _Words, at: list, held: list) -> obje
         held.extend(inside)
         return items
     return value
+
+
+def _json(value: object) -> str:
+    """JSON of an event. One value with a date for a key must not cost the whole event."""
+    try:
+        return json.dumps(value, default=str)
+    except TypeError:
+        return json.dumps(_text_keys(value), default=str)
+
+
+def _text_keys(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {
+            k if isinstance(k, (str, int, float, type(None))) else str(k): _text_keys(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_text_keys(v) for v in value]
+    return value
+
+
+def _unlike_json(value: object) -> bool:
+    """Whether JSON gives another value back: keys that are no text, dates, bytes (R4T1-1)."""
+    if isinstance(value, Mapping):
+        return any(not isinstance(k, str) or _unlike_json(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_unlike_json(v) for v in value)
+    return isinstance(value, (datetime.date, datetime.time, bytes))
+
+
+def _whole_exact(kept: dict, was: dict, host: str, held: list) -> None:
+    """A value carried as YAML too (`afd_exact`) goes whole when a part of it holds a secret: the
+    text has the secret in it, and without it a map would have lost its number keys."""
+    exact = kept.get("afd_exact")
+    names = was.get("afd_exact")
+    for name in names if isinstance(names, dict) else ():
+        whole = [host, "afd_exact"]
+        if not any(at[:2] == [host, name] or at in (whole, [*whole, name]) for at in held):
+            continue
+        kept.pop(name, None)
+        if isinstance(exact, dict):
+            exact.pop(name, None)
+        held[:] = [at for at in held if at[:2] != [host, name] and at != [*whole, name]]
+        held.append([host, name])
 
 
 def _scrub_words(value: object, words: _Words) -> object:
@@ -983,7 +1028,7 @@ class CallbackModule(CallbackBase):
         carries = isinstance(event, dict) and isinstance(event.get("custom"), dict)
         if not carries and not self._words and "://" not in str(event):
             return event
-        whole = json.loads(json.dumps(event, default=str))
+        whole = json.loads(_json(event))
         if not isinstance(whole, dict):
             return _scrub(whole, self._secrets)
         out = _scrub(whole, self._secrets)
@@ -998,6 +1043,15 @@ class CallbackModule(CallbackBase):
             out["name"] = self._words.scrub(name)
         if isinstance(whole.get("custom"), dict):
             out["custom"] = self._carry(whole["custom"])
+            held = out["custom"].get("afd_held")
+            if held:
+                # Data of the flow's own set_stats steps: only JSON goes on, so it is said.
+                given = event["custom"].items()
+                changed = [
+                    str(k) for k, v in given if not str(k).startswith("afd_") and _unlike_json(v)
+                ]
+                if changed:
+                    held["changed"] = changed
         return out
 
     def _name(self, name: object) -> object:
@@ -1057,6 +1111,8 @@ class CallbackModule(CallbackBase):
                 for host in filter(known, value):
                     kept = _without_secrets(value[host], self._words, [host], carried)
                     if kept is not HELD:
+                        if isinstance(kept, dict):
+                            _whole_exact(kept, value[host], host, carried)
                         out[key][host] = kept
             elif key in ("afd_gate_empty", "afd_stopped_all"):
                 out[key] = value
@@ -1087,7 +1143,7 @@ class CallbackModule(CallbackBase):
             return
         event["ts"] = round(time.time(), 3)
         event = self.scrub_event(event)  # type: ignore[assignment]
-        self._out.write(json.dumps(event, default=str) + "\n")
+        self._out.write(_json(event) + "\n")
         self._out.flush()
 
     def v2_playbook_on_start(self, playbook) -> None:

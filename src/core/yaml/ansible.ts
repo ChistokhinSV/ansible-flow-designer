@@ -212,14 +212,27 @@ export function readMergeKeys(doc: Document, text: string): void {
 /** The values of a flow file that Ansible reads as 17.0 and JavaScript as 17 (R3T1-2). */
 const changed = new WeakMap<Document, Set<unknown>>();
 
-/** Where those stand in the file, and how they are written there. */
-export function changedNumbers(doc: Document): { path: (string | number)[]; written: string }[] {
+/**
+ * Where those stand in the file, and how they are written there. `key`: a key that Ansible reads as
+ * no text (`443:`, `yes:`) and that is one here (R4T1-1).
+ */
+export function changedNumbers(
+  doc: Document,
+  text: string,
+): { path: (string | number)[]; written: string; key?: true }[] {
   const nodes = changed.get(doc);
-  const out: { path: (string | number)[]; written: string }[] = [];
-  if (!nodes) return out;
+  const out: ReturnType<typeof changedNumbers> = [];
+  if (!nodes && !/[\s{,](?:[-+.]?\d[\w.:+-]*|yes|no|on|off|true|false|null|~)\s*:/i.test(text))
+    return out;
   visit(doc, {
     Scalar: (at, node, up) => {
-      if (!nodes.has(node)) return;
+      const key = at === 'key';
+      if (
+        key
+          ? !isPlainScalar(node) || typeof ansibleScalar(node.source) === 'string'
+          : !nodes?.has(node)
+      )
+        return;
       const path = up.flatMap((n, i): (string | number)[] =>
         isPair(n)
           ? [keyText(n.key)]
@@ -227,13 +240,13 @@ export function changedNumbers(doc: Document): { path: (string | number)[]; writ
             ? [(n.items as unknown[]).indexOf(up[i + 1] ?? node)]
             : [],
       );
-      if (at !== 'key') out.push({ path, written: (node as { source: string }).source });
+      out.push({ path, written: (node as { source: string }).source, ...(key ? { key } : {}) });
     },
   });
   return out;
 }
 
-/** Gives every unquoted value under `node` the value Ansible reads. Keys stay as they are. */
+/** Gives every unquoted value under `node` the value Ansible reads. Keys stay as they are: text. */
 export function readAsAnsible(node: unknown, doc: Document, seen = new Set<unknown>()): void {
   if (!node || seen.has(node)) return;
   seen.add(node);

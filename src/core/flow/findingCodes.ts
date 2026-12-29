@@ -512,6 +512,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A parameter or a default is written as a whole number with a point (17.0). The flow holds it as 17, so a version or an image name made of it loses the ".0".',
     fix: 'Write it in quotes ("17.0"): it is then given as that text. Where only the number counts, write 17.',
   },
+  'key-becomes-text': {
+    meaning:
+      "A map in a default, in vars or in set_fact has a key written as a number, a yes/no or null ({443: https}). The flow holds keys as text, so a run finds it as '443' and not as 443.",
+    fix: "Read it as text (ports['443']), or make the map in a step from YAML text with from_yaml, which keeps number keys.",
+  },
   'value-lost-at-approval': {
     meaning:
       'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',

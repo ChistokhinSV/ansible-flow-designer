@@ -7,6 +7,7 @@ Runs without Ansible: the callback's one Ansible import is stood in for when it 
 from __future__ import annotations
 
 import base64
+import datetime
 import importlib.util
 import json
 import sys
@@ -688,3 +689,38 @@ def test_a_secret_with_a_slash_is_hidden_as_jinja_writes_it_in_a_url():
     from afd_lib import mask
 
     assert "Fict/pass%20word/9" in mask.forms("Fict/pass word/9")
+
+
+def test_values_that_json_would_change_go_whole_or_are_named(tmp_path, monkeypatch):
+    # R4T1-1: their YAML (`afd_exact`) goes along, but never one with a secret in it.
+    key = "Zq7/fict-Community9"
+    cb, out = _named(tmp_path, monkeypatch, {"key": key}, ["fw-01"])
+    day = datetime.date(2026, 12, 28)
+    custom = {
+        "afd_hostsets": {},
+        "afd_carried": {
+            "fw-01": {
+                "vlans": {10: "users"},
+                "ports": {443: "https", 8443: key},
+                "days": {day: "x"},
+                "afd_exact": {
+                    "vlans": "{10: users}",
+                    "ports": f"{{443: https, 8443: {key}}}",
+                    "days": "{2026-12-28: x}",
+                },
+            }
+        },
+        "own_map": {443: "https"},
+        "own_day": [day],
+        "own_text": {"443": "https", "n": [1, 1.5, None, True]},
+    }
+    cb.v2_playbook_on_stats(types.SimpleNamespace(processed={}, custom={"_run": custom}))
+    assert key not in out.read_text(encoding="utf-8")
+    got = _lines(out)[-1]["custom"]
+    assert got["afd_carried"]["fw-01"] == {
+        "vlans": {"10": "users"},
+        "days": {"2026-12-28": "x"},
+        "afd_exact": {"vlans": "{10: users}", "days": "{2026-12-28: x}"},
+    }
+    assert got["afd_held"]["carried"] == [["fw-01", "ports"]]
+    assert sorted(got["afd_held"]["changed"]) == ["own_day", "own_map"]

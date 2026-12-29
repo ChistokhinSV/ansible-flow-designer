@@ -259,7 +259,7 @@ describe('step outputs across an approval (AFD-420)', () => {
           name: 'restore afd_check__window',
           'ansible.builtin.set_fact': {
             afd_check__window:
-              "{{ ((afd_carried | default({}))[inventory_hostname] | default({}))['afd_check__window'] }}",
+              "{{ (((afd_carried | default({}))[inventory_hostname] | default({})).afd_exact | default({}))['afd_check__window'] | from_yaml if 'afd_check__window' in (((afd_carried | default({}))[inventory_hostname] | default({})).afd_exact | default({})) else ((afd_carried | default({}))[inventory_hostname] | default({}))['afd_check__window'] }}",
           },
           when: "'afd_check__window' in ((afd_carried | default({}))[inventory_hostname] | default({}))",
         },
@@ -268,6 +268,31 @@ describe('step outputs across an approval (AFD-420)', () => {
     // The step after the approval reads the same variable.
     const whole = out.files.map((f) => f.text).join('\n');
     expect(whole).toContain('window: "{{ afd_check__window }}"');
+  });
+
+  it('what JSON would change is carried as YAML beside it, for a later reader (R4T1-1)', () => {
+    const [plain, exact] =
+      file('start').find((p) => p.name?.endsWith('carry step outputs'))?.tasks ?? [];
+    // A run whose other part is of an earlier version finds the values where they were.
+    expect(JSON.stringify(plain)).not.toContain('afd_exact');
+    expect(exact).toMatchObject({
+      'ansible.builtin.set_stats': { per_host: false, aggregate: true },
+      when: 'afd_exact | length > 0',
+    });
+    const { afd_unlike_json: unlike } = (exact as { vars: Record<string, string> }).vars;
+    const re = new RegExp(unlike as string);
+    for (const python of [
+      "{443: 'https'}",
+      "{'a': [{1.5: 'x'}]}",
+      '{True: 1}',
+      "{'a': 1, None: 2}",
+      "{'a': datetime.date(2026, 12, 28)}",
+      '2026-12-28',
+      "{'a': b'x'}",
+    ])
+      expect(re.test(python), python).toBe(true);
+    for (const python of ["{'443': 'https'}", "['a', 1, 17.0, True]", '17.0', '-5', 'True'])
+      expect(re.test(python), python).toBe(false);
   });
 
   it('a flow that passes no values between steps carries none', () => {

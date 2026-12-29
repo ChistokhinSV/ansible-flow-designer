@@ -100,6 +100,18 @@ describe('a secret at an approval', () => {
     expect(vetCarried(flow(o), 'start', told({ rc: 0 }, ['msg'])).stop).toContain('"Build"');
   });
 
+  it('data of set_stats with number keys stops the run where a later step reads it (R4T1-1)', () => {
+    const carried = {
+      vlans: { 10: 'users' },
+      afd_held: { carried: [], stats: [], hosts: [], changed: ['vlans'] },
+    };
+    const reads = flow({ from: 'flow.devices', params: '{{ vlans[10] }}' });
+    expect(vetCarried(reads, 'start', carried).stop).toMatch(
+      /"Apply" \(apply\) comes after it and reads vlans.*keys that are numbers/,
+    );
+    expect(vetCarried(flow({ from: 'flow.devices' }), 'start', carried).stop).toBeUndefined();
+  });
+
   it('asks nobody, so stops nothing, when no host waits', () => {
     expect(vetCarried(flow(), 'start', told({}, ['msg']), true).stop).toBeUndefined();
   });

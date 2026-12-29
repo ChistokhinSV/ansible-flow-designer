@@ -600,15 +600,18 @@ class Generator {
             aggregate: true,
           },
         },
+        ...(vars.length ? [carryExact(vars)] : []),
       ],
     };
   }
 
   /** AFD-420: the carried step outputs back as each host's facts, before the segment's plays. */
   private restoreValues(): OutMap | undefined {
-    const names = [...this.carriedVars(), ...this.carriedChanges()];
+    const changes = this.carriedChanges();
+    const names = [...this.carriedVars(), ...changes];
     if (!names.length) return undefined;
     const mine = '(afd_carried | default({}))[inventory_hostname] | default({})';
+    const exact = `(${mine}).afd_exact | default({})`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: restore step outputs`,
       hosts:
@@ -617,7 +620,11 @@ class Generator {
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: names.map((n) => ({
         name: `restore ${n}`,
-        'ansible.builtin.set_fact': { [n]: `{{ (${mine})['${n}'] }}` },
+        'ansible.builtin.set_fact': {
+          [n]: changes.includes(n)
+            ? `{{ (${mine})['${n}'] }}`
+            : `{{ (${exact})['${n}'] | from_yaml if '${n}' in (${exact}) else (${mine})['${n}'] }}`,
+        },
         when: `'${n}' in (${mine})`,
       })),
     };
@@ -2766,6 +2773,37 @@ function hostOrderMatters(node: FlowNode): boolean {
   return /\b(ansible_play_(hosts|hosts_all|batch)|play_hosts)\b/.test(
     JSON.stringify([impl.params ?? null, impl.keywords ?? null, node.inputs ?? null]),
   );
+}
+
+/**
+ * R4T1-1: what is carried goes through JSON, whose keys are all text and which has no dates: a map
+ * of VLAN numbers came back with other keys, and `20 in vlans` was false. Such values go as YAML
+ * beside it, `afd_exact`, so that a run in which either part is of an earlier version still goes on.
+ * They are told by how Python writes them: a key without quotes, a date, bytes. Inside a text the
+ * same signs do no harm. YAML has no time of day: that text is refused where it is read.
+ */
+function carryExact(vars: string[]): OutMap {
+  const typed = (n: string) =>
+    `{'${n}': '[a time of day cannot be carried past an approval' if ${n} | string is search('datetime[.]time[(]|^[0-9]+:') else ${n} | to_yaml(sort_keys=false)}`;
+  return {
+    name: 'carry as YAML what JSON would change: keys that are no text, and dates',
+    'ansible.builtin.set_stats': {
+      data: { afd_carried: "{{ { inventory_hostname: {'afd_exact': afd_exact} } }}" },
+      per_host: false,
+      aggregate: true,
+    },
+    vars: {
+      afd_unlike_json:
+        '(datetime[.]|[{ ](-?[0-9][^ ,]*|-?inf|nan|True|False|None): |(^|[{[ (])b[\'"]|^[0-9]+[-:])',
+      afd_exact: `{{ {} | combine(${vars
+        .map(
+          (n) =>
+            `${typed(n)} if ${n} | default('') is not string and ${n} | string is search(afd_unlike_json) else {}`,
+        )
+        .join(', ')}) }}`,
+    },
+    when: 'afd_exact | length > 0',
+  };
 }
 
 /** The conditions that are set, joined with `and`; undefined when none is. */

@@ -313,14 +313,37 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
   }
 }
 
+/** Whether Jinja reads the map with this key: a default, `vars`, or a fact that is set. */
+const keyIsRead = (path: Path, node: FlowNode | undefined): boolean =>
+  path.includes('default') ||
+  (path.includes('keywords') && path.includes('vars') && path.at(-2) !== 'vars') ||
+  (path.includes('params') &&
+    path.at(-2) !== 'params' &&
+    /(^|\.)(set_fact|include_vars)$/.test(node?.impl?.ref ?? ''));
+
 /** A number the flow cannot hold as it is written: the device would get 17 for 17.0. */
 function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
-  for (const { path, written } of numbersWritten(doc)) {
+  const maps = new Set<string>();
+  for (const { path, written, key: isKey } of numbersWritten(doc)) {
     let node: FlowNode | undefined;
     let at: unknown = doc;
     for (const [i, key] of path.entries()) {
       at = (at as Record<string | number, unknown> | undefined)?.[key];
       if (path[i - 1] === 'nodes') node = at as FlowNode;
+    }
+    if (isKey) {
+      const map = path.slice(0, -1);
+      // Of a module's own parameters the keys are text for Ansible too; a map of 48 is said once.
+      if (!keyIsRead(path, node) || maps.has(map.join())) continue;
+      maps.add(map.join());
+      add({
+        code: 'key-becomes-text',
+        severity: 'warning',
+        message: `${node ? `${label(node)}: ${map.at(-1)}` : map.slice(-2).join('.')} has the key ${written}, and in a run it is the text '${written}': [${written}] and ${written} in … do not find it. Read it as '${written}', or make the map in a step with "{{ '{${written}: …}' | from_yaml }}"`,
+        path,
+        ...(node?.id ? { node: node.id } : {}),
+      });
+      continue;
     }
     add({
       code: 'number-changes',
