@@ -33,15 +33,19 @@ export function limitIsHandled(model: FlowModel, node: FlowNode): boolean {
   );
 }
 
-/** The first step that the failed_hosts and the ok_hosts of a step both lead to. */
+/**
+ * The first step that the failed_hosts of a step leads to and that its ok_hosts leads to while all
+ * goes well: a rollback that a later step's failure takes too is no way back (R4T1-6).
+ */
 export function comesBack(model: FlowModel, id: Ulid): FlowNode | undefined {
-  const after = (port: string) => {
+  const after = (port: string, well: boolean) => {
     const seen = new Set<FlowNode>(portLeadsTo(model, id, port));
     for (const n of seen)
       for (const p of portsFor(n))
-        if (p.direction === 'out') for (const to of portLeadsTo(model, n.id, p.name)) seen.add(to);
+        if (p.direction === 'out' && !(well && (isFailPort(p.name) || p.name === 'rejected')))
+          for (const to of portLeadsTo(model, n.id, p.name)) seen.add(to);
     return seen;
   };
-  const ok = after('ok_hosts');
-  return [...after('failed_hosts')].find((n) => n.type !== 'end' && ok.has(n));
+  const ok = after('ok_hosts', true);
+  return [...after('failed_hosts', false)].find((n) => n.type !== 'end' && ok.has(n));
 }

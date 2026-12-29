@@ -109,12 +109,19 @@ flow:
   approval reads such a value, the run stops before the approval and names the step and the output:
   give that step the secret as an input of its own. A value that is only the same as a secret by
   chance is treated the same way.
+- Such an output comes back as it was: numbers, the number keys of a map (`{443: https}`) and dates
+  too. A time of day alone cannot be carried: give it as a text. What a `set_stats` step gives is
+  kept as JSON, whose keys are all text: where a later step reads such data with number keys or a
+  date, the run stops before the approval and names the step.
+- A map written in the flow or typed at a launch has text for keys: read it as `ports['443']`.
+  Problems says so for a default, `vars` and `set_fact` (`key-becomes-text`).
 - A value read by its bare name (a registered result, a `set_fact` value) and gathered facts are not
   carried. Problems names a step that reads one after the approval: declare the value as an output
   and an input (**Add as input**), or gather the facts again after the approval.
 - Groups made by `group_by` and hosts and groups added by `add_host` are not there after the approval
   either: the run goes on with the inventory as it is. Problems names a step that uses one
-  (`groups['x']`, `group_names`, a target). Put the step that makes it after the approval, or decide
+  (`groups['x']`, `group_names`, a host pattern, a target, `delegate_to`), also when `group_by`
+  chooses the name by an `if` in its key. Put the step that makes it after the approval, or decide
   on an output.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.

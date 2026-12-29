@@ -60,9 +60,23 @@ export function othersWait(model: FlowModel, id: Ulid): boolean {
   return (past.length > 0 && follows) || othersWait(model, parent.id);
 }
 
+/** Whether a step follows this one, by any port, on its level or on one around it. */
+function goesOn(model: FlowModel, id: Ulid): boolean {
+  const at = model.nodes.get(id);
+  const level = at && model.levels.get(at.level);
+  if (!level) return false;
+  return (
+    level.edges.some(
+      (e) => e?.from?.node === id && isStep(model.nodes.get(e.to?.node as Ulid)?.node),
+    ) ||
+    (!!level.parent && goesOn(model, level.parent))
+  );
+}
+
 /**
  * Why the run ends when this step loses all its hosts although others wait, or undefined: a
- * playbook's plays are its own, and batches (`serial`, a rolling subflow) end with the first one lost.
+ * playbook's plays are its own, and batches (`serial`, a rolling subflow) end with the first one
+ * lost, also for the hosts of the batches before and after it (R4T1-5).
  */
 export function endsTheRun(model: FlowModel, node: FlowNode): 'playbook' | 'batches' | undefined {
   if (!node.impl?.ref || node.subflow?.nodes?.length) return undefined;
@@ -75,5 +89,9 @@ export function endsTheRun(model: FlowModel, node: FlowNode): 'playbook' | 'batc
   if (!playbook && !batches) return undefined;
   // On an inventory_target the arriving hosts themselves wait for the step's result.
   const target = [node, ...around].some((n) => !!n.settings?.inventory_target?.trim());
-  return target || othersWait(model, node.id) ? (playbook ? 'playbook' : 'batches') : undefined;
+  return target || othersWait(model, node.id) || (batches && goesOn(model, node.id))
+    ? playbook
+      ? 'playbook'
+      : 'batches'
+    : undefined;
 }

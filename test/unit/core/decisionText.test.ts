@@ -35,6 +35,12 @@ describe('a decision whose condition can give a text', () => {
       'version == wanted and maintenance',
       "'yes' if x == 1 else 'no'",
       "names.get('a == b')",
+      // R4T1-3: a filter behind a comparison makes a text of its answer.
+      "(n == 'h3') | ternary('no', 'yes')",
+      "x is defined | ternary('no', 'yes')",
+      "ready and (a == b) | ternary('no', 'yes')",
+      "[a == b, 'no'] | last",
+      "((a == b) | ternary('no', 'yes'))",
     ])
       expect(conditionMayBeText(c), c).toBe(true);
     for (const c of [
@@ -44,6 +50,10 @@ describe('a decision whose condition can give a text', () => {
       'not maintenance',
       'x is defined and y in z',
       'free < 10 or free >= 90',
+      "name | regex_search('a') is not none",
+      "(a == b) | ternary('no', 'yes') == 'yes'",
+      "('x' in names) | bool",
+      "not (a == b) | ternary('', 'yes')",
       'true',
     ])
       expect(conditionMayBeText(c), c).toBe(false);

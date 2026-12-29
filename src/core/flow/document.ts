@@ -61,7 +61,7 @@ export function flowFromFile(file: YamlFile): ParsedFlow {
     return { file, errors: [{ message: 'A flow document must be a YAML mapping', offset: 0 }] };
   }
   if (containsItself(data)) return { file, errors: [{ message: SELF_ALIAS, offset: 0 }] };
-  const numbers = changedNumbers(file.doc);
+  const numbers = changedNumbers(file.doc, file.text);
   if (numbers.length) written.set(data, numbers);
   return { file, doc: data as FlowDocument, errors: [] };
 }

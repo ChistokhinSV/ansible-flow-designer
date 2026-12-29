@@ -274,7 +274,9 @@ Ansible ends a run when a play loses every host it has. A role or task file step
 for the hosts of other branches: `localhost` is in its play and leaves before the work, so you see
 it in the output and in `ansible_play_hosts_all`. With a `--limit` that leaves `localhost` out, with
 batches, and for a playbook step this is not possible: the run fails there, the hosts it never got
-to are shown as stopped, and Problems says so beforehand (`step-can-end-run`).
+to are shown as stopped, and Problems says so beforehand (`step-can-end-run`). In batches that is
+when all hosts of one batch are lost, with `serial: 1` the first lost device: the batches before it
+get no later step either.
 
 **Max failures** (`max_fail_percentage`) says how many hosts may fail before the step has failed for
 all. Past it, what comes next depends on the step's wires, or those of a subflow around it:
@@ -283,6 +285,10 @@ all. Past it, what comes next depends on the step's wires, or those of a subflow
   `failed_hosts`, also the ones that did not fail, so all are rolled back. With `serial`, the batches
   not yet started do not do the work and take the same way.
 - It leads to no step: the run stops there for every host.
+
+A device that is lost counts as a failed one, in a module step and inside a role or a task file. A
+playbook step counts nothing (set the limit in the playbook's own plays), nor does a subflow (set it
+on the steps inside): Problems names a limit there (`fail-limit-not-counted`).
 
 Where the way of the failed hosts comes back to the main way, the run goes on after it. Problems says
 so (`fail-limit-goes-on`); end that way where too many failures must stop the run.

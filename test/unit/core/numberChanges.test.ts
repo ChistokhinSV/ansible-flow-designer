@@ -45,3 +45,17 @@ describe('numbers written with a point', () => {
     expect(found(doc)).toEqual([]);
   });
 });
+
+describe('keys written as numbers (R4T1-1)', () => {
+  const keys = (doc: FlowDocument) =>
+    validateFlow(doc).findings.filter((f) => f.code === 'key-becomes-text');
+  it('are said once for a map that Jinja reads, since a run has them as texts', () => {
+    const [f, ...more] = keys(flow('{type: dict, default: {443: https, 80: http}}', 'msg: a'));
+    expect(more).toEqual([]);
+    expect(f?.message).toContain('release.default has the key 443');
+  });
+  it('are fine in quotes, as names, and in the parameters of a module', () => {
+    expect(keys(flow('{type: dict, default: {"443": https, web: 1}}', 'msg: a'))).toEqual([]);
+    expect(keys(flow('type: any', 'msg: {443: https}'))).toEqual([]);
+  });
+});

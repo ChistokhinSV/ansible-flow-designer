@@ -306,21 +306,44 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
       message:
         why === 'playbook'
           ? `${label(node)} runs a playbook: when every host of it fails or is lost there, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Bind a role or modules, or accept this with a reason`
-          : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Take the batches off, or accept this with a reason`,
+          : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run: the batches before and after it, and hosts of other branches, get no later step, a rollback included. Take the batches off, or accept this with a reason`,
       path,
       node: node.id,
     });
   }
 }
 
+/** Whether Jinja reads the map with this key: a default, `vars`, or a fact that is set. */
+const keyIsRead = (path: Path, node: FlowNode | undefined): boolean =>
+  path.includes('default') ||
+  (path.includes('keywords') && path.includes('vars') && path.at(-2) !== 'vars') ||
+  (path.includes('params') &&
+    path.at(-2) !== 'params' &&
+    /(^|\.)(set_fact|include_vars)$/.test(node?.impl?.ref ?? ''));
+
 /** A number the flow cannot hold as it is written: the device would get 17 for 17.0. */
 function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
-  for (const { path, written } of numbersWritten(doc)) {
+  const maps = new Set<string>();
+  for (const { path, written, key: isKey } of numbersWritten(doc)) {
     let node: FlowNode | undefined;
     let at: unknown = doc;
     for (const [i, key] of path.entries()) {
       at = (at as Record<string | number, unknown> | undefined)?.[key];
       if (path[i - 1] === 'nodes') node = at as FlowNode;
+    }
+    if (isKey) {
+      const map = path.slice(0, -1);
+      // Of a module's own parameters the keys are text for Ansible too; a map of 48 is said once.
+      if (!keyIsRead(path, node) || maps.has(map.join())) continue;
+      maps.add(map.join());
+      add({
+        code: 'key-becomes-text',
+        severity: 'warning',
+        message: `${node ? `${label(node)}: ${map.at(-1)}` : map.slice(-2).join('.')} has the key ${written}, and in a run it is the text '${written}': [${written}] and ${written} in … do not find it. Read it as '${written}', or make the map in a step with "{{ '{${written}: …}' | from_yaml }}"`,
+        path,
+        ...(node?.id ? { node: node.id } : {}),
+      });
+      continue;
     }
     add({
       code: 'number-changes',
@@ -399,6 +422,7 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, level, path } of model.nodes.values()) {
     const limit = node.settings?.max_fail_percentage;
+    checkLimitCounts(node, path, add);
     if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
       continue;
     if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
@@ -414,6 +438,26 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
       node: node.id,
     });
   }
+}
+
+/** R4T1-2: a limit where nothing counts the failures, so it never stops anything. */
+function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void): void {
+  const { settings } = node;
+  if (settings?.max_fail_percentage === undefined) return;
+  // On a target of its own the step's result counts, for a playbook too.
+  const playbook = node.impl?.kind === 'playbook' && !settings.inventory_target?.trim();
+  if (node.type === 'task' && !playbook) return;
+  add({
+    code: 'fail-limit-not-counted',
+    severity: 'warning',
+    message: `${label(node)} has max_fail_percentage ${settings.max_fail_percentage}, which ${
+      playbook
+        ? 'does nothing for a playbook: its failed and lost hosts stop there, and the others go on, however many fail. Set max_fail_percentage in the plays of the playbook, or import it as steps'
+        : `counts the hosts of a step only: on a ${node.type} it does nothing. Set it on ${node.type === 'subflow' ? 'the steps inside' : 'the step that can fail'}`
+    }`,
+    path: [...path, 'settings', 'max_fail_percentage'],
+    node: node.id,
+  });
 }
 
 function checkJoins(model: FlowModel, add: (f: Finding) => void): void {
@@ -1354,6 +1398,15 @@ function checkConditions(
         severity: 'warning',
         message: `${label(node)} until compares the whole result ${result} with a value, so it never holds: test a field of it, like ${result}.stdout or ${result}.rc`,
         path: [...path, 'settings', 'until'],
+        node: node.id,
+      });
+    // R4T1-7: `failed_when: false` also covers the last try, where Until still does not hold.
+    if (/^\s*(false|no|off)\s*$/i.test(String(node.impl?.keywords?.failed_when)))
+      add({
+        code: 'until-never-fails',
+        severity: 'warning',
+        message: `${label(node)} polls with until and has failed_when: false, so it leaves by ok_hosts also when until never holds. Take failed_when off (a try that fails counts as "not yet" anyway), or test the result in a decision after it`,
+        path: [...path, 'impl', 'keywords', 'failed_when'],
         node: node.id,
       });
   }

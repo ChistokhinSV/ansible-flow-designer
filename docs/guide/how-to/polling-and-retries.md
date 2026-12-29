@@ -49,6 +49,8 @@ retries × delay. It succeeds when the test holds, and fails (`failed_hosts`) wh
   (`until-not-module`): put the polling in its own module step.
 - A failed attempt, such as connection refused during a reboot, counts as "not yet": the step
   keeps polling.
+- With **Failed when** `false` beside Until the step never fails: it leaves by `ok_hosts` also when
+  the test never holds. Problems says so (`until-never-fails`).
 - **Timeout** (Behavior tab, How it runs) limits one attempt, not the time between attempts (that is
   **Delay**). Write it as `30s`, `15m` or `1h30m`: the field refuses anything else, and a timeout
   written otherwise in the file is left out of the task, with a warning (`timeout-unreadable`). With

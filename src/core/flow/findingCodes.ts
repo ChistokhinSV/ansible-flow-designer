@@ -398,6 +398,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'settings.until compares the whole registered result with a value (r == "x", "x" in r); the result is a dict, so the test never holds.',
     fix: 'Test a field of the result, like <register>.stdout or <register>.rc (update_node settings.until).',
   },
+  'until-never-fails': {
+    meaning:
+      'A step with settings.until has failed_when: false: when until never holds, the step still leaves by ok_hosts, as in Ansible.',
+    fix: 'Remove failed_when: a try that fails counts as "not yet" anyway. Or test the result in a decision after the step.',
+  },
   'until-not-module': {
     meaning: 'settings.until on a role or playbook step, where Ansible cannot retry.',
     fix: 'Move the polling into a module step, or remove until.',
@@ -459,7 +464,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'step-can-end-run': {
     meaning:
-      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches whose hosts are all unreachable): hosts of other branches then get no later step, a rollback included.',
+      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches when all hosts of one batch are unreachable): the other batches and the hosts of other branches then get no later step, a rollback included.',
     fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
   },
   'once-per-part': {
@@ -471,6 +476,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       'A step has max_fail_percentage, and its failed_hosts comes back to a step its ok_hosts leads to. When more hosts fail than it allows, every host of the step takes failed_hosts, and by it goes on there: the run does not stop.',
     fix: 'End the failure way before that step where too many failures must stop the run, or accept it with a reason.',
+  },
+  'fail-limit-not-counted': {
+    meaning:
+      'max_fail_percentage is set where no failures are counted: on a playbook step without an inventory_target, a subflow, a decision, an approval, a parallel or a join. It does nothing there.',
+    fix: 'Set it on the steps that can fail; for a playbook, in its own plays, or import the playbook as steps.',
   },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',
@@ -502,6 +512,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A parameter or a default is written as a whole number with a point (17.0). The flow holds it as 17, so a version or an image name made of it loses the ".0".',
     fix: 'Write it in quotes ("17.0"): it is then given as that text. Where only the number counts, write 17.',
   },
+  'key-becomes-text': {
+    meaning:
+      "A map in a default, in vars or in set_fact has a key written as a number, a yes/no or null ({443: https}). The flow holds keys as text, so a run finds it as '443' and not as 443.",
+    fix: "Read it as text (ports['443']), or make the map in a step from YAML text with from_yaml, which keeps number keys.",
+  },
   'value-lost-at-approval': {
     meaning:
       'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
@@ -514,7 +529,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'groups-lost-at-approval': {
     meaning:
-      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars or as its inventory_target), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
     fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
   },
   'approval-carries-secret': {

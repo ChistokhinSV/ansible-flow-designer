@@ -600,15 +600,18 @@ class Generator {
             aggregate: true,
           },
         },
+        ...(vars.length ? [carryExact(vars)] : []),
       ],
     };
   }
 
   /** AFD-420: the carried step outputs back as each host's facts, before the segment's plays. */
   private restoreValues(): OutMap | undefined {
-    const names = [...this.carriedVars(), ...this.carriedChanges()];
+    const changes = this.carriedChanges();
+    const names = [...this.carriedVars(), ...changes];
     if (!names.length) return undefined;
     const mine = '(afd_carried | default({}))[inventory_hostname] | default({})';
+    const exact = `(${mine}).afd_exact | default({})`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: restore step outputs`,
       hosts:
@@ -617,7 +620,11 @@ class Generator {
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: names.map((n) => ({
         name: `restore ${n}`,
-        'ansible.builtin.set_fact': { [n]: `{{ (${mine})['${n}'] }}` },
+        'ansible.builtin.set_fact': {
+          [n]: changes.includes(n)
+            ? `{{ (${mine})['${n}'] }}`
+            : `{{ (${exact})['${n}'] | from_yaml if '${n}' in (${exact}) else (${mine})['${n}'] }}`,
+        },
         when: `'${n}' in (${mine})`,
       })),
     };
@@ -746,7 +753,8 @@ class Generator {
       if (node.type === 'decision') parts.add('condition_error');
       if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
       if (settings.rolling !== undefined) parts.add('through').add('unreached');
-      if (settings.max_fail_percentage !== undefined) parts.add('failed_here');
+      if (settings.max_fail_percentage !== undefined)
+        parts.add('failed_here').add('started').add('over_limit');
       if (limitIsHandled(this.model, node)) parts.add('passed').add('passed_same').add('held_back');
       for (const part of parts) {
         const name = this.group(path, node.key, part);
@@ -909,7 +917,7 @@ class Generator {
       const play = this.play(ctx, node, hosts, edges, keep);
       play.tasks = [...this.keeping(node, hosts, keep), ...(play.tasks as Out[])];
       const more = [
-        this.limitPlay(ctx, node, hosts),
+        ...this.limitPlays(ctx, node, hosts),
         this.endedPlay(ctx, node, hosts, keep, [this.endedTasks(ctx, node, edges)]),
       ];
       file.chunks.push({
@@ -932,14 +940,15 @@ class Generator {
   /**
    * R1T8-4: whether localhost joins the step's play so that it never loses every host (`keeper`):
    * where other hosts wait for a later step. Not with batches, whose size it would change, nor
-   * with max_fail_percentage, which counts the play's hosts and means the run to stop.
+   * with a max_fail_percentage that means the run to stop.
    */
   private keeps(node: FlowNode, hosts: string[]): boolean {
+    const limit = node.settings?.max_fail_percentage;
     return (
       this.hidden(node) &&
       // Nor for a step that runs once or reads the play's hosts (and all batches).
       !hostOrderMatters(node) &&
-      node.settings?.max_fail_percentage === undefined &&
+      (limit === undefined || limit >= 100 || limitIsHandled(this.model, node)) &&
       // On the start pattern every host of the run is in the play: nobody waits elsewhere.
       !hosts.some((h) => h.startsWith('{{')) &&
       othersWait(this.model, node.id)
@@ -1066,12 +1075,14 @@ class Generator {
     if (typeof limit !== 'number') return undefined;
     const failedHere = this.group(ctx.path, node.key, 'failed_here');
     const count = `groups['${failedHere}'] | default([]) | length`;
-    return {
-      limit,
-      failedHere,
-      count,
-      over: `(${count}) * 100 > ${limit} * (ansible_play_hosts_all | length)`,
-    };
+    const over = (n: string) => `(${n}) * 100 > ${limit} * (ansible_play_hosts_all | length)`;
+    if (!this.hidden(node) || limit >= 100) return { limit, failedHere, count, over: over(count) };
+    // R4T1-2: a host lost in the middle of a role leaves the play at once, so no task of its own
+    // can count it: it started the step and is no longer in the play. Not where that play itself
+    // ends: a host the role ended is out of it as well, but not of the next batch or play.
+    const started = this.group(ctx.path, node.key, 'started');
+    const all = `(groups['${failedHere}'] | default([])) | union((groups['${started}'] | default([])) | difference(ansible_play_hosts)) | length`;
+    return { limit, failedHere, started, count, over: over(count), all, overAll: over(all) };
   }
 
   /**
@@ -1080,9 +1091,18 @@ class Generator {
    * the failed ones; Ansible does so with any_errors_fatal around a rescue. In a play of its own,
    * so that a retry of the failed hosts at a pause is counted.
    */
-  private limitPlay(ctx: LevelCtx, node: FlowNode, hosts: string[]): OutMap | undefined {
+  private limitPlays(ctx: LevelCtx, node: FlowNode, hosts: string[]): OutMap[] {
     const asked = this.limitOf(ctx, node);
-    if (!asked || runsPlaybook(node) || !limitIsHandled(this.model, node)) return undefined;
+    if (!asked || runsPlaybook(node)) return [];
+    const base = {
+      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
+      hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
+      gather_facts: false,
+      tags: flow([`node_${node.id}`]),
+      vars: { flow_node_id: node.id },
+    };
+    if (!limitIsHandled(this.model, node))
+      return asked.started ? this.limitStopPlays(ctx, node, base, asked) : [];
     const own = (part: string) => `groups['${this.group(ctx.path, node.key, part)}'] | default([])`;
     const enabled = new Set(portsFor(node).map((p) => p.name));
     const same = enabled.has('unchanged');
@@ -1097,46 +1117,94 @@ class Generator {
       batches && enabled.has('always')
         ? [{ ...route(node, 'always', this.target(ctx, node, 'always')), when: isHeld }]
         : [];
-    return {
-      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
-      hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
-      gather_facts: false,
-      tags: flow([`node_${node.id}`]),
-      vars: { flow_node_id: node.id },
-      tasks: [
-        {
-          name: `[${node.key}] route the hosts it did not fail`,
-          when: `inventory_hostname in ${waiting.length > 1 ? waiting.map((g) => `(${g})`).join(' + ') : waiting[0]}`,
-          block: [
-            {
-              name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
-              'ansible.builtin.fail': {
-                msg: `{{ ${asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed at [${node.key}], more than max_fail_percentage ${asked.limit} allows: every host of the step goes on as failed`,
+    const over = asked.overAll ?? asked.over;
+    return [
+      {
+        ...base,
+        tasks: [
+          {
+            name: `[${node.key}] route the hosts it did not fail`,
+            when: `inventory_hostname in ${waiting.length > 1 ? waiting.map((g) => `(${g})`).join(' + ') : waiting[0]}`,
+            block: [
+              {
+                name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
+                'ansible.builtin.fail': {
+                  msg: `{{ ${asked.all ?? asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed at [${node.key}], more than max_fail_percentage ${asked.limit} allows: every host of the step goes on as failed`,
+                },
+                when: batches ? `(${over}) or ${isHeld}` : over,
               },
-              when: batches ? `(${asked.over}) or ${isHeld}` : asked.over,
-            },
-            choose(
-              node,
-              same
-                ? [
-                    {
-                      test: `inventory_hostname in ${own('passed_same')}`,
-                      group: this.target(ctx, node, 'unchanged'),
-                      port: 'unchanged',
-                    },
-                  ]
-                : [],
-              { group: this.target(ctx, node, 'ok_hosts'), port: 'ok_hosts' },
-            ),
-          ],
-          rescue: [
-            route(node, 'failed_hosts', this.target(ctx, node, 'failed_hosts')),
-            failureRecord(node, [...ctx.path, node.key].join('/')),
-            ...always,
-          ],
-        },
-      ],
+              choose(
+                node,
+                same
+                  ? [
+                      {
+                        test: `inventory_hostname in ${own('passed_same')}`,
+                        group: this.target(ctx, node, 'unchanged'),
+                        port: 'unchanged',
+                      },
+                    ]
+                  : [],
+                { group: this.target(ctx, node, 'ok_hosts'), port: 'ok_hosts' },
+              ),
+            ],
+            rescue: [
+              route(node, 'failed_hosts', this.target(ctx, node, 'failed_hosts')),
+              failureRecord(node, [...ctx.path, node.key].join('/')),
+              ...always,
+            ],
+          },
+        ],
+      },
+    ];
+  }
+
+  /** Past a limit whose failure leads nowhere the run stops for every host. */
+  private limitStop(node: FlowNode, limit: number, over: string, count: string): OutMap {
+    return {
+      name: `[${node.key}] max_fail_percentage ${limit} exceeded`,
+      'ansible.builtin.fail': {
+        msg: `Flow stopped at [${node.key}]: {{ ${count} }} of {{ ansible_play_hosts_all | length }} hosts failed`,
+      },
+      when: over,
     };
+  }
+
+  /**
+   * The same behind a role, with the hosts lost in it. Ansible ends the run when all hosts of a
+   * play fail, so the hosts that are left stop in a play that the lost ones are not in.
+   */
+  private limitStopPlays(
+    ctx: LevelCtx,
+    node: FlowNode,
+    base: OutMap,
+    asked: { limit: number; failedHere: string; started?: string; overAll?: string },
+  ): OutMap[] {
+    const left = this.group(ctx.path, node.key, 'over_limit');
+    const started = `groups['${asked.started}']`;
+    return [
+      {
+        ...base,
+        tasks: [
+          {
+            name: `[${node.key}] count the hosts lost in it`,
+            'ansible.builtin.group_by': { key: left },
+            when: asked.overAll,
+          },
+        ],
+      },
+      {
+        ...base,
+        hosts: left,
+        tasks: [
+          {
+            name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
+            'ansible.builtin.fail': {
+              msg: `Flow stopped at [${node.key}]: {{ (groups['${asked.failedHere}'] | default([])) | union(${started} | difference(ansible_play_hosts_all)) | length }} of {{ ${started} | length }} hosts failed`,
+            },
+          },
+        ],
+      },
+    ];
   }
 
   private stopAfter(chunks: Chunk[], ctx: LevelCtx, node: FlowNode, edges: Edge[]): void {
@@ -2055,7 +2123,7 @@ class Generator {
         if (enabled.has(port))
           okChoices.push({ test: simOn([port], runsOnce(impl)), group: on(port), port });
     }
-    // R3T5-1: they wait in groups of their own until the step's failures are counted (limitPlay).
+    // R3T5-1: they wait in groups of their own until the step's failures are counted (limitPlays).
     const asked = this.limitOf(ctx, node);
     const later = !!asked && limitIsHandled(this.model, node);
     const wait = (part: string) => this.group(ctx.path, node.key, part);
@@ -2141,16 +2209,19 @@ class Generator {
       tasks.unshift({
         name: `[${node.key}] keep this batch from the work after too many failures`,
         'ansible.builtin.group_by': { key: back },
-        when: asked.over,
+        when: asked.overAll ?? asked.over,
       });
       block.when = `inventory_hostname not in groups['${back}'] | default([])`;
-    } else if (asked && !later)
-      tasks.push({
-        name: `[${node.key}] max_fail_percentage ${asked.limit} exceeded`,
-        'ansible.builtin.fail': {
-          msg: `Flow stopped at [${node.key}]: {{ ${asked.count} }} of {{ ansible_play_hosts_all | length }} hosts failed`,
-        },
-        when: asked.over,
+    } else if (asked && !later) {
+      tasks.push(this.limitStop(node, asked.limit, asked.over, asked.count));
+      // The batches before may have lost hosts.
+      if (asked.overAll && node.settings?.serial !== undefined)
+        tasks.unshift(this.limitStop(node, asked.limit, asked.overAll, asked.all));
+    }
+    if (asked?.started)
+      tasks.unshift({
+        name: `[${node.key}] count the hosts it starts on`,
+        'ansible.builtin.group_by': { key: asked.started },
       });
     return tasks;
   }
@@ -2702,6 +2773,37 @@ function hostOrderMatters(node: FlowNode): boolean {
   return /\b(ansible_play_(hosts|hosts_all|batch)|play_hosts)\b/.test(
     JSON.stringify([impl.params ?? null, impl.keywords ?? null, node.inputs ?? null]),
   );
+}
+
+/**
+ * R4T1-1: what is carried goes through JSON, whose keys are all text and which has no dates: a map
+ * of VLAN numbers came back with other keys, and `20 in vlans` was false. Such values go as YAML
+ * beside it, `afd_exact`, so that a run in which either part is of an earlier version still goes on.
+ * They are told by how Python writes them: a key without quotes, a date, bytes. Inside a text the
+ * same signs do no harm. YAML has no time of day: that text is refused where it is read.
+ */
+function carryExact(vars: string[]): OutMap {
+  const typed = (n: string) =>
+    `{'${n}': '[a time of day cannot be carried past an approval' if ${n} | string is search('datetime[.]time[(]|^[0-9]+:') else ${n} | to_yaml(sort_keys=false)}`;
+  return {
+    name: 'carry as YAML what JSON would change: keys that are no text, and dates',
+    'ansible.builtin.set_stats': {
+      data: { afd_carried: "{{ { inventory_hostname: {'afd_exact': afd_exact} } }}" },
+      per_host: false,
+      aggregate: true,
+    },
+    vars: {
+      afd_unlike_json:
+        '(datetime[.]|[{ ](-?[0-9][^ ,]*|-?inf|nan|True|False|None): |(^|[{[ (])b[\'"]|^[0-9]+[-:])',
+      afd_exact: `{{ {} | combine(${vars
+        .map(
+          (n) =>
+            `${typed(n)} if ${n} | default('') is not string and ${n} | string is search(afd_unlike_json) else {}`,
+        )
+        .join(', ')}) }}`,
+    },
+    when: 'afd_exact | length > 0',
+  };
 }
 
 /** The conditions that are set, joined with `and`; undefined when none is. */
