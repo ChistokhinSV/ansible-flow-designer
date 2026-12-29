@@ -60,8 +60,10 @@ keeping its comments. For an undo, pass the earlier texts as a third argument,
 `writeMergedFlow(currentText, doc, [beforeText])`: one that says exactly `doc` is returned as it was
 written, so an edit and its undo leave no change in the file. To merge three texts, use
 `mergeFlowTexts` in `@ansible-flow/node/flowMerge`: it keeps the comments and formatting of both
-sides, `broken` names the rules only the merged flow breaks (do not save it then), and `lost` lists
-the comments that found no place. A copy of a shared subflow is merged as one thing: two versions of
+sides, `broken` names the rules only the merged flow breaks and the wires of a side that have no
+place in it (do not save it then), and `lost` lists the comments that found no place. (After
+`mergeFlows` alone, `unplaced` names those wires.) A new subflow and a wire that cannot enter it are
+one conflict (`group:<id>`). A copy of a shared subflow is merged as one thing: two versions of
 it are one conflict (`node:<id>:ref`). See [Merging flows in git](guide/how-to/merging-flows.md).
 
 **One copy of the core.** A flow's model is cached per document (`modelOf`), and objects are

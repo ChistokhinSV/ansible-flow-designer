@@ -1944,6 +1944,20 @@ export class FlowSession implements vscode.Disposable {
       return stay(
         `the flow does not have the side you chose for ${other.join(', ')} (an undo, or an edit). Choose Mine or Theirs again, then Finish merge`,
       );
+    // Still as merged, with what the note says is wrong: finished only when the person says so.
+    const { view, text: asMerged } = mergeView(w, this.document.getText());
+    if (view.broken.length && asMerged === this.document.getText()) {
+      const anyway = 'Finish Anyway';
+      const answer = await vscode.window.showWarningMessage(
+        `${w.file} is not right as merged. Finish the merge?`,
+        {
+          modal: true,
+          detail: `${view.broken.join('\n')}\n\nCancel to put it right in the flow first.`,
+        },
+        anyway,
+      );
+      if (answer !== anyway) return false;
+    }
     // Git stages the file on disk, and VS Code can still call a flow clean that has a new edit.
     for (let i = 0; !(await this.onDisk()); i++) {
       if (i === 3) return stay('the flow could not be saved');
