@@ -77,6 +77,10 @@ same step. Then, field by field:
   and the message after **Finish merge** name it.
 - A copy of a shared subflow that both sides updated to the same version is one copy.
 
+A step marked tested on one side and changed on the other is `implemented` again: the step as merged
+never ran. A name one side renamed and a new step of the other still reads breaks the flow: the merge
+waits for you and names it.
+
 ## Branches merged both ways
 
 Two long-lived branches (`prod` and `lab`) that were merged into each other can each have settled a

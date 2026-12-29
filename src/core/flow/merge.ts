@@ -32,7 +32,8 @@ import {
 } from './mergeWires';
 import { ROOT } from './model';
 import { isFailPort, isPortLegal, optionalPortNames } from './ports';
-import { canonical } from './semantic';
+import { canonical, nodeDesigns } from './semantic';
+import { hasStatus, lowest } from './status';
 import type {
   Annotation,
   BoundaryExit,
@@ -74,6 +75,55 @@ export interface FlowMerge {
    * in words. Never save such a merge without a person: their hosts would stop there.
    */
   unplaced: string[];
+  /** Steps that were tested on a side, and are not as they are now, by title (CR-D7). */
+  retest?: string[];
+}
+
+/**
+ * CR-D7: tested says that this very step ran. A step tested on one side and changed on the other
+ * is a third one, which nobody ran: implemented again. A subflow is as far as its steps.
+ */
+function testedAsMerged(doc: FlowDocument, sides: FlowDocument[]): string[] {
+  const ran = new Set<string>();
+  const add = (nodes: FlowNode[] | undefined, designs: Record<Ulid, string>) => {
+    for (const n of nodes ?? []) {
+      if (n.status === 'tested') ran.add(`${n.id}|${designs[n.id]}`);
+      add(n.subflow?.nodes, designs);
+    }
+  };
+  for (const side of sides) add(side.nodes, nodeDesigns(side));
+  const designs = nodeDesigns(doc);
+  const again = new Set<Ulid>();
+  const titles: string[] = [];
+  const settle = (nodes: FlowNode[]): FlowNode[] =>
+    nodes.map((n) => {
+      const inner = n.subflow?.nodes && settle(n.subflow.nodes);
+      const node = inner ? { ...n, subflow: { ...n.subflow, nodes: inner } } : n;
+      if (n.status !== 'tested') return node;
+      const steps = inner?.filter(hasStatus) ?? [];
+      const status = steps.length
+        ? lowest(steps.map((s) => s.status ?? 'draft'))
+        : ran.has(`${n.id}|${designs[n.id]}`)
+          ? 'tested'
+          : 'implemented';
+      if (status === 'tested') return node;
+      again.add(n.id);
+      if (!steps.length) titles.push(n.title ?? n.key ?? n.id);
+      const { tested: _tested, ...rest } = node;
+      return { ...rest, status };
+    });
+  doc.nodes = settle(doc.nodes ?? []);
+  // Format 1 keeps the reason among the decisions.
+  if (again.size && doc.decisions)
+    doc.decisions = doc.decisions.filter(
+      (d) =>
+        !(
+          d?.kind === 'finding_accepted' &&
+          again.has(d.finding.split('|')[1] ?? '') &&
+          d.finding.startsWith('status:tested|')
+        ),
+    );
+  return titles;
 }
 
 // --- taking a flow apart
@@ -1173,6 +1223,7 @@ export function mergeFlows(
     ...(Object.keys(placed).length || sections.has('layout') ? { layout: placed } : {}),
     ...(decisions.length || sections.has('decisions') ? { decisions } : {}),
   };
+  const retest = testedAsMerged(doc, [settled.ours, settled.theirs]);
   const result = flatten(doc);
   const unplaced = lostWires({ base, ours: read[1], theirs: read[2] }, result, asked, healed).map(
     ({ from, to, side }) =>
@@ -1187,5 +1238,5 @@ export function mergeFlows(
       ? { ...c, base: onStep(c.base), ours: onStep(c.ours), theirs: onStep(c.theirs) }
       : c,
   );
-  return { doc, conflicts, unplaced };
+  return { doc, conflicts, unplaced, ...(retest.length ? { retest } : {}) };
 }

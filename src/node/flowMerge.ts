@@ -11,7 +11,7 @@ import { parseFlow } from '../core/flow/document';
 import { type FlowMerge, type MergeSide, mergeFlows } from '../core/flow/merge';
 import { type LostComment, lostComments, writeMerge } from '../core/flow/mergeComments';
 import type { FlowDocument } from '../core/flow/types';
-import { validateFlow } from '../core/flow/validate';
+import { type Finding, validateFlow } from '../core/flow/validate';
 
 /** A merge waiting for choices: the three versions, the file, and what was chosen so far. */
 export interface MergeState {
@@ -67,8 +67,17 @@ export type Merged =
       lost: LostComment[];
     };
 
+/**
+ * CR-D8: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
+ * rename on one side and a reader on the other: hosts would fail there.
+ */
+const LOST_NAMES = new Set(['from-unresolved', 'binding-unknown-var']);
 const errorsOf = (doc: FlowDocument) =>
-  validateFlow(doc).findings.filter((f) => f.severity === 'error');
+  validateFlow(doc).findings.filter(
+    (f) => f.severity === 'error' || (f.severity === 'warning' && LOST_NAMES.has(f.code)),
+  );
+const placeOf = (f: Finding) =>
+  `${f.code}|${f.node}${LOST_NAMES.has(f.code) ? `|${f.subject}` : ''}`;
 
 /**
  * Merges three versions of a flow file's text, with `choices` made so far. Comments and formatting
@@ -114,9 +123,9 @@ export function mergeFlowTexts(
   // An error is the same one when a title in its words was changed by the other side.
   const had = [...errorsOf(o), ...errorsOf(t)];
   const known = new Set(had.map((f) => f.message));
-  const places = new Set(had.flatMap((f) => (f.node ? [`${f.code}|${f.node}`] : [])));
+  const places = new Set(had.flatMap((f) => (f.node ? [placeOf(f)] : [])));
   const broken = errorsOf(merge.doc)
-    .filter((f) => !known.has(f.message) && !places.has(`${f.code}|${f.node}`))
+    .filter((f) => !known.has(f.message) && !places.has(placeOf(f)))
     .map((f) => f.message);
   return {
     kind: 'merged',

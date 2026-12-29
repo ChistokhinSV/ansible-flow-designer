@@ -114,6 +114,10 @@ for (const l of merged.lost)
   console.error(
     `${file}: a comment is not in the merged flow, what it stood at is gone or was replaced: ${lostWords(l)}`,
   );
+for (const title of merged.merge.retest ?? [])
+  console.error(
+    `${file}: "${title}" was tested on one side and changed on the other: implemented again`,
+  );
 if (!conflicts.length && !merged.broken.length) {
   if (gitDir) removeMergeState(gitDir, file);
   process.exit(0);
