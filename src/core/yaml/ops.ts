@@ -263,6 +263,37 @@ function addFlowItem(
   return { start: end, end, newText: at.sep + item };
 }
 
+/**
+ * CR-D19: where the empty value of a key ends. The library counts the spaces before a comment to
+ * it: over them, the new value took the `#` in.
+ */
+function emptyEnd(text: string, at: number): number {
+  const [, value = '', blanks = '', next = ''] =
+    /^((?:[ \t]*[^\s#][^\s]*)*)([ \t]*)(#?)/.exec(text.slice(at, lineEnd(text, at + 1))) ?? [];
+  return at + value.length + (next ? 0 : blanks.length);
+}
+
+/**
+ * The edit for a value that goes on in lines of its own under `head` (`|`, `-`'s text or nothing):
+ * the comment after the old value stays on the first line, else the last line would take it in.
+ */
+function under(
+  file: YamlFile,
+  start: number,
+  end: number,
+  head: string,
+  lines: readonly string[],
+): OpResult {
+  const { eol } = file.style;
+  const [rest = '', comment = ''] = /^[ \t]*(#[^\r\n]*)?/.exec(file.text.slice(end)) ?? [];
+  const first = `${head}${comment ? ` ${comment}` : ''}`;
+  return ok([{ start, end: end + rest.length, newText: [first, ...lines].join(eol) }]);
+}
+
+/** Whether a comment in the lines below `end` stands as deep as `col`: a literal would take it in. */
+const commentBelow = (text: string, end: number, col: number): boolean =>
+  (/^[^\n]*\n(?:[ \t]*\r?\n)*( *)#/.exec(text.slice(end))?.[1]?.length ?? -1) >= col;
+
 /** Replaces the value at an existing location (map value or sequence item). */
 function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
   const guard = guardRefs(file, loc, loc.node);
@@ -282,14 +313,15 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
     const range = old?.range;
     const end =
       !range || range[0] === range[1]
-        ? Math.max(at, range?.[1] ?? at)
+        ? emptyEnd(text, at)
         : trimNewlines(
             text,
             range[0],
             isBlockCollection(old) ? rangeEnd(text, range[2]) : range[1],
           );
-    const newText = ` ${literal.indicator}${style.eol}${literal.lines.join(style.eol)}`;
-    return ok([{ start: at, end, newText }]);
+    if (!commentBelow(text, end, childColumn(file, literalKey, value as Literal)))
+      return under(file, at, end, ` ${literal.indicator}`, literal.lines);
+    return replaceAt(file, loc, (value as Literal).text);
   }
 
   if (parent?.flow) {
@@ -313,12 +345,10 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
     // Missing or empty value (`key:`): write after the colon.
     if (!keyNode) return fail('invalid', 'empty value without a key');
     const at = afterColon(text, keyNode);
-    const end = old?.range ? Math.max(at, old.range[1]) : at;
+    const end = emptyEnd(text, at);
     if (inline !== undefined) return ok([{ start: at, end, newText: ` ${inline}` }]);
     const col = childColumn(file, keyNode, value);
-    return ok([
-      { start: at, end, newText: style.eol + renderBlock(value, col, style).join(style.eol) },
-    ]);
+    return under(file, at, end, '', renderBlock(value, col, style));
   }
 
   if (!isBlockCollection(old)) {
@@ -326,10 +356,7 @@ function replaceAt(file: YamlFile, loc: Located, given: YamlValue): OpResult {
     if (inline !== undefined) return ok([{ start: old.range[0], end, newText: inline }]);
     if (keyNode) {
       const col = childColumn(file, keyNode, value);
-      const lines = renderBlock(value, col, style);
-      return ok([
-        { start: afterColon(text, keyNode), end, newText: style.eol + lines.join(style.eol) },
-      ]);
+      return under(file, afterColon(text, keyNode), end, '', renderBlock(value, col, style));
     }
     const lines = renderBlock(value, column(text, old.range[0]), style, true);
     return ok([{ start: old.range[0], end, newText: lines.join(style.eol) }]);

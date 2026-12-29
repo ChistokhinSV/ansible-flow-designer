@@ -1741,11 +1741,13 @@ class Reader {
     const unread: string[] = vars ? [] : [`the vars of role ${role}`];
     let needs: RoleInfo['needs'];
     let often = false;
+    let depends = false;
     for (const meta of ['meta/main.yml', 'meta/main.yaml']) {
       const text = await this.io.read(join(dir, meta));
       const value = text === undefined ? undefined : parseAnsible(text).value;
       if (isMapping(value) && asBool(value.allow_duplicates)) often = true;
       if (isMapping(value) && Array.isArray(value.dependencies) && value.dependencies.length) {
+        depends = true;
         unread.push(`the roles ${role} depends on`);
         needs = value.dependencies.map(roleEntry).filter((d) => d.name);
       }
@@ -1803,7 +1805,9 @@ class Reader {
     for (const h of ['handlers/main.yml', 'handlers/main.yaml'])
       if (await exists(this.io, join(dir, h))) await walk(join(dir, h), 0);
     let split: RoleStep[] | undefined;
-    if (main && main.length >= 2) {
+    // CR-D20: a role runs its dependencies each time it is run, so in one step per file they would
+    // run again before every file.
+    if (main && main.length >= 2 && !depends) {
       split = [];
       for (const t of main) {
         const m = isMapping(t) ? moduleOf(t) : undefined;

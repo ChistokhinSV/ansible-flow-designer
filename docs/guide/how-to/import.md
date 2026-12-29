@@ -40,9 +40,9 @@ side by side.
 | a plain `block`                                                                  | its tasks, with the block's keywords on each                                                                                                                                                                                                                                                                            |
 | `include_tasks` / `import_tasks` of a file                                       | a subflow named after the file (a file of one task: that step, on the level); an `include_tasks` with `when` gets a decision in front (checked once, as Ansible does), an `import_tasks` puts it on each task                                                                                                           |
 | `include_tasks` in a loop, or of a file that includes itself                     | a step bound to `include_tasks` with the file, its `vars`, `loop` and `when`: it runs as in the playbook                                                                                                                                                                                                                |
-| `meta: end_play` / `end_host` / `end_batch`                                      | an end node (after a decision on its `when`): those hosts stop there, without the always steps. In a later play on other hosts they are in the next play again                                                                                                                                                          |
+| `meta: end_play` / `end_host` / `end_batch`                                      | an end node (after a decision on its `when`): those hosts stop there, without the always steps. In a later play on other hosts they are in the next play again, and an `end_play` there ends the play for all its hosts, also those that did not come to it                                                             |
 | a role                                                                           | a step bound to the role                                                                                                                                                                                                                                                                                                |
-| a role whose `main.yml` only includes task files                                 | a subflow bound to the role, one step per file (`tasks_from`)                                                                                                                                                                                                                                                           |
+| a role without dependencies whose `main.yml` only includes task files            | a subflow bound to the role, one step per file (`tasks_from`)                                                                                                                                                                                                                                                           |
 | handlers                                                                         | handler steps after the play's tasks, named in Notifies by the steps that notified them (a `when` on their changes when those are in a block); see [Handlers](handlers.md)                                                                                                                                              |
 | play `vars`, `vars_prompt`                                                       | flow inputs; vault values and prompted secrets by name only. Play vars that something else sets too stay with their steps: see [Play vars](#play-vars)                                                                                                                                                                  |
 | `template` / `copy` sources, vars files, `{{ playbook_dir }}/…` in any parameter | paths from the repository root: `{{ afd_repo_root }}/…`, which the generated plays set                                                                                                                                                                                                                                  |
@@ -127,6 +127,8 @@ ready to run:
   is not there, or is known only at run time. Paths that are found are written from the repository root;
 - `strategy` and `order`: left out;
 - a pause with a prompt that has a `when`: the approval is asked every time;
+- an answer typed at such a pause (`register`): an approval keeps none. A pause with `seconds` or
+  `minutes` goes on by itself, so it stays a pause;
 - steps after such a pause that read gathered facts, a registered result or a group made on the way:
   a run that waits at an approval goes on without them;
 - a `lookup` of a file by a relative path: noted. Write it in the step that needs it, with the path
@@ -162,6 +164,10 @@ A list shows the merge first: the playbook's changes, new steps and gone tasks a
 conflicts are not. **OK** applies the picked ones as one edit (one undo step). A change you leave
 unpicked is noted on the step, so it is not offered again until the playbook changes that task
 again. Wires you drew, inputs, outputs and decisions stay as they are.
+
+The hosts of a play, conditions, start values, the shape of blocks and the order of steps are not
+merged. Where the flow and the playbook differ in them, the command lists it, whoever made the
+change: check those by hand.
 
 Flows imported before 0.39 do not record their tasks: import the playbook again to re-import it
 later. AWX imports and AI-assisted imports are not re-imported.

@@ -353,3 +353,128 @@ describe('AFD-27: the sanitized export an AI assistant reads', () => {
     expect(text).toContain('flow_describe with layout: true ends with a layout check');
   });
 });
+
+describe('what AWX runs of a job, and with what (CR-D18)', () => {
+  const template = (name: string, more: object = {}) => ({
+    name,
+    playbook: PRECHECKS,
+    project: { name: 'Netops', type: 'project' },
+    ...more,
+  });
+  const nodeOf = (identifier: string, name: string, more: object = {}) => ({
+    identifier,
+    unified_job_template: { name, type: 'job_template' },
+    ...more,
+  });
+  const file = {
+    job_templates: [
+      template('Dry', { job_type: 'check', extra_vars: { site: 'x' } }),
+      template('Part', { job_tags: 'pre, facts', skip_tags: 'slow' }),
+      template('Whole', { job_tags: 'all', job_type: 'run' }),
+      template('Vars', {
+        limit: 'edge',
+        extra_vars: 'level: template\nonly: template\nsite: template\nask: template\n',
+        survey_enabled: true,
+        related: {
+          survey_spec: { spec: [{ variable: 'ask', type: 'text', default: 'survey' }] },
+        },
+      }),
+    ],
+    workflow_job_templates: [
+      {
+        name: 'Outer',
+        limit: 'lab',
+        extra_vars: { site: 'outer' },
+        related: {
+          workflow_nodes: [
+            nodeOf('dry', 'Dry', { related: { success_nodes: [{ identifier: 'nest' }] } }),
+            nodeOf('real', 'Dry', { job_type: 'run' }),
+            nodeOf('part', 'Part'),
+            nodeOf('whole', 'Whole'),
+            {
+              identifier: 'nest',
+              unified_job_template: { name: 'Inner', type: 'workflow_job_template' },
+              extra_data: { from_node: 1 },
+            },
+          ],
+        },
+      },
+      {
+        name: 'Inner',
+        limit: 'web',
+        extra_vars: { level: 'inner' },
+        related: { workflow_nodes: [nodeOf('vars', 'Vars'), nodeOf('plain', 'Whole')] },
+      },
+    ],
+  } as unknown as AwxExport;
+  const load = (src: ReturnType<typeof workflowFromExport>, books = new Map()) =>
+    importWorkflow(src, {
+      key: 'job',
+      newId: createIdFactory(),
+      hasPlaybook: () => true,
+      playbooks: books,
+    });
+
+  it.each([false, true])(
+    'a check, tags and skip tags switch the step off (steps read: %s)',
+    async (read) => {
+      const { doc, notes, counts } = load(
+        workflowFromExport(file, 'Outer'),
+        read ? await playbooks(PRECHECKS) : new Map(),
+      );
+      const off = Object.fromEntries(
+        ['dry', 'real', 'part', 'whole', 'vars'].map((k) => [k, !!node(doc, k).disabled]),
+      );
+      expect(off).toEqual({ dry: true, real: false, part: true, whole: false, vars: false });
+      expect(node(doc, 'dry').intent).toMatch(
+        /^Switched off by the import: AWX runs it as a check/,
+      );
+      expect(notes.join('\n')).toMatch(
+        /"part" is switched off: AWX runs it with only the tasks tagged pre, facts, without the tasks tagged slow/,
+      );
+      expect(counts.drafts).toBeGreaterThanOrEqual(2);
+      const { ok, findings } = check(doc);
+      expect(ok).toBe(true);
+      expect(findings.filter((f) => f.severity === 'error')).toEqual([]);
+    },
+  );
+
+  it('a job template alone, from a file and from the API', async () => {
+    const fromFile = jobTemplateFromExport(file, 'Dry');
+    const reader = {
+      get: async () => ({ ...template('Dry', { job_type: 'check' }), summary_fields: {} }),
+      all: async () => [],
+    } as unknown as AwxReader;
+    for (const src of [fromFile, await jobTemplateFromApi(reader, 4)])
+      expect(load(src).doc.nodes.find((n) => n.type === 'task')?.disabled).toBe(true);
+  });
+
+  it('variables of the template, its survey, the node and the workflows, in the order of AWX', () => {
+    const { doc } = load(workflowFromExport(file, 'Outer'));
+    // `site` is the outer workflow's: a flow input, which every step reads.
+    expect(doc.flow.inputs?.site).toMatchObject({ default: 'outer' });
+    expect(node(doc, 'vars').impl?.params).toEqual({
+      level: 'inner',
+      only: 'template',
+      ask: 'survey',
+      from_node: 1,
+    });
+    expect(node(doc, 'plain').impl?.params).toEqual({ level: 'inner', from_node: 1 });
+  });
+
+  it('the limits of the workflows hold for the jobs in them', () => {
+    const { doc, notes } = load(workflowFromExport(file, 'Outer'));
+    expect(node(doc, 'vars').settings?.inventory_target).toBe('edge:&web:&lab');
+    expect(node(doc, 'plain').settings?.inventory_target).toBe('web:&lab');
+    expect(node(doc, 'whole').settings?.inventory_target).toBeUndefined();
+    expect(notes.join('\n')).toContain('The limit of the workflow (lab) also holds');
+  });
+
+  it('an export made for an assistant keeps them', () => {
+    const src = workflowFromExport(file, 'Outer');
+    const again = workflowFromExport(sanitizedExport(src, 'workflow'), 'Outer');
+    expect(
+      flowText({ ...load(again).doc, flow: { ...load(again).doc.flow, id: 'x' } }).length,
+    ).toBe(flowText({ ...load(src).doc, flow: { ...load(src).doc.flow, id: 'x' } }).length);
+  });
+});

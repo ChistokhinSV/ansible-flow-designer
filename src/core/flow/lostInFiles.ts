@@ -1,11 +1,12 @@
 // R4T7-4: the reads a run loses at an approval (carried.ts), found in the files a step runs: its
 // template, role, playbook or task file. The variable index has what they read (inventory/fileReads),
-// so every host that has an index finds them. A file that could not be read tells nothing.
+// so every host that has an index finds them. The same through a variable of the inventory whose value
+// is an expression (R5T3-3): it is read where it is used, so after the approval. A file that could not be read tells nothing.
 import { type FileReads, stepTemplates } from '../inventory/fileReads';
-import { defsOf, stepFile, type VarIndex } from '../inventory/varIndex';
+import { defsOf, RANK, stepFile, type VarIndex } from '../inventory/varIndex';
 import { factIn, groupsIn, jinjaOf, type LostRead, readsLostAtApproval } from './carried';
 import { acceptedAll } from './decisions';
-import { exprRefs } from './jinja';
+import { exprRefs, tags } from './jinja';
 import type { FlowModel } from './model';
 import type { FlowNode, Ulid } from './types';
 
@@ -22,7 +23,11 @@ export interface LostInFile {
 /** Whether a finding of this code can come from the step's files, which the validator does not read. */
 export const maybeInFiles = (node: FlowNode, code: string): boolean =>
   /^(groups|facts|value)-lost-at-approval$/.test(code) &&
-  (node.impl?.kind === 'role' || !!stepFile(node) || stepTemplates(node).length > 0);
+  (node.impl?.kind === 'role' ||
+    !!stepFile(node) ||
+    stepTemplates(node).length > 0 ||
+    // Through a variable of the inventory.
+    exprRefs(jinjaOf(node)).length > 0);
 
 const title = (n: FlowNode) => `"${n.title ?? n.key}"`;
 
@@ -36,8 +41,35 @@ function runs(n: FlowNode, index: VarIndex): FileReads | undefined {
   return got?.open ? undefined : got;
 }
 
+/** What the inventory's variables of these names read, and those they name; each with where it is. */
+function throughVars(index: VarIndex, names: Iterable<string>, but: Set<string>): FileReads {
+  const out = { groups: {}, facts: {}, names: {} } as Required<
+    Pick<FileReads, 'groups' | 'facts' | 'names'>
+  >;
+  const todo = [...names];
+  const seen = new Set(but);
+  for (let name = todo.pop(); name !== undefined; name = todo.pop()) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    for (const d of defsOf(index, name)) {
+      const text = d.jinja ?? d.template;
+      if (!text || d.rank < RANK.groupInlineAll || d.rank > RANK.hostRoot) continue;
+      const at = `${name} (${d.file})`;
+      const bodies = tags(text).map((t) => t.body);
+      const fact = factIn(bodies);
+      if (fact) out.facts[fact] ??= at;
+      for (const g of groupsIn(bodies)) out.groups[g] ??= at;
+      for (const n of exprRefs(text)) {
+        out.names[n] ??= at;
+        todo.push(n);
+      }
+    }
+  }
+  return out;
+}
+
 export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
-  if (!index.reads) return [];
+  if (!index.reads && ![...model.nodes.values()].some((e) => e.node.type === 'approval')) return [];
   const plain = readsLostAtApproval(model);
   const at = readsLostAtApproval(model, (n, what) => {
     const files = runs(n, index);
@@ -53,13 +85,33 @@ export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
       runs(node, index),
       ...stepTemplates(node).map((t) => index.reads?.[t.replace(/^\.\//, '')]),
     ].filter((r): r is FileReads => !!r && !r.open);
-    if (!all.length) continue;
+    const keywords = node.impl?.keywords?.vars;
+    const given = [
+      ...Object.keys(node.inputs ?? {}),
+      ...Object.keys(node.impl?.params ?? {}),
+      ...Object.keys(keywords && typeof keywords === 'object' ? keywords : {}),
+      ...Object.keys(model.doc.flow?.inputs ?? {}),
+      ...Object.keys(model.doc.flow?.external_vars ?? {}),
+    ];
+    const reads = exprRefs(jinjaOf(node));
+    const through = throughVars(
+      index,
+      [...reads, ...all.flatMap((r) => Object.keys(r.names ?? {}))],
+      new Set(given),
+    );
+    // Its own files may make them again before they use the variable.
+    for (const k of ['gathers', 'makes', 'any'] as const)
+      if (all.some((r) => r[k])) through[k] = true;
+    for (const name of all.flatMap((r) => r.sets ?? [])) delete through.names?.[name];
+    // Files that could not be read may make anything: then nothing is said.
+    if (runs(node, index) || !(node.impl?.kind === 'role' || stepFile(node))) all.push(through);
     const add = (
       code: LostInFile['code'],
       lost: LostRead,
       subject: string,
       file: string,
       gone: string,
+      via: FileReads,
     ) => {
       const { maker, gate } = lost;
       if (
@@ -75,7 +127,7 @@ export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
         path: [...path],
         subject,
         brief: `${file} reads ${subject}, which ${title(maker)} makes before the approval ${title(gate)}. A run that waits there goes on without it.`,
-        message: `${title(node)} runs ${file}, which reads "${subject}" that ${title(maker)} makes before ${title(gate)}: a run that waits there goes on without ${gone}`,
+        message: `${title(node)} ${through === via ? 'uses' : 'runs'} ${file}, which reads "${subject}" that ${title(maker)} makes before ${title(gate)}: a run that waits there goes on without ${gone}`,
       });
     };
     // What the step's own fields read is the validator's to say.
@@ -85,7 +137,7 @@ export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
         if (!lost) continue;
         const file = r.groups?.[lost.name] ?? '';
         const again = `it, so no host is in that group. Make the group again after ${title(lost.gate)}`;
-        add('groups-lost-at-approval', lost, lost.name, file, again);
+        add('groups-lost-at-approval', lost, lost.name, file, again, r);
         break;
       }
     if (!factIn(jinjaOf(node)))
@@ -94,18 +146,10 @@ export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
         const lost = name && !r.gathers ? at.facts(node, name) : undefined;
         if (!lost || !file) continue;
         const again = `gathered facts, unless Ansible keeps a fact cache. Gather them again after ${title(lost.gate)}`;
-        add('facts-lost-at-approval', lost, lost.name, file, again);
+        add('facts-lost-at-approval', lost, lost.name, file, again, r);
         break;
       }
-    const keywords = node.impl?.keywords?.vars;
-    const own = new Set([
-      ...Object.keys(node.inputs ?? {}),
-      ...Object.keys(node.impl?.params ?? {}),
-      ...Object.keys(keywords && typeof keywords === 'object' ? keywords : {}),
-      ...Object.keys(model.doc.flow?.inputs ?? {}),
-      ...Object.keys(model.doc.flow?.external_vars ?? {}),
-      ...exprRefs(jinjaOf(node)),
-    ]);
+    const own = new Set([...given, ...reads]);
     for (const r of all)
       for (const [name, file] of Object.entries(r.names ?? {})) {
         if (r.any || own.has(name) || defsOf(index, name).some((d) => d.rank > 0)) continue;
@@ -113,7 +157,7 @@ export function lostInFiles(model: FlowModel, index: VarIndex): LostInFile[] {
         const lost = at.lost(node, name);
         if (!lost) continue;
         const how = `it (a fallback, where there is one, is used). Make it an output of ${title(lost.maker)} and an input of ${title(node)}: inputs are carried past an approval`;
-        add('value-lost-at-approval', lost, name, file, how);
+        add('value-lost-at-approval', lost, name, file, how, r);
       }
   }
   return out;

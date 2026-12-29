@@ -8,7 +8,9 @@ import {
   groupNameProblem,
   hostNameProblem,
   type InventoryOp,
+  namesOf,
   parseValue,
+  removalOf,
   removeVarInFile,
   setVarInFile,
   showValue,
@@ -286,12 +288,16 @@ async function rename(ctx: EditContext, item?: EditTarget) {
 async function remove(ctx: EditContext, item?: EditTarget) {
   if (!item) return false;
   if (item.kind === 'var') return removeVar(ctx, item);
+  const files = await ctx.files();
   if (item.kind === 'host') {
     const group = item.group && item.group !== 'all' ? item.group : undefined;
+    const last = group && files && removalOf(files.texts, { group, host: item.host }).gone.length;
     const yes = group ? `Remove from ${group}` : 'Remove from the Inventory';
     const picked = await vscode.window.showWarningMessage(
       group
-        ? `Remove ${item.host} from ${group}? Its lines in other groups and its variables files stay.`
+        ? last
+          ? `Remove ${item.host} from ${group}? It is in no other group, so it leaves the inventory. Its variables files stay.`
+          : `Remove ${item.host} from ${group}? It stays in its other groups, with the variables written on it. Its variables files stay.`
         : `Remove ${item.host} from every group of the inventory? Its variables files stay.`,
       { modal: true },
       yes,
@@ -305,8 +311,15 @@ async function remove(ctx: EditContext, item?: EditTarget) {
     );
     return false;
   }
+  const { children, gone } = files
+    ? removalOf(files.texts, { group: name })
+    : { children: [], gone: [] };
   const picked = await vscode.window.showWarningMessage(
-    `Delete the group ${name}? Its hosts are removed from it (they stay in their other groups), with the variables written for it in the inventory. Its variables files stay.`,
+    `Delete the group ${name}? Its hosts are removed from it (they stay in their other groups), with the variables written for it in the inventory.${
+      children.length ? ` The groups in it stay, one level up: ${namesOf(children)}.` : ''
+    }${
+      gone.length ? ` In no other group, so they leave the inventory: ${namesOf(gone)}.` : ''
+    } Its variables files stay.`,
     { modal: true },
     'Delete Group',
   );

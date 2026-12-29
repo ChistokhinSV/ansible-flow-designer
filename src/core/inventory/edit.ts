@@ -14,8 +14,8 @@ import {
   plainOf,
   stringifyAnsible,
 } from '../yaml/ansible';
-import { deleteKey, renameKey, setIn } from '../yaml/ops';
-import type { Path } from '../yaml/parse';
+import { deleteKey, type OpResult, renameKey, setIn } from '../yaml/ops';
+import type { Path, YamlFile } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
@@ -48,7 +48,16 @@ export type InventoryOp =
    * A variable written in the inventory file itself, on a host or in a group's variables. `file`:
    * in that inventory file; without it, where the value Ansible uses is written.
    */
-  | { op: 'set_var'; host?: string; group?: string; key: string; value: unknown; file?: string }
+  | {
+      op: 'set_var';
+      host?: string;
+      group?: string;
+      key: string;
+      value: unknown;
+      file?: string;
+      /** For a host: on its line in this group and no other. */
+      under?: string;
+    }
   | { op: 'remove_var'; host?: string; group?: string; key: string; file?: string };
 
 export type InventoryEdit =
@@ -444,7 +453,7 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
         break;
       }
       const host = op.host as string;
-      const at = iniHostsWritten(lines, host);
+      const at = iniHostsWritten(lines, host, op.op === 'set_var' ? op.under : undefined);
       if (!at.length)
         return rangeError(host) ?? { error: `${host} is not written in ${file.path}` };
       // A host's variables are the same on each of its lines, and the last one that writes it
@@ -547,7 +556,98 @@ const hostsOf = (g: YamlGroup): Record<string, unknown> | undefined =>
 const keysOf = (g: YamlGroup, host: string): string[] =>
   Object.keys(hostsOf(g) ?? {}).filter((key) => hostWord(key).name === host);
 
+/** Where a host's variable is written already, else the host's first place in these groups. */
+function hostVarPlace(
+  at: YamlGroup[],
+  host: string,
+  name: string,
+): { mapPath: Path; now: unknown } {
+  const keyWith = (x: YamlGroup) =>
+    keysOf(x, host).findLast((key) => {
+      const vars = hostsOf(x)?.[key];
+      return isObject(vars) && Object.hasOwn(vars, name);
+    });
+  const g = lastBy(at.filter(keyWith), 'hostsTurn') ?? (at[0] as YamlGroup);
+  const key = keyWith(g) ?? (keysOf(g, host)[0] as string);
+  return { mapPath: [...g.path, 'hosts', key], now: hostsOf(g)?.[key] };
+}
+
+/**
+ * Variables of many hosts set at once, each where `set_var` would: the file is read once and not
+ * for each of them, which took a minute for 300 hosts.
+ */
+function yamlSetVars(text: string, sets: readonly [host: string, vars: VarEntry[]][]): string {
+  const groups = yamlGroups(text);
+  const ops: ((f: YamlFile) => OpResult)[] = [];
+  for (const [host, vars] of sets) {
+    const at = groups.filter((g) => keysOf(g, host).length > 0);
+    const anew = new Map<string, { mapPath: Path; vars: Record<string, YamlValue> }>();
+    for (const v of vars) {
+      const { mapPath, now } = hostVarPlace(at, host, v.key);
+      const value = v.value as YamlValue;
+      if (isObject(now) && Object.keys(now).length > 0)
+        ops.push((f) => setIn(f, [...mapPath, v.key], value));
+      else {
+        const id = JSON.stringify(mapPath);
+        const one = anew.get(id) ?? { mapPath, vars: {} };
+        one.vars[v.key] = value;
+        anew.set(id, one);
+      }
+    }
+    for (const { mapPath, vars: all } of anew.values()) ops.push((f) => setIn(f, mapPath, all));
+  }
+  try {
+    return new YamlTransaction(text, undefined, 'ansible').applyAll(ops).text;
+  } catch (e) {
+    // Hosts written in one line, `{a: , b: }`: each change writes the line anew.
+    if (!(e instanceof YamlEditError && e.code === 'overlap')) throw e;
+    const tx = new YamlTransaction(text, undefined, 'ansible');
+    for (const op of ops) tx.apply(op);
+    return tx.text;
+  }
+}
+
+/**
+ * The groups written inside `group` (YAML nests them) moved up to where it stands, so that
+ * deleting it does not delete them. One that is only named there is left: it is written elsewhere.
+ */
+function childrenUp(file: InventoryFile, group: string): string | { error: string } {
+  let text = file.text;
+  for (;;) {
+    const groups = yamlGroups(text);
+    const childOf = (g: YamlGroup) =>
+      g.path.length >= 3 && g.path.at(-2) === 'children' && g.path.at(-3) === group;
+    const child = groups.find(
+      (g) =>
+        childOf(g) &&
+        (Object.keys(g.value ?? {}).length > 0 ||
+          !groups.some((x) => x.name === g.name && !x.path.includes(group))),
+    );
+    if (!child) return text;
+    const above = child.path.length >= 5 ? String(child.path.at(-5)) : 'all';
+    const moved = yamlEdit(
+      { ...file, text },
+      {
+        op: 'move_group',
+        group: child.name,
+        from: group,
+        ...(above === 'all' ? {} : { to: above }),
+      },
+    );
+    if (typeof moved !== 'string')
+      return {
+        error: `${child.name} is inside ${group} and would go with it: move it in the file first (${moved.error})`,
+      };
+    text = moved;
+  }
+}
+
 function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
+  if (op.op === 'remove_group') {
+    const text = childrenUp(file, op.group);
+    if (typeof text !== 'string') return text;
+    file = { ...file, text };
+  }
   const groups = yamlGroups(file.text);
   const tx = new YamlTransaction(file.text, undefined, 'ansible');
   const named = (name: string) => groups.filter((g) => g.name === name);
@@ -664,7 +764,7 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
             ? `${op.group} is a child of ${op.to} already`
             : `${op.group} is at the top level already`,
         };
-      if (!target && source.path.length === 1)
+      if (!target && named(op.group).some((g) => g.path.length === 1))
         return { error: `${op.group} is at the top level already` };
       // The group's lines as they are written, comments and all: its key line and every line
       // after it that is indented deeper.
@@ -762,20 +862,11 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
         }
       } else {
         const host = op.host as string;
-        const at = withHost(host);
+        const at = withHost(host, op.op === 'set_var' ? op.under : undefined);
         if (!at.length)
           return rangeError(host) ?? { error: `${host} is not written in ${file.path}` };
-        // Where the variable is written already, else the host's first place.
-        const keyWith = (x: YamlGroup) =>
-          keysOf(x, host).findLast((key) => {
-            const vars = hostsOf(x)?.[key];
-            return isObject(vars) && Object.hasOwn(vars, op.key);
-          });
-        const g = lastBy(at.filter(keyWith), 'hostsTurn') ?? (at[0] as YamlGroup);
-        const key = keyWith(g) ?? (keysOf(g, host)[0] as string);
-        mapPath = [...g.path, 'hosts', key];
-        now = hostsOf(g)?.[key];
-        if (op.op === 'remove_var' && !keyWith(g)) {
+        ({ mapPath, now } = hostVarPlace(at, host, op.key));
+        if (op.op === 'remove_var' && !(isObject(now) && Object.hasOwn(now, op.key))) {
           const named = inName(
             op.key,
             host,
@@ -813,11 +904,15 @@ function writtenTwice(path: string, text: string): string | undefined {
   );
 }
 
-function editFile(file: InventoryFile, op: InventoryOp): string | { error: string } {
+function editFile(
+  file: InventoryFile,
+  op: InventoryOp,
+  edit = file.kind === 'yaml' ? yamlEdit : iniEdit,
+): string | { error: string } {
   const twice = file.kind === 'yaml' ? writtenTwice(file.path, file.text) : undefined;
   if (twice) return { error: twice };
   try {
-    return file.kind === 'yaml' ? yamlEdit(file, op) : iniEdit(file, op);
+    return edit(file, op);
   } catch (e) {
     if (e instanceof YamlEditError)
       return {
@@ -911,6 +1006,209 @@ export function groupTree(
   return out;
 }
 
+type Edited = Extract<InventoryEdit, { ok: true }>;
+
+/** All the files, with those an edit changed as it left them. */
+const withFiles = (files: readonly InventoryFile[], r: Edited): InventoryFile[] =>
+  files.map((f) => r.files.find((n) => n.path === f.path) ?? f);
+
+/** Steps that each work on what the one before left; none of them, when one is refused. */
+function steps(
+  files: readonly InventoryFile[],
+  list: ((now: InventoryFile[]) => InventoryEdit)[],
+): InventoryEdit {
+  let done: Edited = { ok: true, files: [] };
+  for (const step of list) {
+    const r = step(withFiles(files, done));
+    if (!r.ok) return r;
+    const old = done.files.filter((f) => !r.files.some((n) => n.path === f.path));
+    done = { ok: true, files: [...old, ...r.files] };
+  }
+  return done;
+}
+
+/** The variables a host has from the inventory files themselves, as Ansible uses them. */
+const usedVars = (files: readonly InventoryFile[], host: string): Map<string, VarEntry> =>
+  new Map(
+    inlineVars(
+      files.filter((f) => isStatic(f.kind)),
+      { host, ranges: true },
+    ).map((v) => [v.key, v]),
+  );
+
+const sameVar = (a: VarEntry | undefined, b: VarEntry | undefined): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.vaulted === b.vaulted &&
+    a.raw === b.raw &&
+    JSON.stringify(a.value) === JSON.stringify(b.value));
+
+const setBack = (host: string, v: VarEntry) => ({
+  op: 'set_var' as const,
+  host,
+  key: v.key,
+  value: v.raw === undefined ? v.value : new IniWord(v.raw),
+});
+
+/**
+ * CR-D10: a host that leaves one group has the variables it had, its address among them. A value
+ * that counted only on a line taken out is written on a line the host still has; one that cannot be
+ * kept refuses the change.
+ */
+function keepVars(
+  before: readonly InventoryFile[],
+  done: InventoryEdit,
+  hosts: Iterable<string>,
+  left: string,
+): InventoryEdit {
+  if (!done.ok) return done;
+  const now = withFiles(before, done);
+  const there = new Set([...groupTree(now).values()].flatMap((g) => [...g.hosts]));
+  const refuse = (host: string, key: string, why: string) =>
+    fail(`${key} of ${host} would change when it leaves ${left}: ${why}. Change it in the file`);
+  const lost: [host: string, vars: VarEntry[]][] = [];
+  for (const host of hosts) {
+    if (!there.has(host)) continue;
+    const had = usedVars(before, host);
+    const has = usedVars(now, host);
+    const vars: VarEntry[] = [];
+    for (const key of new Set([...had.keys(), ...has.keys()])) {
+      const v = had.get(key);
+      if (sameVar(v, has.get(key))) continue;
+      if (!v) return refuse(host, key, `${has.get(key)?.inName ?? 'another line'} would set it`);
+      if (v.vaulted) return refuse(host, key, 'its value is vault-encrypted');
+      vars.push(v);
+    }
+    if (vars.length) lost.push([host, vars]);
+  }
+  if (!lost.length) return done;
+  const result = steps(before, [() => done, (all) => setAll(all, lost)]);
+  if (!result.ok) return result;
+  const last = withFiles(before, result);
+  for (const [host, vars] of lost) {
+    const has = usedVars(last, host);
+    const other = vars.find((v) => !sameVar(v, has.get(v.key)));
+    if (other) return refuse(host, other.key, 'a host range sets it too');
+  }
+  return result;
+}
+
+/** `set_var` for many hosts' variables: those that go into one YAML file in one edit of it. */
+function setAll(
+  files: readonly InventoryFile[],
+  sets: readonly [host: string, vars: VarEntry[]][],
+): InventoryEdit {
+  const yaml = new Map<InventoryFile, Map<string, VarEntry[]>>();
+  const other: InventoryOp[] = [];
+  const statics = files.filter((f) => isStatic(f.kind));
+  const holds = new Map(
+    statics.map((f) => [f, new Set([...written(f).hosts.values()].flat())] as const),
+  );
+  for (const [host, vars] of sets) {
+    const holders = statics.filter((f) => holds.get(f)?.has(host));
+    for (const v of vars) {
+      const file =
+        holders.findLast((f) => inlineVars([f], { host }).some((x) => x.key === v.key)) ??
+        holders[0];
+      if (file?.kind !== 'yaml' || v.raw !== undefined) {
+        other.push(setBack(host, v));
+        continue;
+      }
+      const mine = yaml.get(file) ?? new Map<string, VarEntry[]>();
+      mine.set(host, [...(mine.get(host) ?? []), v]);
+      yaml.set(file, mine);
+    }
+  }
+  return steps(files, [
+    () => {
+      const out: InventoryFile[] = [];
+      for (const [file, mine] of yaml) {
+        const op = setBack('', [...mine.values()][0]?.[0] as VarEntry);
+        const text = editFile(file, op, () => yamlSetVars(file.text, [...mine]));
+        if (typeof text !== 'string') return fail(text.error);
+        out.push({ ...file, text });
+      }
+      return { ok: true, files: out };
+    },
+    ...other.map((op) => (all: InventoryFile[]) => editInventory(all, op)),
+  ]);
+}
+
+/** What goes and what stays when a group is deleted, or a host taken out of one: to be said. */
+export function removalOf(
+  files: readonly InventoryFile[],
+  op: { group: string; host?: string },
+): { children: string[]; parents: string[]; gone: string[] } {
+  const tree = groupTree(files);
+  const own = op.host ? [op.host] : [...(tree.get(op.group)?.hosts ?? [])];
+  const elsewhere = new Set(
+    [...tree].flatMap(([name, g]) => (name === op.group ? [] : [...g.hosts])),
+  );
+  return {
+    children: op.host
+      ? []
+      : [...tree].filter(([, g]) => g.parents.has(op.group)).map(([name]) => name),
+    parents: [...(tree.get(op.group)?.parents ?? [])].filter((p) => p !== 'all'),
+    gone: own.filter((h) => !elsewhere.has(h)),
+  };
+}
+
+/** `a, b, c and 4 more`. */
+export const namesOf = (names: readonly string[], most = 8): string =>
+  names.length <= most
+    ? names.join(', ')
+    : `${names.slice(0, most).join(', ')} and ${names.length - most} more`;
+
+/**
+ * CR-D9: the groups inside a deleted group go up to its parents, with their hosts, and the hosts
+ * that stay in the inventory keep their variables.
+ */
+function removeGroup(
+  before: readonly InventoryFile[],
+  group: string,
+  taken: InventoryEdit,
+): InventoryEdit {
+  const { children, parents } = removalOf(before, { group });
+  const tree = groupTree(before);
+  const under = new Set<string>([group]);
+  for (const name of under) for (const [n, g] of tree) if (g.parents.has(name)) under.add(n);
+  const done = steps(before, [
+    () => taken,
+    ...children.flatMap((child) =>
+      parents.map((parent) => (all: InventoryFile[]): InventoryEdit => {
+        const now = groupTree(all);
+        // Already in it, straight or by a group between.
+        const above = new Set<string>([child]);
+        for (const name of above) for (const p of now.get(name)?.parents ?? []) above.add(p);
+        return above.has(parent)
+          ? { ok: true, files: [] }
+          : editInventory(all, { op: 'add_group', group: child, parent });
+      }),
+    ),
+  ]);
+  if (!done.ok) return done;
+  under.delete(group);
+  const now = withFiles(before, done);
+  for (const name of under) {
+    const vars = (files: readonly InventoryFile[]) =>
+      JSON.stringify(
+        inlineVars(
+          files.filter((f) => isStatic(f.kind)),
+          { group: name },
+        )
+          .map(({ key, value, raw }) => [key, value, raw])
+          .sort(),
+      );
+    if (vars(before) !== vars(now))
+      return fail(
+        `${name} is written in several places, and its variables would change without ${group}: change it in the file`,
+      );
+  }
+  const hosts = new Set([group, ...under].flatMap((n) => [...(tree.get(n)?.hosts ?? [])]));
+  return keepVars(before, done, hosts, group);
+}
+
 /**
  * Applies one change to the inventory's files. A change goes to the file that writes what it
  * touches: a host's lines wherever they are, a group where it is first written.
@@ -957,9 +1255,10 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
       return apply(targets, op);
     }
     case 'remove_host': {
-      const targets = op.group ? first(withHost(op.host, op.group)) : withHost(op.host);
+      const targets = withHost(op.host, op.group);
       if (!targets.length) return fail(`${op.host} is not written in a file of this inventory`);
-      return apply(targets, op);
+      const done = apply(targets, op);
+      return op.group ? keepVars(files, done, [op.host], op.group) : done;
     }
     case 'rename_host': {
       const bad = hostNameProblem(op.to);
@@ -979,27 +1278,28 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
         );
       // Each step works on the texts the one before left, so a file that holds both groups is
       // written once, and nothing is written when a step is refused.
-      let now = [...files];
-      const changed = new Map<string, InventoryFile>();
-      const steps: InventoryOp[] = [
-        { op: 'remove_host', host: op.host, group: op.from },
-        { op: 'add_host', host: op.host, group: op.to },
-        ...carried.map(
-          (v): InventoryOp => ({
-            op: 'set_var',
-            host: op.host,
-            key: v.key,
-            value: v.raw === undefined ? v.value : new IniWord(v.raw),
-          }),
-        ),
-      ];
-      for (const step of steps) {
-        const r = editInventory(now, step);
-        if (!r.ok) return r;
-        for (const f of r.files) changed.set(f.path, f);
-        now = now.map((f) => changed.get(f.path) ?? f);
+      let now = steps(files, [
+        () =>
+          apply(withHost(op.host, op.from), { op: 'remove_host', host: op.host, group: op.from }),
+        (all) => editInventory(all, { op: 'add_host', host: op.host, group: op.to }),
+      ]);
+      if (!now.ok) return now;
+      const before = usedVars(files, op.host);
+      for (const v of carried) {
+        const last = now;
+        const written = steps(files, [
+          () => last,
+          (all) => editInventory(all, { ...setBack(op.host, v), under: op.to }),
+        ]);
+        // A value another group's line overrode stays overridden, or is not written again.
+        if (!written.ok) {
+          if (sameVar(before.get(v.key), v)) return written;
+        } else if (
+          sameVar(before.get(v.key), usedVars(withFiles(files, written), op.host).get(v.key))
+        )
+          now = written;
       }
-      return { ok: true, files: [...changed.values()] };
+      return keepVars(files, now, [op.host], op.from);
     }
     case 'add_group': {
       const bad =
@@ -1025,7 +1325,7 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
       const targets = withGroup(op.group);
       if (!targets.length)
         return fail(`The group ${op.group} is not written in a file of this inventory`);
-      return apply(targets, op);
+      return removeGroup(files, op.group, apply(targets, op));
     }
     case 'rename_group': {
       const bad = groupNameProblem(op.to);
@@ -1054,12 +1354,13 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
       const bad = varNameProblem(op.key);
       if (bad) return fail(bad);
       if (!op.host === !op.group) return fail('A variable is a host’s or a group’s: name one');
-      const holders = (op.group ? withGroup(op.group) : withHost(op.host as string)).filter(
+      const under = op.op === 'set_var' ? op.under : undefined;
+      const holders = (op.group ? withGroup(op.group) : withHost(op.host as string, under)).filter(
         (f) => op.file === undefined || f.path === op.file,
       );
       // Where it is written already (the last file counts, as Ansible reads them), else the first
       // file that writes the host or the group.
-      const target = { host: op.host, group: op.group };
+      const target = { host: op.host, group: op.group, under };
       const has = holders.filter((f) => inlineVars([f], target).some((v) => v.key === op.key));
       const targets = has.length ? has.slice(-1) : first(holders);
       if (!targets.length)

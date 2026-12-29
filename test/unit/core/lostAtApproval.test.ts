@@ -322,6 +322,64 @@ describe('the same reads in the files a step runs (R4T7-4)', () => {
     expect(await lost({ 'files/x.j2': READS }, other, template)).toEqual([]);
   });
 
+  it('a template of a network module, and one that a template takes in, are read (R5T3-3)', async () => {
+    const x = { 'files/x.j2': READS };
+    for (const ref of ['cisco.ios.ios_config', 'cisco.nxos.nxos_config', 'arista.eos.eos_config']) {
+      const push = (src: string) => ({
+        ...task('use', 'x'),
+        impl: { kind: 'module' as const, ref, params: { src } },
+      });
+      expect(await lost(x, push('files/x.j2'))).toEqual(ALL);
+      expect(await lost(x, push('flash:files/x.j2'))).toEqual([]);
+      const inRole = {
+        'roles/peers/tasks/main.yml': `- ${ref}: { src: x.j2 }\n`,
+        'roles/peers/templates/x.j2': READS,
+      };
+      expect(await lost(inRole, role())).toEqual(ALL);
+    }
+    const taken = (text: string) => lost({ ...x, 'files/top.j2': text }, top);
+    const top = task('use', 'template', {}, { src: 'files/top.j2', dest: '/tmp/x' });
+    for (const text of [
+      "{% include 'x.j2' %}",
+      '{%- include ["none.j2", "x.j2"] ignore missing -%}',
+      "{% extends 'x.j2' %}",
+      "{% import 'x.j2' as x with context %}",
+    ])
+      expect(await taken(text), text).toEqual(ALL);
+    // These do not see the variables, or are not run.
+    for (const text of [
+      "{% import 'x.j2' as x %}",
+      "{% include 'x.j2' without context %}",
+      "{# {% include 'x.j2' %} #}",
+      "{% raw %}{% include 'x.j2' %}{% endraw %}",
+    ])
+      expect(await taken(text), text).toEqual([]);
+  });
+
+  it('what is between raw tags is text (R5T3-3)', async () => {
+    const raw = `{% raw %}${READS}{%- endraw -%}\n`;
+    expect(await lost({ 'files/x.j2': raw }, template)).toEqual([]);
+    expect(await lost({ 'files/x.j2': `${raw}{{ seen }}` }, template)).toEqual([ALL[2]]);
+  });
+
+  it('a variable of the inventory is read where it is used (R5T3-3)', async () => {
+    const vars = (text: string) => ({ 'group_vars/all.yml': text });
+    const line = vars(`line: "${READS.trim()}"\n`);
+    const use = show('use', '{{ line }}');
+    expect(await lost(line, use)).toEqual(ALL);
+    expect(await lost({ ...line, 'files/x.j2': '{{ line }}' }, template)).toEqual(ALL);
+    // In a list, by way of another variable, and past what a tooltip shows of a value.
+    const far = `${'x'.repeat(60)}{{ ansible_facts.distribution }}${'x'.repeat(60)}`;
+    expect(await lost(vars(`line: [{a: "{{ b }}"}]\nb: "${far}"\n`), use)).toEqual([ALL[0]]);
+    // Not when the step gives its own, does not use it, or runs files nobody could read.
+    const own = { ...use, inputs: { line: { type: 'string', default: 'a' } } } as FlowNode;
+    expect(await lost(line, own)).toEqual([]);
+    expect(await lost(line, show('use', 'line'))).toEqual([]);
+    expect(await lost(line, role('example.net.peers', { a: '{{ line }}' }))).toEqual([]);
+    const gathers = { ...line, 'roles/peers/tasks/main.yml': '- setup:\n' };
+    expect(await lost(gathers, role('peers', { a: '{{ line }}' }))).toEqual([ALL[1], ALL[2]]);
+  });
+
   it('accepted with a reason it is not said, and the reason is not called stale', async () => {
     const doc = flow(...before, template);
     const node = doc.nodes.find((n) => n.key === 'use')?.id as string;

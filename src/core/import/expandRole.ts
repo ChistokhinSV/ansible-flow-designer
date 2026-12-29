@@ -17,7 +17,8 @@ import type {
 } from '../flow/types';
 import { walkNodes } from '../flow/walk';
 import { importPlaybook } from './playbook';
-import { join, normalize, parseAnsible, repeatedNotes, type SourceIO } from './read';
+import { isMapping, join, normalize, parseAnsible, repeatedNotes, type SourceIO } from './read';
+import { VAULT } from './secrets';
 import { mergeKeywords, type ReadOptions, type RoleForm, readPlaybook } from './source';
 
 /** What a host hands the expandRole command: the subflow to put in place and where it came from. */
@@ -229,12 +230,27 @@ export async function expandRoleSource(
   ]
     .filter(Boolean)
     .join('\n');
+  // The roles it depends on run before its tasks: steps of their own before the copy.
+  const meta = parseAnsible((await readText(io, `${dir}/meta/main`)) ?? '').value;
+  const needs = isMapping(meta) && Array.isArray(meta.dependencies) ? meta.dependencies : [];
+  let hidden = false;
+  const seen = (_: string, v: unknown) => {
+    if (v === VAULT) hidden = true;
+    return v;
+  };
+  const roles = needs.map((d) => `    - ${JSON.stringify(d, seen)}`);
+  if (hidden)
+    return {
+      notes: [],
+      error: `${dir}/meta/main.yml gives a role it depends on a vaulted value: a copy cannot keep it`,
+    };
   const handlers = isList(handlersText) ? nested(handlersText, '    ') : '';
   const text = [
     `- name: ${JSON.stringify(impl.ref)}`,
     '  hosts: all',
     '  gather_facts: false',
     ...(vars ? ['  vars:', vars] : []),
+    ...(roles.length ? ['  roles:', ...roles] : []),
     '  tasks:',
     nested(tasksText, '    '),
     ...(handlers ? ['  handlers:', handlers] : []),

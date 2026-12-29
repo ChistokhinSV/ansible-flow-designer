@@ -3,6 +3,7 @@
 // inventory (`InventoryFs`), so the VS Code extension, the MCP tools and later the server build the
 // same index. The index is plain JSON: the host builds it and sends it to the designer. Pure apart
 // from that interface; no Jinja is rendered and nothing secret is kept, not even in part.
+import { mapStrings, tags } from '../flow/jinja';
 import type { FlowNode } from '../flow/types';
 import { holdsSecret, SECRET } from '../import/secrets';
 import { parseAnsibleValue } from '../yaml/ansible';
@@ -35,6 +36,8 @@ export interface VarDef {
   value?: string;
   /** A templated value, raw (never rendered). Never set on a secret. */
   template?: string;
+  /** The expressions of a value that `template` does not show whole. Never set on a secret. */
+  jinja?: string;
   /** Vaulted, or a secret-looking name or value: no value at all. */
   secret?: true;
   /** An argument_specs description. */
@@ -122,6 +125,15 @@ function defOf(e: VarEntry, scope: VarScope, rank: number): VarDef {
   else if (typeof e.value === 'string' && (e.value.includes('{{') || e.value.includes('{%')))
     def.template = oneLine(e.value);
   else def.value = oneLine(e.value);
+  if (!def.secret && def.template !== e.value) {
+    const found: string[] = [];
+    mapStrings(e.value, (s) => {
+      for (const t of tags(s))
+        found.push(`{${t.statement ? '%' : '{'}${t.body}${t.statement ? '%' : '}'}}`);
+      return s;
+    });
+    if (found.length) def.jinja = found.join(' ');
+  }
   return def;
 }
 

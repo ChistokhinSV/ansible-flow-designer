@@ -5,6 +5,7 @@
 // wherever the two readings differ (render.ts, engine/yamlWriter.ts), so it reads the same in both.
 import {
   type Document,
+  type DocumentOptions,
   isAlias,
   isMap,
   isPair,
@@ -12,9 +13,11 @@ import {
   isSeq,
   type Node,
   type Pair,
+  type ParseOptions,
   parseDocument,
   type Scalar,
   type ScalarTag,
+  type SchemaOptions,
   stringify,
   visit,
   type YAMLMap,
@@ -310,9 +313,40 @@ export function readFile(doc: Document, text: string): void {
 }
 
 /** The library's rule for keys written twice, but `<<` may stand twice, as in Ansible. */
-export const uniqueKeys = (a: unknown, b: unknown): boolean =>
+const uniqueKeys = (a: unknown, b: unknown): boolean =>
   a === b ||
   (isScalar(a) && isScalar(b) && a.value === b.value && !isMergeKey(a) && !isMergeKey(b));
+
+/** Whether a mapping writes a key twice by that rule, in one pass over its keys. */
+function repeatsKeys(doc: Document): boolean {
+  let found = false;
+  visit(doc, {
+    Map: (_, map) => {
+      const seen = new Set<unknown>();
+      for (const { key } of map.items) {
+        // `.nan` is no key's equal, not even its own.
+        if (!isScalar(key) || isMergeKey(key) || Number.isNaN(key.value)) continue;
+        if (seen.has(key.value)) {
+          found = true;
+          return visit.BREAK;
+        }
+        seen.add(key.value);
+      }
+    },
+  });
+  return found;
+}
+
+/**
+ * `parseDocument` that refuses a key written twice. CR-S10: the library compares each key with every
+ * other (12 million times for 5,000 hosts), so it is asked only for its words, when there is one.
+ */
+export function parseUnique<
+  O extends Omit<ParseOptions & DocumentOptions & SchemaOptions, 'uniqueKeys'>,
+>(text: string, options: O) {
+  const doc = parseDocument(text, { ...options, uniqueKeys: false });
+  return repeatsKeys(doc) ? parseDocument(text, { ...options, uniqueKeys }) : doc;
+}
 
 /** A key written more than once in one mapping: Ansible warns, and takes the last. */
 export interface RepeatedKey {
@@ -383,10 +417,9 @@ export function parseAnsibleExact(text: string, exact: (text: string) => unknown
  * Ansible reads as it stands, where a key may be written twice (`readRepeatedKeys`).
  */
 export function parseAnsible(text: string, repeated = false): Document {
-  const doc = parseDocument(afterMark(text), {
-    logLevel: 'error',
-    uniqueKeys: repeated ? false : uniqueKeys,
-  });
+  const doc: Document = repeated
+    ? parseDocument(afterMark(text), { logLevel: 'error', uniqueKeys: false })
+    : parseUnique(afterMark(text), { logLevel: 'error' });
   if (repeated && !doc.errors[0]) readRepeatedKeys(doc);
   if (!doc.errors[0]) readFile(doc, text);
   if (doc.errors[0]) throw doc.errors[0];

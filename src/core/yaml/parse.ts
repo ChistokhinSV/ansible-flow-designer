@@ -14,7 +14,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
-import { afterMark, isMergeKey, pairsOf, readFile, readFlowValues, uniqueKeys } from './ansible';
+import { afterMark, isMergeKey, pairsOf, parseUnique, readFile, readFlowValues } from './ansible';
 import type { Style } from './render';
 
 export type Path = readonly (string | number)[];
@@ -40,11 +40,11 @@ export interface YamlFile {
 export type Reads = 'flow' | 'ansible' | 'tasks';
 
 export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
-  const doc = parseDocument(afterMark(text), {
-    keepSourceTokens: true,
-    prettyErrors: false,
-    uniqueKeys: reads === 'tasks' ? false : uniqueKeys,
-  });
+  const options = { keepSourceTokens: true, prettyErrors: false };
+  const doc =
+    reads === 'tasks'
+      ? parseDocument(afterMark(text), { ...options, uniqueKeys: false })
+      : parseUnique(afterMark(text), options);
   if (reads === 'flow') readFlowValues(doc, text);
   else readFile(doc, text);
   const found = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));
