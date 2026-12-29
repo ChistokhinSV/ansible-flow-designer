@@ -57,7 +57,7 @@ now ends at Validate's open failed_hosts; expected Done").
   judged: the row says so with Ansible's own reason.
 - **In Problems:** the file is checked as you type, open or not. Steps, ports, hosts and ends that do
   not exist are errors. A host that runs but has no expectation is a warning: nothing checks where it
-  ends. A host the simulation sends elsewhere gets a warning on its `expect` line, and the flow gets
+  ends. So is a field nothing reads (`forces:` for `force:`). A host the simulation sends elsewhere gets a warning on its `expect` line, and the flow gets
   one per failing scenario.
 - **Best effort:** a few things are not modelled by the simulator, and a scenario that uses one is
   marked _simulated as a best effort_:

@@ -125,6 +125,9 @@ export function scenarioHosts(doc: FlowDocument, s: Scenario): string[] {
   return [...new Set(list.map((h) => String(h).trim()).filter(Boolean))];
 }
 
+const FILE_FIELDS = ['flow', 'scenarios'];
+const FIELDS = ['name', 'inputs', 'groups', 'force', 'approvals', 'expect'] as const;
+
 /** What is wrong with a scenarios file for this flow: names, ports, hosts and ends that do not exist. */
 export function checkScenarios(doc: FlowDocument, file: ScenarioFile): ScenarioProblem[] {
   const out: ScenarioProblem[] = [];
@@ -136,6 +139,23 @@ export function checkScenarios(doc: FlowDocument, file: ScenarioFile): ScenarioP
       path: ['flow'],
       message: `This file is for flow ${file.flow}; the flow next to it is ${doc.flow.key}`,
     });
+  // A field nothing reads (`forces:`) would be a scenario that tests something else than it says.
+  const unread = (
+    map: object,
+    known: readonly string[],
+    scenario: number,
+    at: (string | number)[],
+  ) => {
+    for (const k of Object.keys(map))
+      if (!known.includes(k))
+        out.push({
+          scenario,
+          path: [...at, k],
+          message: `Nothing reads "${k}" here: the fields are ${known.join(', ')}`,
+          severity: 'warning',
+        });
+  };
+  unread(file, FILE_FIELDS, -1, []);
   const names = new Set<string>();
   file.scenarios.forEach((s, i) => {
     const at = (...p: (string | number)[]) => ['scenarios', i, ...p];
@@ -146,6 +166,7 @@ export function checkScenarios(doc: FlowDocument, file: ScenarioFile): ScenarioP
       add(at(), 'A scenario is a map: name, inputs, force, expect');
       return;
     }
+    unread(s, FIELDS, i, at());
     if (!s.name) add(at(), 'A scenario needs a name');
     else if (typeof s.name !== 'string') add(at('name'), 'A scenario name is text');
     else if (names.has(s.name)) add(at('name'), `Two scenarios are called "${s.name}"`);
