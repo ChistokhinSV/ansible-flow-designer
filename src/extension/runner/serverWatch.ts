@@ -11,7 +11,7 @@ import type { FlowDocument } from '../../core/flow/types';
 import { type ServerChange, serverChangeOf } from '../../core/view/serverChange';
 import { needGitTrust } from '../../node/gitTrusted';
 import { RunnerError } from '../../node/runner/client';
-import { fastForward, upstreamOf } from '../../node/runner/projectGit';
+import { fastForward, PullConflict, upstreamOf } from '../../node/runner/projectGit';
 import { logChannel } from '../log';
 import { gitAuthFor, offerGitSetup } from './connect';
 import { projectOf, runnerClient, runnerConfigured } from './runnerRun';
@@ -199,7 +199,8 @@ export class ServerWatch implements vscode.Disposable {
       if (compare && before) await flow.compareWith(before);
     } catch (e) {
       const why = (e as Error).message;
-      if (/fast-forward|diverg/i.test(why))
+      if (e instanceof PullConflict) void vscode.window.showErrorMessage(why);
+      else if (/fast-forward|diverg/i.test(why))
         void vscode.window.showErrorMessage(
           'Your branch and the server’s have both moved: pull and merge them (Set Up Flow Merging merges flows by their steps).',
         );

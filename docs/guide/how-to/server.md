@@ -59,7 +59,9 @@ are read again when flows change, when VS Code gets the focus back, and on **Ref
 The **Flows** pane's title has **Pull** and **Commit & Push…** (in a git repository). Commit & Push
 saves open flows, asks for a message, commits every change of the folder and pushes the branch;
 Pull brings the branch's new commits, puts this folder's own commits on top and keeps changes that
-are not committed. Right-click a flow for **Commit & Push This Flow…** (the flow, its generated
+are not committed. When those do not fit the new commits, Pull says so: the files then have conflict
+marks to resolve in Source Control, the changes as they were stay in git's stash, and Commit & Push
+sends nothing while marks are left. Right-click a flow for **Commit & Push This Flow…** (the flow, its generated
 playbook and its scenarios only), **Duplicate Flow…** (a copy beside it with its own id and key) and
 **Delete Flow** (those files to the trash).
 
