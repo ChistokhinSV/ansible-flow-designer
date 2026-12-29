@@ -5,22 +5,41 @@
 // writes the paths it finds that way, searched as Ansible does from the source playbook.
 import { shortName } from '../import/builtins';
 
+interface LocalFileSpec {
+  param: string;
+  sub: string;
+}
+const TEMPLATE: LocalFileSpec = { param: 'src', sub: 'templates' };
+const FILE: LocalFileSpec = { param: 'src', sub: 'files' };
+/**
+ * A network module's `src`: ansible.netcommon's action plugin reads it on the controller before it
+ * connects, in a play only from the play's folder and from templates/ of the folder the run starts
+ * in. `src` of net_get, and `replace_src`, are paths on the device.
+ */
+export const NETWORK_FILE: LocalFileSpec = { ...TEMPLATE };
+
 /** Modules that read a local file, the parameter naming it and the subfolder Ansible looks in. */
-export const LOCAL_FILES: Record<string, { param: string; sub: string }> = {
-  template: { param: 'src', sub: 'templates' },
-  win_template: { param: 'src', sub: 'templates' },
-  copy: { param: 'src', sub: 'files' },
-  win_copy: { param: 'src', sub: 'files' },
-  unarchive: { param: 'src', sub: 'files' },
+export const LOCAL_FILES: Record<string, LocalFileSpec> = {
+  template: TEMPLATE,
+  win_template: TEMPLATE,
+  copy: FILE,
+  win_copy: FILE,
+  unarchive: FILE,
   script: { param: 'cmd', sub: 'files' },
   include_vars: { param: 'file', sub: 'vars' },
+  net_put: NETWORK_FILE,
+  'ansible.netcommon.net_put': NETWORK_FILE,
 };
+// cisco.ios.ios_config and the like, and ios_config, which ansible-core knows them by too.
+for (const collection of 'arista.eos cisco.asa cisco.ios cisco.iosxr cisco.nxos dellemc.enterprise_sonic dellemc.os10 junipernetworks.junos vyos.vyos'.split(
+  ' ',
+)) {
+  const module = `${/[a-z0-9]+$/.exec(collection)}_config`;
+  LOCAL_FILES[module] = LOCAL_FILES[`${collection}.${module}`] = NETWORK_FILE;
+}
 
 /** The variable generated plays set to the repository root. */
 export const REPO_ROOT_VAR = 'afd_repo_root';
-
-const truthy = (v: unknown) =>
-  v === true || (typeof v === 'string' && /^(yes|true|on|1)$/i.test(v.trim()));
 
 /**
  * The repository file a module step names by a relative path, as written; undefined when it names
@@ -33,13 +52,13 @@ export function localFileOf(
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
   if (!spec || !params || typeof params !== 'object' || Array.isArray(params)) return undefined;
   const map = params as Record<string, unknown>;
-  if (truthy(map.remote_src)) return undefined;
+  if (/^(yes|true|on|1)$/i.test(String(map.remote_src).trim())) return undefined;
   let written = map[spec.param];
   if (spec.param === 'cmd' && typeof written === 'string') written = written.trim().split(/\s+/)[0];
   if (typeof written !== 'string' || !written.trim()) return undefined;
   const path = written.trim();
-  if (path.includes('{{') || path.includes('{%') || /^([/~\\]|[A-Za-z]:)/.test(path))
-    return undefined;
+  if (/\{[{%]|^([/~\\]|[A-Za-z]:)/.test(path)) return undefined;
+  if (spec === NETWORK_FILE && /^[\w+.-]+:/.test(path)) return undefined;
   return { param: spec.param, path: path.replace(/^\.\//, '') };
 }
 
@@ -49,9 +68,8 @@ export function rootedParams(module: string, params: unknown): unknown {
   if (!file) return params;
   const map = { ...(params as Record<string, unknown>) };
   const rooted = `{{ ${REPO_ROOT_VAR} }}/${file.path}`;
-  map[file.param] =
-    file.param === 'cmd' && typeof map.cmd === 'string'
-      ? map.cmd.replace(/^\s*\S+/, rooted)
-      : rooted;
+  map[file.param] = file.param === 'cmd' ? String(map.cmd).replace(/^\s*\S+/, rooted) : rooted;
+  // Without `dest` the device's file is named as `src` is written: not by the path here.
+  if (/net_put$/.test(module)) map.dest ??= file.path;
   return map;
 }

@@ -44,6 +44,42 @@ describe('files a step reads from the repository', () => {
     expect(rootedParams('template', absolute)).toBe(absolute);
   });
 
+  // The network action plugin looks for a relative src beside the play, which is in generated/.
+  it.each([
+    'cisco.ios.ios_config',
+    'cisco.nxos.nxos_config',
+    'arista.eos.eos_config',
+    'junipernetworks.junos.junos_config',
+    'cisco.iosxr.iosxr_config',
+    'ios_config',
+  ])('the src of %s is a repository file too', (module) => {
+    expect(rootedParams(module, { src: './files/x.j2', backup: true })).toEqual({
+      src: '{{ afd_repo_root }}/files/x.j2',
+      backup: true,
+    });
+    const asWritten = [
+      { src: '/srv/x.cfg' },
+      { src: 'flash:x.cfg' },
+      { src: '{{ inventory_hostname }}.cfg' },
+      { lines: ['hostname a'] },
+      { replace_src: 'x.cfg' },
+    ];
+    for (const params of asWritten) expect(rootedParams(module, params)).toBe(params);
+  });
+
+  it('net_put keeps the name the file gets on the device; net_get names a file there', () => {
+    const src = '{{ afd_repo_root }}/images/a.bin';
+    expect(rootedParams('ansible.netcommon.net_put', { src: 'images/a.bin' })).toEqual({
+      src,
+      dest: 'images/a.bin',
+    });
+    expect(rootedParams('net_put', { src: 'images/a.bin', dest: 'flash:/a' })).toEqual({
+      src,
+      dest: 'flash:/a',
+    });
+    expect(localFileOf('ansible.netcommon.net_get', { src: 'images/a.bin' })).toBeUndefined();
+  });
+
   it('the generated play sets afd_repo_root and the task reads the file from it', () => {
     const text = `schema_version: 2
 flow:
@@ -66,16 +102,18 @@ edges:
 - {id: 01M6GPM95RHBYFR7H44Z8GD2HD, from: {node: 01M6GPM95RHBYFR7H44Z8GD2HB, port: ok_hosts}, to: {node: 01M6GPM979RJPCDJ0XFF22GBSV, port: in}}
 - {id: 01M6GPM97W4B2AMEW6HFHXRBCG, from: {node: 01M6GPM979RJPCDJ0XFF22GBSV, port: ok_hosts}, to: {node: 01M6GPM95RHBYFR7H44Z8GD2HC, port: in}}
 `;
-    const doc = parseFlow(text).doc;
-    if (!doc) throw new Error('does not parse');
-    const out = optionA
-      .generate(doc, { source: 'motd.flow.yaml' })
-      .files.map((f) => f.text)
-      .join('\n');
-    expect(out).toContain('src: "{{ afd_repo_root }}/templates/motd.j2"');
-    expect(out).toContain(
-      'afd_repo_root: "{{ (playbook_dir ~ \'/../../..\') | ansible.builtin.realpath }}"',
-    );
+    for (const module of ['ansible.builtin.template', 'cisco.ios.ios_config']) {
+      const doc = parseFlow(text.replace('ansible.builtin.template', module)).doc;
+      if (!doc) throw new Error('does not parse');
+      const out = optionA
+        .generate(doc, { source: 'motd.flow.yaml' })
+        .files.map((f) => f.text)
+        .join('\n');
+      expect(out).toContain('src: "{{ afd_repo_root }}/templates/motd.j2"');
+      expect(out).toContain(
+        'afd_repo_root: "{{ (playbook_dir ~ \'/../../..\') | ansible.builtin.realpath }}"',
+      );
+    }
   });
 });
 
@@ -115,6 +153,29 @@ edges: []
       ],
     ]);
     expect(repoFileFindings(doc)).toEqual([]);
+  });
+
+  it('names the src of a network module, and where a file in templates/ is', () => {
+    mkdirSync(join(root, 'templates'), { recursive: true });
+    writeFileSync(join(root, 'templates', 'motd.j2'), 'x\n');
+    const found = (src: string) => {
+      const doc = parseFlow(`schema_version: 2
+flow: {id: 01M6GPM95NZM7QW2BDFB073CNN, key: f, name: F, version: 1}
+nodes:
+- {id: 01M6GPM979RJPCDJ0XFF22GBSA, key: push, type: task, title: Push,
+  impl: {kind: module, ref: cisco.nxos.nxos_config, params: {src: "${src}"}}}
+edges: []
+`).doc;
+      if (!doc) throw new Error('does not parse');
+      return repoFileFindings(doc, root).map((f) => [f.code, f.fix]);
+    };
+    expect(found('templates/motd.j2')).toEqual([]);
+    expect(found('{{ afd_repo_root }}/files/gone.j2')).toEqual([
+      ['binding-file-missing', undefined],
+    ]);
+    expect(found('motd.j2')).toEqual([
+      ['binding-file-missing', 'Write the path from the repository root: templates/motd.j2.'],
+    ]);
   });
 
   // AFD-416: a playbook binding's playbook and a script step's script are repository files too.
