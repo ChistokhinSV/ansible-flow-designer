@@ -68,6 +68,8 @@ export type Environment =
       dir: string;
       /** CR-C5: whose copies the ones there are: a person's on a machine have names of their own. */
       who?: string;
+      /** CR-C5: set for a run: its own copy there. */
+      copy?: string;
       python?: string;
       container?: { engine: 'docker' | 'podman'; image: string; options: string[] };
       label: string;

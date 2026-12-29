@@ -79,8 +79,12 @@ host is a setting of its own. By hand:
   module catalog, the launch dialog's host counts), the repository is copied to the host: the
   files Git tracks and the untracked ones no `.gitignore` names, as they are on disk, so
   uncommitted work runs. After the first copy only changed files travel, and files you deleted
-  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run` folder
+  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run-…` folder
   too.
+- **A run keeps the files it started with.** Each run reads a copy of its own there
+  (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
+  nothing under it. The copy is used again by the next run. A file a playbook writes into the
+  repository folder on the host stays in that copy; keep such files outside of it, or fetch them.
 - **Ansible on the host:** either its own (`pipx install ansible-core`, 2.19 or later, on the PATH
   of a login shell, with the collections your flows use), or an execution environment image with
   the host's Docker or Podman. An image runs as it does on your machine: the copy mounted
@@ -157,7 +161,7 @@ there: a bound step that reads one of them runs as its TODO stub instead, and th
 which steps those were. This is why a part of a flow cannot be run for real. The same question about steps that change
 hosts in a check run comes first.
 
-The run uses a trimmed copy of the flow, generated into a folder `.afd-run` beside `generated/`
+The run uses a trimmed copy of the flow, generated into a folder `.afd-run-<run>` beside `generated/`
 for the time of the run and removed after it; the flow's own generated code is not touched. The
 folder ignores itself in Git.
 

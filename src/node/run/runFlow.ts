@@ -27,6 +27,7 @@ import { targetsOf } from '../../core/run/launch';
 import { launchVarsJson, launchVarsProblem } from '../../core/run/launchVars';
 import { reasonOf } from '../../core/run/reason';
 import { redactLine, redactPlain, redactText, secretValues } from '../../core/run/redact';
+import { inCopy, remotePaths } from '../../core/run/ssh';
 import {
   answer,
   type FailureFilters,
@@ -49,7 +50,8 @@ import {
   stepState,
   stoppedLine,
 } from '../../core/run/step';
-import { followRunFile, putRunFile, removeRunDir, syncWorkspace } from '../ssh/remote';
+import { followRunFile, putRunFile, removeRunDir } from '../ssh/remote';
+import { copyForRun } from '../ssh/runCopy';
 import { appendAudit } from './audit';
 import { type Execution, startProcess } from './exec';
 import { type Inspector, localInspector, sshInspector } from './inspect';
@@ -194,6 +196,20 @@ export interface RunFlowHooks {
 
 /** Runs the flow's code and resolves with the finished run (also reported). Never rejects. */
 export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Promise<RunView> {
+  const copy: { release: () => void } = { release: () => undefined };
+  try {
+    return await runInCopy(request, hooks, copy);
+  } finally {
+    copy.release();
+  }
+}
+
+async function runInCopy(
+  request: RunFlowRequest,
+  hooks: RunFlowHooks,
+  /** Set once the run has a copy of its own on an SSH host. */
+  copy: { release: () => void },
+): Promise<RunView> {
   const { id, mode, doc, code, startedAt, vaultPassword, partial, keptCode } = request;
   const fail = (error: string): RunView => {
     const run: RunView = { id, mode, state: 'error', startedAt, error };
@@ -218,15 +234,23 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   );
   // AFD-247: an SSH host runs a copy of the repository: brought up to date now, with the code just
   // generated, and the inputs.
-  const remote = request.env.kind === 'ssh' ? request.env : undefined;
+  let remote = request.env.kind === 'ssh' ? request.env : undefined;
+  let callbacks = request.callbacks;
   if (remote) {
+    // CR-C5: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
+    const paths = { root: request.root, probe: request.probeDir };
+    const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit);
+    if ('error' in own) return fail(own.error);
+    copy.release = own.release;
+    callbacks =
+      callbacks &&
+      inCopy(
+        callbacks,
+        remotePaths(remote, undefined, paths).root,
+        remotePaths(own.env, undefined, paths).root,
+      );
+    remote = own.env;
     const failed =
-      (await syncWorkspace(
-        remote,
-        { root: request.root, probe: request.probeDir },
-        request.syncAlso ?? [],
-        !!request.commit,
-      )) ??
       (await putRunFile(remote, runDir, 'vars.json', vars)) ??
       (await putRunFile(remote, runDir, WANTED_FILE, wanted));
     if (failed) return fail(failed);
@@ -258,7 +282,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     if (failed) return fail(failed);
   }
   const spec = runProcess(
-    request.env,
+    remote ?? request.env,
     { root: request.root, probe: request.probeDir },
     {
       playbook: request.playbook,
@@ -268,7 +292,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
       vault: vaultPassword !== undefined,
       secrets,
       hasConfig: existsSync(join(request.root, 'ansible.cfg')),
-      callbacks: request.callbacks,
+      callbacks,
       wanted: WANTED_FILE,
       ...(request.recordInputs === false ? { recordInputs: false } : {}),
       ...(request.step

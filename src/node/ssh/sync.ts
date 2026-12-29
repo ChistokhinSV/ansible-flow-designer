@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type SshTarget, SYNC_LISTS, syncCommand } from '../../core/run/ssh';
+import { COPY_USED, type SshTarget, SYNC_LISTS, syncCommand } from '../../core/run/ssh';
 import { pipe, sshWhy, tarExe } from './exec';
 
 interface Entry {
@@ -101,6 +101,15 @@ export interface SyncResult {
   sent: number;
   removed: number;
   error?: string;
+  /** A run on the host still uses the folder: nothing was changed (`unlessUsed`). */
+  used?: boolean;
+}
+
+export interface SyncOptions {
+  /** Nothing known of `into` yet: start from this copy of the same folder when it is known. */
+  seed?: string;
+  /** Change nothing in a folder a run on the host still uses. */
+  unlessUsed?: boolean;
 }
 
 /** One sync at a time per folder on the host: a second one waits, then finds nothing to send. */
@@ -118,16 +127,26 @@ export function syncFolder(
   include: readonly string[] = [],
   /** AFD-413: `root` is a snapshot, not a checkout: every file of it, Git not asked. */
   snapshot = false,
+  options: SyncOptions = {},
 ): Promise<SyncResult> {
-  const key = `${target.host}|${target.dir}|${into}`;
-  const turn = (queue.get(key) ?? Promise.resolve()).then(
-    () => syncNow(target, root, into, include, snapshot),
-    () => syncNow(target, root, into, include, snapshot),
-  );
-  queue.set(
-    key,
-    turn.catch(() => undefined),
-  );
+  const at = (name: string) => `${target.host}|${target.dir}|${name}`;
+  // A copy taken from another waits for that one's turn too: it is not read half written.
+  const seed = options.seed && !sent.has(`${at(into)}|${root}`) ? options.seed : undefined;
+  const keys = [at(into), ...(seed ? [at(seed)] : [])];
+  const go = async () => {
+    const opts = { ...options, seed };
+    const r = await syncNow(target, root, into, include, snapshot, opts);
+    // The other copy is not there any more (deleted by hand): everything is sent.
+    return seed && !r.ok && !r.used
+      ? syncNow(target, root, into, include, snapshot, { ...opts, seed: undefined })
+      : r;
+  };
+  const turn = Promise.all(keys.map((k) => queue.get(k))).then(go, go);
+  for (const k of keys)
+    queue.set(
+      k,
+      turn.catch(() => undefined),
+    );
   return turn;
 }
 
@@ -138,9 +157,14 @@ async function syncNow(
   /** Folders of `root` copied whatever .gitignore says. */
   include: readonly string[] = [],
   snapshot = false,
+  options: SyncOptions = {},
 ): Promise<SyncResult> {
   const key = `${target.host}|${target.dir}|${into}|${root}`;
-  const before = sent.get(key);
+  const known = sent.get(key);
+  const seeded = options.seed
+    ? sent.get(`${target.host}|${target.dir}|${options.seed}|${root}`)
+    : undefined;
+  const before = known ?? seeded;
   const { files, exec } = await listFiles(root, include, snapshot);
   const now = manifest(root, files, exec);
   const changed = [...now.keys()].filter((f) => {
@@ -148,7 +172,7 @@ async function syncNow(
     return !was || was.stamp !== now.get(f)?.stamp || was.exec !== now.get(f)?.exec;
   });
   const removed = before ? [...before.keys()].filter((f) => !now.has(f)) : [];
-  if (before && changed.length === 0 && removed.length === 0)
+  if (known && changed.length === 0 && removed.length === 0)
     return { ok: true, sent: 0, removed: 0 };
 
   const lists = mkdtempSync(join(tmpdir(), 'afd-sync-'));
@@ -157,6 +181,7 @@ async function syncNow(
     writeFileSync(join(lists, SYNC_LISTS.remove), nul(removed));
     writeFileSync(join(lists, SYNC_LISTS.sent), nul(changed));
     writeFileSync(join(lists, SYNC_LISTS.exec), nul(changed.filter((f) => now.get(f)?.exec)));
+    writeFileSync(join(lists, SYNC_LISTS.all), nul([...now.keys()]));
     // The names to archive, one a line: file names with a newline in them are not copied.
     const plain = changed.filter((f) => !/[\r\n]/.test(f));
     writeFileSync(join(lists, 'files'), plain.join('\n') + (plain.length ? '\n' : ''));
@@ -170,10 +195,13 @@ async function syncNow(
     ];
     const there = syncCommand(target, {
       into,
-      clean: !before,
+      clean: !known,
+      ...(seeded ? { seed: options.seed } : {}),
+      ...(options.unlessUsed ? { unlessUsed: true } : {}),
       fixModes: process.platform === 'win32',
     });
     const r = await pipe(tars, there, { timeoutMs: 600_000 });
+    if (r.to === COPY_USED) return { ok: false, sent: 0, removed: 0, used: true };
     if (r.from !== 0 || r.to !== 0) {
       sent.delete(key);
       return {

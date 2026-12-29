@@ -26,6 +26,7 @@ import {
 } from '../../core/run/launch';
 import { revealAfterRun } from '../../core/run/redact';
 import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/run/step';
+import { makeCodeDir, sweepCodeDirs } from '../../node/ai/agentCode';
 import { realInCheckRun } from '../../node/ai/checkModeScan';
 import type { DebugRunHooks } from '../../node/debug/adapter';
 import { type Execution, endTree, exitOrGone, processAlive } from '../../node/run/exec';
@@ -69,7 +70,7 @@ function offerStop(storage: string, flowId: string, held: string): void {
   });
 }
 /** AFD-244: where a partial run's code is generated, beside generated/; removed after the run. */
-export const PARTIAL_DIR = '.afd-run';
+const PARTIAL_DIR = '.afd-run';
 
 export interface RunOptions {
   mode: 'check' | 'real';
@@ -230,7 +231,8 @@ async function prepareAndRun(
       );
     code = built;
     runDoc = trimmed.doc;
-    codeDir = vscode.Uri.joinPath(document.uri, '..', PARTIAL_DIR);
+    // The run's own: another flow of the folder can run a part of itself at the same time.
+    codeDir = vscode.Uri.joinPath(document.uri, '..', `${PARTIAL_DIR}-${id.toLowerCase()}`);
     const title = doc.nodes && buildModel(doc).nodes.get(options.partial.node)?.node.title;
     partial = {
       ...options.partial,
@@ -314,17 +316,17 @@ async function prepareAndRun(
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-141: the repository's callbacks keep running next to ours; without an answer, ours alone.
   const callbacks = await repositoryCallbacks(probe);
+  let removeCode: (() => Promise<void>) | undefined;
   if (partial) {
     // Written last, after every question the run asks: a run given up leaves no folder.
-    await vscode.workspace.fs.delete(codeDir, { recursive: true }).then(undefined, () => undefined);
-    await vscode.workspace.fs.createDirectory(codeDir);
+    // Never committed: the folder ignores itself. One a closed window left goes later.
+    await sweepCodeDirs(deps.storage.fsPath);
+    removeCode = await makeCodeDir(deps.storage.fsPath, codeDir.fsPath);
     const put = (name: string, text: string) =>
       vscode.workspace.fs.writeFile(
         vscode.Uri.joinPath(codeDir, name),
         new TextEncoder().encode(text),
       );
-    // Never committed: the folder ignores itself.
-    await put('.gitignore', '*\n');
     for (const file of code.files) await put(file.name, file.text);
   }
   const relative = (uri: vscode.Uri) =>
@@ -450,10 +452,7 @@ async function prepareAndRun(
       () => void stopRun(document.uri),
     );
     if ('held' in lock) {
-      if (partial)
-        await vscode.workspace.fs
-          .delete(codeDir, { recursive: true })
-          .then(undefined, () => undefined);
+      await removeCode?.();
       if (!deps.testMode) offerStop(deps.storage.fsPath, doc.flow.id, lock.held);
       return fail(lock.held);
     }
@@ -554,15 +553,12 @@ async function prepareAndRun(
           )
           .then((pick) => (pick === show ? showRunTerminal(document.uri) : undefined));
       },
-      ended: async () => {
-        if (partial)
-          await vscode.workspace.fs
-            .delete(codeDir, { recursive: true })
-            .then(undefined, () => undefined);
-      },
       finished: (end) => {
         if (revealAfterRun({ designerOpen, ...end })) void showRunTerminal(document.uri);
       },
     },
-  ).finally(() => release?.());
+  ).finally(async () => {
+    release?.();
+    await removeCode?.();
+  });
 }
