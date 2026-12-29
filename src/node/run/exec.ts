@@ -64,8 +64,8 @@ export function startProcess(
 const KILL_AFTER_MS = 5000;
 
 /**
- * The processes under `root`, children before their parents' parents (a snapshot): on Linux from
- * /proc, elsewhere from ps. Empty when neither answers.
+ * The processes under `root`, each before what it started (a snapshot): on Linux from /proc,
+ * elsewhere from ps. Empty when neither answers.
  */
 export async function descendants(root: number): Promise<number[]> {
   // [pid, parent pid] of every process.
@@ -89,8 +89,8 @@ export async function descendants(root: number): Promise<number[]> {
   const walk = (parent: number) => {
     for (const [pid, ppid] of pairs)
       if (ppid === parent && pid) {
-        walk(pid);
         found.push(pid);
+        walk(pid);
       }
   };
   walk(root);
@@ -123,7 +123,7 @@ export const ansibleTemps = (lines: string[]): string[] => [
  * AFD-415: ends process `root` and every process under it. Ansible runs each task in a worker
  * that puts itself in a session of its own, so a signal to the run's process group misses it;
  * once ansible-playbook is gone the worker waits on its parent's pipe for good. The tree is read
- * before anything is signalled (an orphan is no longer under the root), each process gets
+ * before anything is ended (an orphan is no longer under the root), each process gets
  * SIGTERM, and what is left after a grace period gets SIGKILL. `group`: `root` leads a process
  * group of its own, signalled as a whole too. `first` runs once the tree is known (a VS Code
  * task's own terminate). On Windows taskkill ends the tree. AFD-418: then the run's `temp` folder
@@ -142,7 +142,15 @@ export async function endTree(
     first?.();
     signal(root, 'SIGTERM');
   } else {
-    const all = [...(await descendants(root).catch(() => [] as number[])), root];
+    // Held first, a shell before what it runs, until no new one is found: a shell whose `sleep`
+    // ended before it went on to its next command.
+    let all: number[] = [];
+    for (let found = [root]; found.length > all.length; ) {
+      for (const pid of found) if (!all.includes(pid)) signal(pid, 'SIGSTOP');
+      all = found;
+      const now = await descendants(root).catch(() => [] as number[]);
+      found = [...new Set([...all, ...now])];
+    }
     // Read before the signals: a module that ended takes its command line with it.
     const lines = await Promise.all(
       all.map((p) => readFile(`/proc/${p}/cmdline`, 'utf8').catch(() => '')),
@@ -151,6 +159,7 @@ export async function endTree(
     first?.();
     if (group) signal(-root, 'SIGTERM');
     for (const pid of all) signal(pid, 'SIGTERM');
+    for (const pid of all) signal(pid, 'SIGCONT');
     await new Promise((r) => setTimeout(r, graceMs));
     if (group) signal(-root, 'SIGKILL');
     for (const pid of all) if (processAlive(pid)) signal(pid, 'SIGKILL');

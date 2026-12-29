@@ -51,7 +51,7 @@ import {
   stopsIn,
   type VarScope,
 } from '../run/step';
-import { hostsWord } from '../run/words';
+import { hostsWord, LOST } from '../run/words';
 import { keyPath, RefError, resolveNode } from './refs';
 
 import type { RunPreview, RunToolName, RunToolResult } from './runToolNames';
@@ -880,16 +880,19 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         ? view.rc === 0
           ? 'ended (rc 0)'
           : `ended (rc ${view.rc ?? '?'})`
-        : // AFD-405: a stop asked for (by the agent, a person or a limit) is not an error.
-          view.errorCode === 'cancelled' || ctx.stoppedBecause || ctx.stopAsked
-          ? 'stopped'
-          : 'ended with an error';
+        : view.errorCode === 'lost'
+          ? LOST
+          : // AFD-405: a stop asked for (by the agent, a person or a limit) is not an error.
+            view.errorCode === 'cancelled' || ctx.stoppedBecause || ctx.stopAsked
+            ? 'stopped'
+            : 'ended with an error';
   const lines = [
     `Run ${ctx.run}: ${state} · ${ctx.path} · check mode${ctx.debug ? ', debug' : ''}${view.environment ? ` · ${view.environment}` : ''}`,
   ];
   if (view.partial?.line) lines.push(`Part of the flow: ${view.partial.line}`);
   if (ctx.stoppedBecause) lines.push(ctx.stoppedBecause);
   else if (view.error) lines.push(view.error);
+  if (view.beside) lines.push(view.beside);
   if (view.skippedTargets?.length) lines.push(missingWords(view.skippedTargets));
   if (view.state === 'running' && view.step?.running && !paused && !stopping)
     lines.push(`Running ${stepPath(model, view.step.running.node)}…`);

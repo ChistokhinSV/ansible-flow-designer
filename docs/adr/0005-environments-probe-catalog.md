@@ -116,8 +116,14 @@ host's PATH and in an image there are both supported; real runs from the first v
   exported variables before anything else. A run is a VS Code task, whose process reads the
   terminal, so the task runs `dist/afd-ssh-run.js` (plain Node through the editor's own binary),
   which writes the lines and is ssh from then on. No value is an argument on either machine.
-- **Stop:** as for WSL, the run's shell carries its name and `pgrep` finds it; in an image,
+- **Stop:** as for WSL, the run's shell carries its name and is found by it in `/proc`. Its whole
+  tree is held first (SIGSTOP, parents first), then ended, so no shell goes on to its next command.
+  A `stop` file in the run's folder keeps a run from starting that has not begun yet. In an image,
   `docker rm -f <name>` on the host.
+- **How a run ended** is said by the run: its shell writes the exit code to `exit` beside the
+  events. When the process here ends otherwise than with 0 (ssh's 255, a killed client), `settle`
+  asks the host for that file and whether the run still goes, follows it on, and after a minute
+  without an answer gives the run the error code `lost`; its folder stays on the host then.
 - **Not done:** a choice of environment at launch; a command-line `--ssh` for `afd-scenarios`;
   password sign-in; copying paths outside the repository (Copy a File to the SSH Host… copies
   single files by hand).

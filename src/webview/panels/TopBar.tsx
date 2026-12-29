@@ -723,7 +723,13 @@ function RunStatus({ run }: { run: RunView | null }) {
       <span className="afd-run-status error" title={run.error} data-run-state="error">
         <span className="codicon codicon-error" aria-hidden="true" />{' '}
         {/* AFS-153: a server's run that broke off failed, in the words of its pages. */}
-        {server ? 'Failed' : run.awx || run.summary ? 'Run interrupted' : 'Run not started'}
+        {run.errorCode === 'lost'
+          ? 'Connection lost'
+          : server
+            ? 'Failed'
+            : run.awx || run.summary
+              ? 'Run interrupted'
+              : 'Run not started'}
       </span>
     );
   const s = run.summary;

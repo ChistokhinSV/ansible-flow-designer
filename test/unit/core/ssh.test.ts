@@ -121,9 +121,9 @@ describe('a run on the host', () => {
     expect(s).toContain(`ANSIBLE_CONFIG="$HOME"/.afd/netops/${REPO}/ansible.cfg`);
     expect(s).toContain('ansible-playbook -i inventory/lab.ini');
     expect(s).toContain('--check');
-    // The run's name is the shell's $0: the stop finds it there, in two halves.
+    // The run's name is the shell's $0: the stop finds it there, and never itself.
     expect(s.endsWith(` afd-run-1'`)).toBe(true);
-    expect(script(spec.stop as never)).toContain('afd-stop afd-r un-1');
+    expect(script(spec.stop as never)).toMatch(/afd-stop .*\[a\]fd-run-1/);
   });
 
   it('without secrets nothing is read from the input', () => {

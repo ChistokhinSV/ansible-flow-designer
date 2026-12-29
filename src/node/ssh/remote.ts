@@ -66,18 +66,22 @@ export async function putRunFile(
 /**
  * Follows a file of the run folder on the host into the same file here, so what reads the local
  * one (the live summary on the canvas) sees the run as it goes. `stop` ends the following and
- * then writes the whole file once more: nothing the last moments wrote is lost.
+ * then writes the whole file once more: nothing the last moments wrote is lost. `from`: go on
+ * with what is here already (after a lost connection), at this size of it.
  */
 export function followRunFile(
   env: SshEnv,
   runDir: string,
   name: string,
   local: string,
-): { stop(): Promise<void> } {
+  from = 0,
+): { stop(): Promise<void>; end(): void; alive(): boolean } {
   const there = `${remotePaths(env, runDir).run}/${name}`;
-  mkdirSync(dirname(local), { recursive: true });
-  writeFileSync(local, '');
-  const c = followCommand(env, there);
+  if (!from) {
+    mkdirSync(dirname(local), { recursive: true });
+    writeFileSync(local, '');
+  }
+  const c = followCommand(env, there, from);
   let proc: ChildProcess | undefined;
   try {
     proc = spawn(c.command, c.args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
@@ -93,6 +97,8 @@ export function followRunFile(
     proc = undefined;
   }
   return {
+    end: () => void proc?.kill(),
+    alive: () => proc?.exitCode === null && proc.signalCode === null,
     async stop() {
       proc?.kill();
       const whole = await run(readFileCommand(env, there), { binary: true, timeoutMs: 60_000 });

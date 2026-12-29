@@ -348,7 +348,7 @@ describe('AFD-271: runFlow without VS Code', () => {
       report: () => undefined,
       execute: writesEvents('').execute,
     });
-    expect(silent).toMatchObject({ state: 'done', error: 'The run produced no events' });
+    expect(silent).toMatchObject({ state: 'error', rc: 0, error: 'The run produced no events' });
   });
 });
 
@@ -492,7 +492,9 @@ describe('a run whose inventory lacks hosts', () => {
     expect(wrong.error).toContain('vault password');
     expect((await none({})).error).toMatch(/^Nothing ran/);
     expect((await none({})).error).not.toContain('vault');
-    expect((await none({}, 0)).error).toBeUndefined();
+    // Not a success either: Ansible's last event is missing.
+    expect(await none({}, 0)).toMatchObject({ state: 'error', rc: 0 });
+    expect((await none({}, 0)).error).toMatch(/the record of the steps is not complete/);
   });
 
   it('did not go well when a host it was started for is not there, though Ansible ends with 0', async () => {

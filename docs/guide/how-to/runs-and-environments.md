@@ -99,8 +99,8 @@ host is a setting of its own. By hand:
 - **The folder on the host** (`afd.environment.sshDir`) holds the copies (`repo-…/`), the helper
   (`probe-…/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied
   (`files/`). It is made readable by the account alone. Each folder of each person and installation
-  has a copy of its own there (`~/.afd/installation-id` on this machine says whose), so two folders with the same name (production and staging, say), or two
-  people on one account, never run each other's files. The files in `files/` are shared by all who
+  has a copy of its own there (`~/.afd/installation-id` on this machine says whose), so two folders with the same name
+  (production and staging, say), or two people on one account, never run each other's files. The files in `files/` are shared by all who
   use the folder. Versions before 2.0 kept one copy in `repo/` and `probe/`: these are not used
   any more. Delete them once nobody uses the older version there; the copies of folders you no
   longer work with, and those of an installation that is gone, can go too.
@@ -115,6 +115,13 @@ host is a setting of its own. By hand:
 - **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host. Stop
   also holds while a run is still being prepared (the inventory is read, the copy is made): it does
   not start then.
+- **When the connection breaks,** the run on the host may go on. The extension connects again and
+  follows it to its end. When the host does not answer for a minute, the run ends here as
+  **connection lost, may still go on**: neither done nor passed, with what was seen of it last. Look on
+  the host in the folder the message names (`runs/<run>/`): the file `exit` appears when the run has
+  ended (`0`: all went well), `events.jsonl` holds its steps. Such a folder is removed a week after
+  its run ended. The next run of the same folder says first when an earlier one still goes on there.
+  Stop says the same when it cannot reach the host.
 - **Limits:**
   - This machine needs OpenSSH's `ssh` and `tar` on its PATH: Windows 10 (1803) or later has
     both; older Windows does not.
@@ -370,7 +377,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 
 - While a run goes, the Run button is **Stop** (or **Ansible Flow: Stop Run**, Shift+F5): it ends
   the run, which shows as stopped, not failed. Every Ansible process of the run ends with it, the
-  workers running a task included; one that does not end within a few seconds is killed. The
+  workers running a task included, and no command of a running shell step starts after it; one that
+  does not end within a few seconds is killed. What a step runs on that machine as another user
+  (`become`) cannot be ended without that user's rights: the message then says that it may go on. The
   step it was running reads "stopped while running", and its **Run** tab lists the hosts that were
   in it as "stopped here (the run was stopped)". Stopped at a failure pause, the hosts held there
   read "stopped at the pause". Ansible's temporary files of the run on the

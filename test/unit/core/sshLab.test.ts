@@ -115,6 +115,7 @@ describe.skipIf(!HOST)(`an SSH host as the environment (${HOST || 'no host'})`, 
     expect(first.sent).toBe(5);
     expect(await remote(`cd "$HOME/${dir}/repo" && find . -type f | sort`)).toBe(
       [
+        './.afd-stamp',
         './inventory.ini',
         "./it's odd $name.txt",
         './play.yml',
@@ -122,15 +123,15 @@ describe.skipIf(!HOST)(`an SSH host as the environment (${HOST || 'no host'})`, 
         './vaulted.txt',
       ].join('\n'),
     );
-    // Nothing changed: nothing is run.
-    expect(await syncFolder(env, root, 'repo')).toEqual({ ok: true, sent: 0, removed: 0 });
+    // Nothing changed: the host says so, nothing travels.
+    expect(await syncFolder(env, root, 'repo')).toMatchObject({ ok: true, sent: 0, removed: 0 });
     writeFileSync(
       join(root, 'inventory.ini'),
       '[lab]\nlocalhost ansible_connection=local\n# changed\n',
     );
     rmSync(join(root, "it's odd $name.txt"));
     writeFileSync(join(root, 'new.txt'), 'new\n');
-    expect(await syncFolder(env, root, 'repo')).toEqual({ ok: true, sent: 2, removed: 1 });
+    expect(await syncFolder(env, root, 'repo')).toMatchObject({ ok: true, sent: 2, removed: 1 });
     expect(await remote(`cd "$HOME/${dir}/repo" && ls && tail -1 inventory.ini`)).toBe(
       ['inventory.ini', 'new.txt', 'play.yml', 'roles', 'vaulted.txt', '# changed'].join('\n'),
     );

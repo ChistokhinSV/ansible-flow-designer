@@ -206,7 +206,13 @@ const STAMP_OF = [
 export function syncCommand(target: SshTarget, r: SyncRequest) {
   const steps = [
     // Before this script is in the folder itself.
-    ...(r.unlessUsed ? [usedCheck(target.dir, r.into, target.container?.engine)] : []),
+    ...(r.unlessUsed
+      ? [
+          usedCheck(target.dir, r.into, target.container?.engine),
+          // What runs nobody followed to their end left (their inputs too), a week after that.
+          `find ${rq(`${target.dir}/runs`)} -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while IFS= read -r f; do rm -rf -- "\${f%/exit}"; done`,
+        ]
+      : []),
     'w=; umask 077',
     `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)} || exit 1`,
     // Inside that folder the copies are readable: an image's own user reads them through its
@@ -269,15 +275,16 @@ export function openDirCommand(target: SshTarget, dir: string) {
 }
 
 /**
- * Follows a file on the host from its first line. The file is made first, open to the run that
+ * Follows a file on the host from its first byte (or past `from` bytes). The file is made first,
+ * open to the run that
  * appends to it (an image's own user): tail then follows it at once, where a file that appears
  * later is only found at tail's next look, a second or more into a short run.
  */
-export function followCommand(target: SshTarget, path: string) {
+export function followCommand(target: SshTarget, path: string, from = 0) {
   const f = rq(path);
   return onHost(
     target.host,
-    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -n +1 -F -s 0.2 ${f} 2>/dev/null`,
+    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -c +${from + 1} -F -s 0.2 ${f} 2>/dev/null`,
   );
 }
 

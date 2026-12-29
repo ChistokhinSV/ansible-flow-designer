@@ -2,7 +2,17 @@
 // whole beside its events (run.json: the summary the canvas showed, no input values), so an
 // earlier run can be shown again on the canvas as it was.
 import type { RunView } from '../protocol';
-import { awxRunWord, checkWord, failedWords, hostsWord, lostHosts, type RunWords } from './words';
+import {
+  awxRunWord,
+  checkWord,
+  failedWords,
+  hostsWord,
+  LOST,
+  lostHosts,
+  lostOnly,
+  type RunWords,
+  runVerdict,
+} from './words';
 
 export interface PastRun {
   /** The run id: its start time, sortable. */
@@ -60,26 +70,32 @@ export function pastRunOf(run: RunView): PastRun | undefined {
   // AFD-393: a run stopped before its first play ended may have no summary, yet it held hosts.
   if (!run.summary && !run.step?.stopped?.hosts.length) return undefined;
   const failedHosts = new Set([
+    ...(run.summary ? lostOnly(run.summary) : []),
     ...Object.keys(run.summary?.outcome ?? {}),
     ...(run.summary?.failures ?? []).map((f) => f.host),
   ]);
   const failed = failedHosts.size;
   const lost = run.summary ? lostHosts(run.summary) : new Set<string>();
   const unreachable = [...failedHosts].filter((h) => lost.has(h)).length;
+  const missing = run.skippedTargets?.length ?? 0;
+  // Nothing failed, and still it did not go well: Ansible gave up, or left hosts on the way.
+  const short = run.state === 'done' && !failed && !missing && !runVerdict(run).ok;
   return {
     id: run.id,
     mode: run.mode,
     startedAt: run.startedAt,
-    ok: run.state === 'done',
+    ok: run.state === 'done' && !short,
     hosts: runHosts(run).length,
     failed,
     ...(unreachable ? { unreachable } : {}),
-    ...(run.skippedTargets?.length ? { missing: run.skippedTargets.length } : {}),
+    ...(missing ? { missing } : {}),
     ...(run.flowVersion !== undefined ? { flowVersion: run.flowVersion } : {}),
     ...(run.partial ? { partial: run.partial.line } : {}),
     ...(run.step?.debug ? { debug: true } : {}),
     // AFD-418: a run someone stopped says so, not "did not finish".
     ...(run.errorCode === 'cancelled' ? { ended: 'stopped' } : {}),
+    ...(run.errorCode === 'lost' ? { ended: LOST } : {}),
+    ...(short ? { ended: run.rc ? (run.awx ? 'failed' : `exit ${run.rc}`) : 'stopped early' } : {}),
     ...(run.awx
       ? { awx: { jobId: run.awx.jobId, ...(run.awx.workflow ? { workflow: true } : {}) } }
       : {}),
@@ -123,5 +139,7 @@ export function pastRunLabel(run: PastRun, locale?: string, words: RunWords = 'd
         : server
           ? 'went well'
           : 'all passed';
+  // A play counts its hosts at its end: none seen is no count.
+  if (run.ended === LOST && !run.hosts) return `${at} · ${kind} · ${result}`;
   return `${at} · ${kind} · ${hosts}, ${result}`;
 }
