@@ -7,6 +7,7 @@ import { basename, dirname, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { createIdFactory, SLUG } from '../../core/flow/ids';
 import { copiedFlowText } from '../../core/flow/template';
+import { GitNotTrusted } from '../../node/gitTrusted';
 import { repositoryRoot } from '../../node/history/gitLog';
 import { nestedRepos } from '../../node/runner/nestedRepos';
 import { commitAndPush, pullBranch, upstreamOf } from '../../node/runner/projectGit';
@@ -69,6 +70,10 @@ async function repositoryFor(
   const of = (root: string) => ({ root, scope: vscode.Uri.file(root) });
   const start = dir ? dir.fsPath : flow ? dirname(flow.fsPath) : folder?.uri.fsPath;
   if (!start) return undefined;
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showErrorMessage(new GitNotTrusted().message);
+    return undefined;
+  }
   const root = await repositoryRoot(start);
   if (root) return of(root);
   const nested = folder ? nestedRepos(folder.uri.fsPath) : [];

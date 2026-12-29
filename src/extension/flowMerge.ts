@@ -10,8 +10,10 @@ import {
   removeMergeState,
   writeMergeState,
 } from '../node/flowMerge';
+import { needGitTrust } from '../node/gitTrusted';
 
-function git(cwd: string, args: string[]): Promise<string> {
+async function git(cwd: string, args: string[]): Promise<string> {
+  needGitTrust();
   return new Promise((done, fail) =>
     execFile('git', args, { cwd, timeout: 15_000, windowsHide: true }, (error, stdout) =>
       error ? fail(error) : done(stdout.trim()),

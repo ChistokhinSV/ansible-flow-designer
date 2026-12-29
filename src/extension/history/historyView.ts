@@ -172,6 +172,8 @@ export class HistoryView implements vscode.TreeDataProvider<Item> {
   }
 
   private async folderChildren(folder: Place): Promise<Item[]> {
+    if (!vscode.workspace.isTrusted)
+      return [{ kind: 'note', text: 'The history is shown once you trust the workspace' }];
     const log = await this.logOf(folder);
     if (log.error) return [{ kind: 'note', text: `git: ${log.error}` }];
     if (!log.root) {
@@ -275,6 +277,7 @@ export interface FlowHistoryPick extends vscode.QuickPickItem {
 /** The commits that changed a flow's flow or scenarios file, as quick pick items (or why none). */
 export async function flowHistoryItems(uri: vscode.Uri): Promise<FlowHistoryPick[] | string> {
   if (uri.scheme !== 'file') return 'History is shown for a flow file in a folder';
+  if (!vscode.workspace.isTrusted) return 'The history is shown once you trust the workspace';
   const root = await repositoryRoot(dirname(uri.fsPath));
   if (!root) return 'This flow is not in a git repository: it has no history';
   // The platform's relative(): on Windows it ignores the drive letter's case (c: and C:).
@@ -343,6 +346,7 @@ export function registerHistoryView(host: Host): vscode.Disposable[] {
       provider.refresh();
       void watchHeads();
     }),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => provider.refresh()),
     vscode.commands.registerCommand(CMD.historyRefresh, () => provider.refresh()),
     vscode.commands.registerCommand(CMD.historyFilter, async () => {
       const text = await vscode.window.showInputBox({

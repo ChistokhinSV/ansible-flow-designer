@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { parseFlow } from '../../core/flow/document';
 import type { FlowDocument } from '../../core/flow/types';
 import { type ServerChange, serverChangeOf } from '../../core/view/serverChange';
+import { needGitTrust } from '../../node/gitTrusted';
 import { RunnerError } from '../../node/runner/client';
 import { fastForward, upstreamOf } from '../../node/runner/projectGit';
 import { logChannel } from '../log';
@@ -26,7 +27,8 @@ export interface WatchedFlow {
   compareWith(ref: string): Promise<void>;
 }
 
-function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
+async function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
+  needGitTrust();
   return new Promise((done, fail) =>
     execFile('git', args, { cwd, timeout, windowsHide: true }, (error, stdout, stderr) =>
       error ? fail(new Error((stderr || error.message).trim())) : done(stdout.trim()),

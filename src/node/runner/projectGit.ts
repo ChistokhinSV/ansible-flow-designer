@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { porcelainPaths } from '../../core/view/serverFlows';
+import { GitNotTrusted, needGitTrust } from '../gitTrusted';
 
 export interface GitAuth {
   token: string;
@@ -39,6 +40,7 @@ export function git(
     else delete env.GIT_SSL_NO_VERIFY;
   }
   return new Promise((done, fail) => {
+    needGitTrust();
     execFile(
       'git',
       args,
@@ -58,7 +60,8 @@ export async function repositoryOf(folder: string): Promise<'none' | 'self' | { 
   try {
     const top = await git(folder, ['rev-parse', '--show-toplevel']);
     return resolve(top).toLowerCase() === resolve(folder).toLowerCase() ? 'self' : { above: top };
-  } catch {
+  } catch (e) {
+    if (e instanceof GitNotTrusted) throw e;
     return 'none';
   }
 }

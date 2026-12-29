@@ -48,6 +48,9 @@ The workspace's values of the `afd.environment.*` and `afd.awx.*` settings are i
 an untrusted repository cannot choose the program that runs or the AWX your token goes to: only
 your user settings apply.
 
+Git waits for trust too, because a repository's own git settings can name programs that git starts:
+the **History** view, Commit & Push, Pull and the merge note are there once you trust the workspace.
+
 Setting up and launching AWX templates wait for trust too, because the flow chooses the template,
 its extra vars and (format 2) its credentials. Importing from AWX only reads, and works anyway.
 When a flow file names credentials, **Set Up AWX Template** asks before it attaches them, and
