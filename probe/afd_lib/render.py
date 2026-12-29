@@ -190,7 +190,8 @@ _PATTERN = re.compile(
     r"""\s*\(?\s*(?:pattern\s*=\s*)?$|['"](?:ansible\.builtin\.)?(?:search|match|regex)['"]\s*,\s*$"""
 )
 _ESCAPE = re.compile(
-    r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U(?:000[\da-fA-F]|0010)[\da-fA-F]{4}|N\{[\w -]+\}|[0-7]{1,3}|.)",
+    r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U(?:000[\da-fA-F]|0010)[\da-fA-F]{4}"
+    r"|N\{[\w -]+\}|[0-7]{1,3}|.)",
     re.S | re.A,
 )
 _PATH = re.compile(r"[a-z]:\\(?!x[\da-f]{2})\w{2}|\\\\[\w.$-]+\\(?!\\)", re.I | re.A)

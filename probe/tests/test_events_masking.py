@@ -477,7 +477,8 @@ def test_a_loop_says_which_item_failed_and_why(run):
     # Its label, and its secrets as anywhere.
     peer = {"name": "fw-02", "password": "Fict-Loop-88Qz"}
     told = said(item(peer, f"bad login {VAULTED}"))
-    assert told == '{"name": "fw-02", "password": "********"}: bad login ******** (1 of 1 items failed)'
+    label = '{"name": "fw-02", "password": "********"}'
+    assert told == f"{label}: bad login ******** (1 of 1 items failed)"
     assert said(item(peer, "down", _ansible_item_label="fw-02")).startswith("fw-02: down (")
     # Under no_log neither the item nor its message.
     hidden = item("fw-03", "Fict-Loop-88Qz", _ansible_no_log=True)
