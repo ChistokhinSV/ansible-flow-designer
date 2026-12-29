@@ -167,15 +167,16 @@ export const COPY_USED = 75;
 /**
  * Whether an ansible-playbook of the account works in the folder, or a container client has it
  * mounted: a run that nobody here follows any more. Only those: the connections Ansible keeps open
- * for a minute after a run stay in the folder too. The name is taken apart, so that this script
- * never finds itself.
+ * for a minute after a run stay in the folder too. The name is taken apart, and no
+ * program is given it as an argument, so that this script never finds itself: a `grep` for it did,
+ * and each run then made a copy more.
  */
 const usedCheck = (into: string) =>
   [
     `afd_n=${shQuote(into)}`,
     `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s#.* /proc/\\([0-9]*\\)/cwd -> .*/$afd_n\\(/.*\\)\\{0,1\\}\\$#\\1#p")`,
     `do if grep -qa ansible-playbook "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi; done`,
-    `if cat /proc/[0-9]*/cmdline 2>/dev/null | grep -qaF "/$afd_n:/work"; then exit ${COPY_USED}; fi`,
+    `case "$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n')" in *"/$afd_n:/work"*) exit ${COPY_USED};; esac`,
   ].join('; ');
 
 /** Deletes the files of the current folder that `.afd-all` does not name, then empty folders. */
