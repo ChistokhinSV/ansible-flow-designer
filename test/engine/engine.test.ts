@@ -1681,7 +1681,16 @@ describe.each(IMAGES)('engine on %s', (image) => {
         );
         expect(run.outcome.get(host), `${host} outcome`).toBe(want.outcome);
       }
-      s.also?.(run);
+      try {
+        s.also?.(run);
+      } catch (e) {
+        // A callback that fails leaves an event out and only warns.
+        const warned = readFileSync(join(dir, `s${i}`, 'out.txt'), 'utf8').match(
+          /^.*(WARNING|Traceback|Callback).*$/gm,
+        );
+        console.error(`${image}, ${s.name}:`, warned?.slice(-20) ?? 'no warning');
+        throw e;
+      }
       // AFD-81: task results carry their output (a TODO step's debug msg); routing tasks do not.
       const taskResults = run.events.filter((e) => e.event === 'result');
       for (const e of taskResults.filter((x) => x.group || x.added))

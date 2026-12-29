@@ -201,6 +201,16 @@ describe('ADR-0040: localInspector', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it('has the time an answer took as a number, and a value as the run has it', async () => {
+    const serve = setInterval(() => {
+      if (existsSync(join(dir, 'request-1.json')))
+        writeFileSync(join(dir, 'answer-1.json'), '{"n": 1, "value": 17.0, "ms": 1003.0}');
+    }, 10);
+    const a = await localInspector(dir).ask(1, { op: 'eval' });
+    clearInterval(serve);
+    expect(a).toMatchObject({ value: '17.0', ms: 1003 });
+  });
+
   it('says the run did not answer, and takes its request back', async () => {
     const a = await localInspector(dir, 120).ask(1, { op: 'scopes' });
     expect(a.error).toMatch(/did not answer/);

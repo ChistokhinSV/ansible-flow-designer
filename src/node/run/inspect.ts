@@ -32,6 +32,13 @@ export interface Inspector {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const noAnswer: InspectAnswer = { error: 'The run did not answer' };
 
+/** Numbers of the run as it has them ("17.0"); the time the answer took is a number of ours. */
+function read(text: string): InspectAnswer {
+  const a = shownNumbers(parseExact(text)) as InspectAnswer;
+  if (a?.ms !== undefined) a.ms = Number(a.ms);
+  return a;
+}
+
 /** A run whose folder is here (local, WSL, container). */
 export function localInspector(runDir: string, waitMs = ANSWER_MS): Inspector {
   return {
@@ -47,7 +54,7 @@ export function localInspector(runDir: string, waitMs = ANSWER_MS): Inspector {
         try {
           const text = await readFile(answer, 'utf8');
           await unlink(answer).catch(() => undefined);
-          return shownNumbers(parseExact(text)) as InspectAnswer;
+          return read(text);
         } catch {
           await sleep(POLL_MS);
         }
@@ -61,8 +68,8 @@ export function localInspector(runDir: string, waitMs = ANSWER_MS): Inspector {
 
 function parse(text: string): InspectAnswer {
   try {
-    const a = shownNumbers(parseExact(text));
-    return a && typeof a === 'object' ? (a as InspectAnswer) : noAnswer;
+    const a = read(text);
+    return a && typeof a === 'object' ? a : noAnswer;
   } catch {
     return noAnswer;
   }
