@@ -96,7 +96,7 @@ const kept = (doc: FlowDocument, awx: NonNullable<RunView['awx']>): RunView =>
   );
 
 // Polls without waiting: the answers are recorded.
-const timeouts = TIMEOUTS as Record<keyof typeof TIMEOUTS, number>;
+const timeouts = TIMEOUTS as { awxPoll: number; awxEventsGrace: number };
 const { awxPoll, awxEventsGrace } = TIMEOUTS;
 beforeAll(() => {
   timeouts.awxPoll = 0;

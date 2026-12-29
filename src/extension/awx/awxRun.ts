@@ -33,6 +33,7 @@ import {
 import { runWorkflow, setupWorkflow } from '../../node/awx/awxWorkflow';
 import { AwxClient, cleartextTo, followLimit, StoppedFollowing } from '../../node/awx/client';
 import { type FollowedJob, followJob } from '../../node/awx/followJob';
+import { lostLaunchWords, maybeLaunched, newestJob } from '../../node/awx/lostLaunch';
 import { forgetRun, keepFinishedRun, unfinishedRuns } from '../../node/run/pastRuns';
 import { KEEP_RUNS } from '../../node/run/storage';
 import { TIMEOUTS } from '../../node/timeouts';
@@ -574,6 +575,17 @@ export async function launchInAwx(
     if (choice !== go) return fail(CANCELLED, 'cancelled');
   }
 
+  const launched = { id: template.id, name, workflow: !!workflow };
+  const vars = launchVars(doc, inputs);
+  // CR-D3: what is there now tells this launch's job from earlier ones when no answer comes.
+  const before = await newestJob(awx, launched);
+  const lost = async (e: Error): Promise<RunView> => {
+    const error = await lostLaunchWords(awx, launched, vars, before, e.message);
+    const run: RunView = { id, mode: 'real', state: 'error', startedAt, error, source: 'awx' };
+    deps.report(run);
+    return run;
+  };
+
   if (workflow && segments) {
     const audited = {
       run: id,
@@ -630,12 +642,14 @@ export async function launchInAwx(
               deps.report({ ...base, state: 'running', awx: s.info, summary: s.summary }),
           },
           template.id,
-          launchVars(doc, inputs),
+          vars,
         ),
       );
     } catch (e) {
       stopping?.dispose();
       followed.delete(id);
+      // No `stopping`: the launch itself failed.
+      if (!stopping) return maybeLaunched(e) ? await lost(e) : fail((e as Error).message);
       // Stopped following: the person let it go, so a reload does not pick it up again. AWX
       // dropping out leaves it unfinished, followed again on the next open.
       if (e instanceof StoppedFollowing) {
@@ -654,9 +668,21 @@ export async function launchInAwx(
   let job: AwxJob;
   try {
     // A survey takes a host list as text (AFD-59).
-    job = await awx.launch(template.id, launchVars(doc, inputs));
+    job = await awx.launch(template.id, vars);
   } catch (e) {
-    return fail((e as Error).message);
+    if (!maybeLaunched(e)) return fail((e as Error).message);
+    await appendAudit(deps.storage, {
+      event: 'launch',
+      run: id,
+      ...(await auditHeader(document, doc)),
+      mode: 'real',
+      source: 'awx',
+      awx: { url: awx.base, template: name },
+      hosts: targets.length,
+      targets: uses,
+      started: 'not known',
+    });
+    return lost(e);
   }
   // Stop Run (AFD-39) cancels the job in AWX; following then ends with it as canceled.
   const stopping = runStarted(document.uri, () => awx.cancel(job.id));

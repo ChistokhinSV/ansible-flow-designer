@@ -13,6 +13,7 @@ import type {
   TemplateSpec,
 } from '../../core/awx/types';
 import { exactJson } from '../../core/run/exactNumbers';
+import { mayBeSent } from '../requestSent';
 import { TIMEOUTS } from '../timeouts';
 
 const PAGE = 200;
@@ -23,6 +24,8 @@ export class AwxError extends Error {
     readonly status?: number,
     /** The socket error code when AWX could not be reached (ECONNRESET, …). */
     readonly code?: string,
+    /** CR-D3: the request may have reached AWX, and its answer did not come: what it did is open. */
+    readonly lost = false,
   ) {
     super(message);
     this.name = 'AwxError';
@@ -90,7 +93,13 @@ export class AwxClient {
     return `${this.base}/#/jobs/playbook/${id}/output`;
   }
 
-  request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    /** On a connection of its own: a kept-alive one may be dead, and then nobody knows. */
+    fresh = false,
+  ): Promise<T> {
     const url = new URL(path.startsWith('http') ? path : `${this.base}${path}`);
     // The token goes to the configured AWX only (AFD-29), whatever a response points to.
     if (url.origin !== this.origin)
@@ -108,6 +117,7 @@ export class AwxClient {
         url,
         {
           method,
+          ...(fresh ? { agent: false } : {}),
           headers: {
             Authorization: `Bearer ${this.token}`,
             Accept: 'application/json',
@@ -133,12 +143,27 @@ export class AwxClient {
               reject(
                 new AwxError(
                   `AWX answered ${url.pathname} with more than ${max} bytes: stopped reading`,
+                  undefined,
+                  undefined,
+                  true,
                 ),
               );
               req.destroy();
               return;
             }
             chunks.push(c);
+          });
+          // The connection broke in the middle of the answer.
+          res.on('error', (e: NodeJS.ErrnoException) => {
+            clearTimeout(deadline);
+            reject(
+              new AwxError(
+                `AWX did not finish its answer to ${url.pathname}: ${e.message}`,
+                undefined,
+                e.code,
+                true,
+              ),
+            );
           });
           res.on('end', () => {
             clearTimeout(deadline);
@@ -169,12 +194,13 @@ export class AwxClient {
           });
         },
       );
-      req.on('timeout', () =>
-        req.destroy(new AwxError(`AWX did not answer ${url.pathname} in time`)),
-      );
+      const sent = mayBeSent(req, url.protocol === 'https:');
+      const late = (did: string) =>
+        new AwxError(`AWX did not ${did} ${url.pathname} in time`, undefined, undefined, sent());
+      req.on('timeout', () => req.destroy(late('answer')));
       // AFD-161: the idle timeout above restarts with every chunk; this ends a slow trickle too.
       const deadline = setTimeout(
-        () => req.destroy(new AwxError(`AWX did not finish ${url.pathname} in time`)),
+        () => req.destroy(late('finish')),
         this.options.deadlineMs ?? TIMEOUTS.awxRequestTotal,
       );
       req.on('error', (e: NodeJS.ErrnoException) => {
@@ -182,7 +208,14 @@ export class AwxClient {
         reject(
           e instanceof AwxError
             ? e
-            : new AwxError(`Cannot reach AWX at ${this.base}: ${e.message}`, undefined, e.code),
+            : sent()
+              ? new AwxError(
+                  `AWX at ${this.base} did not answer: ${e.message}`,
+                  undefined,
+                  e.code,
+                  true,
+                )
+              : new AwxError(`Cannot reach AWX at ${this.base}: ${e.message}`, undefined, e.code),
         );
       });
       if (data) req.write(data);
@@ -289,10 +322,48 @@ export class AwxClient {
   }
 
   async launch(templateId: number, extraVars: Record<string, unknown>): Promise<AwxJob> {
-    const r = await this.post<{ job: number }>(`/api/v2/job_templates/${templateId}/launch/`, {
-      extra_vars: extraVars,
-    });
-    return this.job(r.job);
+    const id = await this.start(`/api/v2/job_templates/${templateId}/launch/`, extraVars, 'job');
+    try {
+      return await this.job(id);
+    } catch {
+      // It started: following reads it again. A launch is never "failed" because of this read.
+      return {
+        id,
+        name: '',
+        status: 'pending',
+        failed: false,
+        started: null,
+        finished: null,
+        elapsed: 0,
+        scm_revision: '',
+        job_template: templateId,
+        inventory: null,
+        job_explanation: '',
+      };
+    }
+  }
+
+  /** Launches a workflow template; resolves with the workflow job's number. */
+  launchWorkflow(templateId: number, extraVars: Record<string, unknown>): Promise<number> {
+    const path = `/api/v2/workflow_job_templates/${templateId}/launch/`;
+    return this.start(path, extraVars, 'workflow_job');
+  }
+
+  /** A launch: the number of what AWX started; an answer without one says nothing (CR-D3). */
+  private async start(
+    path: string,
+    extraVars: Record<string, unknown>,
+    key: 'job' | 'workflow_job',
+  ): Promise<number> {
+    const r = await this.request<Record<string, unknown> | undefined>(
+      'POST',
+      path,
+      { extra_vars: extraVars },
+      true,
+    );
+    const id = r?.[key];
+    if (typeof id === 'number') return id;
+    throw new AwxError(`AWX answered ${path} without a job number`, undefined, undefined, true);
   }
 
   job(id: number): Promise<AwxJob> {

@@ -11,8 +11,9 @@ Run on Server, the Flows pane and Connect say which version the server is and st
 anything is sent; update the server, or keep the extension version that goes with it.
 
 A real run on the server runs what its confirmation showed: if the commit or the devices changed
-in between, it does not start and says so. Each run start carries a key of its own, so a launch
-sent again after a lost answer never starts a second run.
+in between, it does not start and says so. When the answer to a launch is lost, the launch is sent
+again with the same key, which never starts a second run. If no answer comes at all, the run says
+that it is not known whether it started: look at the runs on the server before you run it again.
 
 ## Connect
 

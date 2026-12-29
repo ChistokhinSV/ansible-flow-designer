@@ -15,11 +15,13 @@ import type { DebugRunHooks } from '../../node/debug/adapter';
 import {
   type RunnerClient as Client,
   incompatible,
+  type LaunchRequest,
   RunnerClient,
   type RunnerConfig,
   RunnerError,
   type RunnerGate,
   type RunnerRun,
+  UNKNOWN_START,
 } from '../../node/runner/client';
 import { configChoices, freeConfigName, inventoryQuestion } from '../../node/runner/configChoice';
 import { devBundle } from '../../node/runner/devBundle';
@@ -817,7 +819,7 @@ export async function launchOnServer(
 
   let run: RunnerRun;
   try {
-    run = await client.launch(config.id, {
+    const request: LaunchRequest = {
       mode,
       inputs: asText,
       ...(dev ? { dev, ...chosen } : {}),
@@ -834,8 +836,26 @@ export async function launchOnServer(
             },
           }
         : {}),
-    });
+    };
+    run = await client.launchOnce(config.id, request, () =>
+      vscode.window.setStatusBarMessage(
+        'Ansible Flow Server did not answer the launch: asking again…',
+        5000,
+      ),
+    );
   } catch (e) {
+    // CR-D3: a launch nobody answered may run: the audit log says so.
+    if ((e as RunnerError).code === UNKNOWN_START)
+      await appendAudit(deps.storage, {
+        event: 'launch',
+        run: id,
+        ...(await auditHeader(document, doc)),
+        mode,
+        source: 'runner',
+        runner: { url: client.base, config: config.name, commit: launch.commit },
+        hosts: launch.targets.length,
+        started: 'not known',
+      });
     return fail((e as Error).message, undefined, mode);
   }
   const url = client.runUrl(run.id);

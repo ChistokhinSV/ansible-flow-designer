@@ -41,7 +41,9 @@ not find the playbooks, the setup stops and names them.
 - warns when AWX would run another commit than your HEAD (uncommitted changes, or commits not
   pushed); a commit pushed to its upstream reads "Pushed to its upstream: AWX runs what its
   project's remote has." (AWX's project may use another remote);
-- launches with the inputs as extra vars and follows the job's events until it ends.
+- launches with the inputs as extra vars and follows the job's events until it ends;
+- when AWX does not answer the launch, says that it is not known whether the job started, and names
+  the jobs with the same inputs that AWX shows since. It never launches a second time by itself.
 
 **Stop** in the top bar (or **Ansible Flow: Stop Run**) cancels the job or workflow in AWX; the
 run panel follows it until AWX reports it canceled. The same goes for a run followed again after
