@@ -39,6 +39,8 @@
    them all). AFS-148: the question is read whole, step name included: it takes the room first and
    wraps on a narrow canvas; the answers go to the next line when the row has no room for them. */
 .afd-banner.afd-open-ports {
+  position: relative;
+  padding-right: 40px;
   flex-wrap: wrap;
   row-gap: 4px;
 }
@@ -51,6 +53,13 @@
 
 .afd-open-ports > button {
   flex: none;
+}
+
+/* Close stays in the corner: in the row it went to a line of its own when the answers filled one. */
+.afd-open-ports > button.icon {
+  position: absolute;
+  top: 6px;
+  right: 8px;
 }
 
 @container afd-center (max-width: 900px) {

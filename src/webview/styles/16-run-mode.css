@@ -390,6 +390,11 @@
   font-weight: 600;
 }
 
+/* The hosts' own words under the reason and its buttons, never beside Stop. */
+.afd-failure-bar > .afd-run-hosts {
+  flex-basis: 100%;
+}
+
 .afd-failure-bar .afd-failure-note {
   flex-basis: 100%;
   margin: 0;
