@@ -240,3 +240,94 @@ describe('R6T1-7: a group that another file only names as a child', () => {
     expect(groupTree(now).has('firewalls')).toBe(false);
   });
 });
+
+describe('R6T1-8: the comments on a host moved to another group', () => {
+  const move: InventoryOp = { op: 'move_host', host: 'fw-01', from: 'site_a', to: 'site_b' };
+
+  it('YAML: above it, behind a value and between its variables', () => {
+    const now = edit(
+      [
+        yaml(`all:
+  children:
+    site_a:
+      hosts:
+        # do not reboot before 18:00
+        fw-01:
+          ansible_host: 192.0.2.10 # console on port 7
+          # serial FOC123
+          vlan: 7
+          motd: 'a # b'
+    site_b:
+      hosts:
+        fw-02: # spare
+`),
+      ],
+      move,
+    );
+    expect(now[0]?.text).toBe(`all:
+  children:
+    site_a:
+      hosts: {}
+    site_b:
+      hosts:
+        fw-02: # spare
+        # do not reboot before 18:00
+        fw-01:
+          ansible_host: 192.0.2.10 # console on port 7
+          # serial FOC123
+          vlan: 7
+          motd: 'a # b'
+`);
+  });
+
+  it('YAML: those of its neighbours stay with them; a moved group takes its own along', () => {
+    const start = yaml(`all:
+  children:
+    site_a:
+      hosts:
+        # the spare
+        fw-02:
+        # do not reboot
+        fw-01:
+        # the old one
+        fw-03:
+    # the new site
+    site_b:
+      hosts:
+        sw-01:
+`);
+    expect(edit([start], move)[0]?.text).toBe(`all:
+  children:
+    site_a:
+      hosts:
+        # the spare
+        fw-02:
+        # the old one
+        fw-03:
+    # the new site
+    site_b:
+      hosts:
+        sw-01:
+        # do not reboot
+        fw-01: {}
+`);
+    const now = edit([start], { op: 'move_group', group: 'site_b', to: 'site_a' })[0]?.text;
+    expect(now).toContain('        # the new site\n        site_b:\n          hosts:\n');
+    expect(now?.match(/the new site/g)).toHaveLength(1);
+  });
+
+  it('INI: above it and behind it; one under the header stays, and the answer says so', async () => {
+    const text = '[site_a]\nfw-02\n# do not reboot\nfw-01 vlan=7 # port 7\n\n[site_b]\nsw-01\n';
+    expect(edit([ini(text)], move)[0]?.text).toBe(
+      '[site_a]\nfw-02\n\n[site_b]\nsw-01\n# do not reboot\nfw-01 vlan=7 # port 7\n',
+    );
+    const data = await readInventory(
+      memoryFs({ hosts: '[site_a]\n# the rack\nfw-01\nfw-02\n\n[site_b]\nsw-01\n' }),
+      'hosts',
+    );
+    const plan = planInventoryChanges(data, [move]);
+    expect('lines' in plan && plan.lines).toEqual([
+      'Moved fw-01 from site_a to site_b. The comment under [site_a] stayed there.',
+    ]);
+  });
+});

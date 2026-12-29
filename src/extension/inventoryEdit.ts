@@ -129,6 +129,7 @@ async function change(ctx: EditContext, op: InventoryOp, renames: [string, strin
     void vscode.window.showErrorMessage(result.error);
     return false;
   }
+  if (result.note) void vscode.window.showInformationMessage(result.note);
   return writeInventoryFiles(at, result.files, renames);
 }
 

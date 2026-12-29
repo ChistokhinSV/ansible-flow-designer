@@ -19,6 +19,7 @@ import type { Path, YamlFile } from '../yaml/parse';
 import type { YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { typedValue } from '../yaml/typed';
+import { type Comment, lineKey, yamlComments } from './comments';
 import { hostWord, iniHost, renamedWord } from './hostName';
 import { expandRange, isStatic, repeatedKeys, type SourceKind } from './origins';
 import { secretInLiteral, secretWord } from './secretWords';
@@ -61,7 +62,8 @@ export type InventoryOp =
   | { op: 'remove_var'; host?: string; group?: string; key: string; file?: string };
 
 export type InventoryEdit =
-  | { ok: true; files: InventoryFile[] }
+  /** `note`: a sentence on the comments of a moved host that did not go with it. */
+  | { ok: true; files: InventoryFile[]; note?: string }
   /** `choose`: files a new group could go to; ask, and pass one as `file`. */
   | { ok: false; error: string; choose?: string[] };
 
@@ -296,7 +298,24 @@ const iniNames = (lines: IniLine[], group: string): boolean =>
     (l) => (l.header && l.group === group) || (l.section === 'children' && l.name === group),
   );
 
-function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
+/**
+ * The comment lines right above a host. Under a section's header, or at the top of the file, they
+ * may be about all of it as well as its first host: `under` says so, and they stay.
+ */
+function above(lines: readonly IniLine[], at: number): { lines: number[]; under?: string } {
+  const out: number[] = [];
+  let i = at - 1;
+  while (/^\s*[#;]/.test(lines[i]?.raw ?? '')) out.push(i--);
+  if (!out.length || (lines[i] && !lines[i]?.header)) return { lines: out };
+  return { lines: [], under: i < 0 ? 'at the top of the file' : `under [${lines[i]?.group}]` };
+}
+
+/** `comments`: a host taken out goes with the comment lines right above it. */
+function iniEdit(
+  file: InventoryFile,
+  op: InventoryOp,
+  comments = false,
+): string | { error: string } {
   let lines = iniLines(file.text);
   const hostNames = (group?: string) =>
     lines
@@ -326,6 +345,7 @@ function iniEdit(file: InventoryFile, op: InventoryOp): string | { error: string
             error: `${op.host} is not written in ${op.group ?? file.path}`,
           }
         );
+      if (comments) for (const i of [...at]) at.push(...above(lines, i).lines);
       lines = lines.filter((_, i) => !at.includes(i));
       break;
     }
@@ -634,14 +654,37 @@ function childrenUp(file: InventoryFile, group: string): string | { error: strin
   }
 }
 
-function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: string } {
+/** The first of the comment lines right above a key's line, as deep as the key; else that line. */
+function commentsAbove(lines: readonly string[], at: number): number {
+  const pad = /^\s*/.exec(lines[at] ?? '')?.[0] ?? '';
+  let from = at;
+  while (lines[from - 1]?.startsWith(`${pad}#`)) from--;
+  return from;
+}
+
+/** `comments`: a host taken out goes with the comment lines right above it. */
+function yamlEdit(
+  file: InventoryFile,
+  op: InventoryOp,
+  comments = false,
+): string | { error: string } {
+  if (comments && op.op === 'remove_host' && op.group) {
+    const at = inlineLine(file, op.host, op.group);
+    const lines = file.text.split('\n');
+    // A host inside a {…} mapping does not start its line: what is above is about more than it.
+    if (hostWord(lineKey(lines[at]) ?? '').name === op.host) {
+      const from = commentsAbove(lines, at);
+      lines.splice(from, at - from);
+      file = { ...file, text: lines.join('\n') };
+    }
+  }
   if (op.op === 'remove_group') {
     const text = childrenUp(file, op.group);
     if (typeof text !== 'string') return text;
     file = { ...file, text };
   }
   const groups = yamlGroups(file.text);
-  const tx = new YamlTransaction(file.text, undefined, 'ansible');
+  let tx = new YamlTransaction(file.text, undefined, 'ansible');
   const named = (name: string) => groups.filter((g) => g.name === name);
   /**
    * Sets `key` in the map at `mapPath`, whose current value is `now`. An empty or missing map is
@@ -788,7 +831,14 @@ function yamlEdit(file: InventoryFile, op: InventoryOp): string | { error: strin
         end++;
       }
       while (end > from.line + 1 && (all[end - 1] as string).trim() === '') end--;
-      const block = all.slice(from.line, end);
+      const start = commentsAbove(all, from.line);
+      const block = all.slice(start, end);
+      if (start < from.line)
+        tx = new YamlTransaction(
+          all.toSpliced(start, from.line - start).join(eol),
+          undefined,
+          'ansible',
+        );
       // Out of the old place and a stand-in at the new one, by the minimal-edit machinery; then
       // the stand-in's line is replaced with the group's own lines, indented for the new place.
       tx.apply((f) => deleteKey(f, source.path.slice(0, -1), op.group));
@@ -1192,6 +1242,124 @@ function sameGroupVars(
   return done;
 }
 
+const commentsOf = (f: InventoryFile): Comment[] =>
+  f.kind === 'yaml'
+    ? yamlComments(f.text)
+    : iniLines(f.text).flatMap((l, line) => {
+        const own = /^\s*[#;]/.test(l.raw);
+        const text = own ? l.raw.trim() : l.section === 'hosts' && l.name ? hostComment(l.raw) : '';
+        return text ? [{ text: text.trim(), line, behind: !own }] : [];
+      });
+
+/** The text with one comment put on a host, by the key it is about, else above the host. */
+function putComment(f: InventoryFile, c: Comment, host: string, group: string): string | undefined {
+  const eol = eolOf(f.text);
+  const lines = f.text.split(/\r?\n/);
+  const taken = new Set(commentsOf(f).map((x) => x.line));
+  if (f.kind === 'ini') {
+    const at = iniHostsWritten(iniLines(f.text), host, group)[0];
+    if (at === undefined) return undefined;
+    if (c.behind && !taken.has(at)) lines[at] = `${lines[at]} ${c.text}`;
+    else lines.splice(at, 0, c.text);
+    return lines.join(eol);
+  }
+  const g = yamlGroups(f.text).find((x) => x.name === group && keysOf(x, host).length > 0);
+  if (!g) return undefined;
+  const word = keysOf(g, host)[0] as string;
+  const { doc, lineOf } = varText(f.path, f.text);
+  const hosts = nodeAt({ file: f.path, doc, lineOf }, [...g.path, 'hosts']);
+  const pairs = (map: unknown) => (itemsOf(map) ?? []) as { key: KeyNode; value: unknown }[];
+  const own = pairs(hosts).find((p) => p.key?.value === word);
+  const about =
+    c.key === undefined || hostWord(c.key).name === host
+      ? own
+      : pairs(own?.value).find((p) => p.key?.value === c.key);
+  const text = c.text.replace(/^;/, '#');
+  const data = JSON.stringify(parseAnsibleValue(f.text));
+  for (const [pair, behind] of [
+    [about, c.behind],
+    [own, false],
+  ] as const) {
+    const start = pair?.key?.range?.[0];
+    if (start === undefined) continue;
+    const at = lineOf(start);
+    const out = [...lines];
+    if (!behind) out.splice(at, 0, `${/^\s*/.exec(lines[at] ?? '')?.[0] ?? ''}${text}`);
+    else if (taken.has(at)) continue;
+    else out[at] = `${lines[at]} ${text}`;
+    const next = out.join(eol);
+    // Behind an open quote or in a literal it would be part of the value.
+    if (
+      JSON.stringify(parseAnsibleValue(next)) === data &&
+      yamlComments(next).length === taken.size + 1
+    )
+      return next;
+  }
+  return undefined;
+}
+type KeyNode = { value?: unknown; range?: [number, number, number] } | null;
+
+/** R6T1-8: the comments on a host that moved to another group, which went with its old lines. */
+function moveComments(
+  before: readonly InventoryFile[],
+  done: InventoryEdit,
+  { host, from, to }: { host: string; from: string; to: string },
+): InventoryEdit {
+  if (!done.ok) return done;
+  const left = new Map<string, number>();
+  for (const c of withFiles(before, done)
+    .filter((f) => isStatic(f.kind))
+    .flatMap(commentsOf))
+    left.set(c.text, (left.get(c.text) ?? 0) + 1);
+  const gone: Comment[] = [];
+  for (const f of before.filter((x) => isStatic(x.kind))) {
+    const at = inlineLine(f, host, from);
+    // Nearest to the host first: the same text may stand elsewhere, and stays there.
+    const all = commentsOf(f).sort((a, b) => Math.abs(b.line - at) - Math.abs(a.line - at));
+    const mine: Comment[] = [];
+    for (const c of all) {
+      const n = left.get(c.text) ?? 0;
+      if (n > 0) left.set(c.text, n - 1);
+      else mine.push(c);
+    }
+    gone.push(...mine.sort((a, b) => a.line - b.line));
+  }
+  let now: Edited = done;
+  let lost = 0;
+  for (const c of gone) {
+    const file = withFiles(before, now).find((f) => written(f).hosts.get(to)?.includes(host));
+    const text = file && putComment(file, c, host, to);
+    if (!text) lost++;
+    else {
+      const last = now;
+      now = steps(before, [() => last, () => ({ ok: true, files: [{ ...file, text }] })]) as Edited;
+    }
+  }
+  // Not taken along, and now above another host: said, as it could be about this one.
+  const under = before
+    .filter((f) => f.kind === 'ini')
+    .flatMap((f) => {
+      const lines = iniLines(f.text);
+      return iniHostsWritten(lines, host, from).flatMap((i) => above(lines, i).under ?? []);
+    });
+  const note = [
+    ...(under.length ? [`The comment ${under[0]} stayed there.`] : []),
+    ...(lost
+      ? [`${lost === 1 ? 'A comment' : `${lost} comments`} on ${host} could not be kept.`]
+      : []),
+  ].join(' ');
+  return note ? { ...now, note } : now;
+}
+
+/** The line a host is written on in a group; the first line when it is not there. */
+function inlineLine(f: InventoryFile, host: string, group: string): number {
+  if (f.kind === 'ini') return iniHostsWritten(iniLines(f.text), host, group)[0] ?? 0;
+  for (const g of parsedFile(f).groups)
+    if (g.name === group && keysOf(g, host).length)
+      return parsedFile(f).firstKey(g, host)?.line() ?? 0;
+  return 0;
+}
+
 /**
  * CR-D9: the groups inside a deleted group go up to its parents, with their hosts, and the hosts
  * that stay in the inventory keep their variables.
@@ -1247,10 +1415,12 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
           (!group || g === group) && names.some((n) => (expandRange(n) ?? [n]).includes(host)),
       ),
     );
-  const apply = (targets: InventoryFile[], one: InventoryOp): InventoryEdit => {
+  const apply = (targets: InventoryFile[], one: InventoryOp, comments = false): InventoryEdit => {
     const out: InventoryFile[] = [];
     for (const file of targets) {
-      const text = editFile(file, one);
+      const text = editFile(file, one, (f, o) =>
+        (f.kind === 'yaml' ? yamlEdit : iniEdit)(f, o, comments),
+      );
       if (typeof text !== 'string') return fail(text.error);
       if (text !== file.text) out.push({ ...file, text });
     }
@@ -1298,7 +1468,11 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
       // written once, and nothing is written when a step is refused.
       let now = steps(files, [
         () =>
-          apply(withHost(op.host, op.from), { op: 'remove_host', host: op.host, group: op.from }),
+          apply(
+            withHost(op.host, op.from),
+            { op: 'remove_host', host: op.host, group: op.from },
+            true,
+          ),
         (all) => editInventory(all, { op: 'add_host', host: op.host, group: op.to }),
       ]);
       if (!now.ok) return now;
@@ -1317,7 +1491,7 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
         )
           now = written;
       }
-      return keepVars(files, now, [op.host], `it leaves ${op.from}`);
+      return moveComments(files, keepVars(files, now, [op.host], `it leaves ${op.from}`), op);
     }
     case 'add_group': {
       const bad =
