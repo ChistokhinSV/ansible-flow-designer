@@ -923,7 +923,15 @@ function yamlEdit(
         if (!isObject(now) || !(op.key in now))
           return { error: `${op.key} is not written for ${who} in ${file.path}` };
         tx.apply((f) => deleteKey(f, mapPath, op.key));
-      } else put(mapPath, now, op.key, op.value as YamlValue);
+      } else {
+        // Its tag would stay on the new value, and Ansible could read none of the file.
+        const was = tx.current.doc.getIn([...mapPath, op.key], true) as
+          | { tag?: string }
+          | undefined;
+        if (was?.tag?.startsWith('!vault'))
+          return { error: `${op.key} of ${who} is vault-encrypted: change it with ansible-vault` };
+        put(mapPath, now, op.key, op.value as YamlValue);
+      }
       break;
     }
     default:

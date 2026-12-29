@@ -222,6 +222,18 @@ describe('a group moved', () => {
   });
 });
 
+it('a vault-encrypted value is not written over: its tag would stay, and the file not be read', () => {
+  const vaulted = yaml(
+    'edge:\n  vars:\n    key: !vault |\n      $ANSIBLE_VAULT;1.1;AES256\n      3861\n    vlan: 7\n',
+  );
+  expect(refused([vaulted], { op: 'set_var', group: 'edge', key: 'key', value: 5 })).toMatch(
+    /vault-encrypted/,
+  );
+  expect(
+    edit([vaulted], { op: 'set_var', group: 'edge', key: 'vlan', value: 5 })[0]?.text,
+  ).toContain('vlan: 5');
+});
+
 describe('R6T1-7: a group that another file only names as a child', () => {
   const files = [
     yaml('all:\n  children:\n    firewalls:\n      hosts:\n        fw-01:\n', '10-a.yml'),
