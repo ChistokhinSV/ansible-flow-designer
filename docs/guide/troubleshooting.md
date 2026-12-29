@@ -97,6 +97,8 @@ These need an Ansible environment with ansible-core 2.19 or later
 - **A file "is encrypted with Ansible Vault as a whole":** the import never decrypts. Values from it
   are read by name where tasks use them.
 - **"The sample playbooks bring ansible.cfg, …":** open an empty folder for Tutorial 5's sample.
+- **"All hosts of … leave … together":** the flow was imported with an earlier version, or its target was
+  set by hand. See [after an upgrade](how-to/import.md#play-vars).
 - **With an AI assistant, nothing happens after pasting the prompt:** the assistant needs the
   Ansible Flow tools. Run **Set Up AI Assistants…** and restart it.
 

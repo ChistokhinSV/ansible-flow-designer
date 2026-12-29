@@ -219,6 +219,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning: 'inventory_target is set where it has no effect.',
     fix: 'Remove it, or move it to a task or a subflow without inner steps.',
   },
+  'target-leaves-together': {
+    meaning:
+      'A subflow with an inventory_target holds something that differs per host (a decision, a way for hosts that failed; in an imported play also steps that a failed host does not reach), but all hosts of the target go one way. Plays imported with an earlier version are like that.',
+    fix: 'Import the playbook again as a new flow, or set target_mode: play on the subflow, so that each host goes its own way. When all of them are to go together, set target_mode: together.',
+  },
   'host-list-input': {
     meaning: 'A node-level host_list input is informational: hosts come from the wire.',
     fix: 'Usually nothing; the arriving hosts decide.',

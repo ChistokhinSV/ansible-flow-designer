@@ -223,6 +223,9 @@ one piece of work done for the hosts that arrive; its hosts are what goes throug
   plays with hosts of their own; an AWX job with a limit gets `job`. Without it nothing changes:
   each step works on the target once, and the generated code is the same. An older designer or
   server does not know it, says so, and works as without it.
+- **Old imports** have no mark, so they would go on as one in silence: `target-leaves-together` warns
+  where something inside differs per host. Steps in a row count only for imported ones, since drawn
+  ones are documented as one piece of work. `together` is today's rule, written down as meant.
 - **In:** `[key] Title: arriving hosts` marks the hosts that come (`arrived`). `[key] Title: its own
   hosts` runs on them and the target, by name. The arriving hosts wait in `arriving`; the target's
   hosts of this run go in by `target_in_run`, which is what the level inside starts from. A host in

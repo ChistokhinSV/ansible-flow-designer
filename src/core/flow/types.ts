@@ -87,7 +87,7 @@ export interface NodeSettings {
   /** Pass over the step or subflow when none of its inventory_target is in the run. */
   target_optional?: boolean;
   /** Subflows (R4T5-2): the hosts of inventory_target go through it themselves (flow/ownWay). */
-  target_mode?: 'play' | 'job';
+  target_mode?: 'play' | 'job' | 'together';
   tags?: string[];
 }
 

@@ -2053,9 +2053,10 @@
                             "type": "string",
                             "enum": [
                               "play",
-                              "job"
+                              "job",
+                              "together"
                             ],
-                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it."
+                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent)."
                           },
                           "tags": {
                             "type": "array",
@@ -2802,9 +2803,10 @@
                             "enum": [
                               "play",
                               "job",
+                              "together",
                               null
                             ],
-                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it."
+                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent)."
                           },
                           "tags": {
                             "type": [

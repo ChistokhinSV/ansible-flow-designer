@@ -82,6 +82,14 @@ Values are read as Ansible reads them: `0600`, `no` and `12:30:00` are a number,
 A flow imported with an earlier version keeps its flow inputs and values. Re-import updates the
 bindings but no inputs, so import the playbook again if it relies on any of this.
 
+**After an upgrade, check flows of playbooks with several plays.** In a flow imported with an earlier
+version, the hosts of a later play go through it as one: a decision, a rescue or a failure of one host
+counts for all of them. Such a flow still runs like that, and the problems say so on the play's
+subflow (`target-leaves-together`). Import the playbook again as a new flow (Re-import does not change
+this), or set `target_mode: play` in the subflow's settings in the flow file and generate the code
+again. A play with `meta: end_play` and a `when` needs the new import: Ansible asks one host there, and
+an earlier import asks each.
+
 These have no one-to-one form and are noted; the import counts them "to check" next to the steps
 ready to run:
 - an include with a templated file name: a draft step;
@@ -110,6 +118,9 @@ ready to run:
   counts, as in Ansible. The note names the key and its line;
 - a later play on other hosts, when all the hosts the flow started on have failed or ended before it:
   it does not run in the flow, where Ansible would still run it;
+- hosts added with `add_host`: a later play on the same hosts as the first one runs in the flow only on
+  the hosts it started with. The note names the play and the step; with an **Inventory target** and
+  `target_mode: play` on its subflow the added hosts are in it;
 - a role named twice, or needed by two roles: Ansible runs it once in a play, the flow each time;
 - a file loop (`with_fileglob`, `with_first_found`, `with_file`) or an `include_vars` folder whose path
   is not there, or is known only at run time. Paths that are found are written from the repository root;
