@@ -76,7 +76,7 @@ export function stepTemplates(node: Pick<FlowNode, 'impl' | 'undo'>): string[] {
     // A network device's own file is a URL (`flash:…`): not one of the repository.
     if (/^\w+:/.test(String(src ?? ''))) continue;
     const file = localFileOf('template', params);
-    if (file) out.push(file.path);
+    if (file && !file.folder) out.push(file.path);
   }
   for (const text of jinjaOf(node as FlowNode)) out.push(...lookupsIn(text));
   return [...new Set(out)];

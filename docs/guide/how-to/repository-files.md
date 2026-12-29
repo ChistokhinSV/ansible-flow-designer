@@ -20,8 +20,9 @@ container, in WSL, over SSH, and on Ansible Flow Server (from its version with d
 | Collections                                                                                                             | `collections/` at the root (holding `ansible_collections/`), or the execution environment's image | `collections/` at the root is added to Ansible's collection path for the run, after `collections_path`                                            |
 - **A path in a step is from the repository root.** Write `templates/motd.j2`, not `motd.j2`:
   Ansible's habit of looking in `templates/` next to the playbook does not apply, the playbook
-  being in `generated/`. An absolute path, a path with `{{ }}` in it, and `remote_src: true` are
-  left as they are.
+  being in `generated/`. The same for a path with `{{ }}` after a folder, as
+  `configs/{{ inventory_hostname }}.cfg`: a missing folder is a warning. An absolute path, one that
+  begins with `{{ }}`, and `remote_src: true` are left as they are.
 - **Import keeps your files where they are.** Playbooks imported into a flow have their template,
   copy and vars sources written from the root (`{{ afd_repo_root }}/…`), found as Ansible found
   them from the source playbook.
