@@ -78,9 +78,16 @@ host is a setting of its own. By hand:
 - **What runs is what you have now.** Before a run, and before the probe answers (lenses, the
   module catalog, the launch dialog's host counts), the repository is copied to the host: the
   files Git tracks and the untracked ones no `.gitignore` names, as they are on disk, so
-  uncommitted work runs. After the first copy only changed files travel, and files you deleted
-  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run-…` folder
-  too.
+  uncommitted work runs. The files of submodules and of repositories inside the folder come too,
+  and links, with what they lead to. `.git` is not copied. A run of part of a flow copies its
+  `.afd-run-…` folder too.
+- **Something that cannot be copied stops the run before it starts,** by name: a link that leads
+  out of the folder, a file that cannot be read. Put the files into the folder, or name the link in
+  `.gitignore` when the playbooks do not need it.
+  A run in a container on this machine looks at the links too: it has the folder mounted, not what is
+  outside of it.
+- **The host is asked each time whether its copy is still the one that was sent.** Then only the
+  changes travel. A copy that was put back from a snapshot, changed or deleted there is made new.
 - **A run keeps the files it started with.** Each run reads a copy of its own there
   (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
   nothing under it. The copy is used again by the next run. A file a playbook writes into the
@@ -91,12 +98,12 @@ host is a setting of its own. By hand:
   read-only at `/work`.
 - **The folder on the host** (`afd.environment.sshDir`) holds the copies (`repo-…/`), the helper
   (`probe-…/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied
-  (`files/`). It is made readable by the account alone. Each folder of each person and machine has
-  a copy of its own there, so two folders with the same name (production and staging, say), or two
+  (`files/`). It is made readable by the account alone. Each folder of each person and installation
+  has a copy of its own there (`~/.afd/installation-id` on this machine says whose), so two folders with the same name (production and staging, say), or two
   people on one account, never run each other's files. The files in `files/` are shared by all who
   use the folder. Versions before 2.0 kept one copy in `repo/` and `probe/`: these are not used
   any more. Delete them once nobody uses the older version there; the copies of folders you no
-  longer work with can go too.
+  longer work with, and those of an installation that is gone, can go too.
 - **Secrets:** a vault password and secret inputs go to the host on the connection's input, never
   as command arguments, into files only the account reads, removed when the run ends. Other
   inputs are written to the run's folder there and removed with it.
@@ -111,7 +118,9 @@ host is a setting of its own. By hand:
 - **Limits:**
   - This machine needs OpenSSH's `ssh` and `tar` on its PATH: Windows 10 (1803) or later has
     both; older Windows does not.
-  - The host needs `tar`, `base64` and a POSIX `sh`.
+  - The host is a Linux machine with GNU `tar` and `find` (Debian, Ubuntu, Red Hat and their like).
+  - A name that is not UTF-8 stops the run, by name. In a folder that is no Git repository,
+    `node_modules` is left out.
   - Files copied from Windows have no executable bit of their own: the ones Git marks executable
     are made executable there, the rest are not. Line endings travel as they are on disk.
   - Paths outside the repository (an inventory elsewhere on this machine) are not copied.

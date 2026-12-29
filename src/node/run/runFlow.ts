@@ -51,7 +51,6 @@ import {
   stoppedLine,
 } from '../../core/run/step';
 import { followRunFile, putRunFile, removeRunDir } from '../ssh/remote';
-import { copyForRun } from '../ssh/runCopy';
 import { appendAudit } from './audit';
 import { type Execution, startProcess } from './exec';
 import { type Inspector, localInspector, sshInspector } from './inspect';
@@ -239,6 +238,7 @@ async function runInCopy(
   if (remote) {
     // CR-C5: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
     const paths = { root: request.root, probe: request.probeDir };
+    const { copyForRun } = await import('../ssh/hostCopy');
     const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit);
     if ('error' in own) return fail(own.error);
     copy.release = own.release;
@@ -254,6 +254,11 @@ async function runInCopy(
       (await putRunFile(remote, runDir, 'vars.json', vars)) ??
       (await putRunFile(remote, runDir, WANTED_FILE, wanted));
     if (failed) return fail(failed);
+  }
+  if (request.env.kind === 'container') {
+    const { missingInMount } = await import('../ssh/hostCopy');
+    const gone = await missingInMount(request.env, request.root, !!request.commit);
+    if (gone) return fail(gone);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
   // ADR-0040: a debug run's failure filters go with every control written.

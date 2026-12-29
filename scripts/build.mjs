@@ -74,8 +74,9 @@ const elkApart = {
  * AFD-398: the run tools' code (registry, words, runner glue) is a bundle of its own, loaded on the
  * first run tool call: VS Code's (dist/chat-runs.js) and the MCP server's (dist/mcp-runs.js, copied
  * beside mcp.js). So is merging a flow by its steps (dist/flow-merge.js), loaded when an open flow has
- * a merge waiting, and by Re-import from Source for its comparison. The dynamic import of the source
- * module becomes a require of that file.
+ * a merge waiting, and by Re-import from Source for its comparison, and what copies a folder to an
+ * SSH host (dist/ssh-copy.js), loaded by all of them at the first such copy. The dynamic import of
+ * the source module becomes a require of that file.
  * @type {import('esbuild').Plugin}
  */
 const runsApart = {
@@ -86,8 +87,12 @@ const runsApart = {
       './runBackend': './mcp-runs.js',
       './mergeParts': './flow-merge.js',
       '../mergeParts': './flow-merge.js',
+      './hostCopy': './ssh-copy.js',
+      '../ssh/hostCopy': './ssh-copy.js',
     };
-    build.onResolve({ filter: /^(\.\/ai\/chatRuns|\.\/runBackend|\.\.?\/mergeParts)$/ }, (args) =>
+    const filter =
+      /^(\.\/ai\/chatRuns|\.\/runBackend|\.\.?\/mergeParts|\.\/hostCopy|\.\.\/ssh\/hostCopy)$/;
+    build.onResolve({ filter }, (args) =>
       args.kind === 'dynamic-import' ? { path: parts[args.path], external: true } : undefined,
     );
   },
@@ -220,6 +225,7 @@ const hostOptions = {
     'chat-runs': 'src/extension/ai/chatRuns.ts',
     'mcp-runs': 'src/mcp/runBackend.ts',
     'flow-merge': 'src/extension/mergeParts.ts',
+    'ssh-copy': 'src/node/ssh/hostCopy.ts',
     // Scenario tests for CI (AFD-58): one file, the routing callback inside.
     'afd-scenarios': 'src/cli/scenarios.ts',
     // AFD-283: the git merge driver for flow files, copied into a repository.

@@ -54,6 +54,7 @@ beforeEach(() => {
   writeFileSync(dist('finding-codes.js'), 'module.exports = {};\n');
   // AFD-398: the run tools, which mcp.js loads on their first call.
   writeFileSync(dist('mcp-runs.js'), 'module.exports = {};\n');
+  writeFileSync(dist('ssh-copy.js'), 'module.exports = {};\n');
   writeFileSync(dist('probe', 'callback_plugins', 'afd_events.py'), '# events\n');
   writeFileSync(dist('probe', 'afd_probe', '__init__.py'), '# probe\n');
 });
@@ -81,7 +82,7 @@ describe('installServer', () => {
 
     // Nothing is ever copied straight onto a name an agent starts or Ansible loads.
     const copies = events.filter((e) => e.startsWith('copy '));
-    expect(copies.length).toBe(7);
+    expect(copies.length).toBe(8);
     for (const c of copies) expect(c).toMatch(/^copy (\S+\.tmp|probe\.\S+\.new\/\S+)$/);
     // In place by rename, in this order.
     const landed = events
@@ -93,6 +94,7 @@ describe('installServer', () => {
       'ajv.js',
       'finding-codes.js',
       'probe',
+      'ssh-copy.js',
       'mcp-runs.js',
       'mcp.js',
       'installed.json',
@@ -107,6 +109,7 @@ describe('installServer', () => {
       'mcp.js',
       'probe/afd_probe/__init__.py',
       'probe/callback_plugins/afd_events.py',
+      'ssh-copy.js',
     ]);
     expect(text(copy('mcp.js'))).toBe(text(dist('mcp.js')));
     const stamp = JSON.parse(text(copy('installed.json'))) as Record<string, { size: number }>;
@@ -117,6 +120,7 @@ describe('installServer', () => {
       'mcp-runs.js',
       'mcp.js',
       'probe',
+      'ssh-copy.js',
     ]);
   });
 
@@ -166,7 +170,7 @@ describe('installServer', () => {
     const copyFile = vi.spyOn(promises, 'copyFile');
     const [a, b] = await Promise.all([installServer(context()), installServer(context())]);
     expect(a).toBe(b);
-    expect(copyFile).toHaveBeenCalledTimes(7);
+    expect(copyFile).toHaveBeenCalledTimes(8);
   });
 
   it('a failed rename keeps the old copy, leaves no temporary file and no stamp for it', async () => {

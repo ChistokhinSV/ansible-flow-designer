@@ -35,7 +35,6 @@ import { missWhy } from '../../core/scenario/view';
 import { type Execution, startProcess } from '../run/exec';
 import { stopStarted } from '../run/stop';
 import { fetchRunFile, putRunFolder, removeRunDir } from '../ssh/remote';
-import { copyForRun } from '../ssh/runCopy';
 
 export interface ScenarioRunOptions {
   env: Environment;
@@ -177,6 +176,7 @@ async function runOne(
     if (!generated)
       return judge(o.doc, s, undefined, 'The flow does not generate: fix its errors first');
     if (ssh) {
+      const { copyForRun } = await import('../ssh/hostCopy');
       const own = await copyForRun(ssh, { root: o.root, probe: o.probeDir }, [], !!o.commit);
       if ('error' in own) return judge(o.doc, s, undefined, own.error);
       release = own.release;

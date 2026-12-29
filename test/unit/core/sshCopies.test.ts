@@ -1,32 +1,18 @@
 // CR-C5: two folders with one name, or two people on one account, share the folder on an SSH host.
-// The host is a folder here: the archive's files are put where the script on the host would.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+// The host is a folder here, where this machine's sh runs the scripts for the host.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insidePaths, probeProcess, runProcess } from '../../../src/core/run/command';
 import { resolveEnvironment } from '../../../src/core/run/environment';
 
-const base = mkdtempSync(join(tmpdir(), 'afd-ssh-copies-'));
-const HOST = join(base, 'host');
-
-vi.mock('../../../src/node/ssh/exec', async (original) => ({
-  ...(await original<object>()),
-  pipe: async (tars: { args: string[]; cwd: string }[], there: { args: string[] }) => {
-    const script = there.args.at(-1) as string;
-    const dir = join(HOST, /&& cd "\$HOME"\/(\S+)/.exec(script)?.[1] as string);
-    if (script.includes('comm -z')) rmSync(dir, { recursive: true, force: true });
-    const files = tars[1] ? readFileSync(tars[1].args.at(-1) as string, 'utf8') : '';
-    for (const f of files.split('\n').filter(Boolean)) {
-      mkdirSync(dirname(join(dir, f)), { recursive: true });
-      cpSync(join(tars[1]?.cwd as string, f), join(dir, f));
-    }
-    return { from: 0, to: 0, stderr: '' };
-  },
-}));
+vi.mock('../../../src/node/ssh/exec', async (original) =>
+  (await import('./sshHere')).here(await original()),
+);
 
 import { type SshEnv, syncWorkspace } from '../../../src/node/ssh/remote';
 import { forgetSynced } from '../../../src/node/ssh/sync';
+import { base, HOST } from './sshHere';
 
 const probe = join(base, 'probe');
 
@@ -82,9 +68,10 @@ function inventoryOfRun(e: SshEnv, root: string): string {
   return readFileSync(join(HOST, dir.replace('$HOME/', ''), 'hosts.ini'), 'utf8');
 }
 
-describe('copies on an SSH host', () => {
+describe('copies on an SSH host', { timeout: 120_000 }, () => {
   beforeEach(() => {
     forgetSynced();
+    mkdirSync(HOST, { recursive: true });
     mkdirSync(probe, { recursive: true });
     writeFileSync(join(probe, 'afd.py'), '');
   });
@@ -104,6 +91,20 @@ describe('copies on an SSH host', () => {
       expect(inventoryOfRun(e, staging)).toBe('fw-99\n');
     },
   );
+
+  it('two machines with one name and one path have a copy each: each installation has its id', async () => {
+    const { copiesOf } = await import('../../../src/node/ssh/copies');
+    const { homedir } = await import('node:os');
+    const mine = copiesOf();
+    // The same for every window and process of this installation, kept in a file of the account.
+    vi.resetModules();
+    expect((await import('../../../src/node/ssh/copies')).copiesOf()).toBe(mine);
+    const id = readFileSync(join(homedir(), '.afd', 'installation-id'), 'utf8').trim();
+    expect(mine.endsWith(` ${id}`)).toBe(true);
+    const paths = { root: '/home/ansible/network', probe };
+    const other = mine.replace(id, id.replace(/./g, 'f'));
+    expect(insidePaths(env(other), paths).root).not.toBe(insidePaths(env(mine), paths).root);
+  });
 
   it('two people with the same path on one account have a copy each', () => {
     const paths = { root: '/home/ansible/network', probe };

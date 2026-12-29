@@ -72,9 +72,10 @@ export class ProbeClient {
     private readonly log: (line: string) => void = () => {},
     /**
      * AFD-247: done before the probe starts and before each call; a rejection fails that call. An
-     * SSH host has a copy of the repository, which this keeps current.
+     * SSH host has a copy of the repository, which this keeps current. `true`: the folder there was
+     * gone and is another one now, which a probe that runs in it does not see: it starts again.
      */
-    private readonly before?: () => Promise<void>,
+    private readonly before?: () => Promise<boolean | undefined>,
   ) {}
 
   /** Last stderr lines (Ansible warnings, tracebacks) for error reports. */
@@ -216,7 +217,12 @@ export class ProbeClient {
     if (!p) return;
     this.inflight = p;
     this.start()
-      .then(() => this.before?.())
+      .then(async () => {
+        if (!(await this.before?.())) return;
+        this.proc?.stdin?.end();
+        this.proc = this.ready = undefined;
+        await this.start();
+      })
       .then(
         () => {
           if (this.inflight !== p) return;

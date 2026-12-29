@@ -8,6 +8,7 @@
 !dist/mcp-runs.js
 !dist/chat-runs.js
 !dist/flow-merge.js
+!dist/ssh-copy.js
 !dist/afd-scenarios.js
 !dist/afd-merge.js
 !dist/afd-ssh-run.js
