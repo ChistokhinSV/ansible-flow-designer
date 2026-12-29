@@ -52,7 +52,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
         .replace('  title: Validate\n', '  title: Check it\n')
         .replace('  title: Backup config\n', '  title: Back up the config\n'),
     );
-    run('commit', '-q', '-am', 'mia');
+    run('commit', '-q', '-am', 'mia', '--author', 'Mia Torres <mia@example.net>');
     run('checkout', '-q', 'main');
     writeFileSync(
       file,
@@ -143,6 +143,49 @@ describe('AFD-283: flows merge in git by their steps', () => {
       await pause(200);
     }
     assert.equal(git('commit', '-q', '--no-edit').status, 0);
+  });
+
+  it("R6T3-1: in a rebase Mine is one's own commit, and Finish waits for a choice", async () => {
+    const title = (from: string, to: string) => {
+      const text = readFileSync(flow.fsPath, 'utf8');
+      assert.ok(text.includes(`  title: ${from}\n`));
+      writeFileSync(flow.fsPath, text.replace(`  title: ${from}\n`, `  title: ${to}\n`));
+    };
+    git('checkout', '-q', '-b', 'mia2');
+    title('Check it', 'Check by Mia');
+    git('commit', '-q', '-am', 'by Mia', '--author', 'Mia Torres <mia@example.net>');
+    git('checkout', '-q', 'main');
+    title('Check it', 'Check by Dana');
+    git('commit', '-q', '-am', 'by Dana');
+    const rebase = git('rebase', 'mia2');
+    assert.match(rebase.stderr, /1 conflict; open it in the designer/);
+
+    // VS Code's Git does not watch this repository inside the workspace: opened anew.
+    await closeAll();
+    const doc = await openDesigner(flow);
+    const api = await testApi();
+    const until = Date.now() + 20_000;
+    while ((await api.inspect(flow)).merge !== 1) {
+      assert.ok(Date.now() < until, 'the Merge note shows one conflict');
+      await pause(200);
+    }
+    const view = await api.merge(flow);
+    assert.equal(view?.mine, 'theirs');
+    const [c] = view?.conflicts ?? [];
+    assert.equal(c?.theirs, 'Check by Dana');
+    assert.equal(c?.chosen, undefined);
+    assert.equal(await api.mergeFinish(flow), false, 'nothing is chosen yet');
+    assert.notEqual(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');
+
+    await api.mergeChoose(flow, c?.id as string, 'theirs');
+    assert.ok(doc.getText().includes('  title: Check by Dana\n'));
+    assert.equal(await api.mergeFinish(flow), true);
+    assert.equal(git('-c', 'core.editor=true', 'rebase', '--continue').status, 0);
+    assert.match(
+      git('show', 'HEAD:flows/edge-baseline.flow.yaml').stdout,
+      /title: Check by Dana\n/,
+    );
+    assert.equal(git('log', '-1', '--format=%s').stdout.trim(), 'by Dana');
   });
 
   it('Set Up Flow Merging copies the driver, adds the attributes and sets git', async () => {

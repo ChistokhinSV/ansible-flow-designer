@@ -15,6 +15,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { lostWords } from '../core/flow/mergeComments';
+import { withSideWords } from '../core/flow/mergeWords';
 import {
   MERGE_DRIVER_MARK,
   MERGE_RECURSIVE_KEY,
@@ -64,7 +65,10 @@ const canBeAncestor = (): boolean => {
 
 const merged = ((): DriverMerge => {
   try {
-    const out = mergeForGit(base, ours, theirs);
+    // Whose the sides are git does not say yet: the same words fit a merge, a rebase and a stash.
+    const out = withSideWords({ ours: 'in HEAD', theirs: 'in the incoming version' }, () =>
+      mergeForGit(base, ours, theirs),
+    );
     if (
       out.kind === 'merged' &&
       (out.merge.conflicts.length || out.merge.unplaced.length) &&
@@ -87,7 +91,7 @@ if (merged.kind === 'not-flows') {
   console.error(`${file}: ${merged.why}; merged as text`);
   const text = spawnSync(
     'git',
-    ['merge-file', '-L', 'ours', '-L', 'base', '-L', 'theirs', oursPath, basePath, theirsPath],
+    ['merge-file', '-L', 'HEAD', '-L', 'base', '-L', 'incoming', oursPath, basePath, theirsPath],
     { stdio: 'inherit' },
   );
   if (text.status === 0 && merged.doubt) {
@@ -95,7 +99,7 @@ if (merged.kind === 'not-flows') {
     const whole = (t: string) => (t.endsWith('\n') ? t : `${t}\n`);
     writeFileSync(
       oursPath,
-      `<<<<<<< ours\n${whole(ours)}=======\n${whole(theirs)}>>>>>>> theirs\n`,
+      `<<<<<<< HEAD\n${whole(ours)}=======\n${whole(theirs)}>>>>>>> incoming\n`,
     );
   } else if (text.status === 0) process.exit(0);
   process.exit(1);
@@ -134,6 +138,6 @@ if (gitDir)
 for (const c of conflicts) console.error(`${file}: ${c.label}`);
 for (const b of merged.broken) console.error(`${file}: the merged flow breaks a rule: ${b}`);
 console.error(
-  `${file}: ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; open it in the designer to choose (ours is in the file for now)`,
+  `${file}: ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}; open it in the designer to choose, then Finish merge (the file has the version of HEAD there for now: in a rebase, or for changes put back from a stash, that is not yours)`,
 );
 process.exit(1);

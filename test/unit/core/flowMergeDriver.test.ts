@@ -141,7 +141,7 @@ describe('the merge driver (AFD-283)', () => {
   it('a text that is not a flow goes back to git', () => {
     expect(mergeFlowTexts(BASE, 'flow: [broken\n', BASE)).toEqual({
       kind: 'not-flows',
-      why: 'ours is not a flow this can read',
+      why: 'the version here is not a flow this can read',
     });
   });
 

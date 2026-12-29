@@ -25,8 +25,8 @@ person runs the command once in their clone. Where there is no VS Code (a CI mac
 set it with git, in three lines:
 
 ```bash
-git config merge.ansible-flow.driver 'node .afd/afd-merge.js 2>/dev/null; if test $? = 2; then node .afd/afd-merge.js %O %A %B %P; else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2; git merge-file -L ours -L base -L theirs %A %O %B; fi'
-git config merge.ansible-flow-ancestor.driver 'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B'
+git config merge.ansible-flow.driver 'node .afd/afd-merge.js 2>/dev/null; if test $? = 2; then node .afd/afd-merge.js %O %A %B %P; else echo Ansible Flow: merging %P as text, node or .afd/afd-merge.js does not run here >&2; git merge-file -L HEAD -L base -L incoming %A %O %B; fi'
+git config merge.ansible-flow-ancestor.driver 'node .afd/afd-merge.js --ancestor %O %A %B %P 2>/dev/null || git merge-file --marker-size=%L -L HEAD -L base -L incoming %A %O %B'
 git config merge.ansible-flow.recursive ansible-flow-ancestor
 ```
 
@@ -70,7 +70,7 @@ same step. Then, field by field:
   a step's settings, inputs and binding parameters are merged a few levels deep).
 - One side grouped steps into a subflow, or dissolved one, while the other wired them: the wires
   leave and enter the subflow by its ports, and a step added between grouped steps goes inside.
-- Positions never conflict: yours win.
+- Positions never conflict: those of the branch merged into win.
 - The flow's version moves past both when both moved it.
 - The file keeps the comments and formatting of both sides. Where both changed the same comment,
   both comments are there. A comment on something the other side removed cannot stay: git's output
@@ -101,8 +101,8 @@ A conflict is a place both sides changed differently:
   the other edited or unlinked: one conflict for the whole copy,
 - a different flow format on each side (upgrade both first).
 
-The driver then leaves the file with **your** value at each conflict, with no `<<<<<<<` markers,
-so it is still a flow the designer opens. Git reports the file as conflicted.
+The driver then leaves the file with the value of the branch merged into (git's `HEAD`) at each
+conflict, with no `<<<<<<<` markers, so it is still a flow the designer opens. Git reports the file as conflicted.
 Without the driver git writes the markers into the file: the designer then says that a merge left
 both versions, and on which line.
 
@@ -115,9 +115,19 @@ choice changes only what belongs to its conflict; the rest of the flow stays as 
 or not. Where it would replace something you changed by hand, it names that and asks first:
 **Cancel** keeps your change. While the YAML does not read, nothing is chosen or finished.
 
+**Mine** is what you wrote and **Theirs** what somebody else did, however the merge started: a merge, a
+rebase (**Pull** makes one), changes put back from a stash, a cherry-pick. The authors of the commits
+tell it. Where the flow has the value of **Theirs**, as in a rebase, nothing is chosen until you
+choose. Where git cannot tell whose is whose (both sides are yours, or several people changed one),
+the two go by their commit, author and subject, and again nothing is chosen for you.
+
 When all is as it should be, **Finish
 merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
-stops and says so when the flow does not have a side you chose, for example after an undo.
+stops and says so when a place is not chosen yet, and when the flow does not have a side you chose,
+for example after an undo. In a rebase, `git rebase --continue` goes on after it.
+
+Until then **Commit & Push**, **Pull**, **Update** and a dev run on the server refuse and name the flow.
+When your own changes are only in a stash, they name the stash entry too.
 
 The note goes when the merge ends another way: `git merge --abort`, or `git add` of the file.
 
