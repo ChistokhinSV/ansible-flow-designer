@@ -83,6 +83,14 @@ export async function onHeadMoved(
   });
 }
 
+/** Calls `changed` when git's state of the repository holding `uri` changed: a merge, its end. */
+export async function onGitChange(
+  uri: vscode.Uri,
+  changed: () => void,
+): Promise<vscode.Disposable | undefined> {
+  return (await gitApi())?.getRepository(uri)?.state.onDidChange?.(changed);
+}
+
 /**
  * AFD-384: calls `opened` when the Git extension opens a repository after the start (found by a
  * later scan, a folder added, `git init`): what was read of open flows before may be wrong.

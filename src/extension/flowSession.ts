@@ -74,7 +74,7 @@ import { parseErrorDiagnostic, toDiagnostics } from './diagnostics';
 import { environmentFor, type ProbeManager } from './env/environment';
 import { showEnvironmentError } from './env/setupEnvironment';
 import { finish, keepChoice, type WaitingMerge, waitingMerge } from './flowMerge';
-import { authorName } from './gitHead';
+import { authorName, onGitChange } from './gitHead';
 import { handEditsOf, overwriteHandEdit, showHandEdit } from './handEdits';
 import { pastOf } from './history/pastDocs';
 import { webviewHtml } from './html';
@@ -221,6 +221,8 @@ export class FlowSession implements vscode.Disposable {
   private marks?: OutsideMarks;
   /** AFD-283: a merge of this flow git left to the designer. */
   private merge?: WaitingMerge;
+  /** Its end by git itself (`git merge --abort`), or a merge while the flow is open. */
+  private gitWatch?: vscode.Disposable;
   /** AFD-284: what changed on the server's branch, as the designer shows it. */
   private serverChange: ServerChange | null = null;
   /** AFD-284: this session as the server watch sees it. */
@@ -713,6 +715,8 @@ export class FlowSession implements vscode.Disposable {
       this.readyPanels.delete(panel);
       this.drawn.delete(panel);
       if (this.panels.size === 0) {
+        this.gitWatch?.dispose();
+        this.gitWatch = undefined;
         this.deps.server?.forget(this.watched);
         this.serverChange = null;
         // AFD-171: the marks end with the designer, as they do in VS Code, where the document and
@@ -918,6 +922,7 @@ export class FlowSession implements vscode.Disposable {
         if (this.marks) this.post(panel, { type: 'outsideMarks', marks: this.marks });
         // AFD-283: a merge waiting for choices (not awaited: git answers when it answers).
         void this.showMerge(panel).catch(() => undefined);
+        void this.watchGit();
         // AFD-284: the server's branch, when this clone is a server project's.
         if (this.serverChange)
           this.post(panel, { type: 'serverChange', change: this.serverChange });
@@ -2072,6 +2077,23 @@ export class FlowSession implements vscode.Disposable {
     return new TextDecoder().decode(bytes) === this.document.getText();
   }
 
+  private async watchGit(): Promise<void> {
+    if (this.gitWatch || this.uri.scheme !== 'file') return;
+    const watch = await onGitChange(this.uri, () => void this.mergeMoved().catch(() => undefined));
+    if (this.gitWatch || !this.hasPanels) watch?.dispose();
+    else this.gitWatch = watch;
+  }
+
+  /** The note comes and goes with the merge in git. */
+  private async mergeMoved(): Promise<void> {
+    if (!this.hasPanels) return;
+    const now = await waitingMerge(this.uri.fsPath);
+    if (now?.state.at === this.merge?.state.at) return;
+    if (now) return this.showMerge();
+    this.merge = undefined;
+    this.broadcast({ type: 'mergeConflicts', merge: null });
+  }
+
   /** AFD-283: tells a panel (or every panel) about the merge git left for this flow, if any. */
   private async showMerge(panel?: vscode.WebviewPanel): Promise<void> {
     if (this.uri.scheme !== 'file') return;
@@ -2092,6 +2114,7 @@ export class FlowSession implements vscode.Disposable {
     this.deps.server?.forget(this.watched);
     clearTimeout(this.changeTimer);
     this.deps.diagnostics.delete(this.uri);
+    this.gitWatch?.dispose();
     for (const p of this.panels) p.dispose();
     this.panels.clear();
   }
