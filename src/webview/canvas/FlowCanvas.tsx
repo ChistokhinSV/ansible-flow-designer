@@ -1380,11 +1380,18 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     void setCenter(v.position.x + v.width / 2, v.position.y + v.height / 2, { zoom });
   }, [pickAt, view.nodes, paneWidth, paneHeight, getViewport, setCenter]);
 
+  // The one whose title or text is being typed stays drawn out of view (React Flow does not cull a
+  // node marked as dragged): culled, it took the typing with it, and the next keys were the canvas's.
+  const typing = useUi((s) => s.renaming ?? s.editingAnnotation);
+  const kept = useMemo(
+    () => (typing ? nodes.map((n) => (n.id === typing ? { ...n, dragging: true } : n)) : nodes),
+    [nodes, typing],
+  );
   const wheelZooms = useWheelZoom(wrapper);
   const canvas = (
     <ReactFlow<CanvasNode>
       ref={wrapper}
-      nodes={nodes}
+      nodes={kept}
       edges={allEdges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}

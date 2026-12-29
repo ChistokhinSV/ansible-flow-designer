@@ -283,6 +283,19 @@ describe('AFD-505: typing that is not saved', () => {
     expect(name().value).toBe('region');
   });
 
+  it('a title or note being typed is saved when it goes from the screen', async () => {
+    act(() => useUi.getState().setRenaming(ONE));
+    type(screen.getByLabelText('Node title'), 'Read twice');
+    // The canvas shows something else without the field being left.
+    act(() => useUi.setState({ renaming: null }));
+    expect(patches()).toEqual([{ title: 'Read twice' }]);
+    await answer();
+    act(() => useUi.getState().editAnnotation(NOTE));
+    type(screen.getByLabelText(/Annotation text/), 'because of the NOC');
+    act(() => useUi.setState({ editingAnnotation: null }));
+    expect(patches().at(-1)).toEqual({ text: 'because of the NOC' });
+  });
+
   it('is told to the page around the canvas, and asked about before a reload', async () => {
     expect(leaving()).toBe(false);
     type(field(), 'secret words');
