@@ -184,6 +184,7 @@
 }
 
 .afd-fieldset {
+  min-width: 0;
   border: 1px solid var(--afd-border);
   padding: var(--afd-space-3);
   margin: 0 0 8px;

@@ -33,6 +33,8 @@
 
 .afd-details-bar {
   display: flex;
+  /* The narrowest panel: the buttons go under a long type, not over it. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--afd-space-3);
@@ -776,6 +778,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.afd-list-row > .afd-input {
+  min-width: 0;
 }
 
 .afd-list-row {
