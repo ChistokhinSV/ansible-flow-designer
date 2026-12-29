@@ -41,7 +41,7 @@
 
 .afd-drift-list {
   list-style: none;
-  margin: 6px 0;
+  margin: var(--afd-space-3) 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -52,7 +52,7 @@
   border: 1px solid var(--afd-border);
   border-left: 3px solid var(--afd-unreachable);
   border-radius: 3px;
-  padding: 6px 8px;
+  padding: var(--afd-space-3);
 }
 
 .afd-drift-item.sev-info {
@@ -72,8 +72,8 @@
 .afd-hand-edit-steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 8px;
-  margin: 0 0 6px;
+  gap: var(--afd-space-2) var(--afd-space-4);
+  margin: 0 0 var(--afd-space-3);
   font-size: var(--afd-fs-12);
 }
 
@@ -82,19 +82,19 @@
 }
 
 .afd-drift-detail {
-  margin: 4px 0 6px;
+  margin: var(--afd-space-2) 0 var(--afd-space-3);
   font-size: var(--afd-fs-12);
 }
 
 .afd-drift-ignored {
   font-size: var(--afd-fs-11);
-  margin: 0 0 6px;
+  margin: 0 0 var(--afd-space-3);
 }
 
 .afd-drift-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }
 
 .afd-code-tasks {

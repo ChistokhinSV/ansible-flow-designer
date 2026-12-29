@@ -75,6 +75,7 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
           <div className="afd-arrange">
             <button
               type="button"
+              className="secondary"
               title={`Line them up on the flow line (${keysOf('alignCenter')})`}
               onClick={() => void alignSelection('center', ids)}
             >
@@ -82,6 +83,7 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
             </button>
             <button
               type="button"
+              className="secondary"
               disabled={nodes.length < 3}
               title={
                 nodes.length < 3
@@ -115,7 +117,7 @@ export function SelectionPanel({ ids }: { ids: Ulid[] }) {
           Copy takes the nodes, the wires between them and their layout as text: paste them on any
           flow canvas, or keep them in a text file as a snippet.
         </p>
-        <button type="button" onClick={() => copySelection()}>
+        <button type="button" className="secondary" onClick={() => copySelection()}>
           <span className="codicon codicon-copy" aria-hidden="true" /> Copy nodes
         </button>
       </section>

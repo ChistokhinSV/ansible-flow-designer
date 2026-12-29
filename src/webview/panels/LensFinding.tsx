@@ -120,6 +120,7 @@ export function LensFindingRow({
               <button
                 key={fix.label}
                 type="button"
+                className={f.acceptFirst ? 'secondary' : undefined}
                 onClick={() =>
                   void run(fix.command).then((ack) => {
                     if (!ack.ok) return setError(ack.error ?? 'The fix failed');
