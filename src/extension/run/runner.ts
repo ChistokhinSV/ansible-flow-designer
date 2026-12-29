@@ -51,7 +51,7 @@ import { CANCELLED } from '../errors';
 import { collectInputs } from './inputs';
 import { auditHeader, prepareRun } from './prepare';
 import { pointSpecs, stepReported, stepStarted } from './stepRun';
-import { runStarted, stopRun } from './stop';
+import { runPreparing, runStarted, stopRun } from './stop';
 import { showRunTerminal, watchRunTerminal } from './terminal';
 
 export { LIVE_MS, STALL_MS };
@@ -108,6 +108,8 @@ export interface RunOptions {
     points?: PointSpec[];
     failures?: FailureFilters;
     pauseTimeoutS: number;
+    /** CR-D2: aborts when the agent stops the run, also before it started. */
+    signal?: AbortSignal;
     /** What the audit log says of the agent (source, client, debug). */
     audit: Record<string, unknown>;
   };
@@ -163,6 +165,25 @@ export async function runFlow(
   document: vscode.TextDocument,
   deps: RunDeps,
   options: RunOptions,
+): Promise<RunView> {
+  // CR-D2: Stop holds from here on, not only once the process goes.
+  const preparing = runPreparing(document.uri);
+  const signals = [preparing.signal, options.debug?.stopSignal, options.agent?.signal];
+  const signal = AbortSignal.any(signals.filter((s) => s !== undefined));
+  try {
+    return await prepareAndRun(document, deps, options, signal, preparing.done);
+  } finally {
+    preparing.done();
+  }
+}
+
+async function prepareAndRun(
+  document: vscode.TextDocument,
+  deps: RunDeps,
+  options: RunOptions,
+  signal: AbortSignal,
+  /** The run goes: its own stop takes over. */
+  going: () => void,
 ): Promise<RunView> {
   const startedAt = new Date().toISOString();
   const agent = options.agent;
@@ -237,6 +258,8 @@ export async function runFlow(
   if (!found.ok) return fail(found.error);
   const facts = found.facts;
   const { uses, prod } = facts;
+  // Stopped while the inventory was read: nothing is asked any more.
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-82: the dialog showed other facts than the inventory gives now: show them again first.
   if (options.expect && !sameFacts(options.expect, facts))
     return fail('What the run would touch changed since the dialog showed it', 'changed');
@@ -288,6 +311,7 @@ export async function runFlow(
     if (vaultPassword === undefined) return fail(CANCELLED, 'cancelled');
   }
 
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-141: the repository's callbacks keep running next to ours; without an answer, ours alone.
   const callbacks = await repositoryCallbacks(probe);
   if (partial) {
@@ -454,6 +478,7 @@ export async function runFlow(
       inputs,
       vaultPassword,
       callbacks,
+      signal,
       // AFD-341: the values each step's inputs had, per host (redacted, size-limited).
       ...(config.get<boolean>('run.recordInputs', true) ? {} : { recordInputs: false }),
       ...(partial ? { partial, syncAlso: [relative(codeDir)] } : {}),
@@ -506,6 +531,7 @@ export async function runFlow(
       // Stop Run (AFD-39) terminates the task; the run then ends as stopped, not as an error.
       // AFD-346: a paused step-by-step run is stopped at its step instead (stats written).
       started: (stop, step) => {
+        going();
         const registration = runStarted(document.uri, async () => {
           if (step?.paused() && !(await step.send('stop'))) return;
           await stop();

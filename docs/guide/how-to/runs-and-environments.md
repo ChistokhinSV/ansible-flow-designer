@@ -101,7 +101,9 @@ host is a setting of its own. By hand:
   machine there, readable by the account alone, to a path you choose (it proposes the `files/`
   folder); name that path where it is used, for example `vault_password_file` in `ansible.cfg`.
   Typing the vault password at each run, as with every other environment, needs no file.
-- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host.
+- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host. Stop
+  also holds while a run is still being prepared (the inventory is read, the copy is made): it does
+  not start then.
 - **Limits:**
   - This machine needs OpenSSH's `ssh` and `tar` on its PATH: Windows 10 (1803) or later has
     both; older Windows does not.

@@ -43,7 +43,7 @@ import { gitState } from '../gitHead';
 import { appendAudit } from '../run/audit';
 import { collectInputs, targetsOf } from '../run/inputs';
 import { auditHeader, prepareRun, stamp } from '../run/prepare';
-import { runStarted } from '../run/stop';
+import { runPreparing, runStarted } from '../run/stop';
 import { relativeTo } from '../sync/codeSync';
 
 /**
@@ -485,11 +485,30 @@ async function keepAwxRun(
   await keepFinishedRun(deps.storage.fsPath, doc.flow.id, run, keep);
 }
 
+/** CR-D2: a Stop during the launch that AWX did not take: it is said, since the job goes on. */
+const notStopped = (e: unknown) =>
+  void vscode.window.showErrorMessage(`The run in AWX was not stopped: ${(e as Error).message}`);
+
 /** Launch in AWX: inputs, a confirmation, the job, then its events until it ends. */
 export async function launchInAwx(
   document: vscode.TextDocument,
   deps: AwxDeps,
   options: { inputs?: Record<string, unknown>; yes?: boolean } = {},
+): Promise<RunView> {
+  // CR-D2: Stop holds while the launch is prepared too.
+  const preparing = runPreparing(document.uri);
+  try {
+    return await prepareAndLaunch(document, deps, options, preparing.signal);
+  } finally {
+    preparing.done();
+  }
+}
+
+async function prepareAndLaunch(
+  document: vscode.TextDocument,
+  deps: AwxDeps,
+  options: { inputs?: Record<string, unknown>; yes?: boolean },
+  signal: AbortSignal,
 ): Promise<RunView> {
   const id = stamp();
   const startedAt = new Date().toISOString();
@@ -547,6 +566,7 @@ export async function launchInAwx(
 
   const flowDir = relativeTo(folder.uri, vscode.Uri.joinPath(document.uri, '..'));
   const git = await gitState(folder.uri, (p) => p.startsWith(`${flowDir}/`));
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // Nodes with an inventory_target run there, in AWX's inventory (AFD-14).
   const uses = targetUses(buildModel(doc));
   if (!(deps.testMode && options.yes)) {
@@ -579,6 +599,7 @@ export async function launchInAwx(
   const vars = launchVars(doc, inputs);
   // CR-D3: what is there now tells this launch's job from earlier ones when no answer comes.
   const before = await newestJob(awx, launched);
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
   const lost = async (e: Error): Promise<RunView> => {
     const error = await lostLaunchWords(awx, launched, vars, before, e.message);
     const run: RunView = { id, mode: 'real', state: 'error', startedAt, error, source: 'awx' };
@@ -624,6 +645,8 @@ export async function launchInAwx(
             stop,
             launched: (workflowJob) => {
               stopping = runStarted(document.uri, () => awx.cancelWorkflow(workflowJob));
+              // Stopped while AWX started it.
+              if (signal.aborted) void awx.cancelWorkflow(workflowJob).catch(notStopped);
               // AFD-399: kept as unfinished, so a reload follows it again.
               void keepAwxRun(
                 deps,
@@ -686,6 +709,7 @@ export async function launchInAwx(
   }
   // Stop Run (AFD-39) cancels the job in AWX; following then ends with it as canceled.
   const stopping = runStarted(document.uri, () => awx.cancel(job.id));
+  if (signal.aborted) void awx.cancel(job.id).catch(notStopped);
   const audit = {
     run: id,
     ...(await auditHeader(document, doc)),

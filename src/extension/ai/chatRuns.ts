@@ -167,6 +167,7 @@ export class ChatRuns implements AgentRunBackend {
             if (view.state !== 'running') done(view);
           },
           started: hooks.started,
+          signal: req.signal,
           ...(req.debug ? { points: req.debug.points, failures: req.debug.failures } : {}),
           pauseTimeoutS: req.pauseTimeoutS,
           audit: req.audit,

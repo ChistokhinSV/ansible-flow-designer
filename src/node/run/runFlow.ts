@@ -443,7 +443,11 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
         hooks.log?.(line);
       }));
   let execution: Execution;
+  // CR-D2: stopped while it was prepared (the copy to a host takes a while): nothing starts.
+  const early = !!request.signal?.aborted;
+  if (early) stopped = true;
   try {
+    if (early) throw new Error('stopped');
     execution = await execute(spec, env, () => stopped);
   } catch {
     execution = { exit: Promise.resolve(undefined), terminate: () => undefined };
@@ -456,7 +460,7 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
     execution.terminate();
   };
   const onAbort = () => void stop();
-  if (request.signal?.aborted) onAbort();
+  if (request.signal?.aborted && !early) onAbort();
   else request.signal?.addEventListener('abort', onAbort, { once: true });
   const release = hooks.started?.(stop, driver);
   const rc = await execution.exit;
