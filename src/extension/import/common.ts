@@ -7,6 +7,7 @@ import { parseFlow } from '../../core/flow/document';
 import { SLUG, slugify, uniqueKey } from '../../core/flow/ids';
 import { normalize, type SourceIO } from '../../core/import/read';
 import { type ImportResult, importLine, nodeTally } from '../../core/import/result';
+import { tellNotes } from '../log';
 
 export async function exists(uri: vscode.Uri): Promise<boolean> {
   try {
@@ -151,13 +152,7 @@ export async function announceImport(outcome: ImportSummary): Promise<void> {
     } catch {}
   }
   const text = importLine(what, c, tally);
-  const show = outcome.notes.length ? 'Show notes' : undefined;
-  const pick = await vscode.window.showInformationMessage(text, ...(show ? [show] : []));
-  if (pick === show)
-    await vscode.window.showQuickPick(outcome.notes, {
-      title: 'What the import could not map one to one',
-      canPickMany: false,
-    });
+  await tellNotes(text, outcome.notes);
 }
 
 /** Counts of several imports, added up. */

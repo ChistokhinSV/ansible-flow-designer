@@ -33,6 +33,25 @@ line. So does a clone that is set up and has lost Node.js, or is on a branch wit
 `.afd/afd-merge.js`. An older setting kept only your version there: the designer replaces it when
 it starts with the repository open.
 
+## After an upgrade of the designer
+
+`.afd/afd-merge.js` is a copy, so a repository set up with an earlier version keeps merging the
+earlier way, which can lose comments and wires without a word. The designer looks at it when it
+starts with the repository open:
+
+- The file is in git: a notice asks once whether to renew it. **Renew** changes the file; commit it,
+  as others and CI machines get the new driver only with that commit. After **Not Now**, run
+  **Set Up Flow Merging in Repository** when you want it.
+- Git does not track the file: it is renewed, and a message says so.
+- The file is of a later version than your designer: it stays, also when you run the set up.
+- It cannot be written, or your Node.js is too old for the new one: a message says why, and the
+  earlier file stays.
+- In Restricted Mode nothing is looked at or changed until you trust the workspace.
+
+Without the extension, copy the file from an up-to-date repository. `node .afd/afd-merge.js` prints
+its number, such as `ansible-flow merge driver r2`; one that prints none is from before 2.0. An older
+branch that still has the earlier file merges the earlier way while it is checked out.
+
 ## What merges by itself
 
 Steps are matched by their IDs on every level, so a step one side moved into a subflow is still the
@@ -71,7 +90,14 @@ both versions, and on which line.
 
 Open the flow: a **Merge** note above the canvas lists each conflict with **Mine** and **Theirs**.
 Picking one changes the flow at once (one undo step each), and a conflict on a step shows the step
-when you click its name. A choice can be changed back. When all is as it should be, **Finish
+when you click its name. A choice can be changed back.
+
+You can edit the flow during a merge, on the canvas or in the YAML, before and after a choice. A
+choice changes only what belongs to its conflict; the rest of the flow stays as you have it, saved
+or not. Where it would replace something you changed by hand, it names that and asks first:
+**Cancel** keeps your change. While the YAML does not read, nothing is chosen or finished.
+
+When all is as it should be, **Finish
 merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
 stops and says so when the flow does not have a side you chose, for example after an undo.
 

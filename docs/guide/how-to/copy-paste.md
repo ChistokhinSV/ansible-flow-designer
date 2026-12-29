@@ -60,7 +60,8 @@ steps, mapped as [an import](import.md#how-playbooks-map) maps them:
 The selection does not have to be tidy: extra indentation, a missing first `-` or a first line cut
 in the middle is fine. Text that starts below the first line of a task is refused.
 
-A message says what needs a look:
+A message says what needs a look; with more than a few words, **Show notes** lists it in the
+_Ansible Flow_ output:
 
 - **Relative paths** (`src`, `include_tasks`, `vars_files`, `playbook_dir`) stay as written: the
   copied text does not say which folder they start from. Write them from the repository root, for
