@@ -5,7 +5,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--afd-border);
   font-size: var(--afd-fs-12);
 }
@@ -68,7 +68,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   width: max-content;
   max-width: calc(100% - 32px);
   pointer-events: none;
@@ -80,7 +80,7 @@
   align-items: flex-start;
   gap: 8px;
   max-width: 480px;
-  padding: 6px 6px 6px 10px;
+  padding: var(--afd-space-3);
   background: var(--vscode-notifications-background, var(--afd-panel));
   color: var(--vscode-notifications-foreground, var(--afd-fg));
   border: 1px solid var(--vscode-notifications-border, var(--afd-border));
@@ -118,7 +118,7 @@
 }
 
 .afd-toast.afd-saving {
-  padding-right: 10px;
+  padding-right: 12px;
   color: var(--afd-muted);
 }
 
@@ -176,7 +176,7 @@
 
 .afd-fieldset {
   border: 1px solid var(--afd-border);
-  padding: 6px 8px;
+  padding: var(--afd-space-3);
   margin: 0 0 8px;
 }
 
@@ -221,7 +221,7 @@
 .afd-modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--afd-space-3);
   margin-top: 12px;
 }
 
@@ -250,7 +250,12 @@
 .afd-launch form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--afd-space-4);
+}
+
+/* The form's gap parts them. */
+.afd-launch form > .afd-field {
+  margin-bottom: 0;
 }
 
 .afd-launch.real h2 {
@@ -284,7 +289,7 @@
 .afd-launch-facts {
   border: 1px solid var(--afd-border);
   border-radius: 3px;
-  padding: 6px 10px;
+  padding: var(--afd-space-3) var(--afd-space-4);
 }
 
 .afd-launch-facts ul {
@@ -293,12 +298,12 @@
 }
 
 .afd-launch-groups {
-  margin-top: 2px;
+  margin-top: var(--afd-space-2);
 }
 
 fieldset.afd-launch-groups {
   border: 0;
-  margin: 2px 0 0;
+  margin: var(--afd-space-2) 0 0;
   padding: 0;
   /* AFD-434: many groups take more lines; they ran off to the right on one. */
   flex-wrap: wrap;
@@ -307,7 +312,7 @@ fieldset.afd-launch-groups {
 /* AFD-95: a visible label, inline before the group buttons. */
 .afd-launch-groups-label {
   float: left;
-  margin-right: 6px;
+  margin-right: var(--afd-space-3);
   padding: 0;
   font-size: var(--afd-fs-12);
 }
@@ -319,7 +324,7 @@ fieldset.afd-launch-groups {
   bottom: -12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--afd-space-3);
   margin: 2px -16px -12px;
   padding: 8px 16px 12px;
   background: var(--vscode-editorWidget-background, var(--afd-panel));
