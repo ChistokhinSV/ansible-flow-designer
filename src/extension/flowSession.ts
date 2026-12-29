@@ -1237,7 +1237,24 @@ export class FlowSession implements vscode.Disposable {
       // AFD-276: a run on the server: its approval is decided there, as the user.
       case 'approve': {
         const runner = this.lastRun?.source === 'runner' ? this.lastRun.runner : undefined;
-        if (!runner) break;
+        const answer = (error?: string) => {
+          if (m.reqId !== undefined)
+            this.post(panel, {
+              type: 'ack',
+              reqId: m.reqId,
+              ok: !error,
+              ...(error ? { error } : {}),
+            });
+        };
+        const elsewhere = !runner
+          ? 'The run shown is not one of the server: nothing was decided'
+          : m.run !== undefined && m.run !== this.lastRun?.id
+            ? 'Another run is shown by now: nothing was decided'
+            : undefined;
+        if (!runner || elsewhere) {
+          answer(elsewhere);
+          break;
+        }
         const error = await vscode.commands.executeCommand<string | undefined>(
           CMD.runnerDecide,
           this.uri,
@@ -1247,6 +1264,7 @@ export class FlowSession implements vscode.Disposable {
           m.comment,
           m.evidenceVersion,
         );
+        answer(error);
         this.tell(
           panel,
           error

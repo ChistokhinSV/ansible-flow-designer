@@ -56,7 +56,7 @@ import { hasPreview } from '../preview';
 import { togglePausePoint } from '../runActions';
 import { approvalOf } from '../runApproval';
 import { useUi } from '../store';
-import { saveTyped } from '../typed';
+import { saveTyped, useSaveOnLeave } from '../typed';
 import type { NodeView, PortView } from '../viewModel';
 import { StatusIcon } from './StatusIcon';
 
@@ -340,7 +340,7 @@ function TitleInput({ node }: { node: FlowNode }) {
   const finish = (save: boolean) => {
     if (done.current) return;
     done.current = true;
-    useUi.getState().setRenaming(null);
+    if (useUi.getState().renaming === node.id) useUi.getState().setRenaming(null);
     const title = value.trim();
     if (save && title)
       saveTyped(
@@ -351,6 +351,7 @@ function TitleInput({ node }: { node: FlowNode }) {
     // Back to the node, so the keys that follow are the canvas's again.
     field.current?.closest<HTMLElement>('.react-flow__node')?.focus();
   };
+  useSaveOnLeave(node.id, () => finish(true));
   return (
     <input
       ref={field}
@@ -854,9 +855,11 @@ const NodeBody = memo(function NodeBody({
 });
 
 export const FlowNodeView = memo(function FlowNodeView({ data, selected }: NodeProps<FlowRFNode>) {
-  const far = useStore(farSelector);
-  const near = useStore(nearSelector);
   const { node, ports } = data.view;
+  // A title being typed keeps its field, however far the canvas is zoomed out.
+  const renaming = useUi((s) => s.renaming === node.id);
+  const far = useStore(farSelector) && !renaming;
+  const near = useStore(nearSelector);
   const role = data.role;
   const canExpand = useUi((s) => s.expandSubflows) && node.type === 'subflow' && role !== 'inner';
   const gap = useStatusGap(node);

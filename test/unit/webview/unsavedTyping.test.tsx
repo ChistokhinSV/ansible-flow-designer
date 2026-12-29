@@ -235,6 +235,67 @@ describe('AFD-505: typing that is not saved', () => {
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Read twice');
   });
 
+  it('two fields changed one after the other both say what they were made from', () => {
+    act(() => useUi.getState().setDetailsTab('execution'));
+    const delegate = screen.getByLabelText(/^Delegate to/) as HTMLInputElement;
+    type(delegate, 'localhost');
+    // The click leaves the first field, and nothing of it came back yet.
+    fireEvent.blur(delegate);
+    fireEvent.click(screen.getByLabelText(/^Run once/));
+    const sent = commands().map((m) => m.command as Extract<FlowCommand, { kind: 'updateNode' }>);
+    const was = { when: 'site == "a"', throttle: 1 };
+    expect(sent.map((c) => c.was?.keywords)).toEqual([was, was]);
+    expect(sent[0]?.patch.keywords).toEqual({ ...was, delegate_to: 'localhost' });
+  });
+
+  it('a condition the field cannot take stays, says why, and is named once another step is shown', async () => {
+    act(() => useUi.getState().setDetailsTab('execution'));
+    const when = () => screen.getByLabelText(/^Run when/) as HTMLElement;
+    const text = () => when().textContent;
+    const typeWhen = (words: string) => {
+      when().focus();
+      when().textContent = words;
+      fireEvent.input(when());
+    };
+    typeWhen('{{ site == "b" }}');
+    fireEvent.blur(when());
+    expect(commands()).toEqual([]);
+    expect(text()).toBe('{{ site == "b" }}');
+    expect(document.querySelector('[data-typed-note]')?.textContent).toMatch(/Not saved: .+/);
+    pick(TWO);
+    expect(document.body.textContent).toMatch(/Run when/);
+    pick(ONE);
+    act(() => useUi.getState().setDetailsTab('execution'));
+    expect(text()).toBe('{{ site == "b" }}');
+    // Corrected, it goes.
+    typeWhen('site == "b"');
+    fireEvent.blur(when());
+    expect(JSON.stringify(patches())).toContain('site == \\"b\\"');
+  });
+
+  it('a variable typed and not added is still there after another step', async () => {
+    act(() => useUi.getState().setDetailsTab('execution'));
+    const name = () => screen.getAllByLabelText(/New .*name|^Name$/)[0] as HTMLInputElement;
+    type(name(), 'region');
+    pick(TWO);
+    pick(ONE);
+    act(() => useUi.getState().setDetailsTab('execution'));
+    expect(name().value).toBe('region');
+  });
+
+  it('a title or note being typed is saved when it goes from the screen', async () => {
+    act(() => useUi.getState().setRenaming(ONE));
+    type(screen.getByLabelText('Node title'), 'Read twice');
+    // The canvas shows something else without the field being left.
+    act(() => useUi.setState({ renaming: null }));
+    expect(patches()).toEqual([{ title: 'Read twice' }]);
+    await answer();
+    act(() => useUi.getState().editAnnotation(NOTE));
+    type(screen.getByLabelText(/Annotation text/), 'because of the NOC');
+    act(() => useUi.setState({ editingAnnotation: null }));
+    expect(patches().at(-1)).toEqual({ text: 'because of the NOC' });
+  });
+
   it('is told to the page around the canvas, and asked about before a reload', async () => {
     expect(leaving()).toBe(false);
     type(field(), 'secret words');

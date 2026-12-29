@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { ReactFlowProvider } from '@xyflow/react';
+import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { canvasMenu } from '../../../src/core/flow/canvasMenu';
@@ -36,6 +36,13 @@ const commands = () =>
   posted.flatMap((m) =>
     (m as { type: string }).type === 'command' ? [(m as { command: FlowCommand }).command] : [],
   );
+
+let rfStore: ReturnType<typeof useStoreApi> | undefined;
+/** Gives the tests React Flow's own store. */
+function Look() {
+  rfStore = useStoreApi();
+  return null;
+}
 
 function canvas() {
   render(
@@ -102,6 +109,24 @@ describe('annotations on the canvas (AFD-65)', () => {
     expect(commands()).toEqual([
       { kind: 'updateAnnotation', id, patch: { text: 'Runbook moved' } },
     ]);
+  });
+
+  it('the one being typed stays drawn when it is out of view', () => {
+    const id = byKey('note-3');
+    const drawn = () => rfStore?.getState().nodeLookup.get(id)?.dragging;
+    render(
+      <ReactFlowProvider>
+        <FlowCanvas />
+        <Look />
+      </ReactFlowProvider>,
+    );
+    act(() => useUi.getState().setSnapshot(snapshot()));
+    // React Flow leaves out what is out of view, but never a node it holds for dragged.
+    expect(drawn()).toBeFalsy();
+    act(() => useUi.getState().editAnnotation(id));
+    expect(drawn()).toBe(true);
+    act(() => useUi.getState().editAnnotation(null));
+    expect(drawn()).toBeFalsy();
   });
 
   it('a link asks the host to open it; the panel and the menu belong to the annotation', () => {

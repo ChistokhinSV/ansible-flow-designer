@@ -578,7 +578,10 @@ and the new message below.
 
 A run's `approvals` (`RunApproval` per approval node) show on the canvas and in a step's Run tab;
 one with `mayDecide: true` gets Approve and Reject with a comment, which send `approve`. Set it
-only where the person looking may decide. While it waits, an optional `notHere` (`name`, `words`,
+only where the person looking may decide. `approve` has a `reqId`: answer it with an `ack`, `ok:
+false` with an `error` when the decision was not taken, and the card shows why and asks again (with
+no answer it says so after 2 minutes). Its `run` is the id of the run the card showed: refuse a
+decision when another run is shown by now. An older designer sends neither. While it waits, an optional `notHere` (`name`, `words`,
 `reason`) lists the run's hosts that did not get to it, and the card names them.
 
 An approval's optional `evidence` (`ApprovalEvidence`) is how the run compares with the earlier

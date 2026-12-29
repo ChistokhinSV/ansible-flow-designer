@@ -238,7 +238,7 @@ export const YamlField = forwardRef<
   const commit = (next: string, opts?: { retry?: boolean; mine?: boolean }) => {
     const problem = plain ? textCheck(next, validate) : check(next, validate);
     setError(problem);
-    if (problem) return;
+    if (problem) return live ? undefined : typed.refuse(problem.message);
     typed.save((t) => onChange(!t.trim() ? undefined : plain ? t : parseAnsibleValue(t)), opts);
   };
 
@@ -438,7 +438,7 @@ export const YamlField = forwardRef<
           placeholder={placeholder}
           spellCheck={false}
           aria-invalid={!!error}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={error && !typed.refused ? errorId : undefined}
           aria-autocomplete="list"
           aria-controls={assist ? listId : undefined}
           aria-activedescendant={assist ? `${listId}-${assist.active}` : undefined}
@@ -500,7 +500,7 @@ export const YamlField = forwardRef<
       </div>
       {live ? null : <TypedNote typed={typed} save={() => commit(draft, { mine: true })} />}
       {hint && !assist ? <SignatureRow hint={hint} /> : null}
-      {error ? (
+      {error && !typed.refused ? (
         <div className="afd-field-error" id={errorId}>
           {error.message}
         </div>
