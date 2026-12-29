@@ -269,7 +269,7 @@ function addFlowItem(
  */
 function emptyEnd(text: string, at: number): number {
   const [, value = '', blanks = '', next = ''] =
-    /^((?:[ \t]*[^\s#][^\s]*)*)([ \t]*)(#?)/.exec(text.slice(at, lineEnd(text, at + 1))) ?? [];
+    /^((?:[ \t]*[^\s#]\S*)*)([ \t]*)(#?)/.exec(text.slice(at, lineEnd(text, at + 1))) ?? [];
   return at + value.length + (next ? 0 : blanks.length);
 }
 
