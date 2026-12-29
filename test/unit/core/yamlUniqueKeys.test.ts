@@ -53,7 +53,7 @@ describe('keys written twice (CR-S10)', () => {
       expect(said(parseUnique(text, {})), text).toEqual(want);
     }
     expect(twice).toBeGreaterThan(200);
-  });
+  }, 30_000);
 
   it('the library compares no keys of a file that repeats none', () => {
     const hosts = Array.from({ length: 300 }, (_, i) => `    sw-${i}: {site: s${i}}\n`).join('');

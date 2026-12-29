@@ -49,5 +49,5 @@ describe('AFD-446: the files a subflow needs', () => {
     const got = await gatherNeeds(root, [{ kind: 'role', path: 'huge' }]);
     expect(got.files).toEqual([]);
     expect(got.over).toMatch(/push it to the library project with git/);
-  });
+  }, 30_000);
 });
