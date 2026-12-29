@@ -123,6 +123,10 @@ flow:
   (`groups['x']`, `group_names`, a host pattern, a target, `delegate_to`), also when `group_by`
   chooses the name by an `if` in its key. Put the step that makes it after the approval, or decide
   on an output.
+- Problems looks for these reads in the files a step runs too: its template (also in
+  `lookup('template', …)`), its role with the task files and templates that role uses, its playbook
+  or task file. It does not see a file whose name is made in the run, a role that is not in the
+  repository (a collection's role elsewhere), or an encrypted file, and says nothing about them.
 - The values are kept with the run (at most 256 KB of them): do not give back secrets.
 - The run's panel lists them per host under **Outputs**.
 

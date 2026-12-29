@@ -1,11 +1,21 @@
 // A run that waits at an approval goes on as a run of its own: a value read by its bare name is gone.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { flowValidate } from '../../../src/core/ai/handlers';
 import { optionA } from '../../../src/core/engine/optionA';
+import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
+import { withRepoFindings } from '../../../src/core/flow/origin';
+import { createSchemaValidator } from '../../../src/core/flow/schema';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
+import { memoryFs } from '../../../src/core/inventory/memoryFs';
+import { buildVarIndex, indexInputs } from '../../../src/core/inventory/varIndex';
 import { problemFix } from '../../../src/core/view/nodeProblems';
+import { FsFlowIO } from '../../../src/mcp/fsIO';
 
 const id = (n: number) => `01JCA${String(n).padStart(21, '0')}`;
 const LOST = /^(value|facts|groups)-lost-at-approval$/;
@@ -203,4 +213,152 @@ describe('a value read by its bare name after an approval', () => {
     const found = validateFlow(parse(JSON.stringify(doc)) as FlowDocument).findings;
     expect(found.filter((f) => LOST.test(f.code)).map((f) => f.node)).toEqual([id(51)]);
   });
+});
+
+describe('the same reads in the files a step runs (R4T7-4)', () => {
+  const READS =
+    "{{ groups['plat_ios'] | default([]) }} {{ ansible_facts['distribution'] }} {{ seen }}\n";
+  const ALL = [
+    ['facts', 'ansible_facts'],
+    ['groups', 'plat_ios'],
+    ['value', 'seen'],
+  ];
+  const before = [
+    task('gather', 'setup'),
+    task('sort', 'group_by', {}, { key: 'plat_ios' }),
+    task('note', 'set_fact', {}, { seen: 'yes' }),
+    gate,
+  ];
+  const role = (ref = 'peers', params?: Record<string, unknown>) =>
+    ({
+      ...task('use', 'x'),
+      impl: { kind: 'role', ref, ...(params ? { params } : {}) },
+    }) as FlowNode;
+  const playbook = { ...task('use', 'x'), impl: { kind: 'playbook', ref: 'p.yml' } } as FlowNode;
+  const template = task('use', 'template', {}, { src: 'files/x.j2', dest: '/tmp/x' });
+  const lost = async (files: Record<string, string>, ...steps: FlowNode[]) => {
+    const doc = flow(...before, ...steps);
+    const index = await buildVarIndex(memoryFs(files), {
+      inventory: '',
+      ...indexInputs(doc.nodes),
+    });
+    const { model, findings } = validateFlow(doc);
+    return withRepoFindings(findings, model, index)
+      .filter((f) => LOST.test(f.code) && doc.nodes.find((n) => n.id === f.node)?.key === 'use')
+      .map((f) => [f.code.split('-')[0], f.subject])
+      .sort();
+  };
+  const debug = (text: string) => `- ansible.builtin.debug: { msg: "${text.trim()}" }\n`;
+  const play = (more: string) => `- hosts: all\n${more}  tasks:\n    ${debug(READS)}`;
+
+  it('a template, a lookup, a role, a playbook and a task file are read', async () => {
+    const x = { 'files/x.j2': READS };
+    const lookup = "{{ lookup('template', 'files/x.j2') }}";
+    const tasks = task('use', 'include_tasks', {}, { file: 'tasks/t.yml' });
+    expect(await lost(x, template)).toEqual(ALL);
+    expect(await lost(x, task('use', 'copy', {}, { content: lookup, dest: '/x' }))).toEqual(ALL);
+    expect(await lost({ 'roles/peers/tasks/main.yml': debug(READS) }, role())).toEqual(ALL);
+    expect(await lost({ 'p.yml': play('  gather_facts: false\n') }, playbook)).toEqual(ALL);
+    expect(await lost({ 'tasks/t.yml': debug(READS) }, tasks)).toEqual(ALL);
+    // A role's template, by way of a file it includes and a default it uses.
+    const deep = {
+      'roles/peers/tasks/main.yml': '- include_tasks: more.yml\n',
+      'roles/peers/tasks/more.yml': '- template: { src: x.j2, dest: /tmp/x }\n',
+      'roles/peers/templates/x.j2': '{{ text }}',
+      'roles/peers/defaults/main.yml': `text: "${READS.trim()}"\nunused: "{{ groups['plat_ios'] }}"\n`,
+    };
+    expect(await lost(deep, role())).toEqual(ALL);
+    // The hosts of a play are a group too.
+    const hosts = '- hosts: plat_ios\n  tasks: []\n';
+    expect(await lost({ 'p.yml': hosts }, playbook)).toEqual([['groups', 'plat_ios']]);
+  });
+
+  it('what the files make themselves, or the step gives them, is not lost', async () => {
+    const own = [
+      '- ansible.builtin.setup:',
+      '- group_by: { key: plat_ios }',
+      '- command: show run',
+      '  register: seen',
+      debug(READS),
+    ].join('\n');
+    expect(await lost({ 'roles/peers/tasks/main.yml': own }, role())).toEqual([]);
+    const seen = { 'files/x.j2': '{{ seen }}' };
+    expect(
+      await lost(seen, { ...template, inputs: { seen: { type: 'string', default: 'a' } } }),
+    ).toEqual([]);
+    const all = { ...seen, 'group_vars/all.yml': 'seen: no\n' };
+    expect(await lost(all, template)).toEqual([]);
+    const bound =
+      '{% for seen in hosts %}{{ seen }}{% endfor %} {# {{ seen }} #} plat_ios in groups';
+    expect(await lost({ 'files/x.j2': bound }, template)).toEqual([]);
+    // A play gathers facts unless it says no.
+    const facts = await lost({ 'p.yml': play('') }, playbook);
+    expect(facts).toEqual([ALL[1], ALL[2]]);
+  });
+
+  it('what cannot be read makes no claim', async () => {
+    const main = 'roles/peers/tasks/main.yml';
+    expect(await lost({}, template)).toEqual([]);
+    expect(await lost({}, role('example.net.peers'))).toEqual([]);
+    expect(await lost({ [main]: debug(READS) }, role('peers', { tasks_from: 'x' }))).toEqual([]);
+    const more = (line: string) => lost({ [main]: `${line}\n${debug(READS)}` }, role());
+    expect(await more('- include_role: { name: "{{ which }}" }')).toEqual([]);
+    expect(await more('- include_role: { name: example.net.base }')).toEqual([]);
+    expect(await more('- include_vars: "{{ os }}.yml"')).toEqual([ALL[0], ALL[1]]);
+    // One of its own files chosen in the run: what any of them sets counts.
+    const chosen = {
+      [main]: `- include_tasks: "{{ os }}.yml"\n${debug(READS)}`,
+      'roles/peers/tasks/ios.yml': '- set_fact: { seen: 1 }\n',
+    };
+    expect(await lost(chosen, role())).toEqual([ALL[0], ALL[1]]);
+  });
+
+  it('a role in between that was read and sets none of it hides nothing', async () => {
+    const other = { ...role('quiet'), key: 'other', title: 'other' } as FlowNode;
+    const files = { 'files/x.j2': READS, 'roles/quiet/tasks/main.yml': debug('hello') };
+    expect(await lost(files, other, template)).toEqual(ALL);
+    const sets = { ...files, 'roles/quiet/tasks/main.yml': '- set_fact: { seen: 1 }\n' };
+    expect(await lost(sets, other, template)).toEqual([ALL[0], ALL[1]]);
+    expect(await lost({ 'files/x.j2': READS }, other, template)).toEqual([]);
+  });
+
+  it('accepted with a reason it is not said, and the reason is not called stale', async () => {
+    const doc = flow(...before, template);
+    const node = doc.nodes.find((n) => n.key === 'use')?.id as string;
+    doc.decisions = [
+      { kind: 'accepted', finding: 'check:groups-lost-at-approval', node, reason: 'known' },
+    ] as FlowDocument['decisions'];
+    const index = await buildVarIndex(memoryFs({ 'files/x.j2': READS }), {
+      inventory: '',
+      ...indexInputs(doc.nodes),
+    });
+    const { model, findings } = validateFlow(doc);
+    const codes = withRepoFindings(findings, model, index).map((f) => f.code);
+    expect(codes).toContain('facts-lost-at-approval');
+    expect(codes).not.toContain('groups-lost-at-approval');
+    expect(codes).not.toContain('stale-decision');
+  });
+});
+
+it('flow_validate reads the files too (R4T7-4)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'afd-lost-'));
+  try {
+    const doc = flow(
+      task('sort', 'group_by', {}, { key: 'plat_ios' }),
+      gate,
+      task('use', 'template', {}, { src: 'x.j2', dest: '/tmp/x' }),
+    );
+    writeFileSync(join(root, 'x.j2'), "{{ groups['plat_ios'] }}\n");
+    writeFileSync(join(root, 'f.flow.yaml'), JSON.stringify(doc));
+    const said = await flowValidate(
+      new FsFlowIO([root], createSchemaValidator(), createIdFactory()),
+      {
+        path: 'f.flow.yaml',
+        code: 'groups-lost-at-approval',
+      },
+    );
+    expect(said.text).toContain('runs x.j2, which reads "plat_ios"');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

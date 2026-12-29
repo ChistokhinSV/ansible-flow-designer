@@ -29,6 +29,7 @@ import {
   strayPlace,
 } from './keywords';
 import { endsTheRun, runsHiddenTasks } from './lastHosts';
+import { maybeInFiles } from './lostInFiles';
 import { formatOf } from './migrate';
 import { buildModel, type FlowModel, ROOT } from './model';
 import { nodeModuleProblem } from './moduleCheck';
@@ -252,7 +253,8 @@ export function validateFlow(
     if (
       findings.some(
         (f) => f.severity === 'warning' && f.node === a.node && acceptMatches(a.what, f),
-      )
+      ) ||
+      maybeInFiles(entry.node, a.what.split(':')[0] ?? '')
     )
       continue;
     findings.push({

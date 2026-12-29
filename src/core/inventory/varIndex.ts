@@ -7,6 +7,7 @@ import type { FlowNode } from '../flow/types';
 import { holdsSecret, SECRET } from '../import/secrets';
 import { parseAnsibleValue } from '../yaml/ansible';
 import { fileVars, groupTree, inlineVars, type VarEntry } from './edit';
+import { buildFileReads, type FileReads, stepTemplates } from './fileReads';
 import { type InventoryFs, readInventory } from './files';
 import { cfgValue, isStatic } from './origins';
 
@@ -47,6 +48,8 @@ export interface VarIndex {
   groups: Record<string, { parents: string[]; hosts: string[]; priority?: number }>;
   /** Every host the static files name, sorted. */
   hosts: string[];
+  /** R4T7-4: what the files the flow's steps run read by name, by role name or file. */
+  reads?: Record<string, FileReads>;
   /** Some source is dynamic (a plugin or a script): its hosts and variables are known at run time. */
   dynamic?: true;
   /** The build stopped at a limit: some files were not read. */
@@ -128,7 +131,7 @@ export interface VarIndexRequest {
   inventory: string;
   /** Roles the flow's steps run (as bound: `name` or `ns.coll.role`). */
   roles?: readonly string[];
-  /** Playbooks and task files the flow's steps run, from the repository root. */
+  /** Playbooks and task files the flow's steps run and templates they read, from the root. */
   files?: readonly string[];
   /** Files read at most (default 400) and milliseconds spent at most (default 2000). */
   maxFiles?: number;
@@ -181,10 +184,15 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     else if (now() - start > budget) cut = 'time';
     return !!cut;
   };
+  const texts = new Map<string, Promise<string | undefined>>();
   const read = async (path: string) => {
+    const had = texts.get(path);
+    if (had) return had;
     if (over()) return undefined;
     reads++;
-    return fs.read(path);
+    const text = fs.read(path);
+    texts.set(path, text);
+    return text;
   };
   const defs: Record<string, VarDef[]> = Object.create(null);
   const add = (d: VarDef) => {
@@ -353,7 +361,32 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     else await tasks(data, false);
   }
 
+  // Last, so that it takes nothing of the limits from the values above.
+  const yamlIn = async (dir: string, depth = 0): Promise<string[]> => {
+    const found: string[] = [];
+    for (const e of (await fs.list(dir)) ?? []) {
+      if (e.dir && depth < 4) found.push(...(await yamlIn(join(dir, e.name), depth + 1)));
+      else if (!e.dir && /\.ya?ml$/i.test(e.name)) found.push(join(dir, e.name));
+    }
+    return found;
+  };
+  const before = cut;
+  const fileReads = await buildFileReads(
+    {
+      read: async (path) => ((await fs.kind(path)) === 'file' ? read(path) : undefined),
+      over,
+      inside: (path) => inside(path.replace(/^\/+/, '')),
+      roleDir: (name) => roleDir(fs, name, rolesPath),
+      yamlIn,
+    },
+    [...new Set(req.roles ?? [])],
+    [...new Set(req.files ?? [])],
+  );
+  // The definitions are whole when only this ran into a limit.
+  cut = before;
+
   const out: VarIndex = { defs, groups, hosts: [...hosts].sort() };
+  if (Object.keys(fileReads).length) out.reads = fileReads;
   if (inv.sources.some((s) => s.kind !== 'missing' && s.kind !== 'outside' && !isStatic(s.kind)))
     out.dynamic = true;
   if (cut) out.cut = cut;
@@ -621,7 +654,8 @@ export function repoAnswer(
   };
 }
 
-/** The roles, playbooks and task files a flow's steps run: what its index needs to read. */
+/** The roles, playbooks and task files a flow's steps run, and the templates they read: what its
+ * index needs to read. */
 export function indexInputs(nodes: readonly FlowNode[] | undefined): {
   roles: string[];
   files: string[];
@@ -634,6 +668,10 @@ export function indexInputs(nodes: readonly FlowNode[] | undefined): {
       const own = stepFile(n);
       if (n.impl?.kind === 'role' && n.impl.ref) roles.add(n.impl.ref);
       if (own) files.add(own);
+      for (const t of stepTemplates(n)) {
+        const path = inside(t);
+        if (path) files.add(path);
+      }
       walk(n.subflow?.nodes, depth + 1);
     }
   };

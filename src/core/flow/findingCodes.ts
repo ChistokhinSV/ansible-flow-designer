@@ -534,17 +534,17 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'value-lost-at-approval': {
     meaning:
-      'A step reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
+      'A step, or a file it runs (its template, role, playbook or task file), reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
     fix: 'Declare it: an output of the step that makes it and an input of the step that reads it (set_io). Inputs are carried past an approval.',
   },
   'facts-lost-at-approval': {
     meaning:
-      'A step reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
+      'A step, or a file it runs (its template, role, playbook or task file), reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
     fix: 'Add a step that gathers the facts again after the approval.',
   },
   'groups-lost-at-approval': {
     meaning:
-      'A step uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+      'A step, or a file it runs (its template, role, playbook or task file), uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
     fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
   },
   'approval-carries-secret': {

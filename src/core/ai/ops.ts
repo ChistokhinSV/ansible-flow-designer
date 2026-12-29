@@ -16,6 +16,7 @@ import { formatOf } from '../flow/format';
 import { annotationSize, nodeSize } from '../flow/geometry';
 import { type IdFactory, SLUG, slugify } from '../flow/ids';
 import { mapStrings } from '../flow/jinja';
+import { maybeInFiles } from '../flow/lostInFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
 import { PATTERN_IDS, type PatternId } from '../flow/patterns';
 import { portDirection } from '../flow/ports';
@@ -750,7 +751,7 @@ async function commandsOf(
           const own = warningsOf(st).filter(
             (f) => f.node === node.id && f.code !== 'open-fail-port',
           );
-          if (!own.some((f) => acceptMatches(what, f))) {
+          if (!own.some((f) => acceptMatches(what, f)) && !maybeInFiles(node.node, code)) {
             const keys = [...new Set(own.map(acceptKey))];
             throw new RefError(
               keys.length
