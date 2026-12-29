@@ -9,6 +9,7 @@
 import { modelOf } from '../flow/model';
 import { canonical } from '../flow/semantic';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
+import { unmerged } from './unmerged';
 
 /** The fields an import writes and a re-import may replace. */
 export const IMPORTED_FIELDS = ['title', 'intent', 'impl', 'settings', 'ports'] as const;
@@ -56,6 +57,8 @@ export interface ReimportPlan {
   gone: { node: Ulid; key: string }[];
   /** Steps the source did not change. */
   same: number;
+  /** CR-D22: where the flow and the source differ in what is not merged, in words. */
+  unmerged: string[];
 }
 
 /** Imported steps by source task, in traversal order. */
@@ -69,7 +72,14 @@ function byTask(doc: FlowDocument): Map<string, FlowNode> {
 export function planReimport(current: FlowDocument, fresh: FlowDocument): ReimportPlan {
   const mine = byTask(current);
   const theirs = byTask(fresh);
-  const plan: ReimportPlan = { updates: [], conflicts: [], adds: [], gone: [], same: 0 };
+  const plan: ReimportPlan = {
+    updates: [],
+    conflicts: [],
+    adds: [],
+    gone: [],
+    same: 0,
+    unmerged: [],
+  };
   let previous: Ulid | undefined;
   for (const [task, f] of theirs) {
     const c = mine.get(task);
@@ -98,5 +108,6 @@ export function planReimport(current: FlowDocument, fresh: FlowDocument): Reimpo
   }
   for (const [task, c] of mine)
     if (!theirs.has(task) && !c.origin?.gone) plan.gone.push({ node: c.id, key: c.key });
+  plan.unmerged = unmerged(current, fresh);
   return plan;
 }
