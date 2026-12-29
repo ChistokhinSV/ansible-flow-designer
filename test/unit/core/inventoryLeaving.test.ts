@@ -188,3 +188,55 @@ describe('a host moved or taken out of one group', () => {
     );
   });
 });
+
+describe('a group moved', () => {
+  it('R6T1-5: keeps the address a host has in a run when the reading order changes', () => {
+    const two = yaml(`all:
+  children:
+    site_a:
+      hosts:
+        fw-01:
+          ansible_host: 192.0.2.10
+    dmz:
+      hosts:
+        fw-01:
+          ansible_host: 192.0.2.99
+`);
+    const now = edit([two], { op: 'move_group', group: 'site_a', to: 'dmz' });
+    expect([...(groupTree(now).get('site_a')?.parents ?? [])]).toEqual(['dmz']);
+    expect(vars([two], 'fw-01')).toEqual({ ansible_host: '192.0.2.99' });
+    expect(vars(now, 'fw-01')).toEqual({ ansible_host: '192.0.2.99' });
+  });
+
+  it('R6T1-6: not into itself, by the links of all the files', () => {
+    const files = [
+      yaml('all:\n  children:\n    firewalls:\n      children:\n        site_a:\n', '10-a.yml'),
+      ini('[switches]\nsw-edge-01\n\n[site_a]\nap-7\n\n[switches:children]\nfirewalls\n', '20-b'),
+    ];
+    expect(refused(files, { op: 'move_group', group: 'switches', to: 'site_a' })).toMatch(
+      /a group cannot hold itself/,
+    );
+    expect(refused(files, { op: 'add_group', group: 'switches', parent: 'site_a' })).toMatch(
+      /a group cannot hold itself/,
+    );
+  });
+});
+
+describe('R6T1-7: a group that another file only names as a child', () => {
+  const files = [
+    yaml('all:\n  children:\n    firewalls:\n      hosts:\n        fw-01:\n', '10-a.yml'),
+    ini('[prod:children]\nfirewalls\n', '20-b'),
+  ];
+
+  it('is renamed there too', () => {
+    const now = edit(files, { op: 'rename_group', group: 'firewalls', to: 'fws' });
+    expect(now[1]?.text).toBe('[prod:children]\nfws\n');
+    expect([...(groupTree(now).get('fws')?.hosts ?? [])]).toEqual(['fw-01']);
+  });
+
+  it('is deleted there too', () => {
+    const now = edit(files, { op: 'remove_group', group: 'firewalls' });
+    expect(now[1]?.text).toBe('[prod:children]\n');
+    expect(groupTree(now).has('firewalls')).toBe(false);
+  });
+});
