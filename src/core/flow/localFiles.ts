@@ -43,12 +43,14 @@ export const REPO_ROOT_VAR = 'afd_repo_root';
 
 /**
  * The repository file a module step names by a relative path, as written; undefined when it names
- * none (another module, a remote source, an absolute or templated path).
+ * none (another module, a remote source, an absolute path, one that begins with a template and may be
+ * absolute). With a template after a fixed folder (`configs/{{ inventory_hostname }}.cfg`) only the
+ * `folder` is known: the file is a run's to choose.
  */
 export function localFileOf(
   module: string,
   params: unknown,
-): { param: string; path: string } | undefined {
+): { param: string; path: string; folder?: string } | undefined {
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
   if (!spec || !params || typeof params !== 'object' || Array.isArray(params)) return undefined;
   const map = params as Record<string, unknown>;
@@ -56,10 +58,14 @@ export function localFileOf(
   let written = map[spec.param];
   if (spec.param === 'cmd' && typeof written === 'string') written = written.trim().split(/\s+/)[0];
   if (typeof written !== 'string' || !written.trim()) return undefined;
-  const path = written.trim();
-  if (/\{[{%]|^([/~\\]|[A-Za-z]:)/.test(path)) return undefined;
+  const path = written.trim().replace(/^\.\//, '');
+  if (/^([/~\\]|[A-Za-z]:)/.test(path)) return undefined;
   if (spec === NETWORK_FILE && /^[\w+.-]+:/.test(path)) return undefined;
-  return { param: spec.param, path: path.replace(/^\.\//, '') };
+  const file = { param: spec.param, path };
+  const template = path.search(/\{[{%]/);
+  if (template < 0) return file;
+  const end = path.lastIndexOf('/', template);
+  return end > 0 ? { ...file, folder: path.slice(0, end) } : undefined;
 }
 
 /** The params with a relative repository file written from `{{ afd_repo_root }}`. */

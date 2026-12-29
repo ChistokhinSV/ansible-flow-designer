@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { optionA } from '../../../src/core/engine/optionA';
 import { parseFlow } from '../../../src/core/flow/document';
 import { localFileOf, rootedParams } from '../../../src/core/flow/localFiles';
+import { stepTemplates } from '../../../src/core/inventory/fileReads';
 import { repoFileFindings } from '../../../src/node/repoFiles';
 
 describe('files a step reads from the repository', () => {
@@ -67,6 +68,51 @@ describe('files a step reads from the repository', () => {
     for (const params of asWritten) expect(rootedParams(module, params)).toBe(params);
   });
 
+  // Ansible 2.19 and 2.21 look for these beside the play too, and do not find them.
+  it.each([
+    ['template', 'src'],
+    ['copy', 'src'],
+    ['unarchive', 'src'],
+    ['include_vars', 'file'],
+    ['script', 'cmd'],
+    ['cisco.ios.ios_config', 'src'],
+    ['ansible.netcommon.net_put', 'src'],
+  ])('%s: a template after a folder is from the root, one in front is not', (module, param) => {
+    const at = (path: string) =>
+      (rootedParams(module, { [param]: path }) as Record<string, unknown>)[param];
+    const root = '{{ afd_repo_root }}/';
+    for (const path of [
+      'configs/{{ inventory_hostname }}.cfg',
+      'configs/{{ site }}/{{ inventory_hostname }}.cfg',
+      'configs/core-{% if spare %}b{% else %}a{% endif %}.cfg',
+    ]) {
+      expect(at(path)).toBe(root + path);
+      expect(at(`./${path}`)).toBe(root + path);
+      expect(localFileOf(module, { [param]: path })?.folder).toBe('configs');
+    }
+    for (const path of [
+      '{{ folder }}/a.cfg',
+      '{{ inventory_hostname }}.cfg',
+      '{{ afd_repo_root }}/configs/{{ inventory_hostname }}.cfg',
+      'core-{{ inventory_hostname }}.cfg',
+      '/srv/{{ inventory_hostname }}.cfg',
+    ])
+      expect(at(path)).toBe(path);
+  });
+
+  it('a script keeps its arguments, net_put the name on the device, with a template too', () => {
+    expect(rootedParams('script', { cmd: 'scripts/{{ os }}.sh --to {{ x }}' })).toEqual({
+      cmd: '{{ afd_repo_root }}/scripts/{{ os }}.sh --to {{ x }}',
+    });
+    expect(rootedParams('net_put', { src: 'images/{{ image }}' })).toEqual({
+      src: '{{ afd_repo_root }}/images/{{ image }}',
+      dest: 'images/{{ image }}',
+    });
+    // Not a file whose text can be read: which one it is, the run says.
+    const impl = { kind: 'module', ref: 'template', params: { src: 'templates/{{ x }}.j2' } };
+    expect(stepTemplates({ impl } as never)).toEqual([]);
+  });
+
   it('net_put keeps the name the file gets on the device; net_get names a file there', () => {
     const src = '{{ afd_repo_root }}/images/a.bin';
     expect(rootedParams('ansible.netcommon.net_put', { src: 'images/a.bin' })).toEqual({
@@ -102,14 +148,23 @@ edges:
 - {id: 01M6GPM95RHBYFR7H44Z8GD2HD, from: {node: 01M6GPM95RHBYFR7H44Z8GD2HB, port: ok_hosts}, to: {node: 01M6GPM979RJPCDJ0XFF22GBSV, port: in}}
 - {id: 01M6GPM97W4B2AMEW6HFHXRBCG, from: {node: 01M6GPM979RJPCDJ0XFF22GBSV, port: ok_hosts}, to: {node: 01M6GPM95RHBYFR7H44Z8GD2HC, port: in}}
 `;
-    for (const module of ['ansible.builtin.template', 'cisco.ios.ios_config']) {
-      const doc = parseFlow(text.replace('ansible.builtin.template', module)).doc;
+    for (const [module, file] of [
+      ['ansible.builtin.template', 'motd'],
+      ['cisco.ios.ios_config', 'motd'],
+      ['ansible.builtin.template', '{{ inventory_hostname }}'],
+      ['cisco.ios.ios_config', '{{ inventory_hostname }}'],
+    ] as const) {
+      const doc = parseFlow(
+        text
+          .replace('ansible.builtin.template', module)
+          .replace('templates/motd.j2', `"templates/${file}.j2"`),
+      ).doc;
       if (!doc) throw new Error('does not parse');
       const out = optionA
         .generate(doc, { source: 'motd.flow.yaml' })
         .files.map((f) => f.text)
         .join('\n');
-      expect(out).toContain('src: "{{ afd_repo_root }}/templates/motd.j2"');
+      expect(out).toContain(`src: "{{ afd_repo_root }}/templates/${file}.j2"`);
       expect(out).toContain(
         'afd_repo_root: "{{ (playbook_dir ~ \'/../../..\') | ansible.builtin.realpath }}"',
       );
@@ -175,6 +230,21 @@ edges: []
     ]);
     expect(found('motd.j2')).toEqual([
       ['binding-file-missing', 'Write the path from the repository root: templates/motd.j2.'],
+    ]);
+    // With a template in it only its folder is known.
+    mkdirSync(join(root, 'templates', 'edge'), { recursive: true });
+    expect(found('templates/{{ inventory_hostname }}.j2')).toEqual([]);
+    expect(found('{{ afd_repo_root }}/templates/{{ inventory_hostname }}.j2')).toEqual([]);
+    expect(found('{{ folder }}/x.j2')).toEqual([]);
+    expect(found('configs/{{ inventory_hostname }}.cfg')).toEqual([
+      ['binding-file-missing', undefined],
+    ]);
+    expect(found('{{ afd_repo_root }}/configs/{{ inventory_hostname }}.cfg')).toHaveLength(1);
+    expect(found('edge/{{ inventory_hostname }}.j2')).toEqual([
+      [
+        'binding-file-missing',
+        'Write the path from the repository root: templates/edge/{{ inventory_hostname }}.j2.',
+      ],
     ]);
   });
 

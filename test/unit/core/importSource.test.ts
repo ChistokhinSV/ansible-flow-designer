@@ -197,6 +197,37 @@ describe('includes and imports', () => {
     ]);
   });
 
+  it('a source with a template after its folder: the folder says where it is', async () => {
+    const p = await play(
+      {
+        'pb/play.yml': `
+- hosts: all
+  tasks:
+    - cisco.ios.ios_config: { src: "configs/{{ inventory_hostname }}.cfg" }
+    - template: { src: "edge/{{ inventory_hostname }}.j2", dest: /x }
+    - copy: { src: "two/{{ inventory_hostname }}", dest: /x }
+    - copy: { src: "none/{{ inventory_hostname }}", dest: /x }
+    - copy: { src: "{{ any }}/x", dest: /x }
+`,
+        'pb/configs/fw-01.cfg': 'x\n',
+        'pb/templates/edge/fw-01.j2': 'x\n',
+        'pb/files/two/fw-01': 'x\n',
+        'pb/two/fw-02': 'x\n',
+      },
+      'pb/play.yml',
+    );
+    const run = 'when only the run knows';
+    expect(
+      (p.tasks as TaskForm[]).map((t) => t.files.map((f) => f.path ?? (f.templated && run))),
+    ).toEqual([
+      ['pb/configs/{{ inventory_hostname }}.cfg'],
+      ['pb/templates/edge/{{ inventory_hostname }}.j2'],
+      [run],
+      [run],
+      [],
+    ]);
+  });
+
   it('AFD-149: import_tasks puts its when and tags on each task; include_tasks only its vars and apply', async () => {
     const p = await play(
       {

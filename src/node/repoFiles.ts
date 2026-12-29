@@ -11,18 +11,17 @@ import type { FlowDocument } from '../core/flow/types';
 import type { Finding } from '../core/flow/validate';
 import { shortName } from '../core/import/builtins';
 
-const ROOTED = new RegExp(`^\\{\\{\\s*${REPO_ROOT_VAR}\\s*\\}\\}/(?<path>[^{}%]+)$`);
+const ROOTED = new RegExp(`^\\{\\{\\s*${REPO_ROOT_VAR}\\s*\\}\\}/(?<path>[^{}%].*)$`, 's');
 
 /** The repository path a step's file param names, relative or from afd_repo_root; else none. */
-function repoPathOf(module: string, params: unknown): { param: string; path: string } | undefined {
+function repoPathOf(module: string, params: unknown): ReturnType<typeof localFileOf> {
   const plain = localFileOf(module, params);
   if (plain) return plain;
   const spec = LOCAL_FILES[shortName(module).replace(/^ansible\.windows\./, '')];
   if (!spec || !params || typeof params !== 'object') return undefined;
-  let value = (params as Record<string, unknown>)[spec.param];
-  if (spec.param === 'cmd' && typeof value === 'string') value = value.trim().split(/\s+/)[0];
+  const value = (params as Record<string, unknown>)[spec.param];
   const path = typeof value === 'string' ? ROOTED.exec(value.trim())?.groups?.path : undefined;
-  return path ? { param: spec.param, path } : undefined;
+  return path ? localFileOf(module, { ...params, [spec.param]: path }) : undefined;
 }
 
 /** Warnings for steps whose repository file is missing; none without a repository root. */
@@ -45,11 +44,14 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
             ? { param: '', path: impl.ref.trim().replace(/^(\.\/)+/, '') }
             : undefined;
     if (!file) continue;
-    const full = normalize(join(root, file.path));
+    // Of a path with a template in it only the folder before the template is known.
+    const folder = 'folder' in file ? file.folder : undefined;
+    const known = folder ?? file.path;
+    const full = normalize(join(root, known));
     // A path that climbs out of the repository is not checked here.
     if (relative(root, full).startsWith('..')) continue;
     if (existsSync(full)) continue;
-    const inTemplates = `templates/${file.path}`;
+    const inTemplates = `templates/${known}`;
     const beside =
       impl.kind === 'module' && file.param === 'src' && existsSync(join(root, inTemplates))
         ? inTemplates
@@ -57,7 +59,7 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
     out.push({
       code: 'binding-file-missing',
       severity: 'warning',
-      message: `"${node.title}" reads ${file.path}, which is not in the repository: a relative path is from the repository root when the flow runs`,
+      message: `"${node.title}" reads ${file.path}, ${folder ? `but the folder ${folder}` : 'which'} is not in the repository: a relative path is from the repository root when the flow runs`,
       path: file.param ? [...path, 'impl', 'params', file.param] : [...path, 'impl', 'ref'],
       node: node.id,
       // AFD-418: a script's own example path, not the code's template one.
@@ -65,7 +67,9 @@ export function repoFileFindings(doc: FlowDocument, root?: string): Finding[] {
         ? { fix: 'Write the path from the repository root (scripts/check.py), or add it there.' }
         : {}),
       // Ansible found it there when the run started at the root; a step names the whole path.
-      ...(beside ? { fix: `Write the path from the repository root: ${beside}.` } : {}),
+      ...(beside
+        ? { fix: `Write the path from the repository root: templates/${file.path}.` }
+        : {}),
     });
   }
   return out;

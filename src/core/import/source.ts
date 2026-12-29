@@ -1305,12 +1305,23 @@ class Reader {
     let written = params[spec.param];
     if (short === 'script' && typeof written === 'string')
       written = /^\s*(?:(["'])(.*?)\1|(\S+))/s.exec(written)?.slice(2).find(Boolean);
-    if (typeof written !== 'string' || !written || isTemplated(written) || written.startsWith('/'))
-      return [];
+    if (typeof written !== 'string' || !written || written.startsWith('/')) return [];
+    // `configs/{{ inventory_hostname }}.cfg`: the folder says where, unless there are two of them.
+    const template = templateAt(written);
+    const end = template < 0 ? written.length : written.lastIndexOf('/', template);
+    if (end < 1 || FROM_FOLDER.test(written)) return [];
     // AFD-293: a role's task file finds templates/ and files/ in the role's folder first.
     const inRole = /(^|\/)(tasks|handlers)$/.test(dir) ? [dirname(dir)] : [];
     const bases = [...new Set([...inRole, dir, playDir])];
     const candidates = bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
+    if (template >= 0) {
+      const found: string[] = [];
+      for (const path of new Set(candidates))
+        if (await this.folder(path.slice(0, path.lastIndexOf('/', templateAt(path)))))
+          found.push(path);
+      const where = found.length === 1 ? { path: found[0] } : { templated: true };
+      return [{ param: spec.param, written, ...where }];
+    }
     for (const path of candidates)
       if (await this.beside(path)) return [{ param: spec.param, written, path }];
     return [{ param: spec.param, written }];
