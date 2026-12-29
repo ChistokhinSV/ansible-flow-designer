@@ -947,7 +947,11 @@ class PlaybookImporter {
   /** What a step names by a path that was not found. */
   private fileNotes(key: string, files: LocalFile[], from: string): void {
     for (const f of files)
-      if (f.templated)
+      if (f.also)
+        this.notes.push(
+          `${key}: ${f.written} (${f.param}) can be in two folders, and Ansible takes the first that has the file: ${f.path}, then ${f.also}. The flow reads only the first: a host whose file is in the other one fails.`,
+        );
+      else if (f.templated)
         this.notes.push(
           `${key}: ${f.written} (${f.param}) is found only when the flow runs. If it is a relative path, the flow looks for it in another folder: write it from the repository root ({{ afd_repo_root }}/...).`,
         );

@@ -71,6 +71,8 @@ export interface LocalFile {
   written: string;
   /** Repository path, when found. */
   path?: string;
+  /** Another folder the file may be in: Ansible takes it from there when `path` has none. */
+  also?: string;
   /** Only a run knows where it is: the path begins with a template. */
   templated?: boolean;
 }
@@ -1306,21 +1308,35 @@ class Reader {
     if (short === 'script' && typeof written === 'string')
       written = /^\s*(?:(["'])(.*?)\1|(\S+))/s.exec(written)?.slice(2).find(Boolean);
     if (typeof written !== 'string' || !written || written.startsWith('/')) return [];
-    // `configs/{{ inventory_hostname }}.cfg`: the folder says where, unless there are two of them.
+    // `configs/{{ inventory_hostname }}.cfg`: the folder says where.
     const template = templateAt(written);
     const end = template < 0 ? written.length : written.lastIndexOf('/', template);
     if (end < 1 || FROM_FOLDER.test(written)) return [];
     // AFD-293: a role's task file finds templates/ and files/ in the role's folder first.
     const inRole = /(^|\/)(tasks|handlers)$/.test(dir) ? [dirname(dir)] : [];
     const bases = [...new Set([...inRole, dir, playDir])];
-    const candidates = bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
+    // A network module looks in the role or beside the play, not beside a file of tasks, and in
+    // templates/ of the folder the run starts in: the repository root.
+    const role = inRole[0] !== playDir ? inRole[0] : undefined;
+    const network = [
+      ...(role === undefined ? [] : [join(role, 'templates', written), join(dir, written)]),
+      ...(role === undefined ? [join(playDir, 'templates', written)] : []),
+      join('templates', written),
+      ...(role === undefined ? [] : [join(role, written), join(playDir, 'templates', written)]),
+      join(playDir, written),
+    ];
+    const candidates =
+      spec === NETWORK_FILE
+        ? network
+        : bases.flatMap((b) => [join(b, spec.sub, written), join(b, written)]);
     if (template >= 0) {
       const found: string[] = [];
       for (const path of new Set(candidates))
         if (await this.folder(path.slice(0, path.lastIndexOf('/', templateAt(path)))))
           found.push(path);
-      const where = found.length === 1 ? { path: found[0] } : { templated: true };
-      return [{ param: spec.param, written, ...where }];
+      // Of two folders the first: a host without a file there fails, and never gets the other one.
+      const where = found[0] ? { path: found[0] } : { templated: true };
+      return [{ param: spec.param, written, ...where, ...(found[1] ? { also: found[1] } : {}) }];
     }
     for (const path of candidates)
       if (await this.beside(path)) return [{ param: spec.param, written, path }];

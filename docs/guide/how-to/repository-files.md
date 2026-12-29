@@ -23,6 +23,8 @@ container, in WSL, over SSH, and on Ansible Flow Server (from its version with d
   being in `generated/`. The same for a path with `{{ }}` after a folder, as
   `configs/{{ inventory_hostname }}.cfg`: a missing folder is a warning. An absolute path, one that
   begins with `{{ }}`, and `remote_src: true` are left as they are.
+  For a network module, Problems also says when the same path is in `templates/` with other content:
+  code generated before sent that file.
 - **Import keeps your files where they are.** Playbooks imported into a flow have their template,
   copy and vars sources written from the root (`{{ afd_repo_root }}/…`), found as Ansible found
   them from the source playbook.
