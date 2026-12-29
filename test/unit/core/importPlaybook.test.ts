@@ -15,6 +15,8 @@ import { importPlaybook } from '../../../src/core/import/playbook';
 import type { SourceIO } from '../../../src/core/import/read';
 import type { ImportResult } from '../../../src/core/import/result';
 import { readPlaybook } from '../../../src/core/import/source';
+import { hostOutcomes } from '../../../src/core/run/outcome';
+import { simulateRun } from '../../../src/core/scenario/simulate';
 import { fsSource, NETOPS } from './helpers';
 
 const schema = createSchemaValidator();
@@ -130,6 +132,7 @@ describe('the netops repository (site.yml)', () => {
     expect(node(doc, 'report').settings).toEqual({
       inventory_target: 'local',
       target_optional: true,
+      target_mode: 'play',
     });
     expect(node(doc, 'gather-facts').impl?.ref).toBe('ansible.builtin.gather_facts');
     // Block with rescue and always: subflow, rescue from failed_hosts, one always chain for both
@@ -299,10 +302,55 @@ describe('mappings', () => {
     expect(node(check(r).doc, 'database').settings).toEqual({
       inventory_target: 'db',
       target_optional: true,
+      target_mode: 'play',
     });
     expect(node(r.doc, 'web-again').settings).toBeUndefined();
     expect(r.notes.join()).toContain('devices picks the hosts of the first play only');
     expect(r.notes.join()).toContain('Database (db)');
+  });
+
+  it('each host of a later play on hosts of its own goes its own way (R4T5-2)', async () => {
+    const task = (name: string) => `    - name: ${name}\n      command: work\n`;
+    const play = (name: string, hosts: string, tasks: string) =>
+      `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n${tasks}`;
+    const text =
+      play('All', 'all', task('first')) +
+      play(
+        'Web',
+        'web',
+        `${task('look')}      register: seen
+    - meta: end_host
+      when: seen.stdout == 'new'
+${task('upgrade')}${task('verify')}${task('close')}`,
+      ) +
+      play('Again', 'all', task('last'));
+    const r = await load(memory({ 'p.yml': text }), 'p.yml');
+    const doc = check(r).doc;
+    const run = (force: Record<string, Record<string, string[]>>) => {
+      const { summary } = simulateRun(doc, {
+        inputs: { devices: ['h1', 'h2', 'h3'] },
+        groups: { web: ['h1', 'h2'] },
+        force: force as never,
+      });
+      const at = (key: string) =>
+        [...new Set(Object.values(summary?.nodes[node(doc, key).id] ?? {}).flat())].sort();
+      return { upgrade: at('upgrade'), verify: at('verify'), last: at('again'), summary };
+    };
+    // The host that needs nothing is spared, and is in the last play as in the playbook.
+    const gate = [...buildModel(doc).nodes.values()].find((n) => n.node.type === 'decision')?.node
+      .key as string;
+    expect(run({ [`web/${gate}`]: { true: ['h1'], false: ['h2'] } })).toMatchObject({
+      upgrade: ['h2'],
+      last: ['h1', 'h2', 'h3'],
+    });
+    // One that fails stops alone, and the run says that it failed.
+    const failed = run({
+      [`web/${gate}`]: { false: ['h1', 'h2'] },
+      'web/upgrade': { failed: ['h1'] },
+    });
+    expect(failed).toMatchObject({ verify: ['h2'], last: ['h2', 'h3'] });
+    const outcomes = hostOutcomes(doc, failed.summary as never);
+    expect(outcomes.filter((h) => h.outcome === 'failed').map((h) => h.name)).toEqual(['h1']);
   });
 
   it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {

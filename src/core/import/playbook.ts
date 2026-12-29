@@ -169,6 +169,8 @@ class PlaybookImporter {
   /** AFD-490: play vars that stay with the steps of their play instead of becoming flow inputs. */
   private readonly scoped = new Set<string>();
   private playVars: Record<string, unknown> = {};
+  /** The current play runs on hosts of its own. */
+  private onOwnHosts = false;
   private readonly steps = new Map<Ulid, StepInfo>();
   /** The steps in a block that has a rescue: a failure there is handled, for Ansible none at all. */
   private readonly rescued = new Set<Ulid>();
@@ -538,7 +540,7 @@ class PlaybookImporter {
       if (entry.kind === 'import_playbook') this.imported(entry, level);
       else if (several || book.plays.length > 1) {
         this.subflow(level, entry.name || `Play ${book.plays.indexOf(entry) + 1}`, (inner) =>
-          this.play(entry, inner),
+          this.play(entry, inner, !this.opts.pasted && entry.hosts !== this.hosts),
         );
         if (!this.opts.pasted) this.playTarget(entry, level);
         else if (entry.hosts !== 'all')
@@ -559,7 +561,12 @@ class PlaybookImporter {
   private playTarget(play: PlayForm, level: Level): void {
     const node = level.nodes[level.nodes.length - 1];
     if (!node || play.hosts === this.hosts) return;
-    node.settings = { ...node.settings, inventory_target: play.hosts, target_optional: true };
+    node.settings = {
+      ...node.settings,
+      inventory_target: play.hosts,
+      target_optional: true,
+      target_mode: 'play',
+    };
     if (play.hosts !== 'localhost') this.ownHosts.push(`${node.title} (${play.hosts})`);
   }
 
@@ -580,12 +587,16 @@ class PlaybookImporter {
     const plays = book.plays;
     if (plays.length === 1 && plays[0]?.kind === 'play') {
       const play = plays[0];
-      this.subflow(level, play.name || title, (inner) => this.play(play, inner));
+      this.subflow(level, play.name || title, (inner) =>
+        this.play(play, inner, play.hosts !== this.hosts),
+      );
       this.playTarget(play, level);
     } else this.subflow(level, title, (inner) => this.book(book, inner, true));
   }
 
-  private play(play: PlayForm, level: Level): void {
+  /** `own`: its hosts are its own (`playTarget`). */
+  private play(play: PlayForm, level: Level, own = false): void {
+    this.onOwnHosts = own;
     const outer = this.playDir;
     this.playDir = dirname(play.origin.path);
     // The vars of a static role are the play's too, and win over its own (AFD-490).
@@ -1335,10 +1346,28 @@ class PlaybookImporter {
     const when = m.keywords.when;
     const label = m.name ? cleanTitle(m.name) : `meta ${m.action}`;
     let gate: FlowNode | undefined;
+    let whens: unknown[] = Array.isArray(when) ? when : [when];
+    // R4T5-2: Ansible asks one host and ends the play for all of them. Where each host goes its own
+    // way that answer has to be the same for all.
+    const together = this.onOwnHosts && m.action !== 'end_host';
+    if (when !== undefined && together) {
+      const flag = this.own(`afd_ends_${groupPart(keyBase(label, 'play'))}`);
+      const parts = whens.map((w) => (typeof w === 'string' ? w.trim() : JSON.stringify(w)));
+      const ask = this.module(level, {
+        title: `Ask one host: ${label}`,
+        intent: `meta ${m.action} asks the first host of the play and ends it for all of them`,
+        ref: 'ansible.builtin.set_fact',
+        params: { [flag]: `{{ ${parts.map((p) => `(${p})`).join(' and ')} }}` },
+      });
+      if (ask.impl) ask.impl.keywords = { run_once: true };
+      whens = [`${flag} | default(false) | bool`];
+    }
     if (when !== undefined)
-      gate = this.includeGate(level, label, '', Array.isArray(when) ? when : [when], {
+      gate = this.includeGate(level, label, '', whens, {
         title: `End here? (${m.action})`,
-        note: `meta ${m.action} with when: a decision; true ends those hosts, false goes on.`,
+        note: together
+          ? `meta ${m.action} with when: the first host of the play answers for all of them, as in the playbook, and a decision ends the play or goes on.`
+          : `meta ${m.action} with when: a decision; true ends those hosts, false goes on.`,
       });
     const end: FlowNode = {
       id: this.opts.newId(),
@@ -1350,9 +1379,14 @@ class PlaybookImporter {
     };
     this.place(level, end);
     if (gate) level.cursor = [{ node: gate.id, port: 'false' }];
-    this.notes.push(
-      `${end.key}: meta ${m.action} became an end node${gate ? ' after a decision on its when' : ''}. In the flow it ends these hosts' run${level.top ? '' : " (they do not return to the subflow's parent)"}${m.action === 'end_play' ? '; the source ends the play for every host at once, the flow decides per host' : ''}.`,
-    );
+    if (this.onOwnHosts)
+      this.notes.push(
+        `${end.key}: meta ${m.action} became an end node${gate ? ' after a decision on its when' : ''}. It ends this play for ${m.action === 'end_host' ? 'the host' : 'its hosts'}; the plays after it still have them, as in the playbook.`,
+      );
+    else
+      this.notes.push(
+        `${end.key}: meta ${m.action} became an end node${gate ? ' after a decision on its when' : ''}. In the flow it ends these hosts' run${level.top ? '' : " (they do not return to the subflow's parent)"}${m.action === 'end_play' ? '; the source ends the play for every host at once, the flow decides per host' : ''}.`,
+      );
     if (!gate)
       this.notes.push(
         `${end.key}: the steps after an unconditional meta ${m.action} never run; they stay in the flow without a wire into them.`,

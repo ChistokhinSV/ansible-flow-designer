@@ -39,6 +39,7 @@ import {
   unknownNotifyNames,
 } from './notify';
 import { openFailPorts } from './openPorts';
+import { sharedTarget } from './ownWay';
 import { isRollback, undone } from './patterns';
 import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
@@ -402,8 +403,7 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
     if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
       continue;
     if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
-    if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
-      continue;
+    if (sharedTarget(node, enclosing(model, level))) continue;
     const back = comesBack(model, node.id);
     if (!back) continue;
     add({

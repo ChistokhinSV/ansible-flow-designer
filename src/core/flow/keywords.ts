@@ -92,6 +92,7 @@ export const SETTINGS: readonly string[] = [
   'execution_environment',
   'inventory_target',
   'target_optional',
+  'target_mode',
   'tags',
 ];
 

@@ -90,6 +90,7 @@ How the node runs (play keywords).
 - `execution_environment` (string): AWX execution environment name.
 - `inventory_target` (string): Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards).
 - `target_optional` (boolean): With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it.
+- `target_mode` (play | job): Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it.
 - `tags` (list of string): Extra Ansible tags for the generated play.
 
 ### subflow

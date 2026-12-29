@@ -29,7 +29,7 @@
 // The summarizer (events.ts) records this per host as the run goes (`RunSummary.work`). A summary
 // without it (an older run, or one put together by hand) is read from the ports the hosts left by
 // and the flow, and what that cannot prove is not claimed.
-import { effectiveTargets } from '../engine/targets';
+import { workTargets } from '../engine/targets';
 import { type FlowModel, modelOf } from '../flow/model';
 import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, ImplBinding, Ulid } from '../flow/types';
@@ -360,7 +360,7 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
   const ids = (steps: { id: Ulid }[]) => new Set(steps.map((s) => s.id));
   const unknown = ids(impact.unknown);
   const forReal = ids(impact.runsInCheck);
-  const targets = effectiveTargets(model);
+  const targets = workTargets(model);
   const told = !!summary.work?.told;
   const recorded = new Map<Ulid, Map<string, WorkGroup>>();
   for (const [id, groups] of Object.entries(summary.work?.steps ?? {})) {

@@ -321,7 +321,8 @@ export function hostOutcomes(
   for (const [node, failed] of targets)
     for (const host of failed) {
       const problem = s.problems?.[node]?.[host];
-      if (!endsOf.has(host)) wrong(host, problem && { node, problem }, { node });
+      // Inside a subflow whose target's hosts go their own way, the step there has the problem.
+      if (!endsOf.has(host)) wrong(host, problem ? { node, problem } : first(host), { node });
     }
   /** The step whose target failed, for a host that left it by a fail port with nothing done to it. */
   const byTarget = (host: string) => {
@@ -331,7 +332,9 @@ export function hostOutcomes(
       return none && { node: none[0], msg: none[1] };
     }
     const [node, failed] = at;
-    const why = failed.map((h) => s.problems?.[node]?.[h]?.msg).find(Boolean);
+    const why = failed
+      .map((h) => (s.problems?.[node]?.[h] ?? first(h)?.problem)?.msg)
+      .find(Boolean);
     return { node, msg: `It failed on ${failed.join(', ')}${why ? `: ${why}` : ''}` };
   };
   for (const host of Object.keys(s.outcome)) {

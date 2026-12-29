@@ -226,6 +226,32 @@ describe('a target that may be empty is passed over (R3T5-2)', () => {
   });
 });
 
+describe('a subflow whose target’s hosts go their own way (R4T5-2)', () => {
+  const doc = base();
+  Object.assign(find(doc, 'maint').settings ?? {}, { target_mode: 'play' });
+  const { of, out } = plays(doc);
+
+  it('its steps run on the target hosts themselves, and the hosts that arrived wait', () => {
+    const [work, ...more] = of(find(doc, 'quiesce'));
+    expect(more).toEqual([]);
+    expect(work?.hosts).toBe('flow_maint_target_in_run');
+    const last = of(find(doc, 'maint')).at(-1);
+    expect(last?.hosts).toBe('flow_maint_arriving:flow_maint_target_in_run');
+  });
+
+  it('the launch still names its hosts, and a drawn target is as it was', () => {
+    expect(targetUses(buildModel(doc)).map((u) => u.target)).toContain('lb');
+    const before = plays(base());
+    const drain = (p: typeof before, d: FlowDocument) => p.of(find(d, 'drain'));
+    expect(drain({ of, out } as typeof before, doc)).toEqual(drain(before, base()));
+  });
+
+  it('a target host that fails is failed in the outcome, also when it never arrived', () => {
+    const text = out.files.map((f) => f.text).join('\n');
+    expect(text).toMatch(/groups\['flow_maint_target_failed'\]|flow_maint_target_failed/);
+  });
+});
+
 describe('target helpers', () => {
   it('targetUses lists each target with its nodes, inherited ones included', () => {
     expect(targetUses(buildModel(base()))).toEqual([

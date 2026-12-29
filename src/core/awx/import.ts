@@ -103,6 +103,7 @@ class Importer {
 
   run(src: WorkflowSource): ImportResult {
     const { level } = this.level(src, true);
+    if (this.opts.kind === 'awx_job_template' && src.limit) this.limitPlays(level.nodes, src.limit);
     const inputs = this.inputs(src);
     // Variables of expanded playbooks join the flow inputs; AWX extra vars and surveys win.
     for (const [k, f] of Object.entries(this.playbookInputs)) if (!(k in inputs)) inputs[k] = f;
@@ -139,6 +140,27 @@ class Importer {
       notes: this.notes,
       counts: { steps: this.steps, implemented: this.implemented, drafts: this.drafts },
     };
+  }
+
+  /** R4T5-2: a template's limit holds for every play, also for those on hosts of their own. */
+  private limitPlays(nodes: FlowNode[], limit: string): void {
+    const own = [...walkNodes(nodes)].filter((n) => n.settings?.target_mode);
+    if (!own.length) return;
+    const names = own.map((n) => `${n.title} (${n.settings?.inventory_target})`).join(', ');
+    if (!/^[\w.-]+$/.test(limit)) {
+      this.notes.push(
+        `The limit of the template (${limit}) picks the hosts the flow starts on, and is not on the plays on hosts of their own: ${names}. AWX limits those too: narrow their Inventory target, or give the run the limit.`,
+      );
+      return;
+    }
+    for (const { settings } of own) {
+      const hosts = settings?.inventory_target ?? '';
+      if (settings)
+        settings.inventory_target = `${hosts}${hosts.includes(',') ? ',' : ':'}&${limit}`;
+    }
+    this.notes.push(
+      `The limit of the template (${limit}) also holds for the plays on hosts of their own, as in AWX: ${names}. Another choice of hosts for the run does not change that: change their Inventory target.`,
+    );
   }
 
   /** Copy without encrypted or secret-looking entries (their names go to the notes). */
@@ -499,6 +521,8 @@ class Importer {
     this.implemented += sub.counts.implemented;
     this.drafts += sub.counts.drafts;
     const { timeout: _t, become: _b, ...settings } = this.settings(n) ?? {};
+    // R4T5-2: the hosts of a limit go through its steps each their own way, as in the job.
+    if (settings.inventory_target) settings.target_mode = 'job';
     return {
       id: at.id,
       key: at.key,

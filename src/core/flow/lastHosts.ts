@@ -4,6 +4,7 @@
 // where Ansible allows it; the validator names the steps where it does not. Both ask here.
 import { enclosing } from './dataRefs';
 import type { FlowModel } from './model';
+import { sharedTarget } from './ownWay';
 import type { FlowNode, ImplBinding, Ulid } from './types';
 
 /** A binding that runs a task file at run time (its tasks are not known to the flow). */
@@ -74,6 +75,9 @@ export function endsTheRun(model: FlowModel, node: FlowNode): 'playbook' | 'batc
     (node.settings?.serial !== undefined || around.some((n) => n.settings?.rolling !== undefined));
   if (!playbook && !batches) return undefined;
   // On an inventory_target the arriving hosts themselves wait for the step's result.
-  const target = [node, ...around].some((n) => !!n.settings?.inventory_target?.trim());
-  return target || othersWait(model, node.id) ? (playbook ? 'playbook' : 'batches') : undefined;
+  return sharedTarget(node, around) || othersWait(model, node.id)
+    ? playbook
+      ? 'playbook'
+      : 'batches'
+    : undefined;
 }

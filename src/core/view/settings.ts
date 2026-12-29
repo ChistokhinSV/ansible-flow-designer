@@ -118,14 +118,14 @@ export const EXECUTION_SETTINGS: readonly SettingField[] = [
     group: 'Targeting',
     label: 'Inventory target',
     kind: 'text',
-    help: 'Run the work on these hosts (an inventory pattern) instead of the arriving ones; steps inside a subflow inherit it',
+    help: 'Run the work on these hosts (an inventory pattern) instead of the arriving ones; steps inside inherit it',
   },
   {
     key: 'target_optional',
     group: 'Targeting',
     label: 'Target may be empty',
     kind: 'bool',
-    help: 'When none of the inventory target is in the run, go on without the work instead of failing',
+    help: 'When none of these hosts is in the run, go on without the work instead of failing',
     types: ['task', 'subflow'],
   },
 ];

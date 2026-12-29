@@ -51,6 +51,24 @@ const plays = (hosts: string, first = '') =>
 const both = ['one', 'oneb', 'three', 'threeb'];
 const other = ['two', 'twob'];
 
+const play = (name: string, on: string, tasks: string[], keywords: string[] = []) =>
+  `- name: ${name}\n  hosts: "${on}"\n  gather_facts: false\n${lines(2, keywords)}  tasks:\n${lines(4, tasks)}`;
+/** The host says its own name: a value of another host shows. */
+const look =
+  '- {name: Look, ansible.builtin.shell: "echo v-{{ inventory_hostname }}", register: seen}';
+const tell =
+  '- {name: Tell, ansible.builtin.shell: "echo {{ seen.stdout }} >> {{ out }}/{{ inventory_hostname }}"}';
+const notOn = (host: string, more = '') =>
+  `- {name: Check, ansible.builtin.shell: "test {{ inventory_hostname }} != ${host}"${more}}`;
+const onlyH1 = "seen.stdout == 'v-h1'";
+
+/** R4T5-2: a play on the web hosts between two on all, whose hosts part ways in it. */
+const between = (tasks: string[], keywords: string[] = [], on = 'web') =>
+  play('First', 'all', [does('a')]) +
+  play('Web', on, tasks, keywords) +
+  play('Last', 'all', [does('z')]);
+const rest = { h3: ['a', 'z'], h4: ['a', 'z'] };
+
 export const PLAYBOOK_CASES: PlaybookCase[] = [
   {
     name: 'any_errors_fatal: one failed host rolls all of them back',
@@ -107,5 +125,93 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     devices: 'web',
     args: '--limit web,h3',
     logs: { h1: both, h2: both, h3: other },
+  },
+  {
+    name: 'own hosts: each has the value it registered, and its own when',
+    playbook: between([look, tell, does('up', `, when: "${onlyH1}"`)]),
+    logs: { h1: ['a', 'v-h1', 'up', 'z'], h2: ['a', 'v-h2', 'z'], ...rest },
+  },
+  {
+    name: 'own hosts: end_host ends the play for that host only',
+    playbook: between([
+      look,
+      `- {name: Leave, ansible.builtin.meta: end_host, when: "${onlyH1}"}`,
+      does('up'),
+    ]),
+    logs: { h1: ['a', 'z'], h2: ['a', 'up', 'z'], ...rest },
+  },
+  {
+    name: 'own hosts: end_play asks one host and ends it for all',
+    playbook: between([
+      look,
+      `- {name: Leave, ansible.builtin.meta: end_play, when: "${onlyH1}"}`,
+      does('up'),
+    ]),
+    logs: { h1: ['a', 'z'], h2: ['a', 'z'], ...rest },
+  },
+  {
+    name: 'own hosts: only the failed host rolls back',
+    playbook: between([
+      `- name: Change\n      block:\n${lines(8, [does('up'), notOn('h1'), does('ok')]).trimEnd()}\n      rescue:\n${lines(8, [does('back')]).trimEnd()}\n      always:\n${lines(8, [does('unlock')]).trimEnd()}`,
+      does('b'),
+    ]),
+    logs: {
+      h1: ['a', 'up', 'back', 'unlock', 'b', 'z'],
+      h2: ['a', 'up', 'ok', 'unlock', 'b', 'z'],
+      ...rest,
+    },
+  },
+  {
+    name: 'own hosts: one fails, the others go on and the later play is without it',
+    playbook: between([notOn('h1'), does('b')]),
+    logs: { h1: ['a'], h2: ['a', 'b', 'z'], ...rest },
+    said: { h1: 'failed at Check', h2: 'went well', h3: 'went well', h4: 'went well' },
+  },
+  {
+    name: 'own hosts: all of them fail, and the playbook ends',
+    playbook: between([notOn('h1'), notOn('h2'), does('b')]),
+    logs: { h1: ['a'], h2: ['a'], h3: ['a'], h4: ['a'] },
+  },
+  {
+    name: 'own hosts: over max_fail_percentage the playbook ends',
+    playbook: between([notOn('h1'), does('b')], ['max_fail_percentage: 20']),
+    logs: { h1: ['a'], h2: ['a'], h3: ['a'], h4: ['a'] },
+  },
+  {
+    name: 'own hosts: an ignored failure is the failed host’s own',
+    playbook: between([
+      notOn('h1', ', register: r, ignore_errors: true'),
+      does('fix', ', when: r is failed'),
+      does('b'),
+    ]),
+    logs: { h1: ['a', 'fix', 'b', 'z'], h2: ['a', 'b', 'z'], ...rest },
+  },
+  {
+    name: 'own hosts: a handler runs on the host that changed',
+    playbook: `${play('First', 'all', [does('a')])}${play('Web', 'web', [
+      does('set', ', changed_when: "inventory_hostname == \'h2\'", notify: Restart'),
+    ])}  handlers:\n    ${does('Restart')}\n`,
+    logs: { h1: ['a', 'set'], h2: ['a', 'set', 'Restart'], h3: ['a'], h4: ['a'] },
+  },
+  {
+    name: 'own hosts: a host that failed in an earlier play is not worked on again',
+    playbook: play('First', 'all', [notOn('h1'), does('a')]) + play('Web', 'web', [does('b')]),
+    logs: { h2: ['a', 'b'], h3: ['a'], h4: ['a'] },
+  },
+  {
+    name: 'own hosts: none of them arrived, one fails',
+    playbook:
+      play('Here', 'localhost', [does('here')]) +
+      play('Web', 'web', [notOn('h1'), does('once', ', run_once: true'), does('b')]) +
+      play('Rest', 'all:!ungrouped', [does('z')]),
+    devices: 'localhost',
+    logs: { h2: ['once', 'b', 'z'], h3: ['z'], h4: ['z'], localhost: ['here'] },
+    said: {
+      h1: 'failed at Check',
+      h2: 'went well',
+      h3: 'went well',
+      h4: 'went well',
+      localhost: 'went well',
+    },
   },
 ];

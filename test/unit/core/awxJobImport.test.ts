@@ -24,6 +24,7 @@ import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { importPrompt } from '../../../src/core/import/prompt';
 import { type PlaybookForm, readPlaybook } from '../../../src/core/import/source';
+import { simulateRun } from '../../../src/core/scenario/simulate';
 import { fsSource, NETOPS } from './helpers';
 
 const schema = createSchemaValidator();
@@ -79,6 +80,64 @@ const node = (doc: FlowDocument, key: string): FlowNode => {
   for (const { node } of buildModel(doc).nodes.values()) if (node.key === key) return node;
   throw new Error(`no node ${key}`);
 };
+
+describe('the hosts of a job go their own way (R4T5-2)', () => {
+  const play = (name: string, hosts: string) =>
+    `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n    - name: ${name} work\n      command: work\n`;
+  const book = async () => {
+    const text = play('Change', 'all') + play('Report', 'db');
+    const read = await readPlaybook(
+      { read: async (p) => (p === PRECHECKS ? text : undefined), list: async () => [] },
+      PRECHECKS,
+    );
+    return new Map([[PRECHECKS, read.playbook as PlaybookForm]]);
+  };
+  const job = (limit: string) =>
+    jobTemplateFromExport(
+      {
+        job_templates: [
+          { ...EXPORT.job_templates?.[0], name: 'Job', survey_enabled: false, limit },
+        ],
+        projects: EXPORT.projects,
+      } as AwxExport,
+      'Job',
+    );
+  const load = async (src: ReturnType<typeof job>, kind: 'awx_workflow' | 'awx_job_template') =>
+    importWorkflow(src, {
+      key: 'job',
+      newId: createIdFactory(),
+      hasPlaybook: () => true,
+      playbooks: await book(),
+      kind,
+    });
+
+  it('a job with a limit: one failed host fails the job, the others finish it', async () => {
+    const src = job('web');
+    const [n] = src.nodes;
+    if (n?.job) n.job.limit = 'web';
+    const { doc } = await load({ ...src, limit: undefined }, 'awx_workflow');
+    expect(check(doc).ok).toBe(true);
+    const sub = doc.nodes.find((x) => x.type === 'subflow') as FlowNode;
+    expect(sub.settings).toMatchObject({ inventory_target: 'web', target_mode: 'job' });
+    const { summary, groups = {} } = simulateRun(doc, {
+      inputs: { devices: ['h1', 'h9'] },
+      groups: { web: ['h1', 'h2'], db: ['h2', 'h3'] },
+      force: { [`${sub.key}/change/change-work`]: { failed: ['h1'] } },
+    });
+    // h3 is in no play of the job: the limit is on all of them.
+    expect(groups[`flow_${sub.key}__report_target_in_run`]).toEqual(['h2']);
+    expect(summary?.nodes[sub.id]?.failed_hosts).toEqual(['h1', 'h9']);
+  });
+
+  it('the limit of a template is on its plays with hosts of their own', async () => {
+    const { doc, notes } = await load(job('web'), 'awx_job_template');
+    expect(node(doc, 'report').settings?.inventory_target).toBe('db:&web');
+    expect(notes.join()).toContain('also holds for the plays on hosts of their own');
+    const wide = await load(job('web:db'), 'awx_job_template');
+    expect(node(wide.doc, 'report').settings?.inventory_target).toBe('db');
+    expect(wide.notes.join()).toContain('AWX limits those too');
+  });
+});
 
 describe('AWX job templates', () => {
   it('lists both kinds in an export file and hides credentials in SCM URLs', () => {
