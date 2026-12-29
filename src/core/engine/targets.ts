@@ -1,7 +1,9 @@
 // Nodes whose work runs on an inventory_target instead of the arriving hosts (AFD-14): a task, or
 // a subflow without inner steps, with its own target or the nearest enclosing subflow's. Shared by
 // Option A and the real-run confirmation, which names every target a run touches.
+import { enclosing } from '../flow/dataRefs';
 import { type FlowModel, ROOT } from '../flow/model';
+import { sharedTarget } from '../flow/ownWay';
 import type { FlowNode, Ulid } from '../flow/types';
 
 export function effectiveTargets(model: FlowModel): Map<Ulid, string> {
@@ -20,6 +22,16 @@ export function effectiveTargets(model: FlowModel): Map<Ulid, string> {
     if (target) out.set(id, target);
   }
   return out;
+}
+
+/** Those of them whose work goes there once for all the hosts that arrive (flow/ownWay). */
+export function workTargets(model: FlowModel): Map<Ulid, string> {
+  return new Map(
+    [...effectiveTargets(model)].filter(([id]) => {
+      const at = model.nodes.get(id);
+      return !!at && !!sharedTarget(at.node, enclosing(model, at.level));
+    }),
+  );
 }
 
 /** Whether the node passes over its own target when none of it is in the run (R3T5-2). */

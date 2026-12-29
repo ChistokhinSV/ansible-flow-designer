@@ -85,4 +85,11 @@ A task, or a subflow (its inner steps inherit it), can run its work once on anot
 - **Target may be empty** changes that: the step is then passed over, the hosts go on by `ok_hosts`,
   and the run marks it _passed over_ with the reason. Use it only where doing nothing is right. The
   launch check still names a target that matches no host in the inventory.
+- In an imported play, and an imported AWX job with a limit, the target's hosts go through the steps
+  inside themselves, each its own way (`target_mode` in the flow file). After a play, the hosts that
+  arrived go on, but those that failed in it; after a job, one failed host sends all of them to
+  `failed_hosts`. A target you set yourself keeps the rules above. When its subflow has a decision, or a
+  rescue for hosts that failed, the problems say that all of its hosts go one way
+  (`target-leaves-together`): set `target_mode: play` to change that, or `target_mode: together` when it
+  is meant.
 - Real-run and AWX confirmations name every target and its host count.

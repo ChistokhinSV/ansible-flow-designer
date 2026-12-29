@@ -88,6 +88,24 @@ function withEmptyTargets(doc: FlowDocument): FlowDocument {
   return copy;
 }
 
+/** A copy whose subflows of steps have hosts of their own that go their own way (R4T5-2). */
+function withOwnWays(
+  doc: FlowDocument,
+  target_mode: 'play' | 'job',
+  inventory_target = 'own',
+): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.subflow?.nodes?.length && node.settings?.rolling === undefined)
+      node.settings = {
+        ...node.settings,
+        inventory_target,
+        target_mode,
+        ...(target_mode === 'play' ? { target_optional: true } : {}),
+      };
+  return copy;
+}
+
 /** A random scenario on any flow: its targets input gets the hosts, other inputs a value. */
 function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, string[]>): Run {
   const s = fuzzScenario(doc, seed);
@@ -222,6 +240,17 @@ export function simulateCases(fuzz = 60): Case[] {
   add('target: a playbook in a subflow', book, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
   add('target: no host matched', target, lb(undefined, 'no_such_group'));
   add('target: inherited, bubbles', target, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
+  for (const mode of ['play', 'job'] as const) {
+    const own = withOwnWays(target, mode, 'lb:h01');
+    add(`own ways, ${mode}: all pass`, own, lb());
+    for (const failed of [['lb-01'], ['h01'], ['lb-01', 'lb-02', 'h01']])
+      add(
+        `own ways, ${mode}: ${failed.join(', ')} failed`,
+        own,
+        lb({ 'maint/quiesce': { failed } }),
+      );
+    add(`own ways, ${mode}: no host`, withOwnWays(target, mode, 'nowhere'), lb());
+  }
   const files: [string, string, ((t: string) => string)?, Record<string, string[]>?][] = [
     ['edge-baseline', 'examples/edge-baseline.flow.yaml'],
     ['os-upgrade', OS, undefined, OS_GROUPS],
@@ -256,6 +285,16 @@ export function simulateCases(fuzz = 60): Case[] {
         withPlaybook(doc, 1 + (seed % 2)),
         fuzzScenario(doc, seed),
       );
+    // Half of the hosts that arrive and others, in groups of their own.
+    const s = fuzzScenario(doc, seed);
+    const devices = (s.inputs?.devices ?? []) as string[];
+    const own = [...devices.filter((_, i) => i % 2 === 0), 'own-01', 'own-02'];
+    for (const [i, mode] of (['play', 'job'] as const).entries())
+      if (seed % 4 === i)
+        add(`fuzz ${seed} with own ways, ${mode}`, withOwnWays(doc, mode), {
+          ...s,
+          groups: { own },
+        });
   }
   return out;
 }

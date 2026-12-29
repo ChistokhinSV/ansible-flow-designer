@@ -173,6 +173,30 @@ export type PlanStep =
       inside: string;
     })
   | (StepBase & {
+      /** R4T5-2: a subflow's own hosts go in; by `empty` the hosts that arrive when it has none. */
+      kind: 'enter';
+      pattern: string;
+      optional: boolean;
+      /** The groups of the hosts that wait, of those that go in, and set when some failed before. */
+      arriving: string;
+      inside: string;
+      short: string;
+      /** The groups of the hosts that failed before. */
+      before: string[];
+      /** The group with all the hosts there are (a job with a limit around it). */
+      within?: string;
+    })
+  | (StepBase & {
+      /** The hosts that waited go on, by what became of those inside (`bad`: the failed ones). */
+      kind: 'leave';
+      mode: 'play' | 'job';
+      arriving: string;
+      inside: string;
+      short: string;
+      bad: string[];
+      failed: string;
+    })
+  | (StepBase & {
       kind: 'target';
       /** The inventory_target pattern the work runs on (AFD-14). */
       pattern: string;

@@ -308,6 +308,47 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         }
         break;
       }
+      case 'enter': {
+        const resolved = resolvePattern(step.pattern, s.inputs ?? {});
+        const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
+        if (!matched)
+          needs.push({
+            code: 'target-pattern',
+            node: step.node,
+            message: `${step.label} runs on ${step.pattern}, a pattern the simulator cannot read`,
+          });
+        const target = (matched ?? []).filter((h) => !step.within || of(step.within).has(h));
+        const none = !!matched && !target.length;
+        if (none && step.optional)
+          passedOver[step.node] = matched.length
+            ? `Passed over: the hosts of ${resolved} are left out of this run`
+            : `Passed over: ${resolved} matches no host in the inventory`;
+        const go = target.filter((h) => !lost.has(h) && !step.before.some((g) => of(g).has(h)));
+        for (const h of hosts) {
+          add(none ? p.empty : step.arriving, h);
+          if (none) add(p.always, h);
+          else if (go.length < target.length) add(step.short, h);
+        }
+        for (const h of go) {
+          seen.add(h);
+          add(step.inside, h);
+        }
+        break;
+      }
+      case 'leave': {
+        const inside = [...of(step.inside)];
+        const failed = inside.filter((h) => lost.has(h) || step.bad.some((g) => of(g).has(h)));
+        const all =
+          failed.length > 0 &&
+          (step.mode === 'job' || (failed.length === inside.length && !of(step.short).size));
+        for (const h of hosts) {
+          if (failed.includes(h)) add(step.failed, h);
+          if (!of(step.arriving).has(h)) continue;
+          add(all || failed.includes(h) ? p.failed_hosts : p.ok_hosts, h);
+          add(p.always, h);
+        }
+        break;
+      }
       case 'target': {
         const resolved = resolvePattern(step.pattern, s.inputs ?? {});
         const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);

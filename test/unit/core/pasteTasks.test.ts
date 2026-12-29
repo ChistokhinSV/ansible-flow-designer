@@ -248,6 +248,13 @@ describe('what the text cannot say', () => {
     expect(notes.join(' ')).toContain('Kept as written: b.yml (run-b).');
   });
 
+  it('a key written twice is named (R4T5-4)', async () => {
+    const { notes } = await paste('- name: Say\n  shell: echo one\n  shell: echo two\n');
+    expect(notes).toEqual([
+      'the pasted text: shell is written more than once in the same place. Only the last one counts, as in Ansible; what the others say is left out.',
+    ]);
+  });
+
   it('a password in plain text is named, never its value (AFD-528)', async () => {
     const { notes } = await paste(
       '- name: Ask\n  uri: {url: "https://example.com", password: not-a-real-one}\n- user: {name: ops, password: "{{ pw }}", update_password: always}\n',

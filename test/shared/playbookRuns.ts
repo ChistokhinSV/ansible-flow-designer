@@ -60,12 +60,16 @@ export async function stagePlaybooks(dir: string, cases: PlaybookCase[]): Promis
     const both = (name: string, file: string, more = '') =>
       `mkdir -p ${name}; ANSIBLE_CALLBACKS_ENABLED=afd_events AFD_EVENTS=$PWD/${name}.jsonl ansible-playbook -i inventory.ini ${file} -e out=$PWD/${name} ${more} ${c.args ?? ''} > ${name}.txt 2>&1; echo $? > ${name}.rc`;
     run.push(
+      '(',
       `cd /work/c${i}`,
       both('book', 'site.yml'),
       both('flow', 'flows/site/generated/site.yml', '-e @vars.json'),
+      // Side by side: one after the other, a busy machine took longer than the test waits.
+      ') &',
+      ...(i % 4 === 3 ? ['wait'] : []),
     );
   }
-  writeFileSync(join(dir, 'run-all.sh'), `${run.join('\n')}\n`);
+  writeFileSync(join(dir, 'run-all.sh'), `${run.join('\n')}\nwait\n`);
   return out;
 }
 

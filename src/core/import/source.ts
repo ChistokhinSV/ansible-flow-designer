@@ -24,6 +24,7 @@ import {
   type PlainMap,
   parseAnsible,
   parseConfig,
+  repeatedNotes,
   type SourceIO,
   toValue,
 } from './read';
@@ -828,11 +829,13 @@ class Reader {
       this.notes.push(`${path} is encrypted with Ansible Vault as a whole: not read.`);
       return undefined;
     }
-    const { value, error, inexact } = parseAnsible(text);
+    const parsed = parseAnsible(text);
+    const { value, error, inexact } = parsed;
     if (error) {
       this.notes.push(`${path} is not valid YAML (${error}): not read.`);
       return undefined;
     }
+    if (first) this.notes.push(...repeatedNotes(path, parsed));
     if (held && first && inexact)
       this.notes.push(
         `${path}: ${inexact.slice(0, 5).join('; ')}${inexact.length > 5 ? `; and ${inexact.length - 5} more` : ''}. A flow has no such numbers, dates or keys: where the exact form matters (a version such as 1.0, a long number), write it in quotes.`,

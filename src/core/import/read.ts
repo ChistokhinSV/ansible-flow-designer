@@ -20,6 +20,7 @@ import {
   isPlainScalar,
   readAsAnsible,
   readMergeKeys,
+  readRepeatedKeys,
 } from '../yaml/ansible';
 import { VAULT } from './secrets';
 
@@ -99,15 +100,25 @@ export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIB
  * Parses one YAML document the way Ansible reads it: `!vault` values become VAULT (the ciphertext is
  * dropped), `!unsafe` is a text whose braces are written as text, merge keys apply, every mapping remembers its line, and
  * unquoted values are what YAML 1.1 makes of them (AFD-496: `0600` is 384, `no` is false).
- * `inexact`: what plain data cannot hold as Ansible does, in words with its line.
+ * `inexact`: what plain data cannot hold as Ansible does, in words with its line. `repeated`: keys
+ * written more than once in one mapping, with the line of the last: that one counts (R4T5-4).
  */
-export function parseAnsible(text: string): { value: Plain; error?: string; inexact?: string[] } {
+export function parseAnsible(text: string): {
+  value: Plain;
+  error?: string;
+  inexact?: string[];
+  repeated?: { key: string; line: number }[];
+} {
   const lineCounter = new LineCounter();
   const doc = parseDocument(text.replace(/^\ufeff/, ''), {
     lineCounter,
     customTags: [vault, unsafe],
     uniqueKeys: false,
   });
+  const repeated = (doc.errors.length ? [] : readRepeatedKeys(doc)).map((k) => ({
+    key: k.name,
+    line: lineCounter.linePos(k.last.range?.[0] ?? 0).line,
+  }));
   if (!doc.errors.length) readMergeKeys(doc, text);
   if (doc.errors.length) return { value: null, error: doc.errors[0]?.message.split('\n')[0] };
   readAsAnsible(doc.contents, doc);
@@ -189,6 +200,7 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
     return {
       value: plain(doc.contents, 0, false),
       ...(inexact.length ? { inexact } : {}),
+      ...(repeated.length ? { repeated } : {}),
     };
   } catch (e) {
     if (!(e instanceof AliasBudget)) throw e;
@@ -197,6 +209,18 @@ export function parseAnsible(text: string): { value: Plain; error?: string; inex
       error: `its aliases expand to more than ${ALIAS_BUDGET.toLocaleString('en')} values`,
     };
   }
+}
+
+/** What an import says of keys written twice: Ansible warns of them, and takes the last. */
+export function repeatedNotes(path: string, { repeated = [] }: ReturnType<typeof parseAnsible>) {
+  const said = repeated
+    .slice(0, 5)
+    .map(
+      ({ key, line }) =>
+        `${path}:${line}: ${key} is written more than once in the same place. Only the last one counts, as in Ansible; what the others say is left out.`,
+    );
+  const more = repeated.length - said.length;
+  return more ? [...said, `${path}: ${more} more keys are written more than once.`] : said;
 }
 
 /** Values aliases may expand to in one file: far above real playbooks, far below a YAML bomb. */

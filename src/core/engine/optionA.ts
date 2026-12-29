@@ -28,6 +28,7 @@ import { isIncludeTasks, othersWait, runsHiddenTasks } from '../flow/lastHosts';
 import { localFileOf } from '../flow/localFiles';
 import { buildModel, type FlowModel, type Level, ROOT } from '../flow/model';
 import { notifiersOf, reportsChange } from '../flow/notify';
+import { ownWay } from '../flow/ownWay';
 import { isFailPort, legalPorts, portsFor } from '../flow/ports';
 import { rollingObstacles } from '../flow/rolling';
 import { scriptParams } from '../flow/script';
@@ -49,7 +50,7 @@ import {
   stubFacts,
 } from './binding';
 import { recordInputsTask } from './recordInputs';
-import { effectiveTargets, mayBeEmpty } from './targets';
+import { mayBeEmpty, workTargets } from './targets';
 import type {
   Engine,
   GeneratedFile,
@@ -141,6 +142,10 @@ class Generator {
   private approvals: string[] = [];
   /** Work nodes that run on an inventory_target (AFD-14). */
   private readonly overrides: Map<Ulid, string>;
+  /** R4T5-2: the groups of hosts that failed in subflows whose target's hosts go their own way. */
+  private readonly failedInPlays: { group: string; node: FlowNode; ctx: LevelCtx }[] = [];
+  /** Where the outcome and the list above stood when a subflow with such hosts began. */
+  private readonly begun = new Map<Ulid, { outcome: number; plays: number }>();
   private paths?: FlowPaths;
   /** AFD-114: the plays of a scenario build, as the simulator runs them. */
   private readonly steps: PlanStep[] = [];
@@ -166,7 +171,7 @@ class Generator {
     private readonly holds?: ReadonlyMap<Ulid, string[]>,
   ) {
     this.model = buildModel(doc);
-    this.overrides = effectiveTargets(this.model);
+    this.overrides = workTargets(this.model);
     this.stops = [...this.model.nodes.values()].some((n) => stopsRun(n.node));
     this.clashes = this.sharedNames();
     this.ordered = opts.stubAll ? new Set() : this.orderedSteps();
@@ -180,8 +185,11 @@ class Generator {
     for (const e of root?.edges ?? []) {
       if (!start || e?.from?.node !== start) continue;
       for (let at: Ulid | undefined = e.to?.node; at && !first.has(at); ) {
+        const node: FlowNode | undefined = this.model.nodes.get(at)?.node;
+        // Hosts of its own are not in the order of the start pattern.
+        if (node && ownWay(node)) break;
         first.add(at);
-        at = this.model.nodes.get(at)?.node.subflow?.boundary?.in;
+        at = node?.subflow?.boundary?.in;
       }
     }
     const out = new Set<Ulid>();
@@ -217,8 +225,10 @@ class Generator {
     if (hosts.startsWith('{{')) return [ORDER_GROUP, hosts];
     if (!node || !this.ordered.has(node)) return undefined;
     const groups = hosts.split(':').filter(Boolean);
+    const level = this.model.nodes.get(node)?.level;
+    const own = level && enclosing(this.model, level).find((n) => ownWay(n));
     return [
-      ORDER_GROUP,
+      own ? this.partOf(own, 'target_order') : ORDER_GROUP,
       ...groups,
       groups.length === 1 ? `&${groups[0]}` : `&~^(${groups.join('|')})$`,
     ];
@@ -228,6 +238,7 @@ class Generator {
   private orderPlay(): Chunk[] {
     const start = this.startPattern();
     if (this.ordered.size === 0 || !start) return [];
+    const own = this.ownOrders();
     return [
       {
         lines: writeBlock(
@@ -249,6 +260,22 @@ class Generator {
                   ignore_errors: true,
                   vars: { ansible_connection: 'local' },
                 },
+                // A play on hosts of its own has them in the order of its own pattern.
+                ...own.map((node) => ({
+                  name: `[${node.key}] keep the order of its own hosts`,
+                  'ansible.builtin.add_host': {
+                    name: '{{ item }}',
+                    groups: this.partOf(node, 'target_order'),
+                  },
+                  loop: "{{ query('ansible.builtin.inventory_hostnames', afd_target_pattern) }}",
+                  loop_control: { label: '{{ item }}' },
+                  changed_when: false,
+                  ignore_errors: true,
+                  vars: {
+                    ansible_connection: 'local',
+                    ...this.ownPattern(node),
+                  },
+                })),
               ],
             },
           ],
@@ -359,7 +386,8 @@ class Generator {
       return stopsRun(end) ? end : undefined;
     }
     const parent = ctx.parent;
-    if (!parent) return undefined;
+    // Behind a subflow with hosts of its own the hosts that arrived there go on, not these.
+    if (!parent || ownWay(parent.node)) return undefined;
     const exported = Object.entries(parent.node.subflow?.boundary?.outputs ?? {}).find(([, refs]) =>
       (refs ?? []).some((r) => r?.node === node.id && r.port === port),
     );
@@ -409,7 +437,7 @@ class Generator {
 
   /** What the outcome play of the whole flow fails (segment builds reuse it). */
   outcomeEntries(): OutcomeEntry[] {
-    return [...this.outcome];
+    return this.outcomes();
   }
 
   // ---- AWX segments (AFD-11, ADR-0016) ---------------------------------------------------------
@@ -588,7 +616,10 @@ class Generator {
     ].join(', ')})`;
     return {
       name: `[${this.doc.flow.key}] Segment ${this.segment?.seg.name}: carry step outputs`,
-      hosts: this.ordered.size ? flow([ORDER_GROUP, start]) : start,
+      hosts:
+        this.ordered.size || this.ownWays().length
+          ? flow([...(this.ordered.size ? [ORDER_GROUP] : []), start, ...this.ownHosts()])
+          : start,
       gather_facts: false,
       tags: flow([`flow_${this.doc.flow.id}`]),
       tasks: [
@@ -639,6 +670,8 @@ class Generator {
         ...this.outcome.flatMap((e) => e.groups),
         waiting,
         ...(this.ordered.size ? [ORDER_GROUP] : []),
+        ...this.ownOrders().map((n) => this.partOf(n, 'target_order')),
+        ...this.ownHosts(),
       ]),
     ];
     // Only of the hosts that wait: the others have been through those steps.
@@ -749,6 +782,18 @@ class Generator {
         ])
           parts.add(p);
       if (mayBeEmpty(node)) parts.add('arrived').add('target_in_run');
+      if (ownWay(node))
+        for (const p of [
+          'arrived',
+          'arriving',
+          'target_in_run',
+          'target_short',
+          'target_through',
+          'target_out',
+          'target_failed',
+          'target_order',
+        ])
+          parts.add(p);
       if (node.type === 'approval') parts.add('waiting').add('held');
       if (node.type === 'decision') parts.add('condition_error');
       if (node.type === 'task' || node.impl?.ref) parts.add('unreachable').add('ended').add('took');
@@ -784,9 +829,8 @@ class Generator {
         ([, refs]) => (refs ?? []).some((r) => r?.node === node.id && r.port === port),
       );
       if (exported) out = exported[0];
-      if (exported) target = this.target(parent.ctx, parent.node, out);
-      else if (bubbles(parent.node, node.id, port, taken))
-        target = this.target(parent.ctx, parent.node, port);
+      if (exported) target = this.leave(parent, out);
+      else if (bubbles(parent.node, node.id, port, taken)) target = this.leave(parent, port);
     }
     if (target === own) {
       this.routes[own] = { node: node.id, port };
@@ -809,6 +853,16 @@ class Generator {
     }
     this.targets.set(memo, target);
     return target;
+  }
+
+  /** The group of the hosts that leave a subflow by one of its ports. */
+  private leave(parent: { node: FlowNode; ctx: LevelCtx }, port: string): string {
+    if (!ownWay(parent.node)) return this.target(parent.ctx, parent.node, port);
+    // Its target's hosts end there: `exitPlay` sends on the hosts that arrived.
+    const part = isFailPort(port) ? 'target_out' : 'target_through';
+    const group = this.group(parent.ctx.path, parent.node.key, part);
+    this.routes[group] ??= { node: parent.node.id, port: part };
+    return group;
   }
 
   private openPort(node: FlowNode, port: string, group: string): void {
@@ -1236,8 +1290,18 @@ class Generator {
       return true;
     }
     const rolling = node.settings?.rolling;
-    const gated = rolling === undefined && mayBeEmpty(node);
-    const gate = gated ? this.targetGate(ctx, node, hosts) : [];
+    const own = ownWay(node);
+    const gated = rolling === undefined && (!!own || mayBeEmpty(node));
+    if (own)
+      this.begun.set(node.id, {
+        outcome: this.outcome.length,
+        plays: this.failedInPlays.length,
+      });
+    const gate = own
+      ? this.enterPlays(ctx, node, hosts)
+      : gated
+        ? this.targetGate(ctx, node, hosts)
+        : [];
     const entry = gated ? this.insideOf(ctx, node) : hosts.join(':');
     const inner: LevelCtx = { level, path, file, entry, parent: { node, ctx } };
     if (rolling === undefined) {
@@ -1255,6 +1319,14 @@ class Generator {
         this.files[at]?.chunks.unshift({
           lines: gate.flatMap((p, i) => [...(i ? [''] : []), ...writeBlock([p], 0)]),
         });
+      if (ok && plays && own) {
+        const edges = ctx.level.edges.filter((e): e is Edge => !!e?.from && !!e.to);
+        const stops = this.stopPlays(ctx, node, edges);
+        this.files[at]?.chunks.push(
+          { lines: writeBlock([this.exitPlay(ctx, node)], 0) },
+          ...(stops.length ? [{ lines: stops }] : []),
+        );
+      }
       return ok;
     }
     const obstacles = rollingObstacles(this.model, node).map((o) => `${o.node.title}: ${o.why}`);
@@ -1488,6 +1560,277 @@ class Generator {
         ],
       },
     ];
+  }
+
+  // ---- a subflow whose target's hosts go their own way (R4T5-2, flow/ownWay) ---------------------
+
+  /** Such subflows of the flow. */
+  private ownWays(): FlowNode[] {
+    return [...this.model.nodes.values()].flatMap(({ node }) => (ownWay(node) ? [node] : []));
+  }
+
+  /**
+   * The pattern of such a subflow, as vars. The groups of the run's own routing take the hosts out
+   * of `ungrouped`, so that is written as the hosts that no other group of the inventory has.
+   */
+  private ownPattern(node: FlowNode): OutMap {
+    const target = node.settings?.inventory_target?.trim() as string;
+    const name = /(^|[:,!&\s])ungrouped(?=$|[:,\s])/g;
+    if (!name.test(target) || target.includes('{{')) return { afd_target_pattern: target };
+    const grouped =
+      "groups | dict2items | rejectattr('key', 'in', ['all', 'ungrouped']) | rejectattr('key', 'match', '(flow|afd)_') | map(attribute='value') | flatten";
+    return {
+      afd_target_name: target,
+      afd_target_pattern: target.replace(
+        name,
+        (_, before) =>
+          `${before}~^({{ groups['all'] | difference(${grouped}) | map('regex_escape') | join('|') }})$`,
+      ),
+    };
+  }
+
+  /** A group of a node, wherever it is in the flow. */
+  private partOf(node: FlowNode, part: string): string {
+    const level = this.model.nodes.get(node.id)?.level ?? ROOT;
+    const path = enclosing(this.model, level).map((n) => n.key);
+    return this.group(path.reverse(), node.key, part);
+  }
+
+  private ownHosts(): string[] {
+    return this.ownWays().map((n) => this.partOf(n, 'target_in_run'));
+  }
+
+  /** Those with a step inside that needs the order of its hosts. */
+  private ownOrders(): FlowNode[] {
+    const out = new Set<FlowNode>();
+    for (const id of this.ordered) {
+      const level = this.model.nodes.get(id)?.level;
+      const own = level && enclosing(this.model, level).find((n) => ownWay(n));
+      if (own) out.add(own);
+    }
+    return [...out];
+  }
+
+  /**
+   * The groups of hosts that failed before this subflow, for good: Ansible has such a host in no
+   * later play of the playbook. A job is a run of its own, so what failed before it does not count.
+   */
+  private failedBefore(ctx: LevelCtx, node: FlowNode): string[] {
+    if (ownWay(node) === 'job') return [];
+    const out = new Set<string>();
+    let since = { outcome: 0, plays: 0 };
+    const levels = new Set<string>();
+    for (let at: LevelCtx | undefined = ctx; at; at = at.parent?.ctx) {
+      levels.add(at.level.id);
+      for (const e of at.level.edges) {
+        const from = this.model.nodes.get(e?.from?.node)?.node;
+        const to = this.model.nodes.get(e?.to?.node)?.node;
+        if (from && from.type !== 'start' && to?.type === 'end' && to.outcome === 'failed')
+          out.add(this.target(at, from, e.from.port));
+      }
+      if (!at.parent) break;
+      const mode = ownWay(at.parent.node);
+      out.add(this.leave(at.parent, 'failed_hosts'));
+      if (mode !== 'job') continue;
+      since = this.begun.get(at.parent.node.id) ?? since;
+      break;
+    }
+    for (const e of this.outcome.slice(since.outcome)) for (const g of e.groups) out.add(g);
+    for (const f of this.failedInPlays.slice(since.plays)) {
+      // Unless a step of the flow takes them on from there, such as a rollback.
+      const wire = f.ctx.level.edges.find(
+        (e) => e?.from?.node === f.node.id && e.from.port === 'failed_hosts',
+      );
+      const to = wire && this.model.nodes.get(wire.to?.node)?.node;
+      if (!to || to.type === 'end' || !levels.has(f.ctx.level.id)) out.add(f.group);
+    }
+    return [...out];
+  }
+
+  /**
+   * The hosts that arrive wait in `arriving`, and the target's hosts of this run that did not fail
+   * before go in, by `target_in_run`. When the target has none in the run the hosts that arrive pass
+   * over it (`target_optional`) or fail.
+   */
+  private enterPlays(ctx: LevelCtx, node: FlowNode, hosts: string[]): Out[] {
+    const target = node.settings?.inventory_target?.trim() as string;
+    const title = `[${node.key}] ${jinjaLiteral(oneLine(node.title))}`;
+    const own = (part: string) => this.group(ctx.path, node.key, part);
+    const before = this.failedBefore(ctx, node);
+    // In an AWX job with a limit the job's hosts are all there are.
+    let job: string | undefined;
+    for (let at: LevelCtx | undefined = ctx; at?.parent && !job; at = at.parent.ctx)
+      if (ownWay(at.parent.node) === 'job') job = this.insideOf(at.parent.ctx, at.parent.node);
+    const optional = mayBeEmpty(node);
+    const empty = this.target(ctx, node, optional ? 'ok_hosts' : 'failed_hosts');
+    const always = portsFor(node).some((p) => p.name === 'always')
+      ? this.target(ctx, node, 'always')
+      : undefined;
+    if (this.planning)
+      this.steps.push({
+        ...this.stepBase(ctx, node, hosts),
+        kind: 'enter',
+        ports: { empty, ...(always ? { always } : {}) },
+        pattern: target,
+        optional,
+        arriving: own('arriving'),
+        inside: this.insideOf(ctx, node),
+        short: own('target_short'),
+        before,
+        ...(job ? { within: job } : {}),
+      });
+    const found = "query('ansible.builtin.inventory_hostnames', afd_target_pattern)";
+    const shown =
+      'afd_target_name' in this.ownPattern(node) ? 'afd_target_name' : 'afd_target_pattern';
+    const none = 'afd_target | length == 0';
+    const isHere = `inventory_hostname in groups['${own('arrived')}']`;
+    return [
+      {
+        name: `${title}: arriving hosts`,
+        hosts: this.pattern(hosts.join(':'), { not: this.held(ctx, node) }),
+        gather_facts: false,
+        tags: flow([`node_${node.id}`]),
+        vars: { flow_node_id: node.id },
+        tasks: [
+          { name: `[${node.key}] arriving`, 'ansible.builtin.group_by': { key: own('arrived') } },
+        ],
+      },
+      {
+        name: `${title}: its own hosts`,
+        // By name: a pattern's exclusions would take hosts that arrived out too.
+        hosts: `{{ (groups['${own('arrived')}'] + ${found}) | unique | join(',') ~ ',' if groups['${own('arrived')}'] | default([]) else 'afd_no_hosts' }}`,
+        gather_facts: false,
+        tags: flow([`node_${node.id}`]),
+        vars: {
+          flow_node_id: node.id,
+          ...this.ownPattern(node),
+          afd_target: `{{ ${found} | intersect(ansible_play_hosts_all)${job ? ` | intersect(groups['${job}'] | default([]))` : ''} }}`,
+          afd_failed_before: before.length
+            ? `{{ ${before.map((g) => `(groups['${g}'] | default([]))`).join(' + ')} }}`
+            : [],
+        },
+        tasks: [
+          {
+            name: `[${node.key}] target ${optional ? 'is not in the run' : 'matched no host'}`,
+            'ansible.builtin.debug': {
+              msg: `${optional ? 'Passed over: ' : ''}{{ 'the hosts of ' ~ ${shown} ~ ' are left out of this run' if ${found} else ${shown} ~ ' matches no host in the inventory' }}`,
+            },
+            when: none,
+            run_once: true,
+          },
+          {
+            name: `[${node.key}] route the hosts that arrived`,
+            'ansible.builtin.group_by': {
+              key: `{{ '${empty}' if ${none} else '${own('arriving')}' }}`,
+            },
+            when: isHere,
+          },
+          ...(always ? [{ ...route(node, 'always', always), when: `${isHere} and ${none}` }] : []),
+          {
+            name: `[${node.key}] target hosts that failed before`,
+            'ansible.builtin.group_by': { key: own('target_short') },
+            when: `${isHere} and afd_target | difference(ansible_play_hosts | difference(afd_failed_before)) | length > 0`,
+          },
+          {
+            name: `[${node.key}] target is here`,
+            'ansible.builtin.group_by': { key: this.insideOf(ctx, node) },
+            when: 'inventory_hostname in afd_target and inventory_hostname not in afd_failed_before',
+          },
+        ],
+      },
+    ];
+  }
+
+  /**
+   * Behind the steps inside: the hosts that arrived go on. After a play not those that failed in
+   * it, and none when all its hosts did: Ansible ends the playbook then (it counts those lost
+   * earlier as left). After a job none when one failed. The target's other hosts end here.
+   */
+  private exitPlay(ctx: LevelCtx, node: FlowNode): OutMap {
+    const own = (part: string) => this.group(ctx.path, node.key, part);
+    const [inside, arriving, failed] = [
+      this.insideOf(ctx, node),
+      own('arriving'),
+      own('target_failed'),
+    ];
+    const from = this.begun.get(node.id)?.outcome ?? 0;
+    const bad = [
+      ...new Set([own('target_out'), ...this.outcome.slice(from).flatMap((e) => e.groups)]),
+    ];
+    const job = ownWay(node) === 'job';
+    const ports = {
+      ok_hosts: this.target(ctx, node, 'ok_hosts'),
+      failed_hosts: this.target(ctx, node, 'failed_hosts'),
+      ...(portsFor(node).some((p) => p.name === 'always')
+        ? { always: this.target(ctx, node, 'always') }
+        : {}),
+    };
+    this.routes[failed] = { node: node.id, port: 'target_failed' };
+    this.failedInPlays.push({ group: failed, node, ctx });
+    if (this.planning)
+      this.steps.push({
+        ...this.stepBase(ctx, node, [arriving, inside]),
+        kind: 'leave',
+        ports,
+        mode: job ? 'job' : 'play',
+        arriving,
+        inside,
+        short: own('target_short'),
+        bad,
+        failed,
+      });
+    const all = `groups['${inside}'] | default([])`;
+    const isHere = `inventory_hostname in groups['${arriving}'] | default([])`;
+    const fails = job
+      ? 'afd_target_failed | length > 0'
+      : `inventory_hostname in afd_target_failed or (afd_target_failed | length > 0 and (${all}) | difference(afd_target_failed) | length == 0 and '${own('target_short')}' not in groups)`;
+    return {
+      name: `[${node.key}] ${jinjaLiteral(oneLine(node.title))}: route`,
+      hosts: this.pattern(`${arriving}:${inside}`),
+      gather_facts: false,
+      tags: flow([`node_${node.id}`]),
+      vars: {
+        flow_node_id: node.id,
+        // Those lost on the way, as unreachable in a role, are in no group.
+        afd_target_failed: `{{ (${all}) | intersect(${bad.map((g) => `(groups['${g}'] | default([]))`).join(' + ')}) | union((${all}) | difference(ansible_play_hosts)) }}`,
+      },
+      tasks: [
+        {
+          name: `[${node.key}] target failed`,
+          'ansible.builtin.group_by': { key: failed },
+          when: 'inventory_hostname in afd_target_failed',
+        },
+        {
+          name: `[${node.key}] failure from the target`,
+          'ansible.builtin.set_fact': Object.fromEntries(
+            FAILURE_FACTS.map((f) => [
+              f,
+              `{{ hostvars[afd_target_failed | first].${f} | default(none) }}`,
+            ]),
+          ),
+          when: `${isHere} and inventory_hostname not in afd_target_failed and (${fails})`,
+        },
+        {
+          name: `[${node.key}] route ok_hosts, failed_hosts`,
+          'ansible.builtin.group_by': {
+            key: `{{ '${ports.failed_hosts}' if ${fails} else '${ports.ok_hosts}' }}`,
+          },
+          when: isHere,
+        },
+        ...(ports.always ? [{ ...route(node, 'always', ports.always), when: isHere }] : []),
+      ],
+    };
+  }
+
+  /** The outcome, with the hosts that failed in a play of their own where its failed_hosts end. */
+  private outcomes(): OutcomeEntry[] {
+    return this.outcome.map((e) => {
+      const more = this.failedInPlays
+        .filter((f) => e.groups.includes(this.target(f.ctx, f.node, 'failed_hosts')))
+        .map((f) => f.group)
+        .filter((g) => !e.groups.includes(g));
+      return more.length ? { ...e, groups: [...e.groups, ...more] } : e;
+    });
   }
 
   /**
@@ -2527,7 +2870,8 @@ class Generator {
       path,
       file: `${this.doc.flow.key}.${path.join('.')}.yml`,
       entry:
-        mayBeEmpty(parent.node) && parent.node.settings?.rolling === undefined
+        (ownWay(parent.node) || mayBeEmpty(parent.node)) &&
+        parent.node.settings?.rolling === undefined
           ? this.insideOf(ctx, parent.node)
           : this.sources(ctx, parent.node, above.edges).join(':'),
       parent: { node: parent.node, ctx },
@@ -2577,7 +2921,7 @@ class Generator {
   private outcomePlay(): string[] | undefined {
     const outputs = this.outputsPlay();
     if (this.outcome.length === 0) return outputs.length ? outputs : undefined;
-    const entries = [...this.outcome].sort((a, b) => a.order - b.order);
+    const entries = this.outcomes().sort((a, b) => a.order - b.order);
     const groups = [...new Set(entries.flatMap((e) => e.groups))];
     // AFS-208: the run summary fails these hosts too when Ansible leaves them out of this play.
     for (const e of entries)
@@ -2652,7 +2996,7 @@ class Generator {
         ? {
             ...(this.startInput ? { start: this.startInput } : {}),
             steps: this.steps,
-            outcome: [...this.outcome]
+            outcome: this.outcomes()
               .sort((a, b) => a.order - b.order)
               .map(({ groups, name, msg }) => ({ groups, name, msg })),
           }

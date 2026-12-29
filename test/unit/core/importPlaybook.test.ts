@@ -15,6 +15,8 @@ import { importPlaybook } from '../../../src/core/import/playbook';
 import type { SourceIO } from '../../../src/core/import/read';
 import type { ImportResult } from '../../../src/core/import/result';
 import { readPlaybook } from '../../../src/core/import/source';
+import { hostOutcomes } from '../../../src/core/run/outcome';
+import { simulateRun } from '../../../src/core/scenario/simulate';
 import { fsSource, NETOPS } from './helpers';
 
 const schema = createSchemaValidator();
@@ -130,6 +132,7 @@ describe('the netops repository (site.yml)', () => {
     expect(node(doc, 'report').settings).toEqual({
       inventory_target: 'local',
       target_optional: true,
+      target_mode: 'play',
     });
     expect(node(doc, 'gather-facts').impl?.ref).toBe('ansible.builtin.gather_facts');
     // Block with rescue and always: subflow, rescue from failed_hosts, one always chain for both
@@ -299,10 +302,90 @@ describe('mappings', () => {
     expect(node(check(r).doc, 'database').settings).toEqual({
       inventory_target: 'db',
       target_optional: true,
+      target_mode: 'play',
     });
     expect(node(r.doc, 'web-again').settings).toBeUndefined();
     expect(r.notes.join()).toContain('devices picks the hosts of the first play only');
     expect(r.notes.join()).toContain('Database (db)');
+  });
+
+  it('each host of a later play on hosts of its own goes its own way (R4T5-2)', async () => {
+    const task = (name: string) => `    - name: ${name}\n      command: work\n`;
+    const play = (name: string, hosts: string, tasks: string) =>
+      `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n${tasks}`;
+    const text =
+      play('All', 'all', task('first')) +
+      play(
+        'Web',
+        'web',
+        `${task('look')}      register: seen
+    - meta: end_host
+      when: seen.stdout == 'new'
+${task('upgrade')}${task('verify')}${task('close')}`,
+      ) +
+      play('Again', 'all', task('last'));
+    const r = await load(memory({ 'p.yml': text }), 'p.yml');
+    const doc = check(r).doc;
+    const run = (force: Record<string, Record<string, string[]>>) => {
+      const { summary } = simulateRun(doc, {
+        inputs: { devices: ['h1', 'h2', 'h3'] },
+        groups: { web: ['h1', 'h2'] },
+        force: force as never,
+      });
+      const at = (key: string) =>
+        [...new Set(Object.values(summary?.nodes[node(doc, key).id] ?? {}).flat())].sort();
+      return { upgrade: at('upgrade'), verify: at('verify'), last: at('again'), summary };
+    };
+    // The host that needs nothing is spared, and is in the last play as in the playbook.
+    const gate = [...buildModel(doc).nodes.values()].find((n) => n.node.type === 'decision')?.node
+      .key as string;
+    expect(run({ [`web/${gate}`]: { true: ['h1'], false: ['h2'] } })).toMatchObject({
+      upgrade: ['h2'],
+      last: ['h1', 'h2', 'h3'],
+    });
+    // One that fails stops alone, and the run says that it failed.
+    const failed = run({
+      [`web/${gate}`]: { false: ['h1', 'h2'] },
+      'web/upgrade': { failed: ['h1'] },
+    });
+    expect(failed).toMatchObject({ verify: ['h2'], last: ['h2', 'h3'] });
+    const outcomes = hostOutcomes(doc, failed.summary as never);
+    expect(outcomes.filter((h) => h.outcome === 'failed').map((h) => h.name)).toEqual(['h1']);
+  });
+
+  it('a key written twice is named: only the last counts (R4T5-4)', async () => {
+    const r = await load(
+      memory({
+        'p.yml': `- hosts: web
+  gather_facts: false
+  hosts: db
+  vars:
+    level: 1
+    level: 2
+  tasks:
+    - name: Say
+      shell: echo one
+      shell: echo two
+    - name: Copy
+      copy:
+        content: a
+        dest: /tmp/a
+        dest: /tmp/b
+    - include_tasks: more.yml
+`,
+        'more.yml': '- name: More\n  ping:\n  tags: a\n  tags: b\n',
+      }),
+      'p.yml',
+    );
+    const said = r.notes.filter((n) => n.includes('is written more than once'));
+    expect(said.map((n) => n.split(' is ')[0])).toEqual([
+      'p.yml:3: hosts',
+      'p.yml:6: level',
+      'p.yml:10: shell',
+      'p.yml:15: dest',
+      'more.yml:4: tags',
+    ]);
+    expect(node(r.doc, 'copy').impl?.params?.dest).toBe('/tmp/b');
   });
 
   it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {
@@ -618,5 +701,26 @@ describe('AFD-494: a play tagged never', () => {
         ],
       ]
     `);
+  });
+});
+
+describe('hosts added on the way (R4T5-2)', () => {
+  it('a later play on the hosts of the first is said to miss them, one on its own hosts is not', async () => {
+    const play = (name: string, hosts: string, task: string) =>
+      `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n    - ${task}\n`;
+    const add = (groups: string) =>
+      `{name: Add, ansible.builtin.add_host: {name: h7, groups: ${groups}}}`;
+    const ping = '{name: P, ansible.builtin.ping: }';
+    const notes = async (hosts: string, groups: string) => {
+      const text =
+        play('One', hosts, add(groups)) + play('Own', 'made', ping) + play('Again', hosts, ping);
+      const r = await load(memory({ 'pb/play.yml': text }), 'pb/play.yml');
+      return r.notes.filter((n) => n.includes('add_host'));
+    };
+    expect(await notes('all', 'made')).toEqual([
+      expect.stringMatching(/^Play "Again" is for all\. .* the hosts add adds with add_host/),
+    ]);
+    expect(await notes('web', '[made, web]')).toHaveLength(1);
+    expect(await notes('web', 'made')).toEqual([]);
   });
 });

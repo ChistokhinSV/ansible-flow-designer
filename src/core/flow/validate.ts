@@ -39,6 +39,7 @@ import {
   unknownNotifyNames,
 } from './notify';
 import { openFailPorts } from './openPorts';
+import { sharedTarget } from './ownWay';
 import { isRollback, undone } from './patterns';
 import { reasonsRequired } from './policy';
 import { isFailPort, isPortLegal, LEGACY_PORTS, portDirection, portsFor } from './ports';
@@ -177,6 +178,7 @@ export function validateFlow(
   checkRunEnd(model, add);
   checkSecretsCarried(model, add);
   checkFailLimit(model, add);
+  checkLeavesTogether(model, add);
   checkPlaybookPorts(model, add);
   checkTargets(model, add);
   checkAnnotations(model, add);
@@ -426,8 +428,7 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
     if (node.type !== 'task' || node.impl?.kind === 'playbook' || disabledBy(model, node.id))
       continue;
     if (!limitIsHandled(model, node) || (node.origin?.task && limit === 0)) continue;
-    if ([node, ...enclosing(model, level)].some((n) => n.settings?.inventory_target?.trim()))
-      continue;
+    if (sharedTarget(node, enclosing(model, level))) continue;
     const back = comesBack(model, node.id);
     if (!back) continue;
     add({
@@ -458,6 +459,67 @@ function checkLimitCounts(node: FlowNode, path: Path, add: (f: Finding) => void)
     path: [...path, 'settings', 'max_fail_percentage'],
     node: node.id,
   });
+}
+
+const FAIL_PORTS = new Set(['failed_hosts', 'timeout', 'unreachable']);
+
+/**
+ * R4T5-2: what in a subflow asks for a way per host, while its Inventory target's hosts all go one.
+ * An import before `target_mode` made every play on hosts of its own like that, and nothing said so.
+ */
+function perHost(model: FlowModel, sub: FlowNode, target: string): string | undefined {
+  const inputs = model.doc.flow?.inputs ?? {};
+  /** A value of the run, so the same for every host. */
+  const ofRun = (node: FlowNode, name: string) => {
+    const own = node.inputs?.[name];
+    return own ? !!own.from?.startsWith('flow.') : name in inputs;
+  };
+  const steps: FlowNode[] = [];
+  const look = (at: FlowNode): string | undefined => {
+    const nodes = at.subflow?.nodes ?? [];
+    for (const n of nodes) {
+      if (n.disabled || n.settings?.inventory_target?.trim()) continue;
+      if (n.type === 'decision' && !exprRefs(n.condition ?? '').every((name) => ofRun(n, name)))
+        return `${label(n)} decides for the hosts that arrive, not for each host of ${target}`;
+      const to = (fail: boolean) =>
+        (at.subflow?.edges ?? [])
+          .filter((e) => e.from.node === n.id && FAIL_PORTS.has(e.from.port) === fail)
+          .map((e) => nodes.find((x) => x.id === e.to.node));
+      const goesOn = to(false);
+      const rescue = to(true).find(
+        (x) => x && (x.type === 'task' || x.type === 'subflow') && !goesOn.includes(x),
+      );
+      if (rescue) return `when one fails at ${label(n)}, ${label(rescue)} runs on all of them`;
+      if (n.subflow?.nodes?.length) {
+        const inside = look(n);
+        if (inside) return inside;
+      } else if (n.type === 'task' || n.type === 'subflow') steps.push(n);
+    }
+    return undefined;
+  };
+  const found = look(sub);
+  if (found || !steps.some((n) => n.origin?.task)) return found;
+  // Drawn steps are documented as one piece of work for the hosts that arrive; a play is not.
+  const stops = steps.slice(0, -1).find((n) => !ignoresErrors(n));
+  return stops && `when one fails at ${label(stops)}, no host gets the steps behind it`;
+}
+
+function checkLeavesTogether(model: FlowModel, add: (f: Finding) => void): void {
+  for (const { node, path } of model.nodes.values()) {
+    const target = node.settings?.inventory_target?.trim();
+    // One host has one way.
+    if (!target || target === 'localhost' || node.type !== 'subflow') continue;
+    if (node.settings?.target_mode || disabledBy(model, node.id)) continue;
+    const why = perHost(model, node, target);
+    if (!why) continue;
+    add({
+      code: 'target-leaves-together',
+      severity: 'warning',
+      message: `All hosts of ${target} leave ${label(node)} together: ${why}. If it is a play of a playbook, import it again as a new flow, or set target_mode: play here, and each host goes its own way. If all of them are to go together, set target_mode: together`,
+      path: [...path, 'settings', 'inventory_target'],
+      node: node.id,
+    });
+  }
 }
 
 function checkJoins(model: FlowModel, add: (f: Finding) => void): void {

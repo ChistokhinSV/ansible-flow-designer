@@ -212,3 +212,34 @@ passes over such a play. A step somebody designed on a target keeps failing: its
 - **Hosts lost earlier count as present,** so the step fails: its work was due and was not done.
 - **Said:** the launch check names a target that matches nothing, and the run summary lists
   `passedOver` with the reason. A step passed over is never proposed as tested.
+
+## Amendment: a target whose hosts go their own way (R4T5-2, 2026-12-29)
+
+An imported play on hosts of its own took one way for all of them: the values, decisions, rescue and
+failures of one host were everybody's, so a device the playbook spares was changed. A play is not
+one piece of work done for the hosts that arrive; its hosts are what goes through it.
+
+- **Mark:** `settings.target_mode` on a subflow with an `inventory_target`. Import sets `play` on
+  plays with hosts of their own; an AWX job with a limit gets `job`. Without it nothing changes:
+  each step works on the target once, and the generated code is the same. An older designer or
+  server does not know it, says so, and works as without it.
+- **Old imports** have no mark, so they would go on as one in silence: `target-leaves-together` warns
+  where something inside differs per host. Steps in a row count only for imported ones, since drawn
+  ones are documented as one piece of work. `together` is today's rule, written down as meant.
+- **In:** `[key] Title: arriving hosts` marks the hosts that come (`arrived`). `[key] Title: its own
+  hosts` runs on them and the target, by name. The arriving hosts wait in `arriving`; the target's
+  hosts of this run go in by `target_in_run`, which is what the level inside starts from. A host in
+  a failed group of an earlier step does not go in: Ansible has it in no later play. When the
+  target has no host in the run, the arriving hosts pass over it (`target_optional`) or fail.
+- **Out:** hosts leave the level into `target_through` or `target_out`, not into the wires behind
+  it. `[key] Title: route` then sends on the hosts that waited. `play`: a host that failed inside
+  takes `failed_hosts`; when all of the target failed, all do, as Ansible ends the playbook then.
+  `job`: one failed host is enough.
+- **Outcome:** a target host that failed (`target_failed`) fails the run wherever `failed_hosts` of
+  the subflow ends it, also when it never arrived.
+- **`end_play`** is asked of one host and holds for all: import puts a `set_fact` with `run_once`
+  before the decision.
+- **`ungrouped`** in the pattern is written as the hosts no other group has: routing puts hosts in
+  groups, which takes them out of it.
+- **Not covered:** when every host the flow started on fails or ends, the plays behind stop, also
+  where Ansible would run one on other hosts.

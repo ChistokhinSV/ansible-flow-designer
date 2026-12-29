@@ -7,8 +7,10 @@
 // The generator writes this rule and the simulator runs it; validation asks (with a small decision
 // diagram over the outcomes of the steps) whether any host can pass at all.
 import { bubbles, type LevelTaken, levelTaken, portKey, unreachableBubbles } from './bubbling';
+import { enclosing } from './dataRefs';
 import { disabledBy } from './disabled';
 import { type FlowModel, ROOT } from './model';
+import { sharedTarget } from './ownWay';
 import { isFailPort, mainOutputs, portsFor } from './ports';
 import type { Edge, FlowNode, Ulid } from './types';
 
@@ -542,17 +544,15 @@ export interface JoinProblem {
 }
 
 /** The steps whose work goes to an inventory_target: their own, or a subflow's around them. */
-function onTarget(model: FlowModel): Set<Ulid> {
-  const targets = new Set<Ulid>();
-  for (const [id, { node, level }] of model.nodes) {
-    if (node.subflow?.nodes?.length) continue;
-    for (let at: { node: FlowNode; level: string } | undefined = { node, level }; at; ) {
-      if (at.node.settings?.inventory_target?.trim()) targets.add(id);
-      at = at.level === ROOT ? undefined : model.nodes.get(at.level);
-    }
-  }
-  return targets;
-}
+const onTarget = (model: FlowModel): Set<Ulid> =>
+  new Set(
+    [...model.nodes.values()]
+      .filter(
+        ({ node, level }) =>
+          !node.subflow?.nodes?.length && sharedTarget(node, enclosing(model, level)),
+      )
+      .map((e) => e.node.id),
+  );
 
 /** R2T7-2: a step whose binding is a playbook (Ansible imports it whole). */
 export const runsPlaybook = (node: FlowNode | undefined): boolean =>
