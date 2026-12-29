@@ -101,10 +101,10 @@ function testedAsMerged(doc: FlowDocument, sides: FlowDocument[]): string[] {
       const node = inner ? { ...n, subflow: { ...n.subflow, nodes: inner } } : n;
       if (n.status !== 'tested') return node;
       const steps = inner?.filter(hasStatus) ?? [];
-      const status = steps.length
-        ? lowest(steps.map((s) => s.status ?? 'draft'))
-        : ran.has(`${n.id}|${designs[n.id]}`)
-          ? 'tested'
+      const status = ran.has(`${n.id}|${designs[n.id]}`)
+        ? 'tested'
+        : steps.length
+          ? lowest(steps.map((s) => s.status ?? 'draft'))
           : 'implemented';
       if (status === 'tested') return node;
       again.add(n.id);

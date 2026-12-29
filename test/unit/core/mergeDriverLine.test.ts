@@ -451,7 +451,7 @@ describe('the driver file of an earlier version (R4T7-3)', { timeout: 60_000 }, 
     // number was in a release, raise MERGE_DRIVER_MARK, so that repositories get the new driver.
     // Then put the new hash here.
     expect(`r${OWN_REVISION} ${createHash('sha256').update(code).digest('hex').slice(0, 12)}`).toBe(
-      'r2 3a867ac23049',
+      'r2 2e161271c083',
     );
   });
 });
