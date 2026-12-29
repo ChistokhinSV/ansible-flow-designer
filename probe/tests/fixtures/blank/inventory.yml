@@ -7,3 +7,7 @@ all:
       hosts:
         sw-core-01:
         sw-core-02:
+    spare:
+    parent:
+      children:
+        spare:

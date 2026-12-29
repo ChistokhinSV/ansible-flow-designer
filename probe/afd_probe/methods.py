@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
 import os
@@ -139,6 +140,18 @@ def _unread(inv: Any, loader: Any) -> list[dict[str, Any]]:
     return [u for u in found if "vault" not in u["reason"].lower()][:5]
 
 
+def _of_groups(name: str, groups: Any, whole: bool) -> bool:
+    """Whether a name or pattern that takes no host is of groups the inventory has. What it leaves
+    out (`!db`) may be why it is empty; what it starts from has to be there."""
+    if name in groups:
+        return True
+    parts = [name] if whole else re.findall(r"(?:[^\s:\[\]]|\[[^\]]*\])+", name)
+    words = [w for w in parts if w[0] != "!"]
+    return bool(words) and all(
+        any(fnmatch.fnmatchcase(g, w.lstrip("&")) for g in groups) for w in words
+    )
+
+
 def inventory(
     root: str,
     inventory: str | None = None,
@@ -170,7 +183,10 @@ def inventory(
 
     pattern = ",".join(given) + ("," if len(given) == 1 and whole(given[0]) else "")
     hosts = inv.get_hosts(pattern) if given else []
-    unknown = [n for n in given if not inv.get_hosts(n + "," if whole(n) else n)]
+    idle = [n for n in given if not inv.get_hosts(n + "," if whole(n) else n)]
+    # R4T2-1: a group without hosts is in the inventory: a run on it leaves nothing out.
+    empty = [n for n in idle if _of_groups(n, inv.groups, whole(n))]
+    unknown = [n for n in idle if n not in empty]
     groups: dict[str, int] = {}
     for host in hosts:
         for group in host.get_groups():
@@ -182,6 +198,7 @@ def inventory(
         "count": len(hosts),
         "hosts": [h.name for h in hosts[:50]],
         "unknown": unknown,
+        "empty": empty,
         "unread": _unread(inv, loader),
         # Devices whose name Ansible would read as "all but" (!) or "only those in" (&).
         "misread": [n for n in given if names and n[0] in "!&" and n in inv.hosts],
