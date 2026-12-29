@@ -339,7 +339,10 @@ describe('AFD-271: runFlow without VS Code', () => {
         throw new Error('no terminal');
       },
     });
-    expect(none).toMatchObject({ state: 'error', error: 'The run could not be started' });
+    expect(none).toMatchObject({
+      state: 'error',
+      error: 'The run could not be started: no terminal',
+    });
 
     const silent = await runFlow(request({ id: `${stamp()}B` }), {
       report: () => undefined,
