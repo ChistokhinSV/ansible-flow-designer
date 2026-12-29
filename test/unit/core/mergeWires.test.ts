@@ -268,7 +268,8 @@ describe('wires over the border of a subflow the other side made (R4T5-1)', () =
   it('a dissolved subflow kept by an answer keeps its fail wire for the steps left in it', () => {
     // Step c leaves the subflow by itself: only the fail port of step b is tied to it.
     const open = run(BASE, (d) => ({ kind: 'disconnect', edge: edge(d, 'c', 'failed_hosts') }));
-    const base = run(open, group('Group', 'b', 'c'));
+    // Extracting gives such a wire an exit of its own now; a flow from before has it like this.
+    const base = run(open, group('Group', 'b', 'c')).replaceAll('b_failed_hosts', 'failed_hosts');
     const sub = key(doc(base), 'group').id;
     const [regrouped, renamed] = [
       run(base, () => ({ kind: 'dissolveSubflow', id: sub }), group('Other', 'b')),
