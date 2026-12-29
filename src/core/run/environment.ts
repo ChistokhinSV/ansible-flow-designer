@@ -70,6 +70,8 @@ export type Environment =
       who?: string;
       /** CR-C5: set for a run: its own copy there. */
       copy?: string;
+      /** What the stamp of that copy says: a run begins with these files or not at all. */
+      stamp?: string;
       python?: string;
       container?: { engine: 'docker' | 'podman'; image: string; options: string[] };
       label: string;
@@ -97,7 +99,7 @@ export function resolveEnvironment(
   /** The workspace folder's name: the default folder on an SSH host is named after it. */
   workspace = 'workspace',
   /** CR-C5: who copies to an SSH host (`copiesOf` of `node/ssh/copies`). */
-  who?: string,
+  who?: string | (() => string),
 ): EnvironmentResult {
   if (afd.kind === 'ssh') {
     const host = (afd.sshHost ?? '').trim();
@@ -121,7 +123,7 @@ export function resolveEnvironment(
         kind: 'ssh',
         host,
         dir,
-        ...(who ? { who } : {}),
+        ...(who ? { who: typeof who === 'string' ? who : who() } : {}),
         python: afd.python || undefined,
         ...(container ? { container } : {}),
         label: `ssh: ${host} (${how})`,

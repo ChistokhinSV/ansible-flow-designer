@@ -4,6 +4,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 export interface Command {
   command: string;
@@ -26,13 +28,20 @@ export function tarExe(): string {
   return existsSync(own) ? own : 'tar';
 }
 
-/** ssh's last line that says something, without its banner noise: why a connection failed. */
+/**
+ * ssh's last line that says something, without its banner noise: why a connection failed. A full
+ * disk is said first, whatever failed because of it; tar's own last line says nothing.
+ */
 export function sshWhy(stderr: string): string {
   const lines = stderr
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !/^(Warning: Permanently added|\*\*)/.test(l));
-  return lines.at(-1) ?? 'ssh gave no message';
+    .filter(
+      (l) =>
+        l && !/^(Warning: Permanently added|\*\*|tar: (Exiting with|Error is not recover))/.test(l),
+    );
+  const full = lines.find((l) => /No space left on device|Disk quota exceeded/.test(l));
+  return full ? `the disk there is full (${full})` : (lines.at(-1) ?? 'ssh gave no message');
 }
 
 /** Runs a command to its end. `input` is written to it and closed; never rejects. */
@@ -161,5 +170,61 @@ export function pipe(
       a.on('close', (code) => (code === 0 ? next(i + 1) : fail(code)));
     };
     next(0);
+  });
+}
+
+/**
+ * Runs a command that first says what it has (a line `afd-copy <own> <other>`) and is then given
+ * what `answer` makes of it, or `same`. Rejects when the answer could not be read here to its end;
+ * a command that ends early has said why itself.
+ */
+export function talk(
+  c: Command,
+  timeoutMs: number,
+  answer: (own: string, other: string, fresh: boolean) => AsyncIterable<Buffer> | undefined,
+): Promise<Outcome> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(c.command, c.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const timer = setTimeout(() => proc.kill(), timeoutMs);
+    let said = '';
+    let asked = false;
+    let stderr = '';
+    let sending: Promise<unknown> = Promise.resolve();
+    let failed: Error | undefined;
+    proc.stderr.on('data', (d) => {
+      stderr += d;
+    });
+    proc.stdin.on('error', () => undefined);
+    proc.stdout.on('data', (d) => {
+      if (asked) return;
+      said += d;
+      const line = /^afd-copy (\S+) (\S+) (\S*)\n/m.exec(said);
+      if (!line) return;
+      asked = true;
+      const parts = answer(line[1] as string, line[2] as string, !!line[3]);
+      if (!parts) return void proc.stdin.end('same 0\n');
+      const told = async function* () {
+        try {
+          yield* parts;
+        } catch (e) {
+          failed = e as Error;
+          throw e;
+        }
+      };
+      sending = pipeline(Readable.from(told()), proc.stdin).catch(() => undefined);
+    });
+    const end = (code: number | null) => {
+      clearTimeout(timer);
+      void sending.then(() => {
+        if (failed) return reject(failed);
+        if (code === 0 && !asked) stderr += '\nthe host gave no answer';
+        resolve({ code: asked ? code : code || null, stdout: said, stderr });
+      });
+    };
+    proc.on('error', (e) => {
+      stderr += `Could not start ${c.command}: ${e.message}`;
+      end(null);
+    });
+    proc.on('close', end);
   });
 }

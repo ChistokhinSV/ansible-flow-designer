@@ -182,7 +182,8 @@ export async function runSegments(
       'utf8',
     ).catch(() => '');
     events.push(text);
-    if (run.state === 'error' && run.errorCode === 'cancelled') break;
+    // Stopped, ended from outside, lost: nothing is asked or started after it.
+    if (run.state === 'error') break;
     const outcome = segmentOutcome(current, text);
     if (!current.gate) break;
     if (outcome.empty || outcome.waiting) {

@@ -44,7 +44,7 @@ export function environmentFor(scope: vscode.Uri): EnvironmentResult {
   };
   const folder =
     vscode.workspace.getWorkspaceFolder(scope) ?? vscode.workspace.workspaceFolders?.[0];
-  return resolveEnvironment(afd, redhat, process.platform, folder?.name, copiesOf());
+  return resolveEnvironment(afd, redhat, process.platform, folder?.name, copiesOf);
 }
 
 /**
@@ -104,8 +104,12 @@ export class ProbeManager implements vscode.Disposable {
       const before =
         env.kind === 'ssh'
           ? async () => {
-              const error = await syncWorkspace(env, paths);
+              let fresh = false;
+              const error = await syncWorkspace(env, paths, [], false, () => {
+                fresh = true;
+              });
               if (error) throw new Error(error);
+              return fresh;
             }
           : undefined;
       client = new ProbeClient(spec, folder.fsPath, inside, this.log, before);

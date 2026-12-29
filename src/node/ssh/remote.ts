@@ -18,7 +18,6 @@ import {
   writeFileCommand,
 } from '../../core/run/ssh';
 import { pipe, run, sshWhy, tarExe } from './exec';
-import { syncFolder } from './sync';
 
 export type SshEnv = Extract<Environment, { kind: 'ssh' }>;
 
@@ -33,17 +32,18 @@ export async function syncWorkspace(
    * copied, without asking Git (a folder above it may be another repository).
    */
   snapshot = false,
+  /** Called when one of the two was not there (any more) and is a new folder now. */
+  renewed?: () => void,
 ): Promise<string | undefined> {
   const there = remotePaths(env, undefined, paths);
-  for (const [from, to] of [
-    [paths.probe, there.probe],
-    [paths.root, there.root],
-  ] as const) {
-    const into = to.slice(env.dir.length + 1);
-    const r = await syncFolder(env, from, into, from === paths.root ? include : [], snapshot);
-    if (!r.ok) return r.error;
-  }
-  return undefined;
+  const { syncFolder } = await import('./hostCopy');
+  // The host is asked each time: both at once, so the wait is one connection's.
+  const both = await Promise.all([
+    syncFolder(env, paths.probe, there.probe.slice(env.dir.length + 1), [], snapshot),
+    syncFolder(env, paths.root, there.root.slice(env.dir.length + 1), include, snapshot),
+  ]);
+  if (both.some((r) => r.fresh)) renewed?.();
+  return both.find((r) => !r.ok)?.error;
 }
 
 /** Puts a file of the run folder on the host (its inputs, a generated config). */
@@ -66,18 +66,22 @@ export async function putRunFile(
 /**
  * Follows a file of the run folder on the host into the same file here, so what reads the local
  * one (the live summary on the canvas) sees the run as it goes. `stop` ends the following and
- * then writes the whole file once more: nothing the last moments wrote is lost.
+ * then writes the whole file once more: nothing the last moments wrote is lost. `from`: go on
+ * with what is here already (after a lost connection), at this size of it.
  */
 export function followRunFile(
   env: SshEnv,
   runDir: string,
   name: string,
   local: string,
-): { stop(): Promise<void> } {
+  from = 0,
+): { stop(): Promise<void>; end(): void; alive(): boolean } {
   const there = `${remotePaths(env, runDir).run}/${name}`;
-  mkdirSync(dirname(local), { recursive: true });
-  writeFileSync(local, '');
-  const c = followCommand(env, there);
+  if (!from) {
+    mkdirSync(dirname(local), { recursive: true });
+    writeFileSync(local, '');
+  }
+  const c = followCommand(env, there, from);
   let proc: ChildProcess | undefined;
   try {
     proc = spawn(c.command, c.args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
@@ -93,6 +97,8 @@ export function followRunFile(
     proc = undefined;
   }
   return {
+    end: () => void proc?.kill(),
+    alive: () => proc?.exitCode === null && proc.signalCode === null,
     async stop() {
       proc?.kill();
       const whole = await run(readFileCommand(env, there), { binary: true, timeoutMs: 60_000 });
@@ -117,6 +123,7 @@ export async function putRunFolder(
   events?: string,
 ): Promise<string | undefined> {
   const there = remotePaths(env, runDir).run as string;
+  const { syncFolder } = await import('./hostCopy');
   const r = await syncFolder(env, runDir, there.slice(env.dir.length + 1));
   if (!r.ok) return r.error;
   if (!events) return undefined;

@@ -3,9 +3,9 @@
 // delete the ones generated for it. So each run has a copy to itself (`repo-<hash>-run1`, `-run2`
 // for one beside it), taken before it is synced and given back when the run has ended.
 //
-// A copy stays with this process until it ends: what was sent to it is known here only. A run the
-// process no longer follows (the window was closed, the connection broke) may still go on there, so
-// the host is asked as well, and a copy in use is passed over.
+// A copy stays with this process until it ends. A run the process no longer follows (the window was
+// closed, the connection broke) may still go on there, so the host is asked as well, and a copy in
+// use is passed over. A run also looks at its copy's stamp before it begins (`stampCheck`).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -66,8 +66,10 @@ function own(key: string): boolean {
 }
 
 export interface RunCopy {
-  /** The environment whose paths are the run's own copy. */
+  /** The environment whose paths are the run's own copy, with its stamp. */
   env: SshEnv;
+  /** An earlier run of this folder that nobody here follows any more still goes on there. */
+  beside: boolean;
   /** The run has ended (or never started): the next one may take the copy. */
   release(): void;
 }
@@ -83,6 +85,7 @@ export async function copyForRun(
   snapshot = false,
 ): Promise<RunCopy | { error: string }> {
   const plain = remotePaths(env, undefined, paths);
+  let beside = false;
   for (let n = 1; n <= MOST; n++) {
     const mine: SshEnv = { ...env, copy: `run${n}` };
     const there = remotePaths(mine, undefined, paths);
@@ -93,6 +96,7 @@ export async function copyForRun(
     const release = () => void busy.delete(key);
     try {
       let taken = false;
+      let stamp: string | undefined;
       for (const [from, to, seed] of [
         // The repository first: it is what the host is asked about.
         [paths.root, there.root, plain.root],
@@ -108,15 +112,16 @@ export async function copyForRun(
           { seed: name(seed), unlessUsed: from === paths.root },
         );
         if (r.used) {
-          taken = true;
+          taken = beside = true;
           break;
         }
         if (!r.ok) {
           release();
           return { error: r.error ?? `Could not copy the files to ${env.host}` };
         }
+        stamp ??= r.digest;
       }
-      if (!taken) return { env: mine, release };
+      if (!taken) return { env: { ...mine, stamp }, release, beside };
       release();
     } catch (e) {
       release();

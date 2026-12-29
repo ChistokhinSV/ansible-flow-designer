@@ -39,6 +39,8 @@ export interface SshTarget {
   who?: string;
   /** CR-C5: a run's own copy, beside the folder's (`run1`); none: the copy the probe reads. */
   copy?: string;
+  /** With an image there: what runs it. */
+  container?: { engine: string };
 }
 
 /** A host name ssh takes as a destination, never as an option. */
@@ -151,11 +153,7 @@ export function readFromInput(names: readonly string[]): string {
 export interface SyncRequest {
   /** The copy (`remotePaths`): the folder under the workspace's folder on the host. */
   into: string;
-  /** Nothing is known of what is there: files the archive does not bring are deleted. */
-  clean: boolean;
-  /** The files come from Windows, which keeps no executable bit: set it from the lists sent. */
-  fixModes: boolean;
-  /** Start from this copy beside it (a copy on the host, not through the connection). */
+  /** Another copy beside it that it can start from (a copy on the host, not over the connection). */
   seed?: string;
   /** Change nothing, and exit with COPY_USED, when a run on the host still uses the folder. */
   unlessUsed?: boolean;
@@ -165,72 +163,91 @@ export interface SyncRequest {
 export const COPY_USED = 75;
 
 /**
- * Whether an ansible-playbook of the account works in the folder, or a container client has it
- * mounted: a run that nobody here follows any more. Only those: the connections Ansible keeps open
+ * Whether an ansible-playbook of the account works in the folder, or a container has it mounted: a
+ * run that nobody here follows any more. Only those: the connections Ansible keeps open
  * for a minute after a run stay in the folder too. The name is taken apart, and no
  * program is given it as an argument, so that this script never finds itself: a `grep` for it did,
  * and each run then made a copy more.
  */
-const usedCheck = (into: string) =>
+const usedCheck = (dir: string, into: string, engine?: string) =>
   [
     `afd_n=${shQuote(into)}`,
     `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s#.* /proc/\\([0-9]*\\)/cwd -> .*/$afd_n\\(/.*\\)\\{0,1\\}\\$#\\1#p")`,
     `do if grep -qa ansible-playbook "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi; done`,
     `case "$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n')" in *"/$afd_n:/work"*) exit ${COPY_USED};; esac`,
+    // Its client went with the connection, the container did not.
+    ...(engine
+      ? [
+          `if [ "$(${engine} ps -q --filter "volume=$(cd ${rq(dir)} 2>/dev/null && pwd)/$afd_n" 2>/dev/null)" ]; then exit ${COPY_USED}; fi`,
+        ]
+      : []),
   ].join('; ');
 
-/** Deletes the files of the current folder that `.afd-all` does not name, then empty folders. */
-const MIRROR = [
-  "find . -type f ! -name '.afd-*' -printf '%P\\0' | LC_ALL=C sort -z > .afd-have",
-  'LC_ALL=C sort -z .afd-all > .afd-keep',
-  'LC_ALL=C comm -z -23 .afd-have .afd-keep | xargs -0 -r rm -f --',
-  'find . -mindepth 1 -type d -empty -delete',
-  'rm -f .afd-have .afd-keep',
-].join(' && ');
-
-/** Names of the lists that travel in the archive with the files, removed once used. */
-export const SYNC_LISTS = {
-  remove: '.afd-remove',
-  sent: '.afd-sent',
-  exec: '.afd-exec',
-  /** Every file the folder holds then, sent now or not. */
-  all: '.afd-all',
-} as const;
+/** The stamp of a whole copy: the digest of what it holds, and how many files that was there. */
+const STAMP = '.afd-stamp';
 
 /**
- * Unpacks the archive on the connection's input into a folder on the host. The archive brings
- * lists of its own (NUL-separated): files to delete, the files it holds, those that are executable,
- * and every file the folder has then. The workspace's folder is the account's alone.
+ * `afd_s` sets `d` to the digest of the current folder's copy, `-` when it is no whole copy or one
+ * of its files was changed or deleted since. Python's bytecode, and files a run added, do not count.
+ * (0 files: a `find` that cannot tell.)
+ */
+const STAMP_OF = [
+  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf . | wc -c; }`,
+  `afd_s() { d=-; if [ -f ${STAMP} ]; then read -r d c < ${STAMP}; [ "$c" != 0 ] && [ "$c" = "$(afd_c ! -cnewer ${STAMP})" ] || d=-; fi; }`,
+].join('; ');
+
+/**
+ * Brings a copy on the host up to date, in one connection. The host first says what it has
+ * (`afd-copy <digest> <the seed's> <new, when there was no such folder>`); its input then says
+ * what to do (`same`: nothing, `own`: change this copy, `seed`: start from the other one, `full`:
+ * all of it anew) and how long the list of paths to delete is, then come that list (NUL-separated)
+ * and a tar archive. The workspace's folder is the account's alone.
  */
 export function syncCommand(target: SshTarget, r: SyncRequest) {
-  const dir = `${target.dir}/${r.into}`;
-  const lists = Object.values(SYNC_LISTS).join(' ');
   const steps = [
-    ...(r.unlessUsed ? [usedCheck(r.into)] : []),
-    'umask 077',
-    `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)}`,
+    // Before this script is in the folder itself.
+    ...(r.unlessUsed
+      ? [
+          usedCheck(target.dir, r.into, target.container?.engine),
+          // What runs nobody followed to their end left (their inputs too), a week after that.
+          `find ${rq(`${target.dir}/runs`)} -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while IFS= read -r f; do rm -rf -- "\${f%/exit}"; done`,
+        ]
+      : []),
+    'w=; umask 077',
+    `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)} || exit 1`,
     // Inside that folder the copies are readable: an image's own user reads them through its
     // mounts, which do not pass through the folder above.
     'umask 022',
-    `mkdir -p ${rq(dir)} && cd ${rq(dir)}`,
-    ...(r.seed ? [`find . -mindepth 1 -delete && cp -a ${rq(`${target.dir}/${r.seed}`)}/. .`] : []),
-    // Files, not modes or owners, from the archive: the modes below are the ones that count.
-    // -i: the lists and the files are two archives, one after the other.
-    'tar -xif - --no-same-owner',
-    `if [ -s ${SYNC_LISTS.remove} ]; then xargs -0 rm -f -- < ${SYNC_LISTS.remove}; fi`,
-    // Nothing is known of what the folder held: every file the archive did not bring goes. The
-    // folder itself stays, since a probe's container may have it mounted.
-    ...(r.clean ? [MIRROR] : []),
-    ...(r.fixModes
-      ? [
-          `if [ -s ${SYNC_LISTS.sent} ]; then xargs -0 chmod a-x -- < ${SYNC_LISTS.sent}; fi`,
-          `if [ -s ${SYNC_LISTS.exec} ]; then xargs -0 chmod u+x -- < ${SYNC_LISTS.exec}; fi`,
-        ]
-      : []),
-    `rm -f ${lists}`,
+    `[ -d ${rq(`${target.dir}/${r.into}`)} ] || w=new`,
+    `mkdir -p ${rq(`${target.dir}/${r.into}`)} && cd ${rq(`${target.dir}/${r.into}`)} || exit 1`,
+    STAMP_OF,
+    `e=${r.seed ? `$(cd ../${shQuote(r.seed)} 2>/dev/null && afd_s && echo "$d")` : ''}`,
+    `afd_s; echo "afd-copy $d \${e:--} $w"`,
+    'read -r how n || exit 1; [ "$how" != same ] || exit 0',
+    // No stamp until all of it is there.
+    `rm -rf ${STAMP} .afd-new && case $how in ` +
+      `seed) find . -mindepth 1 -delete && cp -a ../${shQuote(r.seed ?? '')}/. . && rm -f ${STAMP} && [ "$e" = "$(cd ../${shQuote(r.seed ?? '')} && afd_s && echo "$d")" ];; ` +
+      `full) mkdir .afd-new;; esac && ` +
+      // What is gone here goes first, and what makes room for a file or a folder of its name.
+      `head -c "$n" | xargs -0 -r rm -rf -- && ` +
+      `if [ $how = full ]; then ` +
+      // The files there stay until the new ones have arrived: a probe may read them. The folder
+      // itself stays too, since a probe's container may have it mounted.
+      `tar -xf - --no-same-owner -C .afd-new && ` +
+      `find . -mindepth 1 -maxdepth 1 ! -name .afd-new -exec rm -rf {} + && ` +
+      `find .afd-new -mindepth 1 -maxdepth 1 -exec mv -t . {} + && rmdir .afd-new; ` +
+      `else tar -xf - --no-same-owner; fi && ` +
+      `find . -mindepth 1 -type d -empty -delete && ` +
+      `read -r d < .afd-done && rm .afd-done && c=$(afd_c) && echo "$d $c" > ${STAMP} || ` +
+      `{ rm -rf .afd-new; exit 1; }`,
   ];
-  return onHost(target.host, steps.join(' && '));
+  return onHost(target.host, steps.join('; '));
 }
+
+/** The run's own copy is still the one made for it: nobody else has made another of it since. */
+export const stampCheck = (root: string, digest: string) =>
+  `{ read -r afd_d afd_c < ${rq(`${root}/${STAMP}`)}; } 2>/dev/null; [ "$afd_d" = ${shQuote(digest)} ] || ` +
+  `{ echo "The copy of the files on this host was replaced before the run began: run it again" >&2; exit 1; }`;
 
 /** Writes the connection's input to a file on the host, readable by the account alone. */
 export function writeFileCommand(target: SshTarget, path: string, open = false, whole = false) {
@@ -258,15 +275,16 @@ export function openDirCommand(target: SshTarget, dir: string) {
 }
 
 /**
- * Follows a file on the host from its first line. The file is made first, open to the run that
+ * Follows a file on the host from its first byte (or past `from` bytes). The file is made first,
+ * open to the run that
  * appends to it (an image's own user): tail then follows it at once, where a file that appears
  * later is only found at tail's next look, a second or more into a short run.
  */
-export function followCommand(target: SshTarget, path: string) {
+export function followCommand(target: SshTarget, path: string, from = 0) {
   const f = rq(path);
   return onHost(
     target.host,
-    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -n +1 -F -s 0.2 ${f} 2>/dev/null`,
+    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -c +${from + 1} -F -s 0.2 ${f} 2>/dev/null`,
   );
 }
 

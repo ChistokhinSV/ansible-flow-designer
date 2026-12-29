@@ -172,6 +172,11 @@ const run = await runFlow(
 - The finished run is kept as `run.json` beside its events (`run/pastRuns`: `listRuns`,
   `loadRun`) and the launch and the finish go to the audit log (`run/audit`) when `audit` is given.
 - `runFlow` never rejects: a run that cannot start or is stopped resolves with `state: 'error'`.
+  So does one that ended without Ansible's last event. `errorCode: 'lost'` is a run whose
+  connection broke, or that a stop did not reach: it may still go on, so it has no `rc`.
+- `beside` in the view, and the hook `beside(words)` before the start, say that an earlier run of
+  the same folder still goes on on the SSH host. The hook answers whether to run all the same;
+  without it the run goes ahead with the words in its view.
 - A `RunView` with `notStarted` (`'run'`, `'step'`, `'debug'` or `'awx'`) is a launch that was
   refused before anything ran; the Run panel names it "Debug run (not started)" and the like,
   not a local run. A host may set it on the error view it sends for a refused launch. Not on one

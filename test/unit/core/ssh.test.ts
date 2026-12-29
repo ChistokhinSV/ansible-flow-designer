@@ -121,9 +121,9 @@ describe('a run on the host', () => {
     expect(s).toContain(`ANSIBLE_CONFIG="$HOME"/.afd/netops/${REPO}/ansible.cfg`);
     expect(s).toContain('ansible-playbook -i inventory/lab.ini');
     expect(s).toContain('--check');
-    // The run's name is the shell's $0: the stop finds it there, in two halves.
+    // The run's name is the shell's $0: the stop finds it there, and never itself.
     expect(s.endsWith(` afd-run-1'`)).toBe(true);
-    expect(script(spec.stop as never)).toContain('afd-stop afd-r un-1');
+    expect(script(spec.stop as never)).toMatch(/afd-stop .*\[a\]fd-run-1/);
   });
 
   it('without secrets nothing is read from the input', () => {
@@ -146,21 +146,15 @@ describe('a run on the host', () => {
 
 describe('files to the host', () => {
   it('the workspace folder is the account’s alone; the copies inside are readable', () => {
-    const s = script(syncCommand(host, { into: 'repo', clean: true, fixModes: true }));
+    const s = script(syncCommand(host, { into: 'repo' }));
     const at = (text: string) => {
       expect(s).toContain(text);
       return s.indexOf(text);
     };
     expect(at('umask 077')).toBeLessThan(at('chmod 700 "$HOME"/.afd/netops'));
     expect(at('chmod 700')).toBeLessThan(at('umask 022'));
-    // The first copy mirrors in place: the folder stays (a container may have it mounted), and
-    // the files the archive did not bring go.
-    expect(s).not.toContain('rm -rf');
-    expect(at('tar -xif -')).toBeLessThan(at('comm -z -23 .afd-have .afd-keep'));
-    expect(at('xargs -0 chmod a-x')).toBeLessThan(at('xargs -0 chmod u+x'));
-    const later = script(syncCommand(host, { into: 'repo', clean: false, fixModes: false }));
-    expect(later).not.toContain('comm -z');
-    expect(later).not.toContain('chmod a-x');
+    // Paths to delete go before the new files come, and never as an option of rm.
+    expect(at('rm -rf --')).toBeLessThan(at('tar -xf -'));
   });
 
   it('a file written there is the account’s alone, unless an image must read it', () => {

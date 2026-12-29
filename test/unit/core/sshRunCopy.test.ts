@@ -2,36 +2,15 @@
 // folder before every call, Generate changes playbooks, a second run starts, a run's own window
 // is closed. The host is a folder here (its $HOME) and this machine's sh runs the real scripts.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 
 vi.setConfig({ testTimeout: 240_000, hookTimeout: 120_000 });
-const base = mkdtempSync(join(tmpdir(), 'afd-run-copy-'));
-const HOST = join(base, 'host').replaceAll('\\', '/');
-// The notes of who has a copy go there too.
-for (const name of ['TMPDIR', 'TEMP', 'TMP']) process.env[name] = base;
-/** What the connection carried: the files each sync sent. */
-const wire: string[] = [];
-
-vi.mock('../../../src/node/ssh/exec', async (original) => {
-  const real = await original<typeof import('../../../src/node/ssh/exec')>();
-  const here = (c: { args: string[] }) => ({
-    command: 'sh',
-    args: ['-c', `HOME='${HOST}'; export HOME; ${c.args.at(-1)}`],
-  });
-  return {
-    ...real,
-    pipe: (from: { args: string[] }[], to: { args: string[] }, o: object) => {
-      const list = from[1]?.args.at(-1);
-      wire.push(list ? readFileSync(list, 'utf8').trim() : '');
-      return real.pipe(from as never, here(to), o);
-    },
-    run: (c: { args: string[] }, o: object) => real.run(here(c), o),
-  };
-});
+vi.mock('../../../src/node/ssh/exec', async (original) =>
+  (await import('./sshHere')).here(await original()),
+);
 vi.mock('../../../src/node/ssh/remote', async (original) => ({
   ...(await original<object>()),
   followRunFile: () => ({ stop: async () => undefined }),
@@ -46,6 +25,7 @@ import { runFlow } from '../../../src/node/run/runFlow';
 import { type SshEnv, syncWorkspace } from '../../../src/node/ssh/remote';
 import { copyNote } from '../../../src/node/ssh/runCopy';
 import { forgetSynced } from '../../../src/node/ssh/sync';
+import { base, HOST, wire } from './sshHere';
 
 const FLOW = join(__dirname, '../../fixtures/engine/routing-ports.flow.yaml');
 const doc = parse(readFileSync(FLOW, 'utf8')) as FlowDocument;
@@ -172,7 +152,7 @@ describe('what a going run reads on an SSH host', () => {
     expect(await syncWorkspace(env, { root, probe })).toBeUndefined();
     const theirs = (await start('.afd-run-a')).dir.split(/[\\/]/).at(-1) as string;
     const shared = `/home/dana/.afd/network/${theirs.replace(/-run\d+$/, '')}`;
-    expect(wire.at(-2)?.split('\n').sort()).toEqual([
+    expect(wire.find((w) => w.some((f) => f.includes('.afd-run-a')))?.sort()).toEqual([
       'flows/.afd-run-a/.gitignore',
       'flows/.afd-run-a/part.yml',
     ]);

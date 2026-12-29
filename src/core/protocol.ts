@@ -74,7 +74,9 @@ export type RunErrorCode =
   | 'runner-token'
   | 'runner-project'
   /** AFD-82: the launch dialog's facts are not the inventory's any more. */
-  | 'changed';
+  | 'changed'
+  /** The run may still go on, unseen: its connection broke, or a stop did not reach it. */
+  | 'lost';
 
 export interface RunView {
   id: string;
@@ -125,6 +127,8 @@ export interface RunView {
    * so the run did not go well whatever Ansible's exit code says.
    */
   skippedTargets?: string[];
+  /** An earlier run of the folder that nobody follows any more went on when this began, in words. */
+  beside?: string;
   /**
    * AFD-346 (ADR-0039): a step-by-step run: where it waits now (still `running`), which hosts wait
    * there, the pause points, and where it was stopped.

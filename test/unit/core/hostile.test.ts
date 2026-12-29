@@ -399,17 +399,16 @@ describe('AFD-131: stopping a run, a scenario or a probe removes its container',
     expect(runProcess(local, paths, request, 'n').stop).toBeUndefined();
   });
 
-  it('ends a WSL run by its name, in two parts so the stopper never matches itself', () => {
+  it('ends a WSL run by its name, as a pattern the stopper never matches itself', () => {
     const wsl = { kind: 'wsl' as const, distro: 'Debian', label: 'wsl' };
     const spec = runProcess(wsl, paths, request, 'afd-run-01abc');
     expect(spec.args.at(-1)).toBe('afd-run-01abc');
     const stop = spec.stop?.args ?? [];
     expect(stop.slice(0, 5)).toEqual(['-d', 'Debian', '-e', 'sh', '-c']);
-    expect(stop.slice(-3)).toEqual(['afd-stop', 'afd-run', '-01abc']);
+    expect(stop.slice(-2)).toEqual(['afd-stop', '[a]fd-run-01abc']);
     expect(stop.join(' ')).not.toContain('afd-run-01abc');
     // Not by process group: in WSL 1 separate sessions can share one (the stopper went with it).
-    expect(stop[5]).toContain('pgrep -P');
-    expect(stop[5]).not.toContain('-$g');
+    expect(stop[5]).not.toMatch(/kill -\w+ (-- )?"?-/);
   });
 
   it('stopStarted never rejects, also when the engine is missing', async () => {
@@ -421,7 +420,7 @@ describe('AFD-131: stopping a run, a scenario or a probe removes its container',
         stop: { command: 'afd-no-such-engine', args: [] },
       }),
     ).resolves.toBeUndefined();
-    await expect(stopStarted({ command: 'x', args: [], env: {} })).resolves.toBeUndefined();
+    await expect(stopStarted({ command: 'x', args: [], env: {} })).resolves.toBe(0);
   });
 });
 

@@ -543,6 +543,18 @@ async function prepareAndRun(
           stepping?.dispose();
         };
       },
+      // Nobody can answer for an agent: its run says so in its status.
+      ...(agent || deps.testMode
+        ? {}
+        : {
+            beside: async (words: string) => {
+              const go = 'Run Anyway';
+              const detail = 'Both would work on the same devices at the same time.';
+              return (
+                (await vscode.window.showWarningMessage(words, { modal: true, detail }, go)) === go
+              );
+            },
+          }),
       watchQuiet: designerOpen,
       quiet: () => {
         const show = 'Show Terminal';

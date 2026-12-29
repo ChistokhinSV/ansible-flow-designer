@@ -13,7 +13,7 @@ import { modelOf } from '../../core/flow/model';
 import { flowInputSecret } from '../../core/flow/secretInput';
 import { nodeDesigns } from '../../core/flow/semantic';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
-import type { RunView } from '../../core/protocol';
+import type { RunErrorCode, RunView } from '../../core/protocol';
 import {
   type ProcessSpec,
   type RepositoryConfig,
@@ -50,8 +50,8 @@ import {
   stepState,
   stoppedLine,
 } from '../../core/run/step';
+import type { Fate } from '../ssh/hostCopy';
 import { followRunFile, putRunFile, removeRunDir } from '../ssh/remote';
-import { copyForRun } from '../ssh/runCopy';
 import { appendAudit } from './audit';
 import { type Execution, startProcess } from './exec';
 import { type Inspector, localInspector, sshInspector } from './inspect';
@@ -181,6 +181,11 @@ export interface RunFlowHooks {
   started?(stop: () => Promise<void>, step?: StepDriver): (() => void) | undefined;
   /** Whether to watch for a run gone quiet (no event for `STALL_MS`). */
   watchQuiet?: boolean;
+  /**
+   * An earlier run of the folder that nobody follows any more still goes on on the SSH host (`words`
+   * say so): whether to start this one all the same. Without it the run starts, and its view says it.
+   */
+  beside?(words: string): Promise<boolean>;
   /** The run went quiet. */
   quiet?(): void;
   /** The process ended; before its events are read. */
@@ -204,6 +209,39 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   }
 }
 
+/** Why a run that ended did not get to its end, though its exit code reads like an answer. */
+function brokenOff(
+  rc: number | undefined,
+  events: string,
+  fate: Fate | undefined,
+  stopped: boolean,
+  /** What the process here ended with. */
+  code: number | undefined,
+): string | undefined {
+  if (stopped || rc === undefined || !events.trim()) return undefined;
+  if (rc > 128 && rc !== 250)
+    return `The run was ended from outside (exit ${rc}), and its step may be half done`;
+  if (/"event": ?"stats"/.test(events)) return undefined;
+  // Ansible's own error (exit 1 and such) has no last event either, and says itself what it is.
+  if (rc === 0)
+    return 'Ansible ended (exit 0), but the record of the steps is not complete: steps may be missing here';
+  if (fate?.is === 'gone' && /"event": ?"(start|result)"/.test(events))
+    return `The run ended without its last event (exit ${rc}), and its step may be half done`;
+  return rc === code
+    ? undefined
+    : `The connection to the run was lost, and the run ended there (exit ${rc})`;
+}
+
+/** A run nobody sees any more, and where it says how it ends. */
+function lostWords(env: Environment, dir: string | undefined, stopped: boolean): string {
+  const where = env.kind === 'ssh' ? env.host : env.kind === 'wsl' ? 'WSL' : 'this machine';
+  const said = stopped ? 'Stop did not get through' : 'Connection lost';
+  const look = dir
+    ? `. Look on ${env.kind === 'ssh' ? env.host : ''} in ${dir.replace('$HOME', '~')}: the file exit appears there when it has ended (0: all went well), events.jsonl has its steps`
+    : '';
+  return `${said}: the run may still go on on ${where}${look}`;
+}
+
 async function runInCopy(
   request: RunFlowRequest,
   hooks: RunFlowHooks,
@@ -211,8 +249,15 @@ async function runInCopy(
   copy: { release: () => void },
 ): Promise<RunView> {
   const { id, mode, doc, code, startedAt, vaultPassword, partial, keptCode } = request;
-  const fail = (error: string): RunView => {
-    const run: RunView = { id, mode, state: 'error', startedAt, error };
+  const fail = (error: string, errorCode?: RunErrorCode): RunView => {
+    const run: RunView = {
+      id,
+      mode,
+      state: 'error',
+      startedAt,
+      error,
+      ...(errorCode ? { errorCode } : {}),
+    };
     hooks.report(run);
     return run;
   };
@@ -236,9 +281,11 @@ async function runInCopy(
   // generated, and the inputs.
   let remote = request.env.kind === 'ssh' ? request.env : undefined;
   let callbacks = request.callbacks;
+  let beside: string | undefined;
   if (remote) {
     // CR-C5: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
     const paths = { root: request.root, probe: request.probeDir };
+    const { copyForRun } = await import('../ssh/hostCopy');
     const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit);
     if ('error' in own) return fail(own.error);
     copy.release = own.release;
@@ -249,11 +296,21 @@ async function runInCopy(
         remotePaths(remote, undefined, paths).root,
         remotePaths(own.env, undefined, paths).root,
       );
+    if (own.beside) {
+      beside = `An earlier run of this folder still goes on on ${remote.host}, and nobody follows it here`;
+      hooks.log?.(beside);
+      if (hooks.beside && !(await hooks.beside(beside))) return fail('Cancelled', 'cancelled');
+    }
     remote = own.env;
     const failed =
       (await putRunFile(remote, runDir, 'vars.json', vars)) ??
       (await putRunFile(remote, runDir, WANTED_FILE, wanted));
     if (failed) return fail(failed);
+  }
+  if (request.env.kind === 'container') {
+    const { missingInMount } = await import('../ssh/hostCopy');
+    const gone = await missingInMount(request.env, request.root, !!request.commit);
+    if (gone) return fail(gone);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
   // ADR-0040: a debug run's failure filters go with every control written.
@@ -326,6 +383,7 @@ async function runInCopy(
     design: nodeDesigns(doc),
     ...(partial ? { partial } : {}),
     ...(keptCode?.length ? { keptCode } : {}),
+    ...(beside ? { beside } : {}),
   };
   hooks.report(running);
 
@@ -482,25 +540,46 @@ async function runInCopy(
     if (!early) why.take(e instanceof Error ? e.message : String(e));
     execution = { exit: Promise.resolve(undefined), terminate: () => undefined };
   }
+  let stopping: Promise<number | undefined> | undefined;
+  let stopDone = false;
   const stop = async () => {
     stopped = true;
     // AFD-131: the container first, so the playbook stops changing hosts and writing events
     // before the redaction pass below reads them; the process then ends by itself.
-    await stopStarted(spec);
+    stopping = stopStarted(spec);
+    await stopping;
+    stopDone = true;
     execution.terminate();
   };
   const onAbort = () => void stop();
   if (request.signal?.aborted && !early) onAbort();
   else request.signal?.addEventListener('abort', onAbort, { once: true });
   const release = hooks.started?.(stop, driver);
-  const rc = await execution.exit;
+  let rc = await execution.exit;
+  // A connection that broke (ssh: 255), a client that was killed (1 on Windows): the exit code may
+  // not be the run's, which may still go on. So it is asked itself. (125 to 127: nothing started.)
+  let fate: Fate | undefined;
+  const halted = await stopping;
+  const own = rc;
+  if (!early && (stopped ? halted !== 0 : rc !== 0 && !/^12[567]$/.test(`${rc}`))) {
+    const { settle } = await import('../ssh/hostCopy');
+    fate = await settle(spec, {
+      ...(remote ? { events: { env: remote, runDir, file: eventsFile } } : {}),
+      giveUp: () => stopDone,
+      log: hooks.log,
+    });
+    if (fate.is === 'ended') rc = fate.rc;
+  }
+  const lost = fate?.is === 'lost';
   inspector?.close();
   release?.();
   request.signal?.removeEventListener('abort', onAbort);
   clearInterval(ticker);
-  await following?.stop();
+  if (lost) following?.end();
+  else await following?.stop();
   await tail.stop();
-  if (remote) await removeRunDir(remote, runDir);
+  // A run that may still go on keeps its folder: it writes how it ends there.
+  if (remote && !lost) await removeRunDir(remote, runDir);
 
   await dropVars(runDir).catch(() => undefined);
   await hooks.ended?.();
@@ -532,34 +611,54 @@ async function runInCopy(
   // AFD-418: a run the user stopped was stopped in the step that was running then.
   const stoppedAt =
     stepStopped?.node ?? (stopped ? live.summary({ partial: true }).running : undefined);
-  const title = stoppedAt ? (modelOf(doc).nodes.get(stoppedAt)?.node.title ?? stoppedAt) : '';
+  const titleOf = (id?: Ulid) => (id ? (modelOf(doc).nodes.get(id)?.node.title ?? id) : '');
+  const title = titleOf(stoppedAt);
   if (step) delete step.paused;
   hooks.finished?.({ stopped: stopped || !!stepStopped, rc, events: !!text.trim(), summary });
   const reason = redactPlain(why.reason(), hidden);
   const { unread, missing } = inventorySaid(text);
+  const broken = stepStopped || unread.length ? undefined : brokenOff(rc, text, fate, stopped, own);
+  const { running: at, ...known } = live.summary({ partial: true });
+  const seen = lost || broken ? titleOf(at) : '';
+  const last = seen ? `. The last step seen: "${seen}"` : '';
   const done: RunView = {
     ...running,
-    state: rc === undefined || stopped || stepStopped || unread.length ? 'error' : 'done',
+    // Without one event an exit 0 shows nothing either.
+    state:
+      rc === undefined || stopped || stepStopped || unread.length || broken || (rc === 0 && !text)
+        ? 'error'
+        : 'done',
     finishedAt: new Date().toISOString(),
-    rc,
+    rc: lost ? undefined : rc,
     // Nothing of the flow ran: there is no result to show.
-    ...(unread.length ? {} : { summary }),
+    // Of a run that may still go on, what was seen: a failure may still be handled.
+    ...(unread.length ? {} : { summary: lost ? known : summary }),
     ...(missing.length ? { skippedTargets: missing } : {}),
     error: stepStopped
       ? stoppedLine(stepStopped, title, request.step?.timeoutS ?? 0)
-      : stopped
-        ? 'Stopped by the user'
-        : unread.length
-          ? `Not started: ${unreadWords(unread)}`
-          : rc === undefined
-            ? // With events it did start: its last line is no reason for that.
-              `The run could not be started${reason && !text ? `: ${reason}` : ''}`
-            : text
-              ? rc !== 0 && summary.hosts.length === 0
-                ? `Nothing ran: Ansible stopped before the first step (exit ${rc})${reason ? `: ${reason}` : ''}. ${vaultPassword === undefined ? '' : 'The vault password may be wrong: check it and run again. '}The output says why`
-                : undefined
-              : `The run produced no events${reason ? `: ${reason}` : ''}`,
-    ...(stopped || stepStopped ? { errorCode: 'cancelled' as const } : {}),
+      : lost
+        ? `${lostWords(request.env, remote && remotePaths(remote, runDir).run, stopped)}${last}`
+        : stopped
+          ? `Stopped by the user${halted === 3 ? '. What its step ran as another user (become) may still go on' : ''}`
+          : unread.length
+            ? `Not started: ${unreadWords(unread)}`
+            : rc === undefined
+              ? // With events it did start: its last line is no reason for that.
+                text
+                ? 'The run ended without saying how, and its step may be half done'
+                : `The run could not be started${reason ? `: ${reason}` : ''}`
+              : broken
+                ? `${broken}${last}`
+                : text
+                  ? rc !== 0 && summary.hosts.length === 0
+                    ? `Nothing ran: Ansible stopped before the first step (exit ${rc})${reason ? `: ${reason}` : ''}. ${vaultPassword === undefined ? '' : 'The vault password may be wrong: check it and run again. '}The output says why`
+                    : undefined
+                  : `The run produced no events${reason ? `: ${reason}` : ''}`,
+    ...(lost
+      ? { errorCode: 'lost' as const }
+      : stopped || stepStopped
+        ? { errorCode: 'cancelled' as const }
+        : {}),
     ...(stoppedAt ? { stoppedAt } : {}),
     ...(step ? { step } : {}),
   };
@@ -581,6 +680,7 @@ async function runInCopy(
             ...(stoppedAt ? { at: stoppedAt } : {}),
           }
         : {}),
+      ...(lost ? { lost } : {}),
       ...(done.error ? { error: done.error } : {}),
     });
   // AFD-245: kept with its events, so the run can be shown again later.

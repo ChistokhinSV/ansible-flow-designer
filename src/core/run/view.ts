@@ -9,6 +9,8 @@ import type { RunView } from '../protocol';
 import type { RecordedInput, RunProblem, RunSummary } from './events';
 import { lostOnly } from './words';
 
+export { runVerdict } from './words';
+
 /**
  * ok: every host left through a normal port; warn: some took a fail port; failed: a failure was
  * not routed; running (AFD-81): its play runs now, or a step inside it does (a subflow).
@@ -168,18 +170,6 @@ export function stepTime(r: Pick<NodeRun, 'seconds' | 'waited'>): string {
   if (r.seconds === undefined) return '';
   if (!r.waited || r.waited < 1) return formatSeconds(r.seconds);
   return `ran ${formatSeconds(r.seconds)}, waited ${formatSeconds(r.waited)}`;
-}
-
-/**
- * A finished run at a glance, one verdict for the top bar and the run panel (AFD-30): ok when it
- * exited 0, did not stop early and failed no host (a failure routed to a handler still counts).
- */
-export function runVerdict(run: RunView): { ok: boolean; failed: number } {
-  const s = run.summary;
-  // Ansible ends with 0 where a playbook ignored that a host is gone: it did not go well there.
-  const failed = s ? Object.keys(s.outcome).length + s.failures.length + lostOnly(s).length : 0;
-  const early = s?.stoppedEarly || !!s?.dropped?.length;
-  return { ok: run.rc === 0 && failed === 0 && !early && !run.skippedTargets?.length, failed };
 }
 
 /** The run passed: real (not check mode), exit 0, every host routed and no failed outcome. */

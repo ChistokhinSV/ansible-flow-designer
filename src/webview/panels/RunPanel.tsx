@@ -32,6 +32,7 @@ import {
   decidedAgainst,
   failedWords,
   hostsWord,
+  LOST,
   outcomeWords,
   type RunWords,
   unreachableFailed,
@@ -207,6 +208,7 @@ function statusOf(
       tone: 'warn',
       ...(run.error && run.error !== 'Stopped by the user' ? { why: run.error } : {}),
     };
+  if (run.errorCode === 'lost') return { label: LOST, tone: 'warn', why: run.error };
   if (run.state === 'error')
     return words === 'server'
       ? { label: 'failed', tone: 'warn', ...(run.error ? { why: run.error } : {}) }
