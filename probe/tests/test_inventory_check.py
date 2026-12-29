@@ -101,3 +101,18 @@ def test_names_the_inventory_lacks_are_said(image: str) -> None:
     rc, ran, said, _ = run(image, {"inv": GOOD}, ["sw-edge-01", "sw-edge-9", "core 01", "sw-*"])
     assert (rc, ran) == (0, 4)
     assert said["missing"] == ["sw-edge-9", "core 01"]
+
+
+@pytest.mark.parametrize("image", IMAGES)
+def test_a_lone_pattern_is_no_name_and_its_names_are(image: str) -> None:
+    for wanted, missing in {
+        "sw-edge-01:sw-edge-03": None,
+        "all:!sw-edge-01": None,
+        "all:!ghost": None,
+        "sw-edge-01:ghost": ["ghost"],
+        "ghost": ["ghost"],
+    }.items():
+        assert run(image, {"inv": GOOD}, [wanted])[2].get("missing") == missing, wanted
+    # Among others Ansible reads it as one name, and takes no host for it.
+    said = run(image, {"inv": GOOD}, ["sw-edge-01:sw-edge-03", "sw-lab-01"])[2]
+    assert said["missing"] == ["sw-edge-01:sw-edge-03"]
