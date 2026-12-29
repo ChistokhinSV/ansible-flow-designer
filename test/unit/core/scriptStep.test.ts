@@ -297,11 +297,15 @@ describe('script step code', () => {
       const { cmd } = task['ansible.builtin.command'] as Record<string, string>;
       const input = `{"a": "%s ${'x'.repeat(100_000)}"}`;
       const go = (script: string) =>
-        spawnSync('sh', ['-c', cmd.replace("'{{ afd_repo_root }}/x.sh'", '"$SCRIPT"')], {
-          env: { ...process.env, SCRIPT: script },
-          input,
-          encoding: 'utf8',
-        });
+        spawnSync(
+          'sh',
+          ['-c', (cmd as string).replace("'{{ afd_repo_root }}/x.sh'", '"$SCRIPT"')],
+          {
+            env: { ...process.env, SCRIPT: script },
+            input,
+            encoding: 'utf8',
+          },
+        );
       expect(go('echo done; exit 4')).toMatchObject({ stdout: 'done\n', stderr: '', status: 4 });
       expect(go('cat')).toMatchObject({ stdout: `${input}\n`, status: 0 });
       expect(go('printf %s "$AFD_INPUT"')).toMatchObject({ stdout: input, status: 0 });
