@@ -83,6 +83,8 @@ class Level extends LevelBuilder {
   entry?: Ulid;
   readonly exits: Record<string, BoundaryExit[]> = {};
   failedEnd?: FlowNode;
+  /** In a rescue with always steps: hosts that must fail go there first, not to the failed end. */
+  caught?: PortRef[];
   /** Steps of the current play section, for play settings (serial, any_errors_fatal). */
   constructor(
     newId: IdFactory,
@@ -172,6 +174,10 @@ class PlaybookImporter {
   private playVars: Record<string, unknown> = {};
   /** The current play runs on hosts of its own. */
   private onOwnHosts = false;
+  /** It runs in batches (`serial`). */
+  private batched = false;
+  /** On a way only some hosts take: the ends of the play there, for the hosts that did not come by. */
+  private ends?: { m: MetaForm; flag: string }[];
   private readonly steps = new Map<Ulid, StepInfo>();
   /** The steps in a block that has a rescue: a failure there is handled, for Ansible none at all. */
   private readonly rescued = new Set<Ulid>();
@@ -483,6 +489,10 @@ class PlaybookImporter {
   /** Hosts that must fail here: the shared end `failed`, or inside a subflow its failed_hosts exit. */
   private failExit(level: Level, ports: PortRef[], reason: string): void {
     if (!ports.length) return;
+    if (level.caught) {
+      level.caught.push(...ports);
+      return;
+    }
     if (level.top) {
       if (!level.failedEnd) {
         level.failedEnd = {
@@ -600,6 +610,7 @@ class PlaybookImporter {
   /** `own`: its hosts are its own (`playTarget`). */
   private play(play: PlayForm, level: Level, own = false): void {
     this.onOwnHosts = own;
+    this.batched = play.serial !== undefined;
     const adders = own || this.opts.pasted ? [] : this.adders.filter((a) => fills(a.groups, play));
     if (adders.length)
       this.notes.push(
@@ -751,8 +762,14 @@ class PlaybookImporter {
     for (const item of list) this.item(item, level, handlers, suffix);
   }
 
-  /** Builds a part only some hosts run: a handler flushed in it still runs later for the others. */
-  private aside(handlers: Handlers, build: () => void): void {
+  /**
+   * Builds a part only some hosts run: a handler flushed in it still runs later for the others. The
+   * ends of the play in it are given back, for `endOthers` where the ways meet.
+   */
+  private aside(handlers: Handlers, build: () => void): { m: MetaForm; flag: string }[] {
+    const ends: { m: MetaForm; flag: string }[] = [];
+    const outerEnds = this.ends;
+    this.ends = ends;
     const outer = handlers.flushed;
     const flushed: NonNullable<Handlers['flushed']> = [];
     handlers.flushed = flushed;
@@ -763,6 +780,8 @@ class PlaybookImporter {
       set.add(result ? { ...by, ran: [...(by.ran ?? []), result] } : by);
       handlers.notified.set(handler, set);
     }
+    this.ends = outerEnds;
+    return ends;
   }
 
   private item(item: Item, level: Level, handlers: Handlers, suffix: string): void {
@@ -795,7 +814,9 @@ class PlaybookImporter {
     /** Its result is read later: a name of its own. */
     kept = false,
   ): void {
-    if (shortName(t.module) === 'pause' && typeof t.params.prompt === 'string') {
+    // CR-D21: with a time, the pause goes on by itself: no approval, which waits for a person.
+    const timed = t.params.seconds != null || t.params.minutes != null;
+    if (shortName(t.module) === 'pause' && typeof t.params.prompt === 'string' && !timed) {
       const node: FlowNode = {
         id: this.opts.newId(),
         key: this.key(level, `${t.name || 'approval'}${suffix}`, 'approval'),
@@ -808,6 +829,12 @@ class PlaybookImporter {
       this.notes.push(
         `${node.key}: the pause with a prompt became an approval (approved locally, asked in AWX).`,
       );
+      const gone = Object.keys(t.params).filter((k) => k !== 'prompt');
+      if (gone.length) this.notes.push(`${node.key}: ${noPlace(gone, true)}.`);
+      if (t.register)
+        this.notes.push(
+          `${node.key}: nothing is registered as ${t.register}: an approval keeps no typed answer. Make it an input of the flow if a step reads it.`,
+        );
       const left = Object.keys(t.keywords).filter((k) => /^(when|loop|with_.*)$/.test(k));
       if (left.length)
         this.notes.push(
@@ -1026,7 +1053,11 @@ class PlaybookImporter {
     }
     const title = b.name || 'Block';
     // A host that fails before a flush in the block is still to run the handlers.
-    const some = (build: () => void) => (b.rescue.length ? this.aside(handlers, build) : build());
+    const ends: { m: MetaForm; flag: string }[] = [];
+    const some = (build: () => void) => {
+      if (b.rescue.length) ends.push(...this.aside(handlers, build));
+      else build();
+    };
     const sub = this.subflow(level, `${title}${suffix}`, (inner) =>
       some(() => this.items(b.items, inner, handlers, suffix)),
     );
@@ -1036,14 +1067,28 @@ class PlaybookImporter {
       for (const n of walkNodes([sub])) this.rescued.add(n.id);
       level.cursor = failed;
       const first = level.nodes.length;
-      this.aside(handlers, () => this.items(b.rescue, level, handlers, suffix));
+      const outer = level.caught;
+      const caught: PortRef[] = [];
+      if (b.always.length) level.caught = caught;
+      some(() => this.items(b.rescue, level, handlers, suffix));
+      level.caught = outer;
       ok.push(...level.cursor);
       const rescue = level.nodes.slice(first);
       this.failureFacts(rescue);
-      // Hosts that fail inside the rescue still run the always steps, then fail.
+      // Hosts that fail inside the rescue still run the always steps, then fail. A block in it may
+      // have sent its own on already (R5T1-3).
+      const sent = new Set(
+        level.edges.filter((e) => e.from.port === 'failed_hosts').map((e) => e.from.node),
+      );
       failed = rescue
-        .filter((n) => n.type === 'task' || n.type === 'subflow')
+        .filter((n) => (n.type === 'task' || n.type === 'subflow') && !sent.has(n.id))
         .map((n) => ({ node: n.id, port: 'failed_hosts' }));
+      failed.push(...caught);
+    }
+    if (ends.length) {
+      level.cursor = ok;
+      this.endOthers(level, ends);
+      ok.splice(0, ok.length, ...level.cursor);
     }
     if (!b.always.length) {
       level.cursor = ok;
@@ -1146,10 +1191,30 @@ class PlaybookImporter {
           this.items(items, inner, handlers, suffix),
         );
     };
-    if (gate) this.aside(handlers, build);
-    else build();
+    const ends = gate ? this.aside(handlers, build) : [];
+    if (!gate) build();
     this.pruneVars(level.nodes.slice(first), Object.keys(inc.vars ?? {}));
     if (gate) level.cursor = [...level.cursor, { node: gate.id, port: 'false' }];
+    this.endOthers(level, ends);
+  }
+
+  /**
+   * R5T1-6: end_play ends the play for every host, also for those that did not come by it (an
+   * include whose `when` left them out). Where the ways meet again, they are asked whether it did.
+   */
+  private endOthers(level: Level, ends: readonly { m: MetaForm; flag: string }[]): void {
+    for (const { m, flag } of ends)
+      this.endMeta(
+        {
+          ...m,
+          name: `${m.name ? cleanTitle(m.name) : `meta ${m.action}`}, for the other hosts`,
+          keywords: {
+            when: `groups['all'] | map('extract', hostvars) | selectattr('${flag}', 'defined') | selectattr('${flag}') | list | length > 0`,
+          },
+        },
+        level,
+        true,
+      );
   }
 
   /**
@@ -1359,7 +1424,7 @@ class PlaybookImporter {
    * always steps: an end node (a decision on its `when` first). A pass-through step would carry a
    * dry run on into the change.
    */
-  private endMeta(m: MetaForm, level: Level): void {
+  private endMeta(m: MetaForm, level: Level, others = false): void {
     const when = m.keywords.when;
     const label = m.name ? cleanTitle(m.name) : `meta ${m.action}`;
     let gate: FlowNode | undefined;
@@ -1367,24 +1432,35 @@ class PlaybookImporter {
     // R4T5-2: Ansible asks one host and ends the play for all of them. Where each host goes its own
     // way that answer has to be the same for all.
     const together = this.onOwnHosts && m.action !== 'end_host';
-    if (when !== undefined && together) {
+    if (together && (when !== undefined || this.ends)) {
       const flag = this.own(`afd_ends_${groupPart(keyBase(label, 'play'))}`);
-      const parts = whens.map((w) => (typeof w === 'string' ? w.trim() : JSON.stringify(w)));
+      const parts = (when === undefined ? [true] : whens).map((w) =>
+        typeof w === 'string' ? w.trim() : JSON.stringify(w),
+      );
       const ask = this.module(level, {
         title: `Ask one host: ${label}`,
-        intent: `meta ${m.action} asks the first host of the play and ends it for all of them`,
+        intent: others
+          ? `Whether the meta ${m.action} before ended the play for some hosts, and so for all`
+          : `meta ${m.action} asks the first host of the play and ends it for all of them`,
         ref: 'ansible.builtin.set_fact',
         params: { [flag]: `{{ ${parts.map((p) => `(${p})`).join(' and ')} }}` },
       });
       if (ask.impl) ask.impl.keywords = { run_once: true };
       whens = [`${flag} | default(false) | bool`];
+      if (this.ends && m.action === 'end_batch' && this.batched)
+        this.notes.push(
+          `${ask.key}: in the flow meta end_batch ends only the hosts that come to it; in the playbook it ends the whole batch, also hosts that go round it. Check the steps after.`,
+        );
+      else this.ends?.push({ m, flag });
     }
     if (when !== undefined)
       gate = this.includeGate(level, label, '', whens, {
         title: `End here? (${m.action})`,
-        note: together
-          ? `meta ${m.action} with when: the first host of the play answers for all of them, as in the playbook, and a decision ends the play or goes on.`
-          : `meta ${m.action} with when: a decision; true ends those hosts, false goes on.`,
+        note: others
+          ? `the hosts that did not come to the meta ${m.action} before stop here when it ended the play, as in the playbook.`
+          : together
+            ? `meta ${m.action} with when: the first host of the play answers for all of them, as in the playbook, and a decision ends the play or goes on.`
+            : `meta ${m.action} with when: a decision; true ends those hosts, false goes on.`,
       });
     const end: FlowNode = {
       id: this.opts.newId(),
@@ -1396,6 +1472,7 @@ class PlaybookImporter {
     };
     this.place(level, end);
     if (gate) level.cursor = [{ node: gate.id, port: 'false' }];
+    if (others) return;
     if (this.onOwnHosts)
       this.notes.push(
         `${end.key}: meta ${m.action} became an end node${gate ? ' after a decision on its when' : ''}. It ends this play for ${m.action === 'end_host' ? 'the host' : 'its hosts'}; the plays after it still have them, as in the playbook.`,
