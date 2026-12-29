@@ -206,6 +206,47 @@ describe('schedules and launch settings: the API and an export file alike', () =
     expect(schedulesFromExport(exported, 'Edge upgrade', 'job')).toEqual([]);
   });
 
+  it('R6T1-4: what a schedule sets for its runs in place of the template', () => {
+    const own = (set: object) => {
+      const file = structuredClone(exported) as unknown as { schedules: object[] };
+      file.schedules = [
+        {
+          name: 'Own',
+          rrule: 'DTSTART:20270101T020000Z RRULE:FREQ=DAILY;INTERVAL=1',
+          unified_job_template: { name: 'Edge upgrade', type: 'workflow_job_template' },
+          ...set,
+        },
+      ];
+      return schedulesFromExport(file as never, 'Edge upgrade', 'workflow').find(
+        (s) => s.name === 'Own',
+      )?.own;
+    };
+    expect(own({ job_type: null, job_tags: '', skip_tags: null, inventory: null })).toBeUndefined();
+    expect(own({ job_type: 'check' })).toEqual({ jobType: 'check' });
+    expect(
+      own({
+        job_tags: 'pre',
+        skip_tags: 'reload',
+        inventory: { name: 'Lab', type: 'inventory' },
+        scm_branch: 'next',
+        execution_environment: 4,
+        diff_mode: true,
+        verbosity: 2,
+      }),
+    ).toEqual({
+      tags: 'pre',
+      skipTags: 'reload',
+      inventory: 'Lab',
+      branch: 'next',
+      environment: '#4',
+      other: ['diff mode on', 'verbosity 2'],
+    });
+    // The API gives the number, and the name in summary_fields.
+    expect(own({ inventory: 5, summary_fields: { inventory: { name: 'Lab' } } })).toEqual({
+      inventory: 'Lab',
+    });
+  });
+
   it('launch settings: inventory, credentials, limit, start values without secrets, image', async () => {
     const fromApi = launchSettingsOf(await jobTemplateFromApi(aap, 7));
     const fromFile = launchSettingsOf(jobTemplateFromExport(exported, 'Firewall baseline'));
