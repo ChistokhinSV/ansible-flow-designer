@@ -15,6 +15,7 @@ import {
   type GitAuth,
   getProjectFlows,
   repositoryOf,
+  sameOrigin,
   sendFolder,
 } from '../../node/runner/projectGit';
 import { CMD } from '../commands/ids';
@@ -25,21 +26,19 @@ import { remoteProject } from './runnerRun';
 
 export const tokenKey = (url: string) => `afd.runner.token:${url}`;
 
-/** The connection's token and certificate setting when the remote is the server's git address. */
+/**
+ * The connection's token and certificate setting when git goes to the server: one of the addresses
+ * of the call (for a push `pushUrls`) is on it. AFD-529: another scheme or port is another server.
+ */
 export async function gitAuthFor(
   scope: vscode.Uri,
-  remoteUrl: string,
+  gitUrls: readonly string[],
   secrets: vscode.SecretStorage,
 ): Promise<GitAuth | undefined> {
   const { url, verifyTls } = config(scope);
-  if (!url) return undefined;
-  try {
-    if (new URL(remoteUrl).host !== new URL(url).host) return undefined;
-  } catch {
-    return undefined;
-  }
+  if (!url || !gitUrls.some((u) => sameOrigin(u, url))) return undefined;
   const token = await secrets.get(tokenKey(url));
-  return token ? { token, verifyTls } : undefined;
+  return token ? { token, server: url, verifyTls } : undefined;
 }
 
 /**
@@ -246,7 +245,7 @@ export async function connectServer(
   // folder without flows may get the picked project's flows; a folder with its own flows may be
   // sent to a new project instead.
   let project = given?.project ?? (await remoteProject(url, scope));
-  const auth: GitAuth = { token: token as string, verifyTls };
+  const auth: GitAuth = { token: token as string, server: url, verifyTls };
   let got = '';
   if (!project && !given) {
     const hasFlows = await folderHasFlows(scope);
@@ -496,7 +495,8 @@ export async function getProjectFlowsHere(
   if (!url || !token) return 'Connect to Ansible Flow Server first';
   if (!project) return "Pick the folder's project first: Change Server Project";
   const client = new RunnerClient(url, token, { verifyTls, allowHttp });
-  const error = await getFlowsInto(scope, client, url, project, { token, verifyTls }, false);
+  const auth: GitAuth = { token, server: url, verifyTls };
+  const error = await getFlowsInto(scope, client, url, project, auth, false);
   // AFD-323: the new copy's git and the server's certificate.
   if (!error) await offerGitTrust(scope.fsPath, url, secrets);
   return error;
@@ -594,7 +594,16 @@ export async function changeProject(
   const copyOf = await remoteProject(url, scope).catch(() => undefined);
   const set = async (value: string) => {
     if (copyOf && value !== copyOf)
-      return copyElsewhere(scope, client, url, copyOf, value, { token, verifyTls }, secrets, given);
+      return copyElsewhere(
+        scope,
+        client,
+        url,
+        copyOf,
+        value,
+        { token, server: url, verifyTls },
+        secrets,
+        given,
+      );
     await c.update('runner.project', value, target());
     return undefined;
   };
