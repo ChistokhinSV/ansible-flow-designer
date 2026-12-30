@@ -124,6 +124,8 @@ cannot run flows on one. The server's guide has a page
 - **Security:** the inputs of a script step on the controller are no longer visible in the controller's process list. Generate the code again for this.
 - Renaming or moving steps on the canvas while someone types in the text editor no longer damages the flow's YAML: the change is made in the text as it is then, or refused with the reason when the typing does not stop.
 - Renaming a step no longer makes a step inside a subflow read another step's values: when the subflow has a step with the new key itself, the rename is refused and says where.
+- **Binding** no longer warns "an input without a source" about an input that has a default (`false`, `0` and an empty text are defaults too), is optional or is set outside the flow. It and the flow check now go by the same rule: a default left without a value (`default:` or `null`) is no value, and both say so.
+- **Binding › Script** says "once per batch" of a script with **Run once** whose devices go in batches.
 - In a narrow window the toolbar's run buttons and a failure's buttons go to the next line instead of under each other, the first-flow checklist leaves the zoom buttons free and the card of an empty flow is not cut at the sides. In a narrow side panel a failure's four buttons stand two and two, a scenario's links stay together, the tabs of a step fit, and long file paths in a lens wrap. An open menu stays inside a window that gets smaller.
 - A merge note shows both values whole, on as many lines as they take, and a long end title no longer runs out of its shape.
 - In a web page whose theme gives no colour for a button under the mouse, rows, mode buttons and merge answers no longer turn to dark words on dark blue.

@@ -8,7 +8,15 @@ import { DisabledStepError, withoutDisabled } from './bypass';
 import { readsLostAtApproval, secretsCarried } from './carried';
 import { idGaps, withIds } from './completeIds';
 import { fromRegister, outputVar, registerName, registersResult } from './dataNames';
-import { enclosing, liftOf, resolveFrom, upstreamNodes } from './dataRefs';
+import {
+  enclosing,
+  externalVars,
+  isFed,
+  lacksSource,
+  liftOf,
+  resolveFrom,
+  upstreamNodes,
+} from './dataRefs';
 import { acceptedAll, acceptedOf, checkWhat } from './decisions';
 import { canDisable, disabledBy, disabledIds } from './disabled';
 import { numbersWritten } from './document';
@@ -1657,7 +1665,7 @@ function checkUnfed(
     // hosts' own variables, which is how a role's variables are set: no problem. One marked
     // required says a value must be given, and nothing gives it (Expand Role made such inputs of
     // secret-looking variables; the steps inside then failed on an undefined name).
-    if (!field?.required || field.from?.trim() || field.default !== undefined) return;
+    if (!field?.required || isFed(field)) return;
     if (external.has(name)) return;
     const flow = flowInputs.has(name);
     add({
@@ -1672,10 +1680,7 @@ function checkUnfed(
     return;
   }
   if (node.type !== 'task' && node.type !== 'approval') return;
-  if (!field || field.default !== undefined || field.optional || field.type === 'host_list') return;
-  // AFD-336: a name set outside the flow (flow.external_vars) feeds an input without a from: the
-  // generated task reads the host's own variable of that name.
-  if (external.has(name)) return;
+  if (!field || !lacksSource(name, field, external)) return;
   const flow = flowInputs.has(name);
   const registers = upstreamNodes(model, node.id).find(
     (up) => registersResult(up.impl) && registerName(up) === name,
@@ -2494,12 +2499,6 @@ function definedGuards(nodes: (FlowNode | undefined)[], names: string[]): Set<st
 }
 
 /** AFD-183: the facts a set_fact step sets, which its own parameters may read (accumulators). */
-/** AFD-185: variables the flow says are set outside it at run time (flow.external_vars). */
-function externalVars(model: FlowModel): Set<string> {
-  const ext = model.doc.flow?.external_vars;
-  return new Set(ext && typeof ext === 'object' ? Object.keys(ext) : []);
-}
-
 /**
  * AFD-292: notify links. A name a step notifies reaches a handler of its level (by key, or a topic it
  * listens to); a handler is notified by some step, which comes before it on the hosts' way and can

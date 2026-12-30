@@ -66,6 +66,9 @@ under Targeting):
 | `controller` | on       | on the controller once, for all the devices that arrive together |
 | `targets`    | on       | once, on the first device that arrives                           |
 
+Where the devices go in batches (the step's **Serial**, or a subflow around it that runs in batches),
+Run once is once per batch, and the sentence says so.
+
 With Run once every device goes on with the one result: its outputs are every device's, and a
 failure sends all of them to `failed_hosts`. For one report about many devices, use `controller`
 with Run once and press **Give It the List of Devices**: the step gets the input `run_hosts`, the

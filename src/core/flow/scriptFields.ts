@@ -3,8 +3,10 @@
 // binding tab offers them as inputs; Ansible Flow Server offers them when it makes an operation
 // from a script. A Python function's signature is not read: it does not say how the script is
 // called. Pure: text in, fields out.
+import { enclosing } from './dataRefs';
+import { type FlowModel, ROOT } from './model';
 import { scriptParams } from './script';
-import type { ContractField, ContractType, ImplBinding } from './types';
+import type { ContractField, ContractType, FlowNode, ImplBinding } from './types';
 
 export interface ScriptField {
   /** The input's name (a Jinja variable name). */
@@ -367,6 +369,24 @@ export const SCRIPT_RUNS_TEXT: Record<ScriptRuns, string> = {
   controller: 'It runs on the Ansible controller, once for each device that arrives here.',
   once: "It runs on the Ansible controller once, for all the devices that arrive here together. Its result is every device's.",
 };
+
+/** The step's hosts come in batches: its own `serial`, or a subflow around it run in batches. */
+export const worksInBatches = (model: FlowModel, node: FlowNode): boolean =>
+  !!node.settings?.serial ||
+  enclosing(model, model.nodes.get(node.id)?.level ?? ROOT).some((s) => !!s.settings?.rolling);
+
+/** AFD-471: the same where the hosts come in batches: Ansible's run_once is once for each batch. */
+export function scriptRunsText(
+  impl: Pick<ImplBinding, 'params' | 'keywords'>,
+  batches: boolean,
+): string {
+  const runs = scriptRuns(impl);
+  if (batches && runs === 'first')
+    return 'It runs once per batch, on the first device of the batch: Run once is set and the devices go in batches. The other devices of the batch go on with its result.';
+  if (batches && runs === 'once')
+    return "It runs on the Ansible controller once per batch, for all the devices of the batch. Its result is every device's of that batch.";
+  return SCRIPT_RUNS_TEXT[runs];
+}
 
 /**
  * The input that hands a run-once script the devices it runs for. Not `devices`: a flow input of
