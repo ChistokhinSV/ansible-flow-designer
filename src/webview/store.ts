@@ -181,7 +181,7 @@ export interface PickState {
   edge?: Ulid;
 }
 
-interface UiState {
+export interface UiState {
   snapshot: Snapshot | null;
   testMode: boolean;
   /** AFD-270: the designer only shows and runs the flow; it stays in Run mode. */
@@ -209,6 +209,11 @@ interface UiState {
    * Retry or Stop buttons, and tells the host which node is selected.
    */
   hostToolbar: boolean;
+  /**
+   * The failure pause whose failed hosts, warning and buttons are all in view in the Run panel:
+   * the bar over the canvas then says the reason alone. Null whenever that is not known.
+   */
+  pauseInPanel: string | null;
   /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
   saveToLibrary: boolean;
   /** AFD-437: the menu items the host said it handles (config.hostActions); null: all of them. */
@@ -536,6 +541,7 @@ export const useUi = create<UiState>((set, get) => ({
   pausePoints: [],
   debugRuns: false,
   hostToolbar: false,
+  pauseInPanel: null,
   saveToLibrary: false,
   hostActions: null,
   scenariosReadonly: false,
