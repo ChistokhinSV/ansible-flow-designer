@@ -72,3 +72,22 @@ def test_unreachable_hosts_are_called_unreachable():
     )
     failed = {"host": "fw-01", "task": "Push config", "msg": "rejected"}
     assert afd_step._failed_host_line("[push] Push", failed) == "  fw-01: Push config: rejected"
+
+
+def test_localhost_as_the_only_device_is_no_keeper():
+    """AFD-569: a run on localhost alone pauses before its first step too."""
+    members = {"localhost": ["localhost"], "afd_ok": ["fw-01"], "afd_here": ["fw-01", "localhost"]}
+
+    class Inventory:
+        def get_hosts(self, pattern):
+            return [types.SimpleNamespace(name=h) for p in pattern for h in members[p]]
+
+    strategy = types.SimpleNamespace(_inventory=Inventory())
+
+    def keeper(hosts):
+        return afd_step.StrategyModule._afd_keeper(strategy, types.SimpleNamespace(hosts=hosts))
+
+    assert keeper(["localhost"]) is False
+    assert keeper(["afd_ok", "localhost"]) is True
+    assert keeper(["afd_here", "localhost"]) is False
+    assert keeper(["afd_ok"]) is False

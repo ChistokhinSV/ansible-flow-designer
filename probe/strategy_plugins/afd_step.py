@@ -326,8 +326,11 @@ class StrategyModule(LinearStrategy):
         hosts = play.hosts
         if not isinstance(hosts, (list, tuple)) or KEEPER not in hosts:
             return False
-        own = self._inventory.get_hosts([h for h in hosts if h != KEEPER])
-        return all(h.name != KEEPER for h in own)
+        target = [h for h in hosts if h != KEEPER]
+        # Alone it is the step's own device: the generator adds the keeper beside a target only.
+        if not target:
+            return False
+        return all(h.name != KEEPER for h in self._inventory.get_hosts(target))
 
     def _afd_state(self) -> _State:
         state = getattr(self._tqm, "_afd_step", None)
