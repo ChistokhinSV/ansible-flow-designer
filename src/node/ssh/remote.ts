@@ -15,9 +15,10 @@ import {
   readFileCommand,
   remotePaths,
   removeCommand,
+  SAYS,
   writeFileCommand,
 } from '../../core/run/ssh';
-import { pipe, run, sshWhy, tarExe } from './exec';
+import { ownOutput, pipe, run, sshWhy, tarExe } from './exec';
 
 export type SshEnv = Extract<Environment, { kind: 'ssh' }>;
 
@@ -63,6 +64,14 @@ export async function putRunFile(
   return r.code === 0 ? undefined : `Could not write ${name} on ${env.host}: ${sshWhy(r.stderr)}`;
 }
 
+/** A file on the host, whole; undefined when it could not be read. */
+async function readThere(env: SshEnv, path: string): Promise<Buffer | undefined> {
+  const r = await run(readFileCommand(env, path), { binary: true, timeoutMs: 60_000 });
+  const mark = `${SAYS}\n`;
+  const at = r.out.indexOf(mark);
+  return r.code === 0 && at >= 0 ? r.out.subarray(at + mark.length) : undefined;
+}
+
 /**
  * Follows a file of the run folder on the host into the same file here, so what reads the local
  * one (the live summary on the canvas) sees the run as it goes. `stop` ends the following and
@@ -85,7 +94,7 @@ export function followRunFile(
   let proc: ChildProcess | undefined;
   try {
     proc = spawn(c.command, c.args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    proc.stdout?.on('data', (d: Buffer) => {
+    proc.stdout?.pipe(ownOutput()).on('data', (d: Buffer) => {
       try {
         appendFileSync(local, d);
       } catch {
@@ -101,10 +110,10 @@ export function followRunFile(
     alive: () => proc?.exitCode === null && proc.signalCode === null,
     async stop() {
       proc?.kill();
-      const whole = await run(readFileCommand(env, there), { binary: true, timeoutMs: 60_000 });
-      if (whole.code === 0 && whole.out.length > 0) {
+      const whole = await readThere(env, there);
+      if (whole?.length) {
         try {
-          writeFileSync(local, whole.out);
+          writeFileSync(local, whole);
         } catch {
           // As above.
         }
@@ -140,13 +149,10 @@ export async function fetchRunFile(
   name: string,
   local: string,
 ): Promise<void> {
-  const whole = await run(readFileCommand(env, `${remotePaths(env, runDir).run}/${name}`), {
-    binary: true,
-    timeoutMs: 60_000,
-  });
-  if (whole.code !== 0) return;
+  const whole = await readThere(env, `${remotePaths(env, runDir).run}/${name}`);
+  if (!whole) return;
   mkdirSync(dirname(local), { recursive: true });
-  writeFileSync(local, whole.out);
+  writeFileSync(local, whole);
 }
 
 /** Removes the run's folder on the host (its inputs are not kept there). */
@@ -159,7 +165,7 @@ export async function removeRunDir(env: SshEnv, runDir: string): Promise<void> {
 export async function fetchCache(env: SshEnv, localCache: string): Promise<string | undefined> {
   mkdirSync(localCache, { recursive: true });
   const r = await pipe(
-    fetchDirCommand(env, remotePaths(env).cache),
+    { ...fetchDirCommand(env, remotePaths(env).cache), own: true },
     { command: tarExe(), args: ['-xf', '-', '-C', localCache] },
     { timeoutMs: 600_000 },
   );

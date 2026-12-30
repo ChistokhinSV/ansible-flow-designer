@@ -49,8 +49,9 @@ export interface ProcessSpec {
    */
   temp?: string;
   /**
-   * What tells how the run goes when its process ended without saying it: prints `exit <code>`,
-   * `gone`, or something else (`going`, a container's id) while it goes on.
+   * What tells how the run goes when its process ended without saying it: prints a line
+   * `afd-run exit <code>`, `afd-run gone` or `afd-run going`; a container's client on this machine,
+   * which cannot say `gone`, prints nothing then.
    */
   look?: { command: string; args: string[] };
   /**
@@ -101,7 +102,7 @@ const STOP_RUN = [
 ].join('; ');
 
 /** `ps` where there is no /proc (macOS). */
-const LOOK = `g=$(${NAMED} || ps -Aww -o args= 2>/dev/null | grep -E -- "$1"); [ "$g" ] && echo going || echo gone`;
+const LOOK = `g=$(${NAMED} || ps -Aww -o args= 2>/dev/null | grep -E -- "$1"); [ "$g" ] && echo afd-run going || echo afd-run gone`;
 
 const wslDo = (
   env: Extract<Environment, { kind: 'wsl' }>,
@@ -233,8 +234,8 @@ const sshLook = (host: string, name: string, find: string, marks: string, engine
   onHost(
     host,
     `set -- ${shQuote(find)}; g=$(${engine ? `${engine} ps -q -f ${shQuote(`name=^${name}$`)}` : NAMED}); ` +
-      `cd ${rq(marks)} 2>/dev/null || { echo gone; exit; }; ` +
-      `if [ -s exit ]; then echo "exit $(cat exit)"; elif [ "$g" ]; then echo going; else echo gone; fi`,
+      `cd ${rq(marks)} 2>/dev/null || { echo afd-run gone; exit; }; ` +
+      `if [ -s exit ]; then echo "afd-run exit $(cat exit)"; elif [ "$g" ]; then echo afd-run going; else echo afd-run gone; fi`,
   );
 
 /** AFD-247: `docker run` words for a container on the host, over the copies there. */
@@ -570,7 +571,10 @@ export function runProcess(
       args,
       env: {},
       stop: containerStop(env, name),
-      look: { command: env.engine, args: ['ps', '-q', '-f', `name=^${name}$`] },
+      look: {
+        command: env.engine,
+        args: ['ps', '--format', 'afd-run going', '-f', `name=^${name}$`],
+      },
       marks: here,
     };
   }

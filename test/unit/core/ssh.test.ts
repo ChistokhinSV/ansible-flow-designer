@@ -170,7 +170,7 @@ describe('files to the host', () => {
 describe('what the host has', () => {
   it('reads the facts and says what is missing for each way to run', () => {
     const facts = parseHostFacts(
-      'home=/home/jane\nuser=jane\nansible=\npython=/usr/bin/python3\ndocker=/usr/bin/docker\npodman=\ntar=/usr/bin/tar\nbase64=/usr/bin/base64\n',
+      'tar=no\nafd-says\nhome=/home/jane\nuser=jane\nansible=\npython=/usr/bin/python3\ndocker=/usr/bin/docker\npodman=\ntar=/usr/bin/tar\nbase64=/usr/bin/base64\n',
     );
     expect(facts).toMatchObject({ home: '/home/jane', docker: '/usr/bin/docker' });
     expect(facts.ansible).toBeUndefined();

@@ -114,7 +114,12 @@ export class ProbeClient {
         .on('line', (line) => {
           let msg: Record<string, unknown>;
           try {
-            msg = JSON.parse(line) as Record<string, unknown>;
+            // AFD-575: before the first line, a login shell on an SSH host may have printed
+            // something, with or without a line break.
+            const own = first ? line.indexOf('{"kind"') : 0;
+            if (own < 0) throw new Error('not of the probe');
+            if (own) this.keep(line.slice(0, own));
+            msg = JSON.parse(line.slice(own)) as Record<string, unknown>;
           } catch {
             this.keep(line);
             return;
