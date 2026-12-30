@@ -163,7 +163,7 @@ describe('mergeFlows (AFD-283)', () => {
     expect(errors(merged.doc)).toEqual([]);
   });
 
-  it("the flow's version moves past both when both moved it; formats must match", () => {
+  it("the flow's version moves past both when both moved it", () => {
     const ours = doc(BASE);
     const theirs = doc(BASE);
     const base = doc(BASE);
@@ -179,7 +179,5 @@ describe('mergeFlows (AFD-283)', () => {
     });
     theirs.flow.version = base.flow.version + 2;
     expect(mergeFlows(base, ours, theirs).doc.flow.version).toBe(base.flow.version + 3);
-    theirs.schema_version = theirs.schema_version === 2 ? 1 : 2;
-    expect(mergeFlows(base, ours, theirs).conflicts.map((c) => c.kind)).toEqual(['format']);
   });
 });

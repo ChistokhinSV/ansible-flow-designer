@@ -4,7 +4,7 @@
 // transaction, so it is one edit and one undo step and the bytes outside the changed nodes stay.
 // Each step takes a file from one version to the next; tickets that change the format add theirs.
 import { deleteKey, removeItem, renameKey, setIn } from '../yaml/ops';
-import type { YamlTransaction } from '../yaml/transaction';
+import { YamlEditError, type YamlTransaction } from '../yaml/transaction';
 import { awxLift } from './awxSettings';
 import { acceptedAll, upgradedItem } from './decisions';
 import { CURRENT_FORMAT, FormatError, formatOf, keysAfter } from './format';
@@ -25,8 +25,33 @@ export interface MigrationStep {
   apply(tx: YamlTransaction): void;
 }
 
+type Op = Parameters<YamlTransaction['apply']>[0];
+
+/**
+ * AFD-572: many edits with one parse. A merge upgrades too, more than once, and a parse for each
+ * step made a flow of some hundred steps take minutes. Only for edits that move no path.
+ */
+function applyMany(tx: YamlTransaction, ops: Op[]): void {
+  try {
+    tx.applyAll(ops);
+  } catch (e) {
+    if (!(e instanceof YamlEditError)) throw e;
+    // Two of them on one place: one after the other, as each stands on its own.
+    for (const op of ops) tx.apply(op);
+  }
+}
+
+/** Where each step is in the file as it is now. */
+const pathsOf = (tx: YamlTransaction) => {
+  const { nodes } = buildModel(tx.current.doc.toJS() as FlowDocument);
+  return (id: Ulid) => nodes.get(id)?.path;
+};
+
 /** The AFD-44 record of `tested` by hand in format 1. */
 const testedFinding = (node: Ulid) => `status:tested|${node}`;
+
+/** Why a step tested in format 1 is tested, where nobody gave a reason by hand. */
+export const TESTED_BEFORE = 'Tested in flow format 1, before runs were recorded';
 
 interface StatusPlan {
   /** Nodes whose status changes, with the new one. */
@@ -81,7 +106,7 @@ function planStatuses(doc: FlowDocument): StatusPlan {
         hand
           ? { reason: hand.reason ?? 'Marked tested by hand', ...(hand.by ? { by: hand.by } : {}) }
           : {
-              reason: 'Tested in flow format 1, before runs were recorded',
+              reason: TESTED_BEFORE,
               flow_version: doc.flow.version,
             },
       );
@@ -121,22 +146,26 @@ const statusStep: MigrationStep = {
   apply(tx) {
     const doc = tx.current.doc.toJS() as FlowDocument;
     const plan = planStatuses(doc);
-    const pathOf = (id: Ulid) =>
-      buildModel(tx.current.doc.toJS() as FlowDocument).nodes.get(id)?.path;
-    for (const [id, status] of plan.statuses) {
-      const path = pathOf(id);
-      if (path)
-        tx.apply((f) => setIn(f, [...path, 'status'], status, { before: keysAfter('status') }));
-    }
-    for (const [id, record] of plan.records) {
-      const path = pathOf(id);
-      if (path)
-        tx.apply((f) =>
-          setIn(f, [...path, 'tested'], record as Record<string, string | number>, {
-            before: keysAfter('tested'),
-          }),
-        );
-    }
+    const pathOf = pathsOf(tx);
+    applyMany(
+      tx,
+      [...plan.statuses].flatMap(([id, status]): Op[] => {
+        const path = pathOf(id);
+        return path
+          ? [(f) => setIn(f, [...path, 'status'], status, { before: keysAfter('status') })]
+          : [];
+      }),
+    );
+    applyMany(
+      tx,
+      [...plan.records].flatMap(([id, record]): Op[] => {
+        const path = pathOf(id);
+        const value = record as Record<string, string | number>;
+        return path
+          ? [(f) => setIn(f, [...path, 'tested'], value, { before: keysAfter('tested') })]
+          : [];
+      }),
+    );
     // The format 1 decisions for tested by hand now live on the nodes.
     const decisions = (tx.current.doc.toJS() as FlowDocument).decisions ?? [];
     const gone = decisions
@@ -225,14 +254,18 @@ const privilegeStep: MigrationStep = {
   },
   apply(tx) {
     const doc = tx.current.doc.toJS() as FlowDocument;
+    const pathOf = pathsOf(tx);
+    const sets: Op[] = [];
+    const goes: Op[] = [];
     for (const n of walkNodes(doc.nodes)) {
       const user = n.impl?.keywords?.become_user;
       if (user === undefined) continue;
-      const path = buildModel(tx.current.doc.toJS() as FlowDocument).nodes.get(n.id)?.path;
+      const path = pathOf(n.id);
       if (!path) continue;
-      if (n.settings) tx.apply((f) => setIn(f, [...path, 'settings', 'become_user'], String(user)));
+      if (n.settings)
+        sets.push((f) => setIn(f, [...path, 'settings', 'become_user'], String(user)));
       else
-        tx.apply((f) =>
+        sets.push((f) =>
           setIn(
             f,
             [...path, 'settings'],
@@ -241,9 +274,11 @@ const privilegeStep: MigrationStep = {
           ),
         );
       const left = Object.keys(n.impl?.keywords ?? {}).filter((k) => k !== 'become_user');
-      if (left.length) tx.apply((f) => deleteKey(f, [...path, 'impl', 'keywords'], 'become_user'));
-      else tx.apply((f) => deleteKey(f, [...path, 'impl'], 'keywords'));
+      if (left.length) goes.push((f) => deleteKey(f, [...path, 'impl', 'keywords'], 'become_user'));
+      else goes.push((f) => deleteKey(f, [...path, 'impl'], 'keywords'));
     }
+    applyMany(tx, sets);
+    applyMany(tx, goes);
   },
 };
 
@@ -276,18 +311,21 @@ const awxStep: MigrationStep = {
     const doc = tx.current.doc.toJS() as FlowDocument;
     const lift = awxLift(doc);
     if (lift.nodes.length === 0) return;
+    const { nodes } = buildModel(doc);
+    const goes: Op[] = [];
     for (const id of lift.nodes) {
-      const entry = buildModel(tx.current.doc.toJS() as FlowDocument).nodes.get(id);
+      const entry = nodes.get(id);
       if (!entry) continue;
       const s = entry.node.settings ?? {};
       const left = Object.keys(s).filter(
         (k) => k !== 'credential' && k !== 'execution_environment',
       );
-      if (left.length === 0) tx.apply((f) => deleteKey(f, entry.path, 'settings'));
+      if (left.length === 0) goes.push((f) => deleteKey(f, entry.path, 'settings'));
       else
         for (const k of ['credential', 'execution_environment'] as const)
-          if (s[k] !== undefined) tx.apply((f) => deleteKey(f, [...entry.path, 'settings'], k));
+          if (s[k] !== undefined) goes.push((f) => deleteKey(f, [...entry.path, 'settings'], k));
     }
+    applyMany(tx, goes);
     if (lift.credentials.length)
       tx.apply((f) => setIn(f, ['flow', 'runtime', 'credentials'], lift.credentials));
     if (lift.execution_environment) {
@@ -310,13 +348,15 @@ const purposeStep: MigrationStep = {
   apply(tx) {
     const doc = tx.current.doc.toJS() as FlowDocument;
     const model = buildModel(doc);
+    const ops: Op[] = [];
     for (const n of walkNodes(doc.nodes)) {
       if (n.handler === undefined) continue;
       const path = model.nodes.get(n.id)?.path;
       if (!path) continue;
-      if (n.purpose === undefined) tx.apply((f) => renameKey(f, path, 'handler', 'purpose'));
-      else tx.apply((f) => deleteKey(f, path, 'handler'));
+      if (n.purpose === undefined) ops.push((f) => renameKey(f, path, 'handler', 'purpose'));
+      else ops.push((f) => deleteKey(f, path, 'handler'));
     }
+    applyMany(tx, ops);
   },
 };
 

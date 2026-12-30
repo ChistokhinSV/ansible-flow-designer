@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { parseFlow } from '../core/flow/document';
 import { type FlowMerge, type MergeSide, mergeFlows } from '../core/flow/merge';
 import { type LostComment, lostComments, writeMerge } from '../core/flow/mergeComments';
+import { inOneFormat, mergeFormatOf, type Three } from '../core/flow/mergeFormat';
 import type { FlowDocument } from '../core/flow/types';
 import { type Finding, validateFlow } from '../core/flow/validate';
 
@@ -110,10 +111,24 @@ export function mergeFlowTexts(
       lost: [],
     };
   }
-  const merge = mergeFlows(b, o, t, choices);
+  const { format, newer } = mergeFormatOf([b, o, t]);
+  if (newer)
+    return {
+      kind: 'not-flows',
+      why: `one side uses flow format ${format}, newer than this Ansible Flow Designer reads`,
+    };
+  // In one format, the texts too: the lines then differ by what people wrote, not by the upgrade.
+  const one = inOneFormat([b, o, t], [base, ours, theirs]);
+  const was = written === base ? b : parseFlow(written).doc;
+  const merge = mergeFlows(...(one?.docs ?? [b, o, t]), choices);
   let text: string;
   try {
-    text = writeMerge(written, ours, theirs, merge.doc);
+    text = writeMerge(
+      (one && was && inOneFormat([was, o, t], [written, ours, theirs])?.texts[0]) ?? written,
+      one?.texts[1] ?? ours,
+      one?.texts[2] ?? theirs,
+      merge.doc,
+    );
   } catch (e) {
     return {
       kind: 'not-flows',
@@ -121,7 +136,7 @@ export function mergeFlowTexts(
     };
   }
   // An error is the same one when a title in its words was changed by the other side.
-  const had = [...errorsOf(o), ...errorsOf(t)];
+  const had = (one?.docs.slice(1) ?? [o, t]).flatMap(errorsOf);
   const known = new Set(had.map((f) => f.message));
   const places = new Set(had.flatMap((f) => (f.node ? [placeOf(f)] : [])));
   const broken = errorsOf(merge.doc)
@@ -164,7 +179,9 @@ export function otherSides(
   const [b, o, t] = [state.base, state.ours, state.theirs].map((x) => parseFlow(x).doc);
   if (!now || !b || !o || !t) return [];
   const here = places(now);
-  const merge = (choices: MergeState['choices']) => mergeFlows(b, o, t, choices);
+  const docs = inOneFormat([b, o, t], [state.base, state.ours, state.theirs])?.docs ?? [b, o, t];
+  const merge = (choices: MergeState['choices']) =>
+    mergeFlows(...(docs as Three<FlowDocument>), choices);
   const wanted = merge(state.choices);
   const chosen = places(wanted.doc);
   return wanted.conflicts.flatMap((c) => {
@@ -262,7 +279,7 @@ export const DRIVER_FILE = '.afd/afd-merge.js';
  * same three versions of a flow can merge otherwise than before: repositories with an earlier
  * driver are then told. One literal, so that it is in the built file as it stands here.
  */
-export const MERGE_DRIVER_MARK = 'ansible-flow merge driver r2';
+export const MERGE_DRIVER_MARK = 'ansible-flow merge driver r3';
 
 /** The number of the driver that `text` is; 1: before they had one; undefined: another script. */
 export function driverRevision(text: string): number | undefined {

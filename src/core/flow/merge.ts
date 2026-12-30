@@ -14,7 +14,9 @@
 import { kindOf, nextAnnotationKey } from './annotations';
 import { inheritedSettings } from './clipboard';
 import { stableId, withIds } from './completeIds';
+import { CURRENT_FORMAT, formatOf } from './format';
 import { settleCopies } from './mergeCopies';
+import { inOneFormat } from './mergeFormat';
 import {
   between,
   type Clash,
@@ -456,7 +458,8 @@ function withBack(base: Flat, side: Flat, ids: ReadonlySet<Ulid>): Flat {
 
 /**
  * Merges what `ours` and `theirs` changed since `base`. `choices` settle conflicts by id (ours
- * when not given). Flows without IDs are matched by the IDs their keys give (Complete IDs).
+ * when not given). Flows without IDs are matched by the IDs their keys give (Complete IDs). Where
+ * one side is in an earlier format, it is upgraded first, and so is the base (mergeFormat.ts).
  */
 export function mergeFlows(
   baseDoc: FlowDocument,
@@ -465,13 +468,15 @@ export function mergeFlows(
   choices: Record<string, MergeSide> = {},
 ): FlowMerge {
   const m = new Merger(choices);
-  if (oursDoc.schema_version !== theirsDoc.schema_version) {
+  const [oursFormat, theirsFormat] = [formatOf(oursDoc), formatOf(theirsDoc)];
+  // A format this designer does not know, on one side: what it says may not be what is read here.
+  if (oursFormat !== theirsFormat && Math.max(oursFormat, theirsFormat) > CURRENT_FORMAT) {
     const side = m.conflict({
       id: 'format',
       kind: 'format',
-      label: `The flow's format: ${oursDoc.schema_version} ${sideWords.ours}, ${theirsDoc.schema_version} ${sideWords.theirs} (upgrade both first)`,
-      ours: oursDoc.schema_version,
-      theirs: theirsDoc.schema_version,
+      label: `The flow's format: ${oursFormat} ${sideWords.ours}, ${theirsFormat} ${sideWords.theirs} (newer than this Ansible Flow Designer reads: update it first)`,
+      ours: oursFormat,
+      theirs: theirsFormat,
     });
     return {
       doc: side === 'ours' ? oursDoc : theirsDoc,
@@ -479,9 +484,14 @@ export function mergeFlows(
       unplaced: [],
     };
   }
-  const settled = settleCopies(
-    { base: withIds(baseDoc), ours: withIds(oursDoc), theirs: withIds(theirsDoc) },
-    (c) => m.conflict(c),
+  // AFD-572: one side upgraded, the other changed the flow as it was.
+  const [b, o, t] = inOneFormat([baseDoc, oursDoc, theirsDoc])?.docs ?? [
+    baseDoc,
+    oursDoc,
+    theirsDoc,
+  ];
+  const settled = settleCopies({ base: withIds(b), ours: withIds(o), theirs: withIds(t) }, (c) =>
+    m.conflict(c),
   );
   const base = flatten(settled.base);
   const ours = flatten(settled.ours);
@@ -1214,7 +1224,7 @@ export function mergeFlows(
     has(ours, key) === has(base, key) ? has(theirs, key) : has(ours, key);
   const sections = new Set(['annotations', 'layout', 'decisions'].filter(kept));
   const doc: FlowDocument = {
-    schema_version: oursDoc.schema_version,
+    schema_version: o.schema_version,
     flow: { ...header, version } as FlowHeader,
     nodes: top.nodes,
     edges: top.edges,

@@ -49,7 +49,11 @@ const contentOf = (n: FlowNode) => ({
 });
 
 /** From the IDs inside `from` to those of the same steps (by key path), wires and notes in `to`. */
-function sameParts(from: SubflowBody, to: SubflowBody, ids = new Map<string, string>()) {
+export function sameParts(
+  from: Partial<SubflowBody>,
+  to: Partial<SubflowBody>,
+  ids = new Map<string, string>(),
+) {
   for (const n of from.nodes ?? []) {
     const twins = (to.nodes ?? []).filter((x) => x.key === n.key);
     const twin = twins[0];

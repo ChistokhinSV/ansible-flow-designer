@@ -64,7 +64,8 @@ sides, `broken` names the rules only the merged flow breaks and the wires of a s
 place in it (do not save it then), and `lost` lists the comments that found no place. (After
 `mergeFlows` alone, `unplaced` names those wires.) A new subflow and a wire that cannot enter it are
 one conflict (`group:<id>`). A copy of a shared subflow is merged as one thing: two versions of
-it are one conflict (`node:<id>:ref`). See [Merging flows in git](guide/how-to/merging-flows.md).
+it are one conflict (`node:<id>:ref`). Where one version is in an earlier format, it is upgraded for
+the merge and the result is in the newer one. See [Merging flows in git](guide/how-to/merging-flows.md).
 
 **One copy of the core.** A flow's model is cached per document (`modelOf`), and objects are
 compared by identity. Install one version of `@ansible-flow/core`, and do not copy its modules

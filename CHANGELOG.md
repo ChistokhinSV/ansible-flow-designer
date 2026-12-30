@@ -307,6 +307,7 @@ cannot run flows on one. The server's guide has a page
 - **Security:** Evaluate, Watch, conditions of pause points and log messages of a debug run no longer read the environment or the files of the machine that runs Ansible. `'$NAME' | expandvars` with another filter behind it could show a credential of the run in plain text. The filters `expandvars`, `expanduser`, `fileglob` and `realpath` and the tests `file`, `directory`, `link`, `exists`, `same_file`, `mount` and `vaulted_file` are refused with the reason, also in a variable that uses one, and so is any other filter that reads a variable of the environment. The run itself uses them as before.
 - **SSH host:** a run on an account whose shell prints a line at login (a greeting in `.bashrc`) ended only by Stop when a host failed or the connection broke. What a login shell prints no longer matters: not for how a run ended, nor for its events, the debugger's answers, the copy of the files, the module catalog and the check of the host.
 - **SSH host:** a folder somebody moved or renamed in the copy on the host was not noticed, and runs went on without it and said "passed". Such a copy is made new now, like one with a changed or deleted file.
+- **Merging flows:** where one side had upgraded the flow's format, the merge asked about the format only and lost every other change of the side not picked. The other side is now upgraded in the merge, and both sides' changes are merged step by step.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

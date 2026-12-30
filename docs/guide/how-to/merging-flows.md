@@ -56,7 +56,7 @@ starts with the repository open:
 - In Restricted Mode nothing is looked at or changed until you trust the workspace.
 
 Without the extension, copy the file from an up-to-date repository. `node .afd/afd-merge.js` prints
-its number, such as `ansible-flow merge driver r2`; one that prints none is from before 2.0. An older
+its number, such as `ansible-flow merge driver r3`; one that prints none is from before 2.0. An older
 branch that still has the earlier file merges the earlier way while it is checked out.
 
 ## What merges by itself
@@ -75,6 +75,8 @@ same step. Then, field by field:
 - The file keeps the comments and formatting of both sides. Where both changed the same comment,
   both comments are there. A comment on something the other side removed cannot stay: git's output
   and the message after **Finish merge** name it.
+- One side upgraded the flow's format and the other changed the flow as it was: the other side is
+  upgraded in the merge, and then both are merged by their steps. The result is in the newer format.
 - A copy of a shared subflow that both sides updated to the same version is one copy.
 
 A step marked tested on one side and changed on the other is `implemented` again: the step as merged
@@ -98,8 +100,7 @@ A conflict is a place both sides changed differently:
 - a new subflow one side made and a wire of the other side to a step inside it that is not its first
   (hosts enter a subflow at one step): keep the subflow or the wire,
 - a copy of a shared subflow that each side updated to another version, or that one side updated and
-  the other edited or unlinked: one conflict for the whole copy,
-- a different flow format on each side (upgrade both first).
+  the other edited or unlinked: one conflict for the whole copy.
 
 The driver then leaves the file with the value of the branch merged into (git's `HEAD`) at each
 conflict, with no `<<<<<<<` markers, so it is still a flow the designer opens. Git reports the file as conflicted.
