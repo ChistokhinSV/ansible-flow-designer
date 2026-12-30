@@ -25,10 +25,11 @@ export function registerDocuments(host: Host): vscode.Disposable[] {
   const { sessions, lastSaved, savedCode, deps } = host;
   for (const doc of vscode.workspace.textDocuments) if (isFlow(doc)) void prefetchHead(doc.uri);
   // AFD-384: a repository the Git extension opens later changes what open flows' HEAD is.
-  const watching = onRepositoryOpened(() =>
-    refreshHeads(vscode.workspace.textDocuments.filter(isFlow).map((d) => d.uri)),
-  );
-  const repoWatch = new vscode.Disposable(() => void watching.then((d) => d?.dispose()));
+  const repoWatch = onRepositoryOpened(() => {
+    refreshHeads(vscode.workspace.textDocuments.filter(isFlow).map((d) => d.uri));
+    // A flow open before could not watch its repository for a merge.
+    for (const s of sessions.values()) void s.gitOpened().catch(() => undefined);
+  });
   return [
     repoWatch,
     vscode.workspace.onDidOpenTextDocument((doc) => {

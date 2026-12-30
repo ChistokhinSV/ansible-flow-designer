@@ -2109,6 +2109,13 @@ export class FlowSession implements vscode.Disposable {
     else this.gitWatch = watch;
   }
 
+  /** Git opened a repository after this flow was drawn: its merges are watched from now on. */
+  async gitOpened(): Promise<void> {
+    if (!this.hasPanels) return;
+    await this.watchGit();
+    await this.mergeMoved();
+  }
+
   /** The note comes and goes with the merge in git. */
   private async mergeMoved(): Promise<void> {
     if (!this.hasPanels) return;
