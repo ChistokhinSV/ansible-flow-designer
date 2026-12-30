@@ -246,6 +246,53 @@ describe('a copy that changed on the host', () => {
     await same();
   });
 
+  it('a folder moved there by hand is noticed (AFD-576)', async () => {
+    put('inventory/group_vars/all.yml', 'mtu: 9000');
+    put('inventory/host_vars/sw-edge-01/main.yml', 'mtu: 1500');
+    await same();
+    const at = (name: string) => join(there(), 'inventory', name);
+    renameSync(at('group_vars'), at('group_vars.off'));
+    await same();
+    // One in the place of the other: as many files as before.
+    renameSync(at('group_vars'), at('x'));
+    renameSync(at('host_vars'), at('group_vars'));
+    renameSync(at('x'), at('host_vars'));
+    await same();
+  });
+
+  it('what a run adds there is no change, also in a folder of ours', async () => {
+    put('roles/mtu/tasks/main.yml', '[]');
+    put('site.yml', '[]');
+    await same();
+    wire.length = 0;
+    const add = (name: string) => {
+      mkdirSync(join(there(), name, '..'), { recursive: true });
+      writeFileSync(join(there(), name), 'x');
+    };
+    add('site.retry');
+    add('facts/sw-edge-01');
+    add('collections/ansible_collections/acme/net/README.md');
+    add('roles/mtu/tasks/added.yml');
+    add('roles/mtu/library/__pycache__/x.pyc');
+    expect(await sync()).toBeUndefined();
+    expect(wire.flat()).toEqual([]);
+    expect(existsSync(join(there(), 'site.retry'))).toBe(true);
+  });
+
+  it('one with a stamp of an earlier version is made new once', async () => {
+    put('site.yml', '[]');
+    await same();
+    const stamp = join(there(), '.afd-stamp');
+    const files = Object.keys(shown(there())).length;
+    writeFileSync(stamp, `${readFileSync(stamp, 'utf8').split(' ')[0]} ${files}\n`);
+    wire.length = 0;
+    await same();
+    expect(wire.flat()).toContain('site.yml');
+    wire.length = 0;
+    await same();
+    expect(wire.flat()).toEqual([]);
+  });
+
   it('sends what changed only, also in a new session', async () => {
     await same();
     wire.length = 0;

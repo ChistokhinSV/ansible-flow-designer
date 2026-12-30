@@ -133,6 +133,22 @@ export function onHost(host: string, script: string): { command: string; args: s
 }
 
 /**
+ * AFD-575: a login shell may print something of its own before the command it is given (a greeting
+ * in `.bashrc`, with or without a line break). So what a command here says begins after this line,
+ * and who reads it drops what is before (`saidBy`, `ownOutput` in node/ssh/exec).
+ */
+export const SAYS = 'afd-says';
+
+/** What the command itself printed; undefined when it never got to that. */
+export function saidBy(text: string): string | undefined {
+  const at = text.indexOf(`${SAYS}\n`);
+  return at < 0 ? undefined : text.slice(at + SAYS.length + 1);
+}
+
+/** What `ProcessSpec.look` says of a run, whatever is printed around it. */
+export const lookedAt = (text: string) => text.match(/afd-run (?:exit \d+|going|gone)\b/g)?.at(-1);
+
+/**
  * The login PATH (pipx puts ansible in ~/.local/bin) without a login shell's output, which would
  * garble the probe's protocol on stdout.
  */
@@ -192,17 +208,20 @@ const usedCheck = (dir: string, into: string, engine?: string) =>
     `[ -z "$afd_b" ] || exit ${COPY_BUSY}`,
   ].join('; ');
 
-/** The stamp of a whole copy: the digest of what it holds, and how many files that was there. */
+/** The stamp of a whole copy: the digest of what it holds, and of the names of its files there. */
 const STAMP = '.afd-stamp';
 
 /**
  * `afd_s` sets `d` to the digest of the current folder's copy, `-` when it is no whole copy or one
- * of its files was changed or deleted since. Python's bytecode, and files a run added, do not count.
- * (0 files: a `find` that cannot tell.)
+ * of its files was changed, moved or deleted since. Python's bytecode, and files a run added, do not
+ * count: `afd_c` takes the names of the files with no change since the stamp. Their names and not
+ * only their number, since a folder that is moved changes no file in it (AFD-576); the folder's own
+ * time tells nothing, as a run that adds a file there changes it too. (`-0`, no files: a `find` that
+ * cannot tell. A stamp of before has a number there, and its copy is made new once.)
  */
 const STAMP_OF = [
-  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf . | wc -c; }`,
-  `afd_s() { d=-; if [ -f ${STAMP} ]; then read -r d c < ${STAMP}; [ "$c" != 0 ] && [ "$c" = "$(afd_c ! -cnewer ${STAMP})" ] || d=-; fi; }`,
+  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf '%P\\0' | LC_ALL=C sort -z | cksum | tr ' ' -; }`,
+  `afd_s() { d=-; if [ -f ${STAMP} ]; then read -r d c < ${STAMP}; [ "\${c##*-}" != 0 ] && [ "$c" = "$(afd_c ! -cnewer ${STAMP})" ] || d=-; fi; }`,
 ].join('; ');
 
 /**
@@ -293,18 +312,18 @@ export function followCommand(target: SshTarget, path: string, from = 0) {
   const f = rq(path);
   return onHost(
     target.host,
-    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -c +${from + 1} -F -s 0.2 ${f} 2>/dev/null`,
+    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; echo ${SAYS}; exec tail -c +${from + 1} -F -s 0.2 ${f} 2>/dev/null`,
   );
 }
 
 /** The whole file, once the run is over. */
 export function readFileCommand(target: SshTarget, path: string) {
-  return onHost(target.host, `cat ${rq(path)} 2>/dev/null`);
+  return onHost(target.host, `echo ${SAYS}; cat ${rq(path)} 2>/dev/null`);
 }
 
 /** A folder on the host as an archive on the connection's output (the catalog's dumps). */
 export function fetchDirCommand(target: SshTarget, dir: string) {
-  return onHost(target.host, `mkdir -p ${rq(dir)} && tar -cf - -C ${rq(dir)} .`);
+  return onHost(target.host, `mkdir -p ${rq(dir)} && echo ${SAYS} && tar -cf - -C ${rq(dir)} .`);
 }
 
 export function removeCommand(target: SshTarget, path: string, run = false) {
@@ -322,6 +341,7 @@ export function removeCommand(target: SshTarget, path: string, run = false) {
 export function checkCommand(host: string) {
   const script = [
     LOGIN_PROFILE,
+    `echo ${SAYS}`,
     'echo "home=$HOME"',
     'echo "user=$(id -un)"',
     'echo "ansible=$(command -v ansible-playbook || true)"',
@@ -347,7 +367,7 @@ export interface HostFacts {
 
 export function parseHostFacts(text: string): HostFacts {
   const out: Record<string, string> = {};
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of (saidBy(text) ?? '').split(/\r?\n/)) {
     const at = line.indexOf('=');
     if (at > 0 && line.slice(at + 1).trim())
       out[line.slice(0, at).trim()] = line.slice(at + 1).trim();
@@ -388,7 +408,7 @@ function answerScript(n: string, waitS: number): string {
 /**
  * ADR-0040 §2 (AFD-370): a debug run's requests over one kept-open ssh channel. Each request is
  * two lines on the input (its number, its JSON); the relay writes request-<n>.json whole in the run
- * folder, waits for answer-<n>.json and prints `<n> <answer JSON>` as one line. POSIX sh only: an
+ * folder, waits for answer-<n>.json and prints `afd-says <n> <answer JSON>` as one line. POSIX sh only: an
  * SSH host has no Python of its own when its runs go in a container.
  */
 export function relayCommand(target: SshTarget, runDir: string, waitS = ANSWER_WAIT_S) {
@@ -399,7 +419,7 @@ export function relayCommand(target: SshTarget, runDir: string, waitS = ANSWER_W
     'while IFS= read -r n && IFS= read -r req; do',
     `case "$n" in ''|*[!0-9]*) continue;; esac`,
     `printf '%s\n' "$req" > "request-$n.json.tmp" && mv -f "request-$n.json.tmp" "request-$n.json"`,
-    `printf '%s ' "$n"; ${answerScript('$n', waitS)}; printf '\n'`,
+    `printf '${SAYS} %s ' "$n"; ${answerScript('$n', waitS)}; printf '\n'`,
     'done',
   ].join('\n');
   return onHost(target.host, script);
@@ -411,6 +431,6 @@ export function askCommand(target: SshTarget, runDir: string, n: number, waitS =
   const file = `request-${n}.json`;
   return onHost(
     target.host,
-    `cd ${rq(dir)} && umask 022 && cat > ${file}.tmp && mv -f ${file}.tmp ${file} && ${answerScript(String(n), waitS)}`,
+    `echo ${SAYS}; cd ${rq(dir)} && umask 022 && cat > ${file}.tmp && mv -f ${file}.tmp ${file} && ${answerScript(String(n), waitS)}`,
   );
 }

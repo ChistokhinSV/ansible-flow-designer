@@ -57,3 +57,9 @@
       ansible.builtin.debug:
         msg: "check {{ inventory_hostname }}"
       changed_when: false
+    - name: "[check] the run itself reads the environment and files"
+      ansible.builtin.assert:
+        that:
+          - lazy_env | length == 13
+          - lazy_file == 'here'
+        quiet: true

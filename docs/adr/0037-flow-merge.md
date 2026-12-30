@@ -18,7 +18,11 @@
   flow's version moves past both when both moved it. Decisions merge as a set.
 - **Rules a merge could break are conflicts too:** a step removed on one side and changed, wired
   or filled on the other; two wires on one output port (one per port is the flow's rule). Wires
-  whose ends went with a removal go with them. A different format on each side is one conflict.
+  whose ends went with a removal go with them.
+- **One format** (`core/flow/mergeFormat.ts`): where one side was upgraded, the versions in the
+  earlier format get the same upgrade in memory (the base too), so only what people changed differs.
+  The result is in the newer format. It was one conflict about the format before, which lost all the
+  rest of the side not picked. A format the designer does not know is still not merged.
 - **Wires are compared on the merged levels** (`core/flow/mergeWires.ts`): a step in another subflow
   is the same step, so each version's wires are first written as they run through the merged flow's
   levels (out by the subflow's port, in at its first step), and then compared port by port. A wire

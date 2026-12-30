@@ -10,7 +10,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseExact, shownNumbers } from '../../core/run/exactNumbers';
-import { askCommand, relayCommand } from '../../core/run/ssh';
+import { askCommand, relayCommand, SAYS, saidBy } from '../../core/run/ssh';
 import { answerFile, type InspectAnswer, requestFile } from '../../core/run/step';
 import { run } from '../ssh/exec';
 import type { SshEnv } from '../ssh/remote';
@@ -100,12 +100,16 @@ export function sshInspector(env: SshEnv, runDir: string): Inspector {
       proc.on('close', fail);
       proc.stdin?.on('error', fail);
       createInterface({ input: proc.stdout as NodeJS.ReadableStream }).on('line', (line) => {
-        const space = line.indexOf(' ');
-        const n = Number(line.slice(0, space));
+        // What the account's shell prints of its own is no answer (AFD-575).
+        const at = line.indexOf(`${SAYS} `);
+        if (at < 0) return;
+        const said = line.slice(at + SAYS.length + 1);
+        const space = said.indexOf(' ');
+        const n = Number(said.slice(0, space));
         const resolve = waiting.get(n);
         if (!resolve) return;
         waiting.delete(n);
-        resolve(parse(line.slice(space + 1)));
+        resolve(parse(said.slice(space + 1)));
       });
       relay = proc;
       return proc;
@@ -116,7 +120,7 @@ export function sshInspector(env: SshEnv, runDir: string): Inspector {
   };
   const once = async (n: number, text: string): Promise<InspectAnswer> => {
     const r = await run(askCommand(env, runDir, n), { input: text, timeoutMs: ANSWER_MS + 15_000 });
-    return r.code === 0 ? parse(r.stdout) : noAnswer;
+    return r.code === 0 ? parse(saidBy(r.stdout) ?? '') : noAnswer;
   };
   return {
     async ask(n, body) {

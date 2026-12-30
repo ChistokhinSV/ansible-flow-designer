@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProcessSpec } from '../../core/run/command';
+import { lookedAt } from '../../core/run/ssh';
 import type { SshEnv } from '../ssh/remote';
 import { followRunFile } from '../ssh/remote';
 
@@ -34,13 +35,17 @@ async function look(spec: ProcessSpec): Promise<Fate | 'going' | undefined> {
   if (!ask) return { is: 'gone' };
   const said = await new Promise<string | undefined>((done) =>
     execFile(ask.command, ask.args, { timeout: 40_000, windowsHide: true }, (error, out) =>
-      done(error ? undefined : String(out).trim()),
+      done(error ? undefined : String(out)),
     ),
   );
   if (said === undefined) return undefined;
-  if (said.startsWith('exit')) return codeIn(said.slice(4).trim());
+  // AFD-575: only the line that is the answer: the account's shell may print more around it.
+  const answer = lookedAt(said) ?? (said.trim() ? undefined : 'afd-run gone');
+  if (!answer) return undefined;
+  if (answer === 'afd-run going') return 'going';
   // It wrote its exit code between the two questions.
-  return said && said !== 'gone' ? 'going' : (left(spec) ?? { is: 'gone' });
+  if (answer === 'afd-run gone') return left(spec) ?? { is: 'gone' };
+  return codeIn(answer.slice('afd-run exit '.length));
 }
 
 /**

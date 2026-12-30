@@ -333,10 +333,14 @@ export interface CompleteResult {
 }
 
 /** Complete IDs: real IDs for every gap, keys replaced by them, in one edit of the text. */
-export function completeIds(text: string, newId: IdFactory): CompleteResult {
+export function completeIds(
+  text: string,
+  /** Gives an ID; `seed` names what it is for, the same for `withIds`. */
+  newId: IdFactory | ((seed: string) => string),
+): CompleteResult {
   const tx = new YamlTransaction(text);
   const doc = tx.current.doc.toJS() as FlowDocument;
-  const { gaps, fixes } = analyse(doc, () => newId());
+  const { gaps, fixes } = analyse(doc, newId);
   tx.applyAll(
     fixes.map((f) =>
       f.op === 'rename'

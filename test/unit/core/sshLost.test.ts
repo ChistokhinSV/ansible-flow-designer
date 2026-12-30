@@ -22,9 +22,10 @@ import type { RunView } from '../../../src/core/protocol';
 import type { Environment } from '../../../src/core/run/environment';
 import { pastRunLabel, pastRunOf } from '../../../src/core/run/pastRuns';
 import { stamp } from '../../../src/node/run/ids';
+import { sshInspector } from '../../../src/node/run/inspect';
 import { type RunFlowHooks, runFlow } from '../../../src/node/run/runFlow';
 import { WAITS } from '../../../src/node/run/settle';
-import type { SshEnv } from '../../../src/node/ssh/remote';
+import { fetchCache, followRunFile, hostFacts, type SshEnv } from '../../../src/node/ssh/remote';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -32,6 +33,7 @@ const base = mkdtempSync(join(tmpdir(), 'afd-lost-'));
 const home = join(base, 'home');
 const log = join(home, 'log');
 const down = join(base, 'down');
+const greets = join(base, 'greets');
 const root = join(base, 'network');
 const before = { ...process.env };
 const fixtures = join(__dirname, '../../fixtures/engine');
@@ -134,6 +136,7 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
     kill();
     rmSync(home, { recursive: true, force: true });
     rmSync(down, { force: true });
+    rmSync(greets, { force: true });
     mkdirSync(root, { recursive: true });
     mkdirSync(join(base, 'probe'), { recursive: true });
     writeFileSync(join(root, 'site.yml'), '');
@@ -141,6 +144,8 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
     program(join(base, 'bin/ssh'), [
       `[ ! -e ${down} ] || { echo "ssh: connect to host ops1 port 22: No route to host" >&2; exit 255; }`,
       `for c; do :; done; HOME=${home}; export HOME`,
+      // What the account's own shell prints first, as sshd starts it.
+      `[ ! -e ${greets} ] || cat ${greets}`,
       // Only a run's own connection can be cut here: the stop and the look carry a pattern.
       'case "$c" in *" afd-run-"*) ;; *) exec sh -c "$c";; esac',
       `: > ${base}/run.$$; trap "exit $(cat ${base}/says 2>/dev/null || echo 255)" TERM`,
@@ -176,6 +181,71 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
     cut();
     expect(await bad.done).toMatchObject({ rc: 2 });
   });
+
+  // AFD-575: `.bashrc` of the account prints something before every command.
+  it.each([
+    ['a line', 'Welcome to ops-host. Be careful.\n'],
+    ['lines that look like ours', 'exit 0\n2 users here\ntar=no\n'],
+    ['words without a line break', 'Welcome to ops-host. '],
+  ])('ends as it ended there when the login shell prints %s', async (_, words) => {
+    writeFileSync(greets, words);
+    ansible(4, 2);
+    expect(await start().done).toMatchObject({ state: 'done', rc: 2 });
+
+    // The connection breaks: followed to its end, with every event of it.
+    ansible(12);
+    const run = start();
+    await until(() => said().length > 6);
+    cut();
+    const good = await run.done;
+    expect(good).toMatchObject({ state: 'done', rc: 0 });
+    expect(good.summary?.hosts.length).toBeGreaterThan(0);
+
+    ansible(60);
+    const stopped = start();
+    await until(() => said().length > 20);
+    stopped.stop();
+    expect(await stopped.done).toMatchObject({ errorCode: 'cancelled' });
+    expect(going()).toBe('');
+  });
+
+  it.each(['Welcome to ops-host.\n', '3 users here\n', 'Welcome '])(
+    'is read right by all that asks the host, after %j',
+    async (words) => {
+      writeFileSync(greets, words);
+      // What the host has.
+      expect((await hostFacts('ops1')).facts).toMatchObject({ home, user: expect.any(String) });
+      // A file followed, and read whole.
+      const there = join(home, '.afd/network/runs/R1');
+      mkdirSync(there, { recursive: true });
+      writeFileSync(join(there, 'events.jsonl'), '{"event":"play"}\n');
+      const file = join(base, 'here.jsonl');
+      const follow = followRunFile(env, '/x/R1', 'events.jsonl', file);
+      await until(() => !!readFileSync(file, 'utf8'));
+      expect(readFileSync(file, 'utf8')).toBe('{"event":"play"}\n');
+      writeFileSync(file, '');
+      await follow.stop();
+      expect(readFileSync(file, 'utf8')).toBe('{"event":"play"}\n');
+      // The debugger's questions, over the kept connection and one by one.
+      const serve = setInterval(() => {
+        for (const n of [3, 4])
+          if (existsSync(join(there, `request-${n}.json`))) {
+            rmSync(join(there, `request-${n}.json`));
+            writeFileSync(join(there, `answer-${n}.json`), `{"n":${n}}`);
+          }
+      }, 10);
+      const relay = sshInspector(env, '/x/R1');
+      expect(await relay.ask(3, {})).toEqual({ n: 3 });
+      relay.close();
+      expect(await relay.ask(4, {})).toEqual({ n: 4 });
+      clearInterval(serve);
+      // The catalog's dumps, as an archive.
+      mkdirSync(join(home, '.afd/network/cache'), { recursive: true });
+      writeFileSync(join(home, '.afd/network/cache/a.json'), '{}');
+      expect(await fetchCache(env, join(base, 'cache'))).toBeUndefined();
+      expect(readFileSync(join(base, 'cache/a.json'), 'utf8')).toBe('{}');
+    },
+  );
 
   it('that cannot be seen any more is lost, not done and not passed; the next one says so', async () => {
     ansible(60);

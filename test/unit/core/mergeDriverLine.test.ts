@@ -443,7 +443,7 @@ describe('the driver file of an earlier version (AFD-561)', { timeout: 60_000 },
   });
 
   it('its number goes up when merging changes', () => {
-    const code = ['merge', 'mergeWires', 'mergeCopies', 'mergeComments', 'mergeText']
+    const code = ['merge', 'mergeWires', 'mergeCopies', 'mergeComments', 'mergeText', 'mergeFormat']
       .map((f) => readFileSync(resolve(__dirname, `../../../src/core/flow/${f}.ts`), 'utf8'))
       .map((t) => transformSync(t, { loader: 'ts', minifyWhitespace: true }).code)
       .join('\n');
@@ -451,7 +451,7 @@ describe('the driver file of an earlier version (AFD-561)', { timeout: 60_000 },
     // number was in a release, raise MERGE_DRIVER_MARK, so that repositories get the new driver.
     // Then put the new hash here.
     expect(`r${OWN_REVISION} ${createHash('sha256').update(code).digest('hex').slice(0, 12)}`).toBe(
-      'r2 2516c6a3220d',
+      'r3 e799c6097beb',
     );
   });
 });

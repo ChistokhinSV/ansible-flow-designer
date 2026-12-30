@@ -64,6 +64,11 @@ describe('probe client (AFD-32)', () => {
     expect(await pid()).toBe(second);
   });
 
+  it('starts whatever a login shell printed before it (AFD-575)', async () => {
+    for (const FAKE_GREETING of ['Welcome\n', 'Welcome ', '42\n', '{"a": 1}\n'])
+      expect(await fake({ FAKE_GREETING }).call('echo', { a: 1 })).toEqual({ a: 1 });
+  });
+
   it('refuses an ansible-core below the floor, saying what to change', async () => {
     const probe = fake({ FAKE_CORE: '2.18.3' });
     await expect(probe.call('echo')).rejects.toThrow(

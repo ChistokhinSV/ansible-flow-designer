@@ -91,7 +91,8 @@ host is a setting of its own. By hand:
   A run in a container on this machine looks at the links too: it has the folder mounted, and what
   is outside of it is another file there, or none.
 - **The host is asked each time whether its copy is still the one that was sent.** Then only the
-  changes travel. A copy that was put back from a snapshot, changed or deleted there is made new.
+  changes travel. A copy that was put back from a snapshot, or where a file or
+  a folder was changed, moved or deleted there, is made new. Files a run adds there do not count.
 - **A run keeps the files it started with.** Each run reads a copy of its own there
   (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
   nothing under it. The copy is used again by the next run. A file a playbook writes into the
@@ -254,7 +255,8 @@ The view and the inventory's files stay together:
   the last, and so does the view, with a note at its line. Such a file is not edited from the view
   until one of them is gone.
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
-  the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
+  the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed. The run
+  dialogs read `ansible.cfg` as it is when they open, also after a switch to another branch.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
   inventory with no hosts yet, makes it this workspace's inventory and opens it.
 

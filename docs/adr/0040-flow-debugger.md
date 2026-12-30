@@ -103,16 +103,25 @@ second layer.
 ### 5. Evaluate and watch (spike AFD-364)
 
 - **Before rendering:** the Jinja AST is checked, and `lookup`, `query`, `q` and the `unvault` and
-  `vault` filters are refused.
+  `vault` filters are refused, and so are the filters and tests of ansible-core that read the
+  controller's environment or files (AFD-571: `expandvars`, `expanduser`, `fileglob`, `realpath`;
+  `file`, `directory`, `link`, `exists`, `same_file`, `mount`, `vaulted_file`), also named as a text
+  (`map('expandvars')`). An `env` credential is in that environment, and `expandvars | reverse` is a
+  copy no mask knows. Those that work on the text of a path alone (`normpath`, `basename`, `abs`) stay.
 - **The render:**
   - it runs in a forked child, with a memory cap and lookups blocked while it runs (this also
     catches lazy variables whose value is a lookup, which `disable_lookups` misses);
+  - the refused filters and tests raise there too, whoever runs them, and so does any filter or test
+    that reads a variable of `os.environ` that may be a secret: a collection's can do that under any
+    name. Loading a host's variables is let through, since vars plugins are set up by the environment
+    (`AFD_REPO_ROOT` for ours);
   - the parent kills the child at the time limit (2 s by default);
   - the result is masked as in §4.
 - **No `SIGALRM`.** An in-process alarm corrupted the template context on 2.19 and did not stop a
   loop on 2.21.
 - **Cost:** 20–60 ms per evaluate.
-- **Risk:** this relies on a private module global (`_jinja_plugins.lookup_loader`). The engine
+- **Risk:** this relies on a private module global (`_jinja_plugins.lookup_loader`) and
+  a private method (`JinjaPluginIntercept._invoke_plugin`); without them a run is not debugged. The engine
   suite covers it on every supported core.
 - **Errors** come back as text. Evaluate is read-only: no set_fact, no tasks.
 

@@ -130,3 +130,22 @@ host's PATH and in an image there are both supported; real runs from the first v
   single files by hand).
 - **Tested** against a real host in both ways of running (`test/unit/core/sshLab.test.ts` with
   `AFD_SSH_HOST`, and the integration suite with `AFD_TEST_SSH`).
+
+## Amendment: the probe follows ansible.cfg (AFD-574, 2026-12-30)
+
+Ansible reads its configuration once, when it is imported, so the probe answered with the one of its
+start. A run dialog then named the hosts of the branch before, and the run changed the others.
+
+- **The probe itself looks**, before each request: which file a run would read (the repository's
+  `ansible.cfg`, else what `ANSIBLE_CONFIG` names, else the user's, else the system's) and what it
+  says. It sees the file where it runs, in every environment, and needs no watcher. The content is
+  compared, not the time.
+- **When it is another one, the process starts itself again in its place** (`exec`): same pid, same
+  pipes. The requests read so far go with it, and there is no second ready line, so the protocol is
+  as before for every client. It costs one start of Ansible, only after a change.
+- A config Ansible refuses ends the process, as at a first start: the request fails with the reason,
+  and the next one starts it again.
+- Ansible also keeps which `group_vars` and `host_vars` files there are; that is emptied before each
+  request.
+- **Not followed:** environment variables (they are those of the start), and plugins or collections
+  that appear while the configuration stays the same.

@@ -4,13 +4,16 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { SAYS } from '../../core/run/ssh';
 
 export interface Command {
   command: string;
   args: string[];
 }
+
+type Source = Command & { cwd?: string; own?: boolean };
 
 export interface Outcome {
   code: number | null;
@@ -42,6 +45,26 @@ export function sshWhy(stderr: string): string {
     );
   const full = lines.find((l) => /No space left on device|Disk quota exceeded/.test(l));
   return full ? `the disk there is full (${full})` : (lines.at(-1) ?? 'ssh gave no message');
+}
+
+/**
+ * AFD-575: the bytes a command on the host printed itself: what its login shell printed before the
+ * line `SAYS` is dropped.
+ */
+export function ownOutput(): Transform {
+  const mark = `${SAYS}\n`;
+  let head: Buffer | undefined = Buffer.alloc(0);
+  return new Transform({
+    transform(part: Buffer, _encoding, done) {
+      if (!head) return done(null, part);
+      head = Buffer.concat([head, part]);
+      const at = head.indexOf(mark);
+      if (at < 0) return done();
+      const rest = head.subarray(at + mark.length);
+      head = undefined;
+      done(null, rest);
+    },
+  });
 }
 
 /** Runs a command to its end. `input` is written to it and closed; never rejects. */
@@ -81,11 +104,12 @@ export function run(
 }
 
 /**
- * Pipes the output of one or more commands, one after the other, into another command's input;
+ * Pipes the output of one or more commands, one after the other, into another command's input
+ * (`own`: a source's own output only, see `ownOutput`);
  * resolves with the exit codes (`from`: the first that is not 0, else 0).
  */
 export function pipe(
-  from: (Command & { cwd?: string }) | (Command & { cwd?: string })[],
+  from: Source | Source[],
   to: Command,
   options: { timeoutMs?: number } = {},
 ): Promise<{ from: number | null; to: number | null; stderr: string }> {
@@ -125,6 +149,9 @@ export function pipe(
     });
     b.on('close', (code) => {
       codeB = code;
+      // tar is content at the end of the archive, often before the command that sent it has ended:
+      // that one still says itself how it went.
+      if (code === 0 && codeA === undefined) return void current?.stdout?.unpipe().resume();
       current?.kill();
       if (codeA === undefined) codeA = null;
       done();
@@ -153,7 +180,14 @@ export function pipe(
       }
       current = a;
       a.stderr?.on('data', (d: Buffer) => err.push(d));
-      a.stdout?.pipe(b.stdin as NodeJS.WritableStream, { end: false });
+      const own = source.own ? a.stdout?.pipe(ownOutput()) : undefined;
+      (own ?? a.stdout)?.pipe(b.stdin as NodeJS.WritableStream, { end: false });
+      // The command can be gone before the last of what it said is passed on.
+      const passed = new Promise((r) => {
+        if (!own || b.exitCode !== null) return r(undefined);
+        own.once('end', r);
+        b.once('close', r);
+      });
       const fail = (code: number | null, why = '') => {
         if (why) err.push(Buffer.from(why));
         if (codeA === undefined) codeA = code;
@@ -167,7 +201,7 @@ export function pipe(
 `,
         ),
       );
-      a.on('close', (code) => (code === 0 ? next(i + 1) : fail(code)));
+      a.on('close', (code) => void passed.then(() => (code === 0 ? next(i + 1) : fail(code))));
     };
     next(0);
   });
@@ -198,7 +232,7 @@ export function talk(
     proc.stdout.on('data', (d) => {
       if (asked) return;
       said += d;
-      const line = /^afd-copy (\S+) (\S+) (\S*)\n/m.exec(said);
+      const line = /afd-copy (\S+) (\S+) (\S*)\n/.exec(said);
       if (!line) return;
       asked = true;
       const parts = answer(line[1] as string, line[2] as string, !!line[3]);
