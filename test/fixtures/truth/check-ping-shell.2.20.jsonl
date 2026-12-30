@@ -1,0 +1,20 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.03}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.13}
+{"event": "host", "host": "fw-02", "node": null, "ts": 0.15}
+{"event": "host", "host": "fw-03", "node": null, "ts": 0.17}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "ansible.builtin.ping", "action": "ansible.builtin.ping", "node": null, "changed": false, "ts": 1.57}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "ansible.builtin.ping", "action": "ansible.builtin.ping", "node": null, "changed": false, "ts": 1.68}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "ansible.builtin.ping", "action": "ansible.builtin.ping", "node": null, "changed": false, "ts": 1.76}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "a1", "action": "ansible.builtin.shell", "node": null, "unchecked": true, "changed": false, "rc": 0, "out": {"msg": "Command would have run if not in check mode"}, "ts": 3.65}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "a1", "action": "ansible.builtin.shell", "node": null, "unchecked": true, "changed": false, "rc": 0, "out": {"msg": "Command would have run if not in check mode"}, "ts": 3.74}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "a1", "action": "ansible.builtin.shell", "node": null, "unchecked": true, "changed": false, "rc": 0, "out": {"msg": "Command would have run if not in check mode"}, "ts": 3.81}
+{"event": "play", "name": "[run] run: route", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 3.83}
+{"event": "host", "host": "fw-01", "node": null, "ts": 3.91}
+{"event": "host", "host": "fw-02", "node": null, "ts": 3.94}
+{"event": "host", "host": "fw-03", "node": null, "ts": 3.95}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 4.05}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 4.05}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[run] route ok_hosts", "action": "ansible.builtin.group_by", "node": null, "group": "flow_run_ok_hosts", "ts": 4.06}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 4.07}
+{"event": "stats", "hosts": {"fw-01": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 2, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}}, "ts": 4.07}

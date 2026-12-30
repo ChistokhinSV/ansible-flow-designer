@@ -45,6 +45,18 @@ export function prepare(doc: FlowDocument): GenerateResult {
   return build;
 }
 
+/** The batches Ansible makes of a play's hosts; undefined: the size is known when it runs. */
+function inBatches(hosts: string[], serial: string | number | undefined): string[][] | undefined {
+  if (serial === undefined) return [hosts];
+  const [, n, share] = /^\s*(\d+)\s*(%?)\s*$/.exec(String(serial)) ?? [];
+  if (n === undefined) return undefined;
+  const size = share ? Math.floor((Number(n) * hosts.length) / 100) || 1 : Number(n);
+  if (!size) return [hosts];
+  return Array.from({ length: Math.ceil(hosts.length / size) }, (_, i) =>
+    hosts.slice(i * size, (i + 1) * size),
+  );
+}
+
 const JINJA = /\{\{|\{%/;
 const PATTERN = /[*?![\]&~]/;
 
@@ -101,6 +113,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
   const seen = new Set<string>();
   const failures: RunFailure[] = [];
   const problems: Record<Ulid, Record<string, RunProblem>> = {};
+  const passedOver: Record<Ulid, string> = {};
   const add = (group: string | undefined, host: string) => {
     if (!group) return;
     const set = members.get(group) ?? new Set<string>();
@@ -151,25 +164,41 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
     }
   };
 
+  /** AFD-560: a host a playbook step failed is out of the run: no later play has it. */
+  const lost = new Set<string>();
+  const lose = (step: PlanStep, h: string, msg: string) => {
+    abort(step, [h], `[${keyOf(step)}] TODO`, () => msg);
+    lost.add(h);
+  };
+
   let aborted = false;
   // AFD-460: an end stopped the run: the plays after it take no host.
   let stoppedAll: RunSummary['stoppedAll'];
   for (const step of plan.steps) {
     if (stoppedAll) break;
-    const hosts = inv.hosts.filter((h) =>
+    const named = inv.hosts.filter((h) =>
       step.hosts.some((t) => ('start' in t ? start.includes(h) : of(t.group).has(h))),
     );
+    const hosts = named.filter((h) => !lost.has(h));
     if (hosts.length === 0) continue;
+    const first = new Set(hosts.filter((h) => !seen.has(h)));
     for (const h of hosts) seen.add(h);
     const p = step.ports;
     switch (step.kind) {
       case 'task': {
-        if (step.serial && step.maxFail)
-          needs.push({
-            code: 'serial-max-fail',
-            node: step.node,
-            message: `${step.label} has serial and max_fail_percentage: the limit is checked per batch`,
-          });
+        if (step.playbook) {
+          const failing = new Set(
+            (['failed', 'timeout', 'unreachable'] as const)
+              .filter((o) => o === 'failed' || p[o])
+              .flatMap((o) => [...forced(step, o)]),
+          );
+          for (const h of hosts)
+            if (failing.has(h)) lose(step, h, step.todo);
+            else add(p.ok_hosts, h);
+          // Ansible ends the run when a play loses every host it names.
+          aborted = named.every((h) => failing.has(h)) && hosts.length === named.length;
+          break;
+        }
         const timedOut = forcedHere(step, 'timeout', hosts);
         const failing = new Set([
           ...forcedHere(step, 'failed', hosts),
@@ -178,35 +207,69 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         const unreachable = forcedHere(step, 'unreachable', hosts);
         const unchanged = forcedHere(step, 'unchanged', hosts);
         // AFD-144: what max_fail_percentage counts: the hosts this step fails, unreachable included.
+        const { limit = 100, handled = false, serial, perBatch } = step.maxFail ?? {};
+        const batches = inBatches(hosts, serial);
+        if (!batches || (serial !== undefined && hosts.length < named.length))
+          needs.push({
+            code: 'serial-max-fail',
+            node: step.node,
+            message: `${step.label} has max_fail_percentage and serial ${serial}: which hosts are in a batch is Ansible's`,
+          });
+        // AFD-562: batch by batch: past the limit the ones behind do not start the work.
+        const worked: string[] = [];
         let failedHere = 0;
+        let total = named.length;
+        let over = false;
+        let lastBatch = 0;
+        for (const batch of batches ?? [hosts]) {
+          if (over) break;
+          worked.push(...batch);
+          lastBatch = batch.length;
+          const n = batch.filter((h) => failing.has(h) || (p.unreachable && unreachable.has(h)));
+          failedHere = perBatch ? n.length : failedHere + n.length;
+          if (perBatch) total = batch.length;
+          over = failedHere * 100 > limit * total;
+        }
+        const works = new Set(worked);
+        const gone = handled ? [] : hosts.filter((h) => !works.has(h));
+        for (const h of gone) if (first.has(h)) seen.delete(h);
+        const share = perBatch
+          ? `Too many hosts of a batch`
+          : `${failedHere} of ${named.length} hosts`;
+        // AFD-562: past the limit the hosts it did not fail take the failure route too.
+        const all = `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`;
         for (const h of hosts) {
-          if (failing.has(h)) {
-            failedHere++;
+          if (!works.has(h) && !handled) continue;
+          if (works.has(h) && failing.has(h)) {
             problem(step.attribute, h, {
               task: `[${keyOf(step)}] TODO`,
               status: 'failed',
               msg: step.todo,
             });
             add(p.timeout && timedOut.has(h) ? p.timeout : p.failed_hosts, h);
-          } else if (p.unreachable && unreachable.has(h)) {
-            failedHere++;
+          } else if (works.has(h) && p.unreachable && unreachable.has(h)) {
             add(p.unreachable, h);
+          } else if (over && handled) {
+            problem(step.attribute, h, {
+              task: all,
+              status: 'failed',
+              msg: `${share} failed at [${keyOf(step)}], more than max_fail_percentage ${limit} allows: every host of the step goes on as failed`,
+            });
+            add(p.failed_hosts, h);
           } else if (p.unchanged && unchanged.has(h)) add(p.unchanged, h);
           else add(p.ok_hosts, h);
           if (p.always) add(p.always, h);
         }
-        if (step.maxFail) {
-          const { limit } = step.maxFail;
-          const count = failedHere;
-          if (count * 100 > limit * hosts.length) {
-            abort(
-              step,
-              hosts,
-              `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`,
-              () => `Flow stopped at [${keyOf(step)}]: ${count} of ${hosts.length} hosts failed`,
-            );
-            aborted = true;
-          }
+        if (over && !handled) {
+          abort(
+            step,
+            // The batches before are through the step; Ansible fails the hosts of this one.
+            worked.slice(worked.length - lastBatch),
+            all,
+            () =>
+              `Flow stopped at [${keyOf(step)}]: ${failedHere} of ${total} hosts${perBatch ? ' of the batch' : ''} failed`,
+          );
+          aborted = true;
         }
         break;
       }
@@ -261,6 +324,65 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
           else if (p.failed_hosts) add(p.failed_hosts, h);
         }
         break;
+      case 'gate': {
+        const resolved = resolvePattern(step.pattern, s.inputs ?? {});
+        const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
+        if (!matched)
+          needs.push({
+            code: 'target-pattern',
+            node: step.node,
+            message: `${step.label} runs on ${step.pattern}, a pattern the simulator cannot read`,
+          });
+        // A scenario has no limit: what it does not name is not in its inventory.
+        if (matched && !matched.length)
+          passedOver[step.node] = `Passed over: ${resolved} matches no host in the inventory`;
+        for (const h of hosts) {
+          if (!matched || matched.length) add(step.inside, h);
+          else for (const group of Object.values(p)) add(group, h);
+        }
+        break;
+      }
+      case 'enter': {
+        const resolved = resolvePattern(step.pattern, s.inputs ?? {});
+        const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
+        if (!matched)
+          needs.push({
+            code: 'target-pattern',
+            node: step.node,
+            message: `${step.label} runs on ${step.pattern}, a pattern the simulator cannot read`,
+          });
+        const target = (matched ?? []).filter((h) => !step.within || of(step.within).has(h));
+        const none = !!matched && !target.length;
+        if (none && step.optional)
+          passedOver[step.node] = matched.length
+            ? `Passed over: the hosts of ${resolved} are left out of this run`
+            : `Passed over: ${resolved} matches no host in the inventory`;
+        const go = target.filter((h) => !lost.has(h) && !step.before.some((g) => of(g).has(h)));
+        for (const h of hosts) {
+          add(none ? p.empty : step.arriving, h);
+          if (none) add(p.always, h);
+          else if (go.length < target.length) add(step.short, h);
+        }
+        for (const h of go) {
+          seen.add(h);
+          add(step.inside, h);
+        }
+        break;
+      }
+      case 'leave': {
+        const inside = [...of(step.inside)];
+        const failed = inside.filter((h) => lost.has(h) || step.bad.some((g) => of(g).has(h)));
+        const all =
+          failed.length > 0 &&
+          (step.mode === 'job' || (failed.length === inside.length && !of(step.short).size));
+        for (const h of hosts) {
+          if (failed.includes(h)) add(step.failed, h);
+          if (!of(step.arriving).has(h)) continue;
+          add(all || failed.includes(h) ? p.failed_hosts : p.ok_hosts, h);
+          add(p.always, h);
+        }
+        break;
+      }
       case 'target': {
         const resolved = resolvePattern(step.pattern, s.inputs ?? {});
         const matched = resolved === undefined ? undefined : matchHosts(resolved, inv);
@@ -280,7 +402,9 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         let timedOut = 0;
         for (const t of target) {
           seen.add(t);
-          if (!failing.has(t)) done.add(t);
+          if (lost.has(t)) continue;
+          if (step.playbook && failing.has(t)) lose(step, t, step.todo);
+          else if (!failing.has(t)) done.add(t);
           else {
             problem(step.attribute, t, {
               task: `[${keyOf(step)}] TODO`,
@@ -289,6 +413,10 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             });
             if (p.timeout && late.has(t)) timedOut++;
           }
+        }
+        if (step.playbook && target.length > 0 && target.every((t) => failing.has(t))) {
+          aborted = true;
+          break;
         }
         const missed = target.length - done.size;
         const failed =
@@ -300,6 +428,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             : p.failed_hosts
           : p.ok_hosts;
         for (const h of hosts) {
+          if (lost.has(h)) continue;
           add(group, h);
           if (p.always) add(p.always, h);
         }
@@ -338,6 +467,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
       unreachable: [],
       hosts: [...seen].sort(),
       stoppedEarly: aborted && failures.length > 0,
+      ...(Object.keys(passedOver).length ? { passedOver } : {}),
       ...(stoppedAll ? { stoppedAll } : {}),
       timings: {},
       problems,

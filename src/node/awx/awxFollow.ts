@@ -97,12 +97,34 @@ export function isUnfinishedAwx(run: RunView): boolean {
 
 const kindOf = (run: RunView) => (run.awx?.workflow ? 'workflow' : 'job');
 
+/** An AWX address without the page, as URLs compare (the host's case, a default port). */
+function awxOf(url: string): string {
+  const base = url.split('/#/')[0] as string;
+  try {
+    return new URL(base).href.replace(/\/+$/, '');
+  } catch {
+    return base.replace(/\/+$/, '');
+  }
+}
+
+/** AFD-564: whether the run is of this AWX. A job number means another job on another AWX. */
+export function isOfAwx(run: RunView, base: string): boolean {
+  return !!run.awx?.url && awxOf(run.awx.url) === awxOf(base);
+}
+
+/** AFD-564: why a run of another AWX is left alone. */
+export function otherAwxWords(run: RunView, base: string): string {
+  const at = awxOf(run.awx?.url ?? '') || 'another AWX';
+  return `AWX ${kindOf(run)} #${run.awx?.jobId} was launched on ${at}, and afd.awx.url is ${awxOf(base)} now, so it is not followed or cancelled from here. It may still be running: open it in AWX, or set the address back and reopen the flow.`;
+}
+
 /**
  * AFD-405: how Stop Run cancels a run followed again after a reload: its workflow or its job in
  * AWX, as for a run launched in this window.
  */
 export function cancelOf(awx: AwxClient, run: RunView): () => Promise<void> {
   const id = run.awx?.jobId as number;
+  if (!isOfAwx(run, awx.base)) return () => Promise.reject(new Error(otherAwxWords(run, awx.base)));
   return run.awx?.workflow ? () => awx.cancelWorkflow(id) : () => awx.cancel(id);
 }
 
@@ -145,6 +167,12 @@ export async function followAgain(context: {
     unreachable: true,
     run: { ...run, state: 'error', error: unreachableWords(run, (e as Error).message) },
   });
+  if (!isOfAwx(run, awx.base))
+    return {
+      ended: false,
+      unreachable: true,
+      run: { ...run, state: 'error', error: otherAwxWords(run, awx.base) },
+    };
   if (run.awx?.workflow) {
     try {
       const end = await followWorkflow(

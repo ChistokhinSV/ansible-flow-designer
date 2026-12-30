@@ -19,6 +19,7 @@ import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import { validateFlow } from '../../core/flow/validate';
 import { impactLines, impactOf } from '../../core/run/impact';
+import { unansweredPrompt } from '../run/prompts';
 import { realInCheckRun } from './checkModeScan';
 
 export interface ReadForRun {
@@ -91,13 +92,16 @@ export async function readForRun(o: ReadForRun): Promise<ReadRun | { error: stri
   // What runs: the steps of the trimmed flow for a partial run.
   const runModel = runDoc === doc ? model : modelOf(runDoc);
   const reach = await realInCheckRun(runModel, o.root, o.flowDir);
+  const unanswered = given.missing.length
+    ? undefined
+    : await unansweredPrompt(runModel, o.root, given.inputs);
   const preflight: RunPreflight = {
     path: o.path,
     flowName: doc.flow.name ?? doc.flow.key,
     inputs: given.inputs,
     missing: given.missing,
     secretNeeded: given.secretNeeded,
-    inputProblems: given.problems,
+    inputProblems: [...given.problems, ...(unanswered ? [unanswered] : [])],
     checkModeFalse: reach.steps,
     impact: impactLines(impactOf(runDoc), 'check'),
     unchecked: reach.unchecked,

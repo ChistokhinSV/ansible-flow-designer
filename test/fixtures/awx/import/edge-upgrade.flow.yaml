@@ -44,17 +44,14 @@ nodes:
   key: precheck
   type: task
   title: AFD fixture · precheck
-  intent: Check reachability and free flash before the upgrade
+  intent: 'Switched off by the import: AWX runs it with only the tasks tagged precheck; here it would run all of it for real. Check reachability and free flash before the upgrade'
   status: implemented
   impl:
     kind: playbook
     ref: flows/awx-e2e/generated/awx-e2e.yml
     params:
       min_flash_mb: 512
-  settings:
-    inventory_target: edge
-    tags:
-    - precheck
+  disabled: true
 - id: 01JDAWX0000000000000000003
   key: approve
   type: approval

@@ -54,6 +54,7 @@ function paste(
   const pasted = (r.pasted ?? []).map((id) => model.nodes.get(id)?.node as FlowNode);
   return { r, after, pasted };
 }
+const EDGE_V2 = planCommand(EDGE, { kind: 'upgradeFormat' }, { newId: createIdFactory() }).text;
 const errors = (doc: FlowDocument) =>
   validateFlow(doc).findings.filter((f) => f.severity === 'error');
 
@@ -203,6 +204,31 @@ describe('paste', () => {
     });
     for (const [id, p] of Object.entries(shown)) expect(after.layout?.[id], id).toEqual(p);
     expect(after.layout?.[pasted[0]?.id as string]).toEqual({ x: 900, y: 40 });
+  });
+
+  it('a step keeps what it had from the subflow around it (AFD-558)', () => {
+    const doc = parse(EDGE_V2) as FlowDocument;
+    const step = doc.nodes.find((n) => n.type === 'task') as FlowNode;
+    const newId = createIdFactory();
+    const run = (text: string, cmd: FlowCommand) => planCommand(text, cmd, { newId });
+    const grouped = run(EDGE_V2, {
+      kind: 'extractSubflow',
+      nodes: [step.id],
+      title: 'Pre',
+    } as FlowCommand);
+    const text = run(grouped.text, {
+      kind: 'updateNode',
+      id: grouped.created as string,
+      patch: { settings: { inventory_target: 'edge', become: true } },
+    }).text;
+    const clip = copyNodes(parse(text) as FlowDocument, [step.id]);
+    const out = paste(text, clip);
+    expect(out.pasted[0]?.settings).toMatchObject({ inventory_target: 'edge', become: true });
+    expect(out.r.say?.[0]).toContain('inventory_target edge');
+    // Beside the original it takes them as before.
+    const beside = paste(text, clip, { level: grouped.created as string });
+    expect(beside.pasted[0]?.settings).toEqual(step.settings);
+    expect(beside.r.say).toBeUndefined();
   });
 
   it('a snippet written by hand: one node or a list; tested becomes implemented', () => {

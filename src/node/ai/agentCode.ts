@@ -8,7 +8,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { RUN_LIMITS } from '../../core/ai/runTools';
 import { processAlive } from '../run/exec';
 
-const NAME = /^\.afd-agent-[\w-]+$/;
+const NAME = /^\.afd-(agent|run)-[\w-]+$/;
 /**
  * A killed server's playbook still runs and reads the folder: until its pause times out and it
  * stops by itself, the folder stays.

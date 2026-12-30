@@ -15,9 +15,11 @@ import { completeIds } from '../../src/core/flow/completeIds';
 import { createIdFactory } from '../../src/core/flow/ids';
 import { buildModel } from '../../src/core/flow/model';
 import { scriptFields, withFieldArgument } from '../../src/core/flow/scriptFields';
-import type { FlowDocument } from '../../src/core/flow/types';
+import type { FlowDocument, FlowNode } from '../../src/core/flow/types';
 import { recordedSummaries, summarizeRun } from '../../src/core/run/events';
 import { launchVars } from '../../src/core/run/launchVars';
+import { BACKSLASHES, TEXTS } from '../shared/backslashCases';
+import { CONDITIONS, VALUES } from '../shared/conditionCases';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -113,6 +115,58 @@ const HELLO = 'samples/hello.flow.yaml';
 const ANNOTATED = 'test/fixtures/flows/annotated.flow.yaml';
 /** Every YAML line break, in a note that tries to end its comment and become code. */
 const BREAKS = [0x0d, 0x0a, 0x85, 0x2028, 0x2029].map((c) => String.fromCharCode(c));
+/** AFD-560: each condition as a step's `when:` and as a decision, one after the other. */
+const conditionsFlow = (conditions: string[], values: unknown) => () => {
+  const id = createIdFactory();
+  const node = (key: string, type: string, more: Record<string, unknown>) => ({
+    id: id(),
+    key,
+    type,
+    title: key,
+    status: 'implemented',
+    ...more,
+  });
+  const module = (ref: string, params: unknown, keywords?: unknown) => ({
+    impl: { kind: 'module', ref: `ansible.builtin.${ref}`, params, keywords },
+  });
+  const nodes = [
+    node('start', 'start', {}),
+    node('values', 'task', module('set_fact', values)),
+    ...conditions.flatMap((condition, i) => [
+      node(
+        `when-${i}`,
+        'task',
+        module('debug', { msg: 'holds' }, { when: condition, ignore_errors: true }),
+      ),
+      node(`ask-${i}`, 'decision', { condition }),
+    ]),
+    node('done', 'end', { outcome: 'success' }),
+  ];
+  const edges = nodes.slice(1).flatMap((n, i) => {
+    const from = nodes[i] as (typeof nodes)[number];
+    const ports = from.type === 'decision' ? ['true', 'false'] : ['ok_hosts'];
+    return ports.map((port) => ({
+      id: id(),
+      from: { node: from.id, port },
+      to: { node: n.id, port: 'in' },
+    }));
+  });
+  const inputs = { devices: { type: 'host_list', required: true, targets: true } };
+  const flow = { id: id(), key: 'conditions', name: 'Conditions', version: 1, inputs };
+  return JSON.stringify({ schema_version: 2, flow, nodes, edges });
+};
+/** One step that looks at three peers in a loop; the second is down. */
+const loopFlow = () => {
+  const flow = JSON.parse(conditionsFlow(['true'], {})()) as FlowDocument;
+  const step = flow.nodes.find((n) => n.key === 'values') as FlowNode;
+  step.impl = {
+    kind: 'module',
+    ref: 'ansible.builtin.assert',
+    params: { that: ["item != 'fw-02'"], fail_msg: 'peer {{ item }} is down' },
+    keywords: { loop: ['fw-01', 'fw-02', 'fw-03'] },
+  };
+  return JSON.stringify(flow);
+};
 const injected = (text: string) => {
   const precheck = (parse(text) as FlowDocument).nodes.find((n) => n.key === 'precheck')?.id;
   return planCommand(
@@ -1362,6 +1416,61 @@ const SCENARIOS: Scenario[] = [
       expect(JSON.stringify(run.events)).not.toContain('afd_inputs');
     },
   },
+  {
+    name: 'a decision answers as the same text does as a when: (AFD-560)',
+    flow: HELLO,
+    transform: conditionsFlow(
+      CONDITIONS.map(([c]) => c),
+      VALUES,
+    ),
+    vars: { devices: ['h01'] },
+    rc: 0,
+    also: (run) => {
+      const got = CONDITIONS.map(([condition], i) => {
+        const step = run.events.find(
+          (e) => e.event === 'result' && e.task === `[when-${i}] when-${i}`,
+        );
+        const ports = run.ports.get('h01');
+        const asked = ['true', 'false'].filter((p) => ports?.has(`ask-${i}.${p}`)).join();
+        return [condition, `when ${step?.status === 'ok'}`, `decision ${asked}`];
+      });
+      expect(got).toEqual(
+        CONDITIONS.map(([c, holds]) => [c, `when ${holds}`, `decision ${holds}`]),
+      );
+    },
+  },
+  {
+    name: 'a decision keeps the backslashes nobody means as an escape (AFD-560)',
+    flow: HELLO,
+    transform: conditionsFlow(
+      BACKSLASHES.map(([c]) => c),
+      TEXTS,
+    ),
+    vars: { devices: ['h01'] },
+    rc: 0,
+    also: (run) => {
+      const got = BACKSLASHES.map(([condition], i) => {
+        const step = run.events.find(
+          (e) => e.event === 'result' && e.task === `[when-${i}] when-${i}`,
+        );
+        const ports = run.ports.get('h01');
+        const asked = ['true', 'false'].filter((p) => ports?.has(`ask-${i}.${p}`)).join();
+        return [condition, step?.status === 'ok', asked];
+      });
+      expect(got).toEqual(BACKSLASHES.map(([c, , when, now]) => [c, when === true, `${now}`]));
+    },
+  },
+  {
+    name: 'a step in a loop says which item failed and why (AFD-559)',
+    flow: HELLO,
+    transform: loopFlow,
+    vars: { devices: ['h01'] },
+    rc: 2,
+    also: (run) => {
+      const step = run.events.find((e) => e.event === 'result' && e.status === 'failed');
+      expect(step?.msg).toBe('fw-02: peer fw-02 is down (1 of 3 items failed)');
+    },
+  },
   ...[EDGE, OS, PORTS, LEVELS, DATA, TARGET].map((flow) => ({
     name: `syntax check ${basename(flow)}`,
     flow,
@@ -1572,7 +1681,16 @@ describe.each(IMAGES)('engine on %s', (image) => {
         );
         expect(run.outcome.get(host), `${host} outcome`).toBe(want.outcome);
       }
-      s.also?.(run);
+      try {
+        s.also?.(run);
+      } catch (e) {
+        // A callback that fails leaves an event out and only warns.
+        const warned = readFileSync(join(dir, `s${i}`, 'out.txt'), 'utf8').match(
+          /^.*(WARNING|Traceback|Callback).*$/gm,
+        );
+        console.error(`${image}, ${s.name}:`, warned?.slice(-20) ?? 'no warning');
+        throw e;
+      }
       // AFD-81: task results carry their output (a TODO step's debug msg); routing tasks do not.
       const taskResults = run.events.filter((e) => e.event === 'result');
       for (const e of taskResults.filter((x) => x.group || x.added))

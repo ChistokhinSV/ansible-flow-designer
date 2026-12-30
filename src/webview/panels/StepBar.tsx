@@ -1,7 +1,7 @@
 // Step-by-step runs on the canvas (AFD-346, ADR-0039): Step, Continue, Pause and Stop while such a
 // run goes, where it waits and which hosts wait there, and, once it ended, where it was stopped.
 // Shown only where the host runs flows step by step (VS Code; a server's pages, AFS-177).
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import type { Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
@@ -314,13 +314,99 @@ export function FailureBar() {
   const now = useNow(!!pause && !hostToolbar);
   if (!pause || hostToolbar) return null;
   return (
-    <section className="afd-failure-bar" role="status" data-failure-bar={pause.id}>
+    <FailureBarOf
+      key={pause.id}
+      pause={pause}
+      title={title}
+      line={pauseLine(pause, title, now, false)}
+      buttons={stepRuns}
+    />
+  );
+}
+
+/**
+ * One pause's bar. While the Run panel has the same hosts, warning and buttons in view, the reason
+ * alone; never while the focus is in the bar, whose buttons would go from under it.
+ */
+function FailureBarOf(props: { pause: StepPause; title: string; line: string; buttons: boolean }) {
+  const { pause, title, line, buttons } = props;
+  const inPanel = useUi((s) => s.pauseInPanel === pause.id);
+  const [focused, setFocused] = useState(false);
+  const short = buttons && inPanel && !focused;
+  // What comes back when the bar grows was said already (there or by the Run panel): not again.
+  const [wasShort, setWasShort] = useState(false);
+  if (short && !wasShort) setWasShort(true);
+  return (
+    <section
+      className="afd-failure-bar"
+      role="status"
+      aria-live={wasShort && !short ? 'off' : undefined}
+      data-failure-bar={pause.id}
+      data-failure-size={short ? 'reason' : 'full'}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        // The window losing the focus blurs the button too, which has it again afterwards.
+        if (document.activeElement === e.target) return;
+        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
+      }}
+    >
       <span className="codicon codicon-error" aria-hidden="true" />
-      <span className="afd-failure-reason">{pauseLine(pause, title, now, false)}</span>
-      {stepRuns ? <StepButtons compact={false} /> : null}
-      <FailureNote pause={pause} title={title} />
+      <span className="afd-failure-reason">{line}</span>
+      {short ? null : (
+        <>
+          {buttons ? <StepButtons compact={false} /> : null}
+          <FailureNote pause={pause} title={title} />
+        </>
+      )}
     </section>
   );
+}
+
+/** Room at the side panel's top that its row of tabs may cover while the panel scrolls. */
+const TABS_ROOM = 40;
+
+/**
+ * Tells the store while a failure pause's hosts, warning and buttons are all in view in the Run
+ * panel. Anything not known for sure (no observer, a part missing or cut off) counts as not in view.
+ */
+function usePauseInPanel(pauseId: StepPause['id'] | undefined) {
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (pauseId === undefined || typeof IntersectionObserver === 'undefined') return;
+    const parts = ['[data-failed-hosts]', '[data-retry-note]', '.afd-step-buttons'].map((q) =>
+      section.current?.querySelector(q),
+    );
+    const root = section.current?.closest('.afd-right');
+    if (!root || !parts.every((p) => p instanceof Element)) return;
+    const seen = new Map<Element, boolean>();
+    const tell = () => {
+      const all = parts.every((p) => seen.get(p));
+      if (all) useUi.setState({ pauseInPanel: pauseId });
+      else if (useUi.getState().pauseInPanel !== null) useUi.setState({ pauseInPanel: null });
+    };
+    // Before the first paint: the bar would show whole for a moment, and the canvas move twice.
+    const within = root.getBoundingClientRect();
+    for (const p of parts) {
+      const r = p.getBoundingClientRect();
+      const bottom = Math.min(within.bottom, window.innerHeight);
+      seen.set(p, r.width > 0 && r.top >= within.top + TABS_ROOM && r.bottom <= bottom);
+    }
+    tell();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries)
+          seen.set(e.target, e.isIntersecting && e.intersectionRatio >= 0.99);
+        tell();
+      },
+      { root, rootMargin: `-${TABS_ROOM}px 0px 0px 0px`, threshold: [0, 0.99, 1] },
+    );
+    for (const p of parts) observer.observe(p);
+    return () => {
+      observer.disconnect();
+      useUi.setState({ pauseInPanel: null });
+    };
+  }, [pauseId]);
+  return section;
 }
 
 /**
@@ -352,13 +438,19 @@ export function StepSection({ run }: { run: RunView }) {
   const stoppedTitle = useTitle(step?.stopped?.node);
   // AFD-382: while the run goes, a page with its own debug toolbar shows where it waits and who.
   const hostToolbar = useUi((s) => s.hostToolbar);
+  const failure = going && step?.paused?.kind === 'failure' ? step.paused.id : undefined;
+  const section = usePauseInPanel(stepRuns && !hostToolbar && !run.past ? failure : undefined);
   if (!step || (hostToolbar && going)) return null;
   const reveal = (id: Ulid) => useUi.getState().reveal(id);
   // AFD-390: a log point on the step does not make its pause a pause point's (it is the Step's).
   const pausePoint =
     !!step.paused && pausingPoints(step.points, step.settings).includes(step.paused.node);
   return (
-    <section className="afd-section afd-step-section" data-step-run={going ? 'going' : 'ended'}>
+    <section
+      ref={section}
+      className="afd-section afd-step-section"
+      data-step-run={going ? 'going' : 'ended'}
+    >
       {/* AFD-379: a debug run is named as one. */}
       <h3>{step.debug ? 'Debug' : 'Step by step'}</h3>
       {/* AFS-205: said to a screen reader as it changes (paused, running, stopped). */}

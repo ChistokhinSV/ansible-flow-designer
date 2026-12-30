@@ -21,7 +21,8 @@ A field keeps what you typed until the flow holds it. Two notes say when it does
 - **"Not saved: …"**: the save was refused, or the server did not answer. **Try Again** (or Enter)
   sends it again, **Drop Mine** goes back to the stored text. It is never sent again by itself. When
   another step is shown, a note over the canvas names the field: **Open** goes back to it, **Drop**
-  gives it up.
+  gives it up. A text the field cannot take, such as a condition written with `{{ }}`, stays there
+  the same way with the reason: until you correct it, the flow has the old value.
 - **"This field was changed elsewhere while you typed"**: another person, an agent or an undo changed
   the same field. Neither text is written over the other until you choose: **Save Mine** or
   **Take Theirs**.
@@ -49,6 +50,11 @@ These need an Ansible environment with ansible-core 2.19 or later
 - **"No hosts matched":** the targets you entered are not in the inventory. Check
   `afd.run.inventory`, or enter `localhost` for a first skeleton run (the dialog suggests it when
   the inventory has no groups).
+- **"Ansible could not read the inventory … to its end":** the run did not start, because hosts
+  after the mistake would be left out unnoticed. The message names the file and what Ansible
+  said; a file in an inventory folder that lists no hosts can be moved out of it, or be given an
+  ending Ansible skips, such as `.bak`. The Inventory view shows a mistake in a host range such as `sw[01:04]` at its line. A
+  run started for a host the inventory does not have says so and does not count as passed.
 - **"Runs need an Ansible environment":** nothing runs Ansible yet, typically on native Windows.
   Choose **Set Up Ansible Environment…** on the error (or in the Command Palette).
 - **The module search finds nothing:** the first search reads the collection docs (about 30
@@ -92,6 +98,8 @@ These need an Ansible environment with ansible-core 2.19 or later
 - **A file "is encrypted with Ansible Vault as a whole":** the import never decrypts. Values from it
   are read by name where tasks use them.
 - **"The sample playbooks bring ansible.cfg, …":** open an empty folder for Tutorial 5's sample.
+- **"All hosts of … leave … together":** the flow was imported with an earlier version, or its target was
+  set by hand. See [after an upgrade](how-to/import.md#play-vars).
 - **With an AI assistant, nothing happens after pasting the prompt:** the assistant needs the
   Ansible Flow tools. Run **Set Up AI Assistants…** and restart it.
 

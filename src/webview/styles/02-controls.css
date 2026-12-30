@@ -13,8 +13,14 @@ button {
   gap: 4px;
 }
 
-button:hover:not(:disabled) {
-  background: var(--vscode-button-hoverBackground, #1e40af);
+/* No weight of its own (:where): a button drawn otherwise (a row, a chip, a merge answer) keeps its
+   own background under the mouse, not this one under its dark words. A host page that gives the
+   button's colour and no hover colour gets a shade of its own. */
+button:where(:hover:not(:disabled)) {
+  background: var(
+    --vscode-button-hoverBackground,
+    color-mix(in srgb, var(--vscode-button-background, #1d4ed8) 88%, var(--afd-fg))
+  );
 }
 
 button.secondary,
@@ -28,16 +34,23 @@ button.chip-button:hover:not(:disabled) {
   background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.25));
 }
 
+/* A theme's button border is for buttons: around an icon or a link it draws a box (kept in the high
+   contrast themes, which outline every control). */
 button.icon,
 button.link {
   background: transparent;
   color: var(--afd-fg);
+  border-color: var(--afd-contrast);
   padding: 2px 4px;
 }
 
+/* A link starts where the words over and under it start. */
 button.link {
   color: var(--vscode-textLink-foreground, var(--afd-accent));
   text-decoration: underline;
+  padding-inline: 0;
+  /* Not a flex box: its words are underlined, an icon before them is not. */
+  display: inline-block;
 }
 
 button.icon:hover:not(:disabled),
@@ -72,12 +85,20 @@ button:disabled {
   padding: 3px 8px;
 }
 
+.afd-segmented button:hover:not(:disabled, .active),
+.afd-type-picker button:hover:not(:disabled, .active),
+.afd-stepper li:not(.current) button:hover:not(:disabled),
+.afd-merge-pick:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+}
+
 .afd-segmented button.active {
   background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
   font-weight: 600;
 }
 
 .afd-input,
+.afd-field > input:not([type="checkbox"], [type="radio"]),
 select,
 textarea {
   font: inherit;
@@ -96,8 +117,8 @@ textarea {
 .afd-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 8px;
+  gap: var(--afd-space-2);
+  margin-bottom: var(--afd-space-4);
 }
 
 .afd-field label,
@@ -115,8 +136,18 @@ textarea {
   min-width: 0;
 }
 
+/* In the label's row: a canvas node's expand button of the same class stands in its corner. */
 .afd-field-head button.afd-expand {
+  position: static;
   flex: none;
+}
+
+/* A row of buttons under the words it is about. */
+.afd-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--afd-space-3);
+  margin: var(--afd-space-3) 0 0;
 }
 
 .afd-field-error {
@@ -128,9 +159,20 @@ textarea {
   word-break: break-all;
 }
 
+/* The box at the edge its label's column starts at. */
+.afd-check input,
+.afd-field input[type="checkbox"] {
+  margin: 0 var(--afd-space-3) 0 0;
+  vertical-align: text-bottom;
+}
+
+.afd-check > input {
+  margin-right: 0;
+}
+
 .afd-check {
   display: flex;
-  gap: 6px;
+  gap: var(--afd-space-3);
   align-items: center;
   font-size: var(--afd-fs-12);
 }
@@ -149,6 +191,7 @@ textarea {
 }
 
 .afd-code {
+  overflow-wrap: anywhere;
   font-family: var(--afd-mono);
   font-size: var(--afd-fs-12);
   background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.12));
@@ -183,6 +226,7 @@ button[aria-disabled="true"] {
   font-size: var(--afd-fs-12);
   color: var(--afd-muted);
   padding: var(--afd-space-2) 0;
+  line-height: 18px;
   list-style-position: inside;
 }
 
@@ -191,7 +235,12 @@ button[aria-disabled="true"] {
 }
 
 .afd-fold[open] > summary {
-  margin-bottom: var(--afd-space-2);
+  margin-bottom: var(--afd-space-3);
+}
+
+/* What was opened ends before the next row starts. */
+.afd-fold[open]:not(:last-child) {
+  margin-bottom: var(--afd-space-4);
 }
 
 /* AFD-73: a "?" to the guide beside a heading or the Details tabs. */

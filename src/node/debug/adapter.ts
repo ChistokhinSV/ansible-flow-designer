@@ -15,6 +15,7 @@
 import { basename } from 'node:path';
 import { keyPath } from '../../core/ai/refs';
 import { pausableNode } from '../../core/flow/canvasMenu';
+import { bareExpr } from '../../core/flow/jinja';
 import { buildModel, type FlowModel, ROOT } from '../../core/flow/model';
 import type { FlowDocument, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
@@ -26,6 +27,7 @@ import {
   mergeFailures,
   pausesAt,
   pointFromBreakpoint,
+  RETRY_AS_STARTED,
   readBreakpointName,
   reasonLine,
   retryWarning,
@@ -82,6 +84,8 @@ export interface DebugRunHooks {
   failures: FailureFilters;
   started(driver: StepDriver): void;
   report(run: RunView): void;
+  /** AFD-564: aborts when the session is stopped; a run not started yet must not start then. */
+  stopSignal?: AbortSignal;
 }
 
 /** What the adapter needs of the editor around it. */
@@ -339,6 +343,8 @@ export class FlowDebugAdapter {
     this.event('initialized');
   }
 
+  private readonly stopAsked = new AbortController();
+
   /** The points VS Code's breakpoints make, one per step. */
   points(): PointSpec[] {
     const out = new Map<Ulid, PointSpec>();
@@ -356,6 +362,7 @@ export class FlowDebugAdapter {
   }
 
   private start(): void {
+    if (this.ended) return;
     if (!this.flow) {
       this.event('terminated');
       return;
@@ -375,6 +382,7 @@ export class FlowDebugAdapter {
           this.driver = driver;
         },
         report: (view) => this.report(view),
+        stopSignal: this.stopAsked.signal,
       })
       .then(
         (view) => this.finish(view),
@@ -411,6 +419,8 @@ export class FlowDebugAdapter {
       return;
     }
     if (this.running && !this.ended) {
+      // A run that goes has its driver: it is stopped at its step, not cut off.
+      if (!this.driver) this.stopAsked.abort();
       if (this.driver?.paused()) await this.driver.send('stop');
       else await this.host.stop();
       await Promise.race([this.running, new Promise((r) => setTimeout(r, END_WAIT_MS))]);
@@ -431,7 +441,8 @@ export class FlowDebugAdapter {
 
   private async command(req: Request, command: StepCommand, body: Json = {}): Promise<void> {
     if (!this.driver) return this.refuse(req, 'The run has not started yet');
-    const error = await this.driver.send(command);
+    // The pause VS Code was told of: the run may wait at a later one by now.
+    const error = await this.driver.send(command, this.stoppedAt ?? '');
     if (error) {
       this.output(error, 'important');
       return this.refuse(req, error);
@@ -534,7 +545,7 @@ export class FlowDebugAdapter {
     // The run's words are whole sentences: said once, with one full stop.
     return pause.retryRefused
       ? `Retry is not offered here: ${pause.retryRefused.replace(/\.+$/, '')}.`
-      : `${retryWarning(pause, title)} Retry: the Retry button in the designer's step bar, or the command Retry Failed Step.`;
+      : `${retryWarning(pause, title)} ${RETRY_AS_STARTED} Retry: the Retry button in the designer's step bar, or the command Retry Failed Step.`;
   }
 
   private threads(): Json[] {
@@ -722,9 +733,7 @@ export class FlowDebugAdapter {
     const host = frame?.host ?? this.hostsOf(pause)[0];
     if (!host) return this.refuse(req, 'No host waits at this pause');
     // `{{ x }}` as typed in a flow is the expression x.
-    const expr = String(a.expression ?? '')
-      .trim()
-      .replace(/^\{\{\s*([\s\S]*?)\s*\}\}$/, '$1');
+    const expr = bareExpr(String(a.expression ?? ''));
     if (!expr) return this.refuse(req, 'Type a Jinja expression, as in a when: (no {{ }})');
     const answer = await this.ask('eval', { host, expr });
     if (answer.error || answer.timeout) {

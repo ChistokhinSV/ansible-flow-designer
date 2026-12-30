@@ -153,12 +153,9 @@ export async function runWorkflow(
   inputs: Record<string, unknown>,
 ): Promise<{ info: AwxRunInfo; summary: RunSummary; workflow: AwxWorkflowJob }> {
   const { awx } = watch;
-  const launched = await awx.post<{ workflow_job: number }>(
-    `/api/v2/workflow_job_templates/${templateId}/launch/`,
-    { extra_vars: inputs },
-  );
-  watch.launched?.(launched.workflow_job);
-  return followWorkflow(watch, launched.workflow_job);
+  const job = await awx.launchWorkflow(templateId, inputs);
+  watch.launched?.(job);
+  return followWorkflow(watch, job);
 }
 
 /**

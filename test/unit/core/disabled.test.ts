@@ -2,9 +2,11 @@
 // generator and the simulator see, and what validation says.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { withoutDisabled } from '../../../src/core/engine/bypass';
 import { optionA } from '../../../src/core/engine/optionA';
+import { partialFlow } from '../../../src/core/engine/partial';
+import { withoutDisabled } from '../../../src/core/flow/bypass';
 import { CommandError, type FlowCommand, planCommand } from '../../../src/core/flow/commands';
+import { flowData } from '../../../src/core/flow/document';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { buildModel } from '../../../src/core/flow/model';
 import { openFailPorts } from '../../../src/core/flow/openPorts';
@@ -124,6 +126,82 @@ describe('what runs', () => {
     );
   });
 
+  // The step left alone behind the disabled one gave a level without plays, which Ansible refuses:
+  // nothing of the flow ran.
+  describe('a disabled entry of a subflow with its failure handler behind it', () => {
+    const step = (key: string, more: object = {}) => ({
+      id: `01JCRBS${key
+        .toUpperCase()
+        .replace(/[ILOU]/g, 'X')
+        .padStart(19, '0')}`,
+      key,
+      type: 'task',
+      title: key,
+      ...more,
+    });
+    const ref = (key: string, port: string) => ({ node: step(key).id, port });
+    const flow = (outputs: Record<string, ReturnType<typeof ref>[]>, port = 'ok_hosts') =>
+      ({
+        schema_version: 1,
+        flow: {
+          id: step('f').id,
+          key: 'bare',
+          name: 'Bare',
+          version: 1,
+          inputs: { devices: { type: 'host_list', required: true, targets: true } },
+        },
+        nodes: [
+          step('start', { type: 'start' }),
+          step('s', {
+            type: 'subflow',
+            ...(port === 'ok_hosts' ? {} : { ports: [port] }),
+            subflow: {
+              nodes: [step('fix', { disabled: true }), step('fallback')],
+              edges: [
+                { id: step('e1').id, from: ref('fix', 'failed_hosts'), to: ref('fallback', 'in') },
+              ],
+              boundary: { in: step('fix').id, outputs },
+            },
+          }),
+          step('two'),
+          step('done', { type: 'end', outcome: 'success' }),
+        ],
+        edges: [
+          { id: step('e2').id, from: ref('start', 'ok_hosts'), to: ref('s', 'in') },
+          { id: step('e3').id, from: ref('s', port), to: ref('two', 'in') },
+          { id: step('e4').id, from: ref('two', 'ok_hosts'), to: ref('done', 'in') },
+        ],
+      }) as unknown as FlowDocument;
+    const reached = (doc: FlowDocument, key: string) => {
+      const { summary } = simulateRun(doc, { inputs: { devices: ['sw1', 'sw2'] } });
+      return summary?.nodes[step(key).id]?.ok_hosts?.length ?? 0;
+    };
+
+    it('passes the hosts on when it led straight out, by whichever port', () => {
+      const ways = [
+        flow({ ok_hosts: [ref('fix', 'ok_hosts'), ref('fallback', 'ok_hosts')] }),
+        flow({ unchanged: [ref('fix', 'ok_hosts')] }, 'unchanged'),
+      ];
+      for (const doc of ways) {
+        const out = optionA.generate(doc, { source: 'bare.flow.yaml' });
+        expect(out.files.map((f) => f.name)).toEqual(['bare.yml']);
+        expect(out.files[0]?.text).not.toContain('import_playbook');
+        expect(reached(doc, 'two')).toBe(2);
+        expect(validateFlow(doc).findings.map((f) => f.code)).not.toContain('disabled-ends-path');
+      }
+    });
+
+    it('stops them there when it led nowhere, and the rest of the flow still generates', () => {
+      const doc = flow({ ok_hosts: [ref('fallback', 'ok_hosts')] });
+      const out = optionA.generate(doc, { source: 'bare.flow.yaml' });
+      expect(out.files.map((f) => f.name)).toEqual(['bare.yml']);
+      expect(out.files[0]?.text).not.toContain('import_playbook');
+      expect(out.files[0]?.text).toContain('hosts reach no step in it and stop here');
+      expect(reached(doc, 'two')).toBe(0);
+      expect(validateFlow(doc).findings.map((f) => f.code)).toContain('disabled-ends-path');
+    });
+  });
+
   it('a disabled subflow takes its inner steps with it', () => {
     const text = off(OS, 'upgrade-os');
     const now = optionA.generate(docOf(text), { source: 'os-upgrade.flow.yaml' });
@@ -167,6 +245,94 @@ describe('what validation says', () => {
     const doc = docOf(EDGE);
     (doc.nodes[0] as FlowNode).disabled = true;
     expect(validateFlow(doc).findings.map((f) => f.code)).toContain('disabled-not-allowed');
+  });
+});
+
+describe('a disabled step that shares data by YAML anchors (AFD-560)', () => {
+  // As people write it by hand: read with the flow's own parser, which keeps what is shared.
+  const read = (text: string) => flowData(text) as FlowDocument;
+  const step = (n: number, key: string, more: string) => `
+  - id: 01KZ000000000000000000000${n}
+    key: ${key}
+    type: task
+    title: ${key}
+    status: implemented
+    ${more}
+    impl:
+      kind: module
+      ref: ansible.builtin.command
+      params: { cmd: run-${key} }`;
+  const wire = (n: number, from: number, port: string, to: number) => `
+  - id: 01KZ000000000000000000001${n}
+    from: { node: 01KZ000000000000000000000${from}, port: ${port} }
+    to: { node: 01KZ000000000000000000000${to}, port: in }`;
+  const text = (one: string, two: string) => `schema_version: 2
+flow:
+  id: 01KZ0000000000000000000099
+  key: shared
+  name: Shared
+  version: 1
+  inputs:
+    devices: { type: host_list, required: true, targets: true }
+nodes:
+  - { id: 01KZ0000000000000000000000, key: start, type: start, title: Start }${step(1, 'one', one)}${step(2, 'two', two)}
+  - { id: 01KZ0000000000000000000003, key: done, type: end, title: Done, outcome: success }
+  - { id: 01KZ0000000000000000000004, key: bad, type: end, title: Bad, outcome: failed }
+edges:${wire(1, 0, 'ok_hosts', 1)}${wire(2, 1, 'ok_hosts', 2)}${wire(3, 1, 'failed_hosts', 4)}${wire(4, 2, 'ok_hosts', 3)}${wire(5, 2, 'failed_hosts', 4)}
+`;
+  const shared = 'settings: &s { retries: 2, delay: 1 }';
+
+  it.each([
+    ['it holds an alias', shared, 'settings: *s\n    disabled: true', 'two'],
+    ['it holds the anchor', `${shared}\n    disabled: true`, 'settings: *s', 'one'],
+    ['it is switched off by a merge key', shared, '<<: { disabled: true, settings: *s }', 'two'],
+  ])('is never generated: %s', (_, one, two, key) => {
+    const doc = read(text(one, two));
+    const made = optionA.generate(doc, { source: 'shared.flow.yaml' });
+    expect(made.ok).toBe(true);
+    const code = made.files.map((f) => f.text).join('');
+    expect(code).not.toContain(`run-${key}`);
+    expect(code).toContain(`run-${key === 'one' ? 'two' : 'one'}`);
+    expect(validateFlow(doc).findings.filter((f) => f.severity === 'error')).toEqual([]);
+    const sim = simulateRun(doc, { inputs: { devices: ['sw1'] } });
+    expect(sim.error).toBeUndefined();
+    expect(sim.summary?.nodes[doc.nodes.find((n) => n.key === key)?.id as string]).toBeUndefined();
+  });
+
+  it('a run from a step works there too', () => {
+    const doc = read(text(shared, 'settings: *s'));
+    const part = partialFlow(doc, { node: doc.nodes[2]?.id as string, only: false });
+    expect(part).toMatchObject({ skipped: 1 });
+  });
+
+  it('where it cannot be taken out nothing is generated, and Problems names it', () => {
+    const lost = text(shared, 'settings: *s\n    disabled: true').replace(
+      '- id: 01KZ0000000000000000000002\n   ',
+      '-',
+    );
+    const twice = text(shared, 'disabled: true').replace(
+      'id: 01KZ0000000000000000000002\n',
+      'id: 01KZ0000000000000000000001\n',
+    );
+    for (const written of [lost, twice]) {
+      const doc = read(written);
+      const made = optionA.generate(doc, { source: 'shared.flow.yaml' });
+      expect(made).toMatchObject({ ok: false, files: [] });
+      expect(made.findings[0]?.message).toContain('"two" is disabled');
+      expect(validateFlow(doc).findings.some((f) => f.severity === 'error')).toBe(true);
+      expect(simulateRun(doc, { inputs: { devices: ['sw1'] } }).error).toBeDefined();
+    }
+    expect(validateFlow(read(twice)).findings.map((f) => f.code)).toContain('disabled-not-removed');
+  });
+
+  it('a step a merge key switches off can be switched on', () => {
+    const written = text(shared, '<<: { disabled: true }');
+    const cmd = {
+      kind: 'setDisabled',
+      ids: ['01KZ0000000000000000000002'],
+      disabled: false,
+    } satisfies FlowCommand;
+    expect(read(planCommand(written, cmd, ctx).text).nodes[2]?.disabled).toBe(false);
   });
 });
 

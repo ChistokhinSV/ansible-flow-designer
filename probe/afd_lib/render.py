@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import resource
 import select
 import signal
@@ -31,6 +32,7 @@ LOOKUP_ALLOW = {
     "nested", "together", "cartesian",
 }  # fmt: skip
 LOOKUP_CALLS = {"lookup", "query", "q"}
+STRINGS = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", re.S)
 FILTER_DENY = {"vault", "unvault"}
 
 
@@ -49,7 +51,8 @@ def precheck(expr: str, environment, where: str = "Evaluate") -> str | None:
         return "Nothing to evaluate"
     if len(expr) > EXPR_LIMIT:
         return f"The expression is longer than {EXPR_LIMIT} characters"
-    if any(m in expr for m in ("{{", "}}", "{%", "%}", "{#", "#}")):
+    # Outside its strings: `'}}' in line` is an expression, and Ansible reads it as one.
+    if re.search(r"\{[{%#]|[}%#]\}", STRINGS.sub("''", expr)):
         return "Write an expression without {{ }} or {% %}"
     unclosed = not_closed(expr)
     if unclosed:
@@ -129,6 +132,8 @@ def check_template(
     for name in ast.find_all(nodes.Name):
         if name.name in LOOKUP_CALLS:
             return f"{name.name}: {lookups}"
+    for _tag in ast.find_all((nodes.Include, nodes.Import, nodes.FromImport, nodes.Extends)):
+        return f"include, import and extends are not allowed in {where}: they read files"
     for f in ast.find_all(nodes.Filter):
         if _short(f.name) in FILTER_DENY:
             return f"The {f.name} filter is not allowed in {where}"
@@ -175,6 +180,60 @@ def block_lookups() -> None:
 
 def trusted(text: str) -> object:
     return TrustedAsTemplate().tag(text) if TAGS else text
+
+
+# AFD-560: how a decision reads the backslashes of its texts. The rules are those of the generator
+# (src/core/flow/backslashes.ts, which says why); test/engine/debug.test.ts runs both on one table.
+_TEXT = re.compile(r"""'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*\"""", re.S)
+_PATTERN = re.compile(
+    r"""(?:\bis\s+(?:not\s+)?(?:ansible\.builtin\.)?(?:search|match|regex)|\bregex_(?:search|findall|replace))"""
+    r"""\s*\(?\s*(?:pattern\s*=\s*)?$|['"](?:ansible\.builtin\.)?(?:search|match|regex(?:_(?:search|findall|replace))?)['"]\s*,\s*$"""
+)
+_ESCAPE = re.compile(
+    r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U(?:000[\da-fA-F]|0010)[\da-fA-F]{4}"
+    r"|N\{[\w -]+\}|[0-7]{1,3}|.)",
+    re.S | re.A,
+)
+_PATH = re.compile(r"[a-z]:\\(?!x[\da-f]{2})\w{2}|\\\\[\w.$-]+\\(?!\\)", re.I | re.A)
+_PATH_REGEX = re.compile(r"\^?[a-z]:\\\\?(?!\\)(?!x[\da-f]{2})\w{2}", re.I | re.A)
+
+
+def _regex_only(rest: str, after: str, regex: bool) -> bool:
+    """Whether nobody means the escape (without its backslash): it is part of a regex or a name."""
+    if re.fullmatch(r"b|\n|[1-7][0-7]?|[xuUN]", rest):
+        return True
+    if rest in ("a", "f", "v"):
+        return bool(re.match("[a-z]", after))
+    if not regex or len(rest) < 2 or rest[0] == "N":
+        return False
+    code = int(rest, 8) if rest[0] in "01234567" else int(rest[1:], 16)
+    return chr(code) in ".^$*+?()[]{}|"
+
+
+def as_decision(expr: str) -> str:
+    """A bare expression with its texts as a decision reads them, written for a `when:`."""
+    if "\\" not in expr:
+        return expr
+
+    def read(m: re.Match) -> str:
+        inner = m[0][1:-1]
+        regex = bool(_PATTERN.search(expr[: m.start()]))
+        path = (_PATH_REGEX if regex else _PATH).match(inner)
+
+        def escape(e: re.Match) -> str:
+            rest = e[0][1:]
+            keep = path or _regex_only(rest, inner[e.end() :], regex)
+            return e[0].replace("\\", "\\\\") if keep and rest not in "'\"" else e[0]
+
+        return m[0][0] + _ESCAPE.sub(escape, inner) + m[0][0]
+
+    return _TEXT.sub(read, expr)
+
+
+def evaluated(templar, expr: str) -> object:
+    """The value of a bare expression as a decision reads it: as a `when:` does (`'\\n'` is a line
+    break: Ansible doubles the backslashes of the strings unless told not to), but `'\\b'`."""
+    return templar.evaluate_expression(trusted(as_decision(expr)), escape_backslashes=False)
 
 
 def _vm_bytes() -> int:

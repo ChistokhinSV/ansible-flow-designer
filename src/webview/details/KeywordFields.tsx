@@ -2,12 +2,12 @@
 // runs (delegate_to, run_once), as whom and how openly (become_method, no_log), what a check does
 // (check_mode, diff), and what it is given (vars, environment). Like When and loop (AFD-452) they
 // stay in impl.keywords; `inField` (WhenLoop.tsx) says which values a field holds.
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import type { FlowNode } from '../../core/flow/types';
 import { acksOf } from '../bus';
 import { Fold } from '../panels/Fold';
 import { CommitField } from '../panels/fields';
-import { TypedPart } from '../typed';
+import { TypedPart, useTyped } from '../typed';
 import { inField } from './WhenLoop';
 
 export type KeywordGroup = 'Targeting' | 'Privilege';
@@ -235,8 +235,11 @@ function Pairs({
 }) {
   const nameId = useId();
   const valueId = useId();
-  const [newName, setNewName] = useState('');
-  const [newValue, setNewValue] = useState('');
+  // Kept until it is added: a variable typed here and not added was gone with the panel.
+  const nameBox = useTyped(`${title}: new name`, '');
+  const valueBox = useTyped(`${title}: new value`, '');
+  const newName = nameBox.text;
+  const newValue = valueBox.text;
   const keywords = node.impl?.keywords ?? {};
   const held = keywords[name];
   if (held !== undefined && !inField(name, held, node.impl?.kind)) return <Elsewhere name={name} />;
@@ -248,13 +251,13 @@ function Pairs({
     const key = newName.trim();
     if (!key || taken) return;
     const acks = acksOf(() => put({ ...Object.fromEntries(rows), [key]: newValue }));
-    setNewName('');
-    setNewValue('');
+    nameBox.revert();
+    valueBox.revert();
     // AFD-505: refused: what was typed comes back, to be added again.
     void Promise.all(acks).then((all) => {
       if (all.every((a) => a.ok)) return;
-      setNewName((now) => now || newName);
-      setNewValue((now) => now || newValue);
+      nameBox.restore(newName);
+      valueBox.restore(newValue);
     });
   };
   return (
@@ -292,7 +295,7 @@ function Pairs({
               className="afd-input mono"
               value={newName}
               placeholder={example[0]}
-              onChange={(e) => setNewName(e.target.value)}
+              onChange={(e) => nameBox.change(e.target.value)}
             />
           </div>
           <div className="afd-field">
@@ -302,7 +305,7 @@ function Pairs({
               className="afd-input mono"
               value={newValue}
               placeholder={example[1]}
-              onChange={(e) => setNewValue(e.target.value)}
+              onChange={(e) => valueBox.change(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') add();
               }}

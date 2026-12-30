@@ -2,10 +2,15 @@
 // shows Ansible's exit code, as its terminal does. A page of Ansible Flow Server says check run,
 // went well, failed and stopped, as the pages around the canvas do; the page says so in its
 // ViewerEmbed (`words: 'server'`).
+import type { RunView } from '../protocol';
+
 export type RunWords = 'designer' | 'server';
 
 /** "1 host", "4 hosts". */
 export const hostsWord = (n: number): string => `${n} ${n === 1 ? 'host' : 'hosts'}`;
+
+/** A run nobody sees any more (`errorCode: 'lost'`); its `error` says where, and why. */
+export const LOST = 'connection lost, may still go on';
 
 /**
  * AFD-402: failed hosts in words, those that could not be reached apart: "1 failed",
@@ -32,6 +37,16 @@ export function lostHosts(summary: FailedOf): Set<string> {
   return lost;
 }
 
+/** The hosts lost at a step no fail port took on: they are in neither `outcome` nor `failures`. */
+export function lostOnly(summary: FailedOf): string[] {
+  const counted = new Set([
+    ...Object.keys(summary.outcome),
+    ...summary.failures.map((f) => f.host),
+  ]);
+  // The runs of an older server may not name them.
+  return (summary.unreachable ?? []).filter((h) => !counted.has(h));
+}
+
 /**
  * AFD-402: of a run's failures as `runVerdict` counts them (its outcome and failures), those of
  * hosts that could not be reached.
@@ -39,6 +54,7 @@ export function lostHosts(summary: FailedOf): Set<string> {
 export function unreachableFailed(summary: FailedOf): number {
   const lost = lostHosts(summary);
   return (
+    lostOnly(summary).length +
     Object.keys(summary.outcome).filter((h) => lost.has(h)).length +
     summary.failures.filter((f) => lost.has(f.host)).length
   );
@@ -92,4 +108,16 @@ export function outcomeWords(text: string, words: RunWords): string {
   if (plain.startsWith('No decision in time at '))
     return plain.replace('(outcome: failed)', '(outcome: not decided in time)');
   return plain;
+}
+
+/**
+ * A finished run at a glance, one verdict for the top bar and the run panel (AFD-30): ok when it
+ * exited 0, did not stop early and failed no host (a failure routed to a handler still counts).
+ */
+export function runVerdict(run: RunView): { ok: boolean; failed: number } {
+  const s = run.summary;
+  // Ansible ends with 0 where a playbook ignored that a host is gone: it did not go well there.
+  const failed = s ? Object.keys(s.outcome).length + s.failures.length + lostOnly(s).length : 0;
+  const early = s?.stoppedEarly || !!s?.dropped?.length;
+  return { ok: run.rc === 0 && failed === 0 && !early && !run.skippedTargets?.length, failed };
 }

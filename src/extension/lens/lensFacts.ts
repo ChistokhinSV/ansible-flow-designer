@@ -3,6 +3,7 @@
 // against the cached catalog index, so opening a flow never starts a container. Requirements pins
 // come from the repository's collections/requirements.yml (decision M8-5).
 import * as vscode from 'vscode';
+import { namesPattern } from '../../core/engine/targets';
 import type { FlowDocument } from '../../core/flow/types';
 import { targetsInput } from '../../core/lens/common';
 import { inventoryPatterns } from '../../core/lens/inventory';
@@ -24,7 +25,7 @@ export function rememberedTargets(doc: FlowDocument, state: vscode.Memento): str
   const name = targetsInput(doc);
   if (!name) return '';
   const value = state.get<Record<string, unknown>>(inputsKey(doc.flow.id), {})[name];
-  if (Array.isArray(value)) return value.map(String).join(',');
+  if (Array.isArray(value)) return namesPattern(value.map(String));
   return typeof value === 'string' ? value : '';
 }
 

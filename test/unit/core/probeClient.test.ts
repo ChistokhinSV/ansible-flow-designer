@@ -44,6 +44,26 @@ describe('probe client (AFD-32)', () => {
     expect(lines.some((l) => l === 'probe stderr: hanging')).toBe(true);
   });
 
+  it('starts again when its folder on the host is another one than it runs in', async () => {
+    let made = false;
+    const probe = new ProbeClient(
+      { command: process.execPath, args: [FAKE], env: {} },
+      '/repo',
+      undefined,
+      undefined,
+      async () => made,
+    );
+    clients.push(probe);
+    const pid = async () => (await probe.call<{ pid: number }>('pid')).pid;
+    const first = await pid();
+    expect(await pid()).toBe(first);
+    made = true;
+    const second = await pid();
+    expect(second).not.toBe(first);
+    made = false;
+    expect(await pid()).toBe(second);
+  });
+
   it('refuses an ansible-core below the floor, saying what to change', async () => {
     const probe = fake({ FAKE_CORE: '2.18.3' });
     await expect(probe.call('echo')).rejects.toThrow(

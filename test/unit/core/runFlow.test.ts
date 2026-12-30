@@ -22,6 +22,7 @@ import type { Environment } from '../../../src/core/run/environment';
 import { summarizeRun } from '../../../src/core/run/events';
 import { reasonOf } from '../../../src/core/run/reason';
 import { redactPlain } from '../../../src/core/run/redact';
+import { runPassed, runVerdict } from '../../../src/core/run/view';
 import { auditFile } from '../../../src/node/run/audit';
 import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
@@ -238,6 +239,24 @@ describe('AFD-271: runFlow without VS Code', () => {
     });
   });
 
+  it('AFD-564: a stop while the run is prepared keeps the process from starting', async () => {
+    const asked = new AbortController();
+    let executed = 0;
+    // Stopped before runFlow, and at its last moment: when the run is shown as running.
+    for (const when of ['before', 'late']) {
+      const signal = when === 'before' ? AbortSignal.abort() : asked.signal;
+      const done = await runFlow(request({ signal, id: `${stamp()}-${when}` }), {
+        report: () => asked.abort(),
+        execute: () => {
+          executed++;
+          return { exit: Promise.resolve(0), terminate: () => undefined };
+        },
+      });
+      expect(done).toMatchObject({ state: 'error', errorCode: 'cancelled' });
+    }
+    expect(executed).toBe(0);
+  });
+
   // AFD-418: stopped in a step's first task, before any result: the run names the step it was
   // stopped in and counts the host the step had started on.
   it('a run stopped in a step names that step and counts its host', async () => {
@@ -320,13 +339,16 @@ describe('AFD-271: runFlow without VS Code', () => {
         throw new Error('no terminal');
       },
     });
-    expect(none).toMatchObject({ state: 'error', error: 'The run could not be started' });
+    expect(none).toMatchObject({
+      state: 'error',
+      error: 'The run could not be started: no terminal',
+    });
 
     const silent = await runFlow(request({ id: `${stamp()}B` }), {
       report: () => undefined,
       execute: writesEvents('').execute,
     });
-    expect(silent).toMatchObject({ state: 'done', error: 'The run produced no events' });
+    expect(silent).toMatchObject({ state: 'error', rc: 0, error: 'The run produced no events' });
   });
 });
 
@@ -427,4 +449,80 @@ describe('AFD-271: startProcess', () => {
       if (pid && processAlive(pid)) process.kill(pid, 'SIGKILL');
     }
   }, 15000);
+});
+
+describe('a run whose inventory lacks hosts', () => {
+  const said = (event: object) => `${JSON.stringify({ event: 'inventory', ...event })}\n`;
+
+  it('asks for the check, with the names the run is started for', async () => {
+    const host = writesEvents(events);
+    const req = request();
+    await runFlow(req, { report: () => undefined, execute: host.execute });
+    expect(host.seen.env?.ANSIBLE_CALLBACKS_ENABLED).toMatch(/afd_events,afd_inventory$/);
+    expect(JSON.parse(readFileSync(host.seen.env?.AFD_WANTED as string, 'utf8'))).toEqual([
+      'h01',
+      'h02',
+    ]);
+  });
+
+  it('did not start when Ansible could not read it to its end, and says the file and why', async () => {
+    const unread = [{ file: 'hosts.yml', reason: 'host range must be begin:end' }];
+    const host = writesEvents(said({ unread }), 4);
+    const done = await runFlow(request(), { report: () => undefined, execute: host.execute });
+    expect(done.state).toBe('error');
+    expect(done.error).toBe(
+      'Not started: Ansible could not read the inventory hosts.yml to its end, so hosts may be missing from it: host range must be begin:end',
+    );
+    expect(done.summary).toBeUndefined();
+    // One of a folder that is no inventory at all: the way out is named.
+    const paper = [{ file: 'inv/contacts.yml', reason: 'found a tab.', folder: true }];
+    const papers = writesEvents(said({ unread: paper }), 4);
+    const stopped = await runFlow(request(), { report: () => undefined, execute: papers.execute });
+    expect(stopped.error).toMatch(
+      /: found a tab\. If it lists no hosts, move it out of the inventory folder, or give it an ending Ansible skips, such as \.bak$/,
+    );
+  });
+
+  it('AFD-558: says that nothing ran, and names the vault password when one was given', async () => {
+    const start = `${JSON.stringify({ event: 'run', ts: 1 })}\n`;
+    const none = async (more: Partial<RunFlowRequest>, rc = 4) =>
+      runFlow(request(more), { report: () => undefined, execute: writesEvents(start, rc).execute });
+    const wrong = await none({ vaultPassword: 'not-this-one' });
+    expect(wrong.error).toMatch(/^Nothing ran: Ansible stopped before the first step \(exit 4\)/);
+    expect(wrong.error).toContain('vault password');
+    expect((await none({})).error).toMatch(/^Nothing ran/);
+    expect((await none({})).error).not.toContain('vault');
+    const cutOff = await runFlow(request(), {
+      report: () => undefined,
+      execute: writesEvents(events, 120).execute,
+    });
+    expect(cutOff).toMatchObject({ state: 'error', rc: 120 });
+    expect(cutOff.error).toContain('later steps may not have run');
+    // Not a success either: Ansible's last event is missing.
+    expect(await none({}, 0)).toMatchObject({ state: 'error', rc: 0 });
+    expect((await none({}, 0)).error).toMatch(/the record of the steps is not complete/);
+  }, 20_000);
+
+  it('did not go well when a host it was started for is not there, though Ansible ends with 0', async () => {
+    const all = writesEvents(events);
+    const fine = await runFlow(request({ mode: 'real' }), {
+      report: () => undefined,
+      execute: all.execute,
+    });
+    const host = writesEvents(said({ missing: ['h99'] }) + events);
+    const done = await runFlow(request({ mode: 'real' }), {
+      report: () => undefined,
+      execute: host.execute,
+    });
+    expect(fine.skippedTargets).toBeUndefined();
+    expect(done).toMatchObject({ rc: 0, skippedTargets: ['h99'] });
+    const clean = { ...done.summary, outcome: {}, failures: [], stoppedEarly: false } as never;
+    const quiet = {
+      ...done,
+      summary: { ...(clean as object), dropped: [], hosts: ['h01'] },
+    } as never;
+    expect(runVerdict({ ...(quiet as RunView), skippedTargets: undefined } as never).ok).toBe(true);
+    expect(runVerdict(quiet).ok).toBe(false);
+    expect(runPassed(quiet)).toBe(false);
+  });
 });

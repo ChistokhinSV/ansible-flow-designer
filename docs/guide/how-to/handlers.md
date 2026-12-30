@@ -49,18 +49,19 @@ topics, commas between; **Notifies** takes keys and topics alike.
 
 ## What the designer checks
 
-| Problem              | Means                                                                        |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `notify-unknown`     | a name in Notifies is no handler's key and no topic a handler listens to     |
-| `notify-no-change`   | the notifying step cannot report a change: only a step bound to a module can |
-| `handler-not-after`  | the handler is not after the notifying step on the hosts' way                |
-| `handler-unnotified` | nothing notifies the handler: it never runs                                  |
+| Problem              | Means                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `notify-unknown`     | a name in Notifies is no handler's key and no topic a handler listens to                                            |
+| `notify-no-change`   | the notifying step cannot report a change: only a step bound to a module can, not a role, a task file or a playbook |
+| `handler-not-after`  | the handler is not after the notifying step on the hosts' way                                                       |
+| `handler-unnotified` | nothing notifies the handler: it never runs                                                                         |
 
 ## Import
 
 Playbook handlers become handler steps after the tasks (and at each `meta: flush_handlers`), and the
 tasks that notified them name them in **Notifies**. A handler whose notifying tasks are inside a
 block (a subflow, another level) keeps the generated `when` instead, since links stay on one level.
+A handler that notifies others does so in the flow too.
 
 ## See also
 

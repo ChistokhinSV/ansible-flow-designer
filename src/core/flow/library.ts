@@ -155,7 +155,7 @@ function needOf(step: FlowNode): Omit<LibraryNeed, 'step' | 'title'> | undefined
   // AFD-275: a script step needs its file in the repository it is copied to.
   if (impl.kind === 'script') return { kind: 'file', path: scriptPath(impl.ref) };
   const file = localFileOf(impl.ref, impl.params);
-  return file ? { kind: 'file', path: file.path } : undefined;
+  return file && !file.folder && !file.asWritten ? { kind: 'file', path: file.path } : undefined;
 }
 
 /** A free name for the hosts input, beside the contract's own names. */

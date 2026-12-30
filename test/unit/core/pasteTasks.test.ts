@@ -248,6 +248,13 @@ describe('what the text cannot say', () => {
     expect(notes.join(' ')).toContain('Kept as written: b.yml (run-b).');
   });
 
+  it('a key written twice is named (AFD-562)', async () => {
+    const { notes } = await paste('- name: Say\n  shell: echo one\n  shell: echo two\n');
+    expect(notes).toEqual([
+      'the pasted text: shell is written more than once in the same place. Only the last one counts, as in Ansible; what the others say is left out.',
+    ]);
+  });
+
   it('a password in plain text is named, never its value (AFD-528)', async () => {
     const { notes } = await paste(
       '- name: Ask\n  uri: {url: "https://example.com", password: not-a-real-one}\n- user: {name: ops, password: "{{ pw }}", update_password: always}\n',
@@ -284,6 +291,27 @@ describe('plays', () => {
     - name: Save
       cisco.ios.ios_config: {save_when: always}
 `;
+
+  it('a decision gets the play vars its condition reads, and those they read (AFD-562)', async () => {
+    const { nodes } = await paste(`- hosts: edge_switches
+  gather_facts: false
+  vars: {train: "17.9", target_version: "{{ train }}.4"}
+  tasks:
+    - name: Version
+      command: show version
+      register: ver
+    - meta: end_host
+      when: ver.stdout == target_version
+    - include_tasks: b.yml
+`);
+    const play = nodes[0] as FlowNode;
+    const gate = play.subflow?.nodes?.find((n) => n.type === 'decision') as FlowNode;
+    expect(gate.inputs).toMatchObject({
+      ver: { from: 'version.ver' },
+      target_version: { from: `${play.key}.target_version` },
+      train: { from: `${play.key}.train` },
+    });
+  });
 
   it('a play is one subflow, its vars the inputs of the subflow, its handlers linked', async () => {
     const { doc, nodes, notes, text } = await paste(PLAY);

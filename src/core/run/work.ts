@@ -29,7 +29,7 @@
 // The summarizer (events.ts) records this per host as the run goes (`RunSummary.work`). A summary
 // without it (an older run, or one put together by hand) is read from the ports the hosts left by
 // and the flow, and what that cannot prove is not claimed.
-import { effectiveTargets } from '../engine/targets';
+import { workTargets } from '../engine/targets';
 import { type FlowModel, modelOf } from '../flow/model';
 import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, ImplBinding, Ulid } from '../flow/types';
@@ -78,6 +78,8 @@ export interface RunWork {
   told?: true;
   /** AFD-509: the groups say `open`, `looked` and `acts`; a run kept from before does not. */
   looks?: true;
+  /** AFD-559: `done` is said at a step's end only; a run kept from before may say it at its start. */
+  ends?: true;
   /** Per step; `''` holds the work no step can be named for. */
   steps: Record<Ulid, WorkGroup[]>;
 }
@@ -218,6 +220,26 @@ const HERE_ONLY = new Set([
 export const isHereOnly = (action: string): boolean =>
   builtin(action) && HERE_ONLY.has(shortName(action));
 
+/** Tasks that run on the controller alone: their result says nothing of the host. */
+const ON_CONTROLLER = new Set([...FRAME, 'assert', 'debug', 'fail', 'pause', 'set_fact']);
+
+/**
+ * Whether a task's result shows that the host answered: it went well on the host itself, or a
+ * command there ended with a code. `elsewhere`: the task worked on another machine.
+ */
+export function answersFrom(
+  e: { status?: string; action?: string; rc?: unknown; on?: string; files?: boolean },
+  elsewhere: boolean,
+): boolean {
+  const action = e.action ?? '';
+  if (elsewhere || e.on || !action || (e.files && isHereOnly(action))) return false;
+  if (builtin(action) && (ON_CONTROLLER.has(shortName(action)) || /validate_arg/.test(action)))
+    return false;
+  // Filters and tests of data, run on the controller under a module's name.
+  if (/^ansible\.utils\.(?!cli_parse$)/.test(action)) return false;
+  return e.status === 'ok' || (e.status === 'failed' && typeof e.rc === 'number');
+}
+
 /** AFD-509: a task that works on the device itself, to change it or to look at it. */
 export const isOnDevice = (action: string): boolean =>
   !(
@@ -230,9 +252,17 @@ export const isOnDevice = (action: string): boolean =>
  * step's own task is `[key] Title`.
  */
 export const isGenerated = (task: string): boolean =>
-  /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
+  /^\[[^\]]*\] (TODO( outputs)?$|route |keep |count the |arriving$|no host arrived$|target |outputs from the target|failure from the target|check the script printed JSON$|the run-once result fails every host$|the run stops here$|the run goes on when |run the handlers it notified$|its failed hosts go on by their port$|stop the run for every host$|max_fail_percentage |record inputs$|condition could not be evaluated$)/.test(
     task,
   );
+
+/**
+ * AFD-559: those that put a host in a group before the step's work: it is not through the step by
+ * them, also where they were skipped. A host cut off in the work would else read as never touched.
+ */
+const STARTS = /^\[[^\]]*\] (keep this batch |count the hosts it |target is here)/;
+/** A group_by of the generator that sends a host on, past the step's work. */
+export const endsStep = (task: string): boolean => isGenerated(task) && !STARTS.test(task);
 
 /** One step on one host, as the run shows it. */
 export interface HostWork {
@@ -340,7 +370,7 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
   const ids = (steps: { id: Ulid }[]) => new Set(steps.map((s) => s.id));
   const unknown = ids(impact.unknown);
   const forReal = ids(impact.runsInCheck);
-  const targets = effectiveTargets(model);
+  const targets = workTargets(model);
   const told = !!summary.work?.told;
   const recorded = new Map<Ulid, Map<string, WorkGroup>>();
   for (const [id, groups] of Object.entries(summary.work?.steps ?? {})) {
@@ -462,9 +492,20 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
     return leftBy(impl, reportedAt(id, host), !!g.trace);
   };
 
+  /**
+   * AFD-559: a run kept from before `ends`: a host that nothing sent on from a step with a limit, or
+   * with a target nobody left, may have been cut off in it.
+   */
+  const early = (id: Ulid, host: string): boolean =>
+    !summary.work?.ends &&
+    ((nodeOf(id)?.settings?.max_fail_percentage !== undefined && !left(id, host)) ||
+      (targets.has(id) && !summary.nodes[id] && !summary.exits?.[id]));
+
   const recordedAt = (id: Ulid, host: string): HostWork | undefined => {
-    const g = recorded.get(id)?.get(host);
-    if (!g) return undefined;
+    const kept = recorded.get(id)?.get(host);
+    if (!kept) return undefined;
+    const g =
+      kept.done && early(id, host) ? { ...kept, done: undefined, cut: true as const } : kept;
     return {
       id,
       first: g.first,

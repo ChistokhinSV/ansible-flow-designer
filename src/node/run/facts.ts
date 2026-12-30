@@ -4,6 +4,7 @@ import { resolvePattern, targetUses } from '../../core/engine/targets';
 import { buildModel } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RepositoryConfig } from '../../core/run/command';
+import { unreadWords } from '../../core/run/inventoryCheck';
 import { type LaunchFacts, type TargetUse, targetsOf } from '../../core/run/launch';
 import { groupHosts, type InventoryTree } from '../../core/view/inventoryTree';
 import { TIMEOUTS } from '../timeouts';
@@ -21,6 +22,12 @@ interface InventoryFacts {
   count: number;
   hosts: string[];
   unknown: string[];
+  /** The targets that are groups of the inventory with no host in them. */
+  empty?: string[];
+  /** Inventory files Ansible could not read to their end: the run would not start. */
+  unread?: { file: string; reason: string; folder?: boolean }[];
+  /** Devices of the list whose name Ansible reads as an exclusion or an intersection. */
+  misread?: string[];
   prod_groups: string[];
   prod_hosts: string[];
   vault: boolean;
@@ -36,7 +43,13 @@ async function targetFacts(
   return Promise.all(
     targetUses(buildModel(doc)).map(async (u): Promise<TargetUse> => {
       const pattern = resolvePattern(u.target, inputs);
-      const use: TargetUse = { pattern, declared: u.target, nodes: u.nodes, prod: [] };
+      const use: TargetUse = {
+        pattern,
+        declared: u.target,
+        nodes: u.nodes,
+        prod: [],
+        ...(u.optional ? { optional: true } : {}),
+      };
       if (!pattern) return use;
       try {
         const f = await count(pattern);
@@ -67,7 +80,7 @@ export async function launchFacts(
   try {
     found = await probe.client.call<InventoryFacts>(
       'inventory',
-      { inventory, targets },
+      { inventory, targets, names: true },
       TIMEOUTS.probeInventory,
     );
   } catch (e) {
@@ -76,8 +89,18 @@ export async function launchFacts(
       error: `The Ansible environment (${probe.label}) did not answer: ${(e as Error).message}`,
     };
   }
+  if (found.unread?.length) return { ok: false, error: unreadWords(found.unread) };
+  const misread = found.misread?.[0];
+  if (misread !== undefined)
+    return {
+      ok: false,
+      error: `The inventory has a device named ${misread}, and Ansible reads the ${misread[0]} before a name as a rule about other devices: rename the device to run on it`,
+    };
   if (found.count === 0)
-    return { ok: false, error: `None of the targets (${targets.join(', ')}) is in the inventory` };
+    return {
+      ok: false,
+      error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
+    };
   const uses = await targetFacts(doc, inputs, (pattern) =>
     probe.client.call<InventoryFacts>(
       'inventory',

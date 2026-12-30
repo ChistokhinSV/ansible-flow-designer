@@ -133,6 +133,35 @@ def test_inventory_tree_lists_groups_hosts_and_children(probe):
     assert "lab" in groups["all"]["children"]
 
 
+def test_inventory_reads_a_devices_list_name_by_name(probe):
+    """AFD-564: a device "core 01" is one name, never group core and 01."""
+    inv = "probe/tests/fixtures/blank/inventory.yml"
+
+    def ask(targets, **more):
+        return probe.call("inventory", inventory=inv, targets=targets, **more)["result"]
+
+    assert ask(["core 01"], names=True)["hosts"] == ["core 01"]
+    assert ask(["core 02"], names=True)["hosts"] == []
+    assert ask(["core 02"], names=True)["unknown"] == ["core 02"]
+    assert ask(["!odd"], names=True)["misread"] == ["!odd"]
+    # A pattern of a play's hosts keeps Ansible's own reading.
+    assert ask(["core 01"])["hosts"] == ["sw-core-01", "sw-core-02"]
+
+
+def test_inventory_has_a_group_without_hosts(probe):
+    """AFS-569: such a group is no unknown name, nor is a pattern of such groups."""
+    inv = "probe/tests/fixtures/blank/inventory.yml"
+    targets = ["core 01", "spare", "parent", "spa*", "core:!core", "ghost", "x*"]
+    result = probe.call("inventory", inventory=inv, targets=targets, names=True)["result"]
+    assert result["hosts"] == ["core 01"]
+    assert result["empty"] == ["spare", "parent", "spa*"]
+    # Between commas Ansible does not cut a name at its colons.
+    assert result["unknown"] == ["core:!core", "ghost", "x*"]
+    for alone, there in (("core:!core", True), ("core:&spare", True), ("core:&ghost", False)):
+        got = probe.call("inventory", inventory=inv, targets=[alone])["result"]
+        assert (got["empty"], got["unknown"]) == (([alone], []) if there else ([], [alone]))
+
+
 def test_inventory_detects_production_and_vault(probe):
     inv = "probe/tests/fixtures/prod/inventory.ini"
     result = probe.call("inventory", inventory=inv, targets=["core-prd-01", "lab-sw-01"])["result"]

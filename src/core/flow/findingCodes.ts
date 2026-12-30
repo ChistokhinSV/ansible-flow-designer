@@ -20,10 +20,19 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A task keyword in impl.keywords that the flow models itself (register, tags, become, timeout, retries, until, notify, block) or that is no task keyword.',
     fix: 'Move it where the message says (impl.register, settings, a handler step, a subflow), or remove it.',
   },
+  'binding-field-ignored': {
+    meaning:
+      'impl (or undo, or subflow) holds a field nothing reads, such as when or become beside params: the step runs without it. An error where it then runs otherwise than written, unseen (when, loop, delegate_to, run_once, check_mode, no_log, until, a field that belongs in params); a warning for the others (become, tags, timeout).',
+    fix: 'Move it where the message says: task keywords go in impl.keywords, become and tags in settings.',
+  },
+  'contract-field-ignored': {
+    meaning: 'An input or output holds a field the format does not have, so it does nothing.',
+    fix: 'Remove it, or use one of the fields the message lists.',
+  },
   'setting-ignored': {
     meaning:
-      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (delegate_to, run_once, when; an error, because the step would run otherwise than written), or a name settings does not have.',
-    fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it.',
+      'A field in settings that nothing reads: an Ansible keyword that belongs elsewhere (an error where the step would run otherwise than written, unseen, such as delegate_to, run_once or when; a warning for the others), a name settings does not have, or on a subflow a setting only a step has (serial, max_fail_percentage, timeout, retries, delay, until): the steps inside run without it.',
+    fix: 'Move it where the message says (delegate_to: impl.keywords.delegate_to), correct its name, or remove it. Set a limit on the steps inside the subflow; for batches use rolling instead of serial.',
   },
   'keyword-ignored': {
     meaning:
@@ -76,13 +85,19 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     fix: 'disable_port, or change the node type.',
   },
   'port-role-unroutable': {
-    meaning: 'A role binding gives no signal for this port (e.g. unchanged).',
+    meaning:
+      'A role or a task file (include_tasks) gives no signal for this port (e.g. unchanged).',
     fix: 'Bind a module instead, or do not use the port.',
+  },
+  'playbook-port-unroutable': {
+    meaning:
+      'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs: the run stops there for that host, and fails. A warning, also in the launch check: the hosts that finish go on.',
+    fix: 'Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps.',
   },
   'open-fail-port': {
     meaning:
       'A fail port (failed_hosts, unreachable, timeout, rejected) is not wired: its hosts fail the run.',
-    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason.',
+    fix: 'Wire it to a handler (apply_pattern), or leave_open with a reason. On a playbook step only leave_open: its failed hosts cannot be routed.',
   },
   'decision-no-reason': {
     meaning: 'A port is left open on purpose without a reason.',
@@ -158,8 +173,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'shared-edited': {
     meaning:
-      "A shared subflow (a copy of another flow's subflow) was changed here, so it no longer matches the version it was copied from; or it sits in a format 1 flow.",
-    fix: "Edit the source flow and Update, or Unlink to make the copy this flow's own.",
+      "A shared subflow (a copy of another flow's subflow) was changed here (its steps, outputs, or an input's type or default; where an input comes from is not a change), so it no longer matches the version it was copied from; or it sits in a format 1 flow.",
+    fix: "Edit the source flow and Update, which brings its steps and outputs back and keeps this flow's settings, wiring and the values given to its inputs, or Unlink to make the copy this flow's own.",
   },
   'shared-source': {
     meaning:
@@ -204,6 +219,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning: 'inventory_target is set where it has no effect.',
     fix: 'Remove it, or move it to a task or a subflow without inner steps.',
   },
+  'target-leaves-together': {
+    meaning:
+      'A subflow with an inventory_target holds something that differs per host (a decision, a way for hosts that failed; in an imported play also steps that a failed host does not reach), but all hosts of the target go one way. Plays imported with an earlier version are like that.',
+    fix: 'Import the playbook again as a new flow, or set target_mode: play on the subflow, so that each host goes its own way. When all of them are to go together, set target_mode: together.',
+  },
   'host-list-input': {
     meaning: 'A node-level host_list input is informational: hosts come from the wire.',
     fix: 'Usually nothing; the arriving hosts decide.',
@@ -222,13 +242,18 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A disabled node the hosts cannot pass through: it does not go on to one next step (no main output is wired, or a decision or parallel has several), so the hosts that reach it stop there.',
     fix: 'Wire exactly one of its main outputs, or enable the node; to take a branching step out, delete it and wire the path by hand.',
   },
+  'disabled-not-removed': {
+    meaning:
+      'A disabled node cannot be taken out of the flow, for the reason the message gives. No code is generated, since the node would run.',
+    fix: 'Fix what the message names, enable the node, or delete it.',
+  },
   'disabled-not-allowed': {
     meaning: 'disabled: true on a start or an end node, which are the ends of the path.',
     fix: 'Remove disabled from the node.',
   },
   'from-unresolved': {
     meaning: 'A from: names nothing this node can read.',
-    fix: 'Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow.',
+    fix: "Use <node_key>.<output> of a node that runs before, flow.<input>, or inside a subflow <subflow_key>.<input>; give a path (sub/step.output) to set_io to lift a step inside another subflow. A step's own result is impl.register.<field> in its outputs (from: impl.register.stdout), not the register's name.",
   },
   'register-collision': {
     meaning:
@@ -265,7 +290,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'notify-no-change': {
     meaning:
-      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change.',
+      'A step notifies handlers but cannot say it changed something: only a step bound to a module reports a change, not a role, a task file (include_tasks) or a playbook.',
     fix: 'Notify from the module step that makes the change, or bind this step to a module.',
   },
   'notify-unknown': {
@@ -273,10 +298,20 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       "A step notifies a name that is no handler's key and no topic a handler of its level listens to.",
     fix: "Mark the step to notify Runs When Notified, add the name to a handler's topics, or fix the name.",
   },
+  'generated-clash': {
+    meaning:
+      'Another flow in the same folder has the same key. Generated files are named by the key, so both write generated/<key>.yml and the flow saved last stands there.',
+    fix: 'Give one of the flows another key (set_flow), then generate its code again.',
+  },
   'binding-file-missing': {
     meaning:
-      'A step reads a repository file (a template or copy source, a script, a vars file) that is not there. Generated plays read a relative path from the repository root.',
+      'A step reads a repository file (a template or copy source, the src of a network module such as ios_config, a script, a vars file) that is not there. Generated plays read a relative path from the repository root. A path that begins with ../ and has a template in it, or is the src of a network module, is taken from the folder of the generated code.',
     fix: 'Write the path from the repository root (templates/motd.j2), or add the file there.',
+  },
+  'binding-file-in-templates': {
+    meaning:
+      'The src of a network module (ios_config and the like, net_put) is at the path written and, with other content, at the same path under templates/. The step sends the one at the path written, from the repository root. Code generated before sent the one under templates/ when the run started at the root.',
+    fix: 'Write templates/<path> to keep the file sent before, or {{ afd_repo_root }}/<path> to send the other one without the warning.',
   },
   'script-binding': {
     meaning:
@@ -335,13 +370,23 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'rollback-not-verified': {
     meaning:
-      'The flow rolls back, and no step verifies the recovery: a run says the rollback ran, not that the host is sound again ("recovery not verified").',
-    fix: 'Add a step that checks the host after the rollback and mark it (update_node verifies_recovery: true), or accept the note.',
+      'The flow rolls back, and no step verifies the recovery after it (a check inside the rollback, or before it, does not count): a run says the rollback ran, not that the host is sound again ("recovery not verified").',
+    fix: 'Add a step that checks the host after the rollback, outside its subflow, and mark it (update_node verifies_recovery: true), or accept the note.',
   },
   'condition-braces': {
     meaning:
       'A decision condition has {{ }} or {% %} inside it; it is a bare expression, as a when: is, so every host would hit a condition error.',
     fix: 'Write the expression without the braces: x == 1, not {{ x }} == 1.',
+  },
+  'condition-backslash': {
+    meaning:
+      "A text in a decision's condition has a backslash that can be read in two ways. '\\b', '\\1' and a path such as 'C:\\temp' keep the backslash as it stands, as up to version 1.3, where a when: reads a control character; a name such as 'LAB\\nadia' is read as a when: does, with a line break in it. In a regex \\\\ is one backslash, which changes the character after it: 'CORP\\\\backup' never matches, and 'CORP\\\\' is an error on every host.",
+    fix: "Write each backslash that is meant twice ('\\\\bIOS\\\\b', 'C:\\\\temp'): a decision and a when: then read the same. In a regex a plain backslash takes four. Accept it where a line break or a tab is meant.",
+  },
+  'when-backslash': {
+    meaning:
+      "A when, until, failed_when, changed_when or assert has '\\b', '\\1' or the like in a text: Ansible reads a control character there, so a regex does not match what it looks like. Or it has a regex Ansible cannot read, such as 'CORP\\\\', which is an error on every host.",
+    fix: "Write the backslash twice: '\\\\bIOS\\\\b'. For a plain backslash in a regex write four.",
   },
   'condition-unknown-var': {
     meaning:
@@ -372,6 +417,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       'settings.until compares the whole registered result with a value (r == "x", "x" in r); the result is a dict, so the test never holds.',
     fix: 'Test a field of the result, like <register>.stdout or <register>.rc (update_node settings.until).',
+  },
+  'until-never-fails': {
+    meaning:
+      'A step with settings.until has failed_when: false: when until never holds, the step still leaves by ok_hosts, as in Ansible.',
+    fix: 'Remove failed_when: a try that fails counts as "not yet" anyway. Or test the result in a decision after the step.',
   },
   'until-not-module': {
     meaning: 'settings.until on a role or playbook step, where Ansible cannot retry.',
@@ -424,13 +474,33 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'join-never-passes': {
     meaning:
-      'An "all" join waits for a branch no host can come by, for example the failed_hosts of a playbook step (its failed hosts stop inside the playbook): the steps behind the join never run.',
+      'An "all" join waits for a branch no host can come by, for example the failed_hosts of a playbook step (its failed hosts stop inside the playbook): the steps behind the join never run. A warning where only failed hosts come to the join.',
     fix: 'Remove the wire that cannot deliver hosts, or set join_mode: any.',
   },
   'join-holds-hosts': {
     meaning:
       'Hosts can reach an "all" join by one branch while another branch ends elsewhere without a failure: they stop at the join, and the run says nothing about the steps behind it.',
     fix: 'Enable failed_hosts on the join and wire it, wire the other branch to the join too, or set join_mode: any.',
+  },
+  'step-can-end-run': {
+    meaning:
+      'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches when all hosts of one batch are unreachable): the other batches and the hosts of other branches then get no later step, a rollback included.',
+    fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
+  },
+  'once-per-part': {
+    meaning:
+      'A step with an inventory_target or run_once can be reached both before an approval is decided and after it. A run that waits for the decision does its work once in each part.',
+    fix: 'Give each side a step of its own, bring all hosts through the approval, or accept it with a reason when a second run does no harm.',
+  },
+  'fail-limit-goes-on': {
+    meaning:
+      'A step has max_fail_percentage, and its failed_hosts comes back to a step its ok_hosts leads to. When more hosts fail than it allows, every host of the step takes failed_hosts, and by it goes on there: the run does not stop.',
+    fix: 'End the failure way before that step where too many failures must stop the run, or accept it with a reason.',
+  },
+  'fail-limit-not-counted': {
+    meaning:
+      'max_fail_percentage is set where no failures are counted: on a playbook step without an inventory_target, a subflow, a decision, an approval, a parallel or a join. It does nothing there.',
+    fix: 'Set it on the steps that can fail; for a playbook, in its own plays, or import the playbook as steps.',
   },
   'codegen-cycle': {
     meaning: 'Wires form a cycle; flows run top-down.',
@@ -456,6 +526,36 @@ export const FINDING_CODES: Record<string, FindingCode> = {
     meaning:
       'A node with inventory_target uses a port that cannot be routed for the arriving hosts.',
     fix: 'Use ok_hosts, failed_hosts or timeout.',
+  },
+  'number-changes': {
+    meaning:
+      'A parameter or a default is written as a whole number with a point (17.0). The flow holds it as 17, so a version or an image name made of it loses the ".0".',
+    fix: 'Write it in quotes ("17.0"): it is then given as that text. Where only the number counts, write 17.',
+  },
+  'key-becomes-text': {
+    meaning:
+      "A map in a default, in vars or in set_fact has a key written as a number, a yes/no or null ({443: https}). The flow holds keys as text, so a run finds it as '443' and not as 443.",
+    fix: "Read it as text (ports['443']), or make the map in a step from YAML text with from_yaml, which keeps number keys.",
+  },
+  'value-lost-at-approval': {
+    meaning:
+      'A step, or a file it runs (its template, role, playbook or task file), reads a registered result, a set_fact value or an output by its bare name, and an approval lies between it and the step that makes the value. A run that waits at the approval goes on as a run of its own, without that value: the name is undefined.',
+    fix: 'Declare it: an output of the step that makes it and an input of the step that reads it (set_io). Inputs are carried past an approval.',
+  },
+  'facts-lost-at-approval': {
+    meaning:
+      'A step, or a file it runs (its template, role, playbook or task file), reads gathered facts, and the step that gathers them is before an approval. A run that waits there goes on without them, unless Ansible keeps a fact cache.',
+    fix: 'Add a step that gathers the facts again after the approval.',
+  },
+  'groups-lost-at-approval': {
+    meaning:
+      'A step, or a file it runs (its template, role, playbook or task file), uses a group that group_by makes, or a group or host that add_host adds (in groups, group_names, hostvars, a host pattern, as its inventory_target or in delegate_to), and an approval lies between them. A run that waits there goes on with the inventory as it was: the group is empty or missing, the host unknown.',
+    fix: 'Run the group_by or add_host step again after the approval (with the facts it reads), or use an output of an earlier step in a decision: outputs are carried past an approval.',
+  },
+  'approval-carries-secret': {
+    meaning:
+      'A step before an approval puts a secret input in an output that a step after the approval reads: a secret is not kept while a run waits, so the run stops before the approval.',
+    fix: 'Give the later step the secret input itself (from: flow.<input>), or make the value after the approval.',
   },
   'binding-not-in-ee': {
     meaning: 'The bound module or role is not in the execution environment.',

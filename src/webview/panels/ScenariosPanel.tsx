@@ -512,28 +512,30 @@ function EditableScenarios() {
                   Verify in Ansible
                 </button>
               ) : null}
-              <button type="button" className="link" onClick={() => setRenaming(r.name)}>
-                Rename
-              </button>
-              <button
-                type="button"
-                className="link"
-                onClick={() =>
-                  void ask({ kind: 'duplicate', name: r.name, to: `${r.name} (copy)` })
-                }
-              >
-                Duplicate
-              </button>
-              <button
-                type="button"
-                className="link"
-                onClick={async () => {
-                  if (await ask({ kind: 'delete', name: r.name }))
-                    if (editing === r.name) edit(null);
-                }}
-              >
-                Delete
-              </button>
+              <span className="afd-row-links">
+                <button type="button" className="link" onClick={() => setRenaming(r.name)}>
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    void ask({ kind: 'duplicate', name: r.name, to: `${r.name} (copy)` })
+                  }
+                >
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={async () => {
+                    if (await ask({ kind: 'delete', name: r.name }))
+                      if (editing === r.name) edit(null);
+                  }}
+                >
+                  Delete
+                </button>
+              </span>
             </div>
           </li>
         ))}

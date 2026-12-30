@@ -67,6 +67,52 @@ function withRunOnce(doc: FlowDocument, ...keys: string[]): FlowDocument {
   return copy;
 }
 
+/** A copy whose steps of these keys (or every nth step) run a playbook (AFD-560). */
+function withPlaybook(doc: FlowDocument, ...keys: (string | number)[]): FlowDocument {
+  const copy = structuredClone(doc);
+  let i = 0;
+  for (const { node } of buildModel(copy).nodes.values())
+    if (
+      node.type === 'task' &&
+      (keys.includes(node.key) || (typeof keys[0] === 'number' && i++ % keys[0] === 0))
+    )
+      node.impl = { kind: 'playbook', ref: 'playbooks/site.yml' };
+  return copy;
+}
+
+/** A copy whose steps and subflows with a target of their own pass over an empty one (AFD-562). */
+function withEmptyTargets(doc: FlowDocument): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.settings?.inventory_target) node.settings.target_optional = true;
+  return copy;
+}
+
+function withSettings(doc: FlowDocument, key: string, settings: object): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.key === key) node.settings = { ...node.settings, ...settings };
+  return copy;
+}
+
+/** A copy whose subflows of steps have hosts of their own that go their own way (AFD-562). */
+function withOwnWays(
+  doc: FlowDocument,
+  target_mode: 'play' | 'job',
+  inventory_target = 'own',
+): FlowDocument {
+  const copy = structuredClone(doc);
+  for (const { node } of buildModel(copy).nodes.values())
+    if (node.subflow?.nodes?.length && node.settings?.rolling === undefined)
+      node.settings = {
+        ...node.settings,
+        inventory_target,
+        target_mode,
+        ...(target_mode === 'play' ? { target_optional: true } : {}),
+      };
+  return copy;
+}
+
 /** A random scenario on any flow: its targets input gets the hosts, other inputs a value. */
 function randomRun(doc: FlowDocument, seed: number, groups?: Record<string, string[]>): Run {
   const s = fuzzScenario(doc, seed);
@@ -107,6 +153,42 @@ export function simulateCases(fuzz = 60): Case[] {
     inputs: { devices: FIVE },
     force: { gate: { failed: ['h01', 'h02', 'h03'] } },
   });
+  // AFD-562: with serial: the batches behind too many failures, of all hosts or of one batch.
+  for (const max_fail_per_batch of [false, true])
+    for (const serial of [2, '40%', 1]) {
+      const at = `serial ${serial}${max_fail_per_batch ? ', per batch' : ''}`;
+      const settings = { serial, max_fail_percentage: 49, max_fail_per_batch };
+      for (const failed of [['h02'], ['h01', 'h02'], ['h05'], ['h02', 'h03', 'h04']])
+        add(
+          `levels: ${at}, a limit that stops, ${failed.join(' ')}`,
+          withSettings(levels, 'gate', settings),
+          {
+            inputs: { devices: FIVE },
+            force: { gate: { failed } },
+          },
+        );
+      for (const [port, failed] of [
+        ['failed', ['h02']],
+        ['failed', ['h05']],
+        ['unreachable', ['h01', 'h03', 'h05']],
+      ] as const)
+        add(
+          `ports: ${at}, a limit that is handled, ${port} ${failed.join(' ')}`,
+          withSettings(load(PORTS), 'probe', settings),
+          {
+            inputs: { devices: FIVE },
+            force: { probe: { [port]: [...failed], unchanged: ['h04'] } },
+          },
+        );
+    }
+  add(
+    'levels: serial 2, per batch, hosts named in another order',
+    withSettings(levels, 'gate', { serial: 2, max_fail_percentage: 49, max_fail_per_batch: true }),
+    {
+      inputs: { devices: ['h05', 'h03', 'h01', 'h04', 'h02'] },
+      force: { gate: { failed: ['h03'] } },
+    },
+  );
   add('levels: rolled stage', load(LEVELS, rolled('stage', 2)), {
     inputs: { devices: FIVE },
     force: { 'stage/prepare': { failed: ['h02'] }, 'stage/connect': { failed: ['h04'] } },
@@ -154,6 +236,23 @@ export function simulateCases(fuzz = 60): Case[] {
       inputs: { devices: eight },
       force: { probe: { [port]: ['h03'] }, work: { timeout: ['h02'], failed: ['h05'] } },
     });
+  // AFD-560: a host that fails inside a playbook is out of the run, whatever its ports are wired to.
+  add('playbook: failed hosts stop, the rest go on', withPlaybook(ports, 'work', 'br2'), {
+    inputs: { devices: eight },
+    force: {
+      probe: { unchanged: ['h05', 'h06'] },
+      work: { timeout: ['h02'], failed: ['h03'], unchanged: ['h04'] },
+      br2: { failed: ['h06'] },
+    },
+  });
+  add('playbook: every host fails, the run ends', withPlaybook(levels, 'gate'), {
+    inputs: { devices: ['h01', 'h02'] },
+    force: { gate: { failed: ['h01', 'h02'] } },
+  });
+  add('playbook: inside a subflow, nothing bubbles', withPlaybook(levels, 'prepare', 'gate'), {
+    inputs: { devices: FIVE },
+    force: { 'stage/prepare': { failed: ['h02'] }, gate: { failed: ['h03'] } },
+  });
   const target = load(TARGET);
   const lb = (force?: Run['force'], lb_group = 'lb'): Run => ({
     inputs: { devices: ['h01', 'h02'], lb_group },
@@ -161,6 +260,16 @@ export function simulateCases(fuzz = 60): Case[] {
     ...(force ? { force } : {}),
   });
   add('target: arrivals pass', target, lb());
+  const optional = withEmptyTargets(target);
+  add('target: may be empty, and is not', optional, lb({ drain: { failed: ['lb-01'] } }));
+  add('target: the steps whose empty target may be are passed over', optional, {
+    inputs: { devices: ['h01', 'h02'], lb_group: 'nowhere' },
+  });
+  add(
+    'target: may be empty, and its hosts fail',
+    optional,
+    lb({ announce: { failed: ['lb-01'] } }),
+  );
   add('target: one of two within the limit', target, lb({ drain: { failed: ['lb-02'] } }));
   add(
     'target: a step that runs once fails on both, over the limit',
@@ -168,8 +277,23 @@ export function simulateCases(fuzz = 60): Case[] {
     lb({ drain: { failed: ['lb-02'] } }),
   );
   add('target: the whole target fails', target, lb({ drain: { failed: ['lb-01', 'lb-02'] } }));
+  const book = withPlaybook(target, 'drain', 'quiesce');
+  add('target: a playbook fails on one', book, lb({ drain: { failed: ['lb-02'] } }));
+  add('target: a playbook fails on all', book, lb({ drain: { failed: ['lb-01', 'lb-02'] } }));
+  add('target: a playbook in a subflow', book, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
   add('target: no host matched', target, lb(undefined, 'no_such_group'));
   add('target: inherited, bubbles', target, lb({ 'maint/quiesce': { failed: ['lb-01'] } }));
+  for (const mode of ['play', 'job'] as const) {
+    const own = withOwnWays(target, mode, 'lb:h01');
+    add(`own ways, ${mode}: all pass`, own, lb());
+    for (const failed of [['lb-01'], ['h01'], ['lb-01', 'lb-02', 'h01']])
+      add(
+        `own ways, ${mode}: ${failed.join(', ')} failed`,
+        own,
+        lb({ 'maint/quiesce': { failed } }),
+      );
+    add(`own ways, ${mode}: no host`, withOwnWays(target, mode, 'nowhere'), lb());
+  }
   const files: [string, string, ((t: string) => string)?, Record<string, string[]>?][] = [
     ['edge-baseline', 'examples/edge-baseline.flow.yaml'],
     ['os-upgrade', OS, undefined, OS_GROUPS],
@@ -198,6 +322,22 @@ export function simulateCases(fuzz = 60): Case[] {
   for (let seed = 1; seed <= fuzz; seed++) {
     const doc = fuzzFlow(seed);
     add(`fuzz ${seed}`, doc, fuzzScenario(doc, seed));
+    if (seed % 3 === 0)
+      add(
+        `fuzz ${seed} with playbooks`,
+        withPlaybook(doc, 1 + (seed % 2)),
+        fuzzScenario(doc, seed),
+      );
+    // Half of the hosts that arrive and others, in groups of their own.
+    const s = fuzzScenario(doc, seed);
+    const devices = (s.inputs?.devices ?? []) as string[];
+    const own = [...devices.filter((_, i) => i % 2 === 0), 'own-01', 'own-02'];
+    for (const [i, mode] of (['play', 'job'] as const).entries())
+      if (seed % 4 === i)
+        add(`fuzz ${seed} with own ways, ${mode}`, withOwnWays(doc, mode), {
+          ...s,
+          groups: { own },
+        });
   }
   return out;
 }

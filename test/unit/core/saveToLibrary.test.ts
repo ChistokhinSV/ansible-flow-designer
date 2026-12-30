@@ -8,7 +8,7 @@ import { CommandError, type FlowCommand, planCommand } from '../../../src/core/f
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { libraryFlowFromSubflow, saveToLibraryRefusal } from '../../../src/core/flow/library';
 import { buildModel } from '../../../src/core/flow/model';
-import { refDesign } from '../../../src/core/flow/refs';
+import { refDesign, sharedDesign } from '../../../src/core/flow/refs';
 import { createSchemaValidator } from '../../../src/core/flow/schema';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
@@ -113,7 +113,12 @@ describe('adoptReference (AFD-395, D5)', () => {
     const before = parse(TEXT) as FlowDocument;
     const now = parse(after) as FlowDocument;
     const node = nodeOf(after, SUB);
-    expect(node.ref).toEqual({ from: FROM, version: 1, design: refDesign(node), commit: COMMIT });
+    expect(node.ref).toEqual({
+      from: FROM,
+      version: 1,
+      design: sharedDesign(node),
+      commit: COMMIT,
+    });
     expect(node.key).toBe('backup-and-verify');
     expect(now.edges).toEqual(before.edges);
     // Pause points name the inner steps by id: the ids stay, so the points do.

@@ -18,6 +18,7 @@ import { sceneSvg } from '../export/svg';
 import { completeIds } from '../flow/completeIds';
 import { parseFlow } from '../flow/document';
 import { SLUG, slugify } from '../flow/ids';
+import { lostInFiles } from '../flow/lostInFiles';
 import { type FlowModel, ROOT } from '../flow/model';
 import { openFailPorts } from '../flow/openPorts';
 import type { SchemaValidator } from '../flow/schema';
@@ -28,6 +29,7 @@ import { type Finding, validateFlow } from '../flow/validate';
 import { generatedDirOf, paged, sourceOutline } from '../import/outline';
 import { importPlaybook } from '../import/playbook';
 import type { SourceIO } from '../import/read';
+import { exists } from '../import/read';
 import type { ImportResult } from '../import/result';
 import { type PlaybookForm, readPlaybook } from '../import/source';
 import { indexInputs } from '../inventory/varIndex';
@@ -273,7 +275,12 @@ export async function flowValidate(
   const loaded = await load(io, input.path);
   if (isResult(loaded)) return loaded;
   const repo = await io.repoFindings?.(loaded.path, loaded.model.doc).catch(() => []);
-  const l = repo?.length ? { ...loaded, findings: [...loaded.findings, ...repo] } : loaded;
+  // AFD-560: what a run loses at an approval, read in the files the steps run.
+  const index = await io.inventory
+    ?.varIndex?.(indexInputs(loaded.model.doc.nodes))
+    .catch(() => undefined);
+  const more = [...(repo ?? []), ...(index ? lostInFiles(loaded.model, index) : [])];
+  const l = more.length ? { ...loaded, findings: [...loaded.findings, ...more] } : loaded;
   const gaps = l.findings.some((f) => f.code === 'missing-id');
   // AFD-117: the scenarios file's problems and the scenarios the simulation fails.
   const scenarios = gaps ? undefined : await scenarioCheckOf(io, l);
@@ -478,12 +485,33 @@ export async function flowEdit(
   };
 }
 
+/**
+ * AFD-557: a place for a new flow that would lose it or do harm: git runs what is in its folder,
+ * generated/ belongs to the code, and file systems take names of 255 bytes at most.
+ */
+function newPathProblem(path: string): string | undefined {
+  const parts = path.split(/[\\/]/);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what is refused
+  if (/[\u0000-\u001f\u007f]/.test(path))
+    return 'path has a line break or another control character';
+  const folder = parts
+    .slice(0, -1)
+    .find((p) => ['.git', 'generated', 'node_modules'].includes(p.toLowerCase()));
+  if (folder)
+    return `path: a flow cannot be in ${folder}/; put it in a folder of its own, such as flows/<key>/`;
+  const long = parts.find((p) => new TextEncoder().encode(p).length > 200);
+  if (long) return `path: "${long.slice(0, 40)}…" is too long for a file name`;
+  return undefined;
+}
+
 export async function flowNew(
   io: FlowIO,
   input: { path?: string; name?: string; key?: string; goal?: string },
 ): Promise<ToolResult> {
   const path = input.path?.trim() ?? '';
   if (!path.endsWith('.flow.yaml')) return fail('path must end with .flow.yaml');
+  const bad = newPathProblem(path);
+  if (bad) return fail(bad);
   if (!input.name?.trim()) return fail('name is required');
   // The file is <key>.flow.yaml by convention: a file name that is a key names the flow.
   const base =
@@ -636,6 +664,12 @@ export async function sourceOutlineTool(
     );
   const at = io.source?.(path);
   if (!at) return fail('Reading playbooks is not available here');
+  // AFD-557: a path outside, or a wrong one, read as a folder without playbooks.
+  const there =
+    (await exists(at.io, at.path)) ||
+    (await at.io.list(at.path)).length > 0 ||
+    (await at.io.read(at.path)) !== undefined;
+  if (!there) return fail(`${path} is not found in the workspace; paths are relative to its root`);
   const flow =
     input.flow && at.prefix && input.flow.startsWith(at.prefix)
       ? input.flow.slice(at.prefix.length)
@@ -678,6 +712,8 @@ export async function flowImport(
   );
   const path = input.path?.trim() || `${at.prefix}flows/${stem}/${stem}.flow.yaml`;
   if (!path.endsWith('.flow.yaml')) return fail('path must end with .flow.yaml');
+  const bad = newPathProblem(path);
+  if (bad) return fail(bad);
   const base =
     path
       .split('/')

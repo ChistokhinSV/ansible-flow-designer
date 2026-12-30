@@ -1,0 +1,8 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 0.05}
+{"event": "host", "host": "fw-01", "node": null, "ts": 0.08}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "a1", "action": "ansible.builtin.shell", "node": null, "changed": true, "rc": 0, "ts": 1.72}
+{"event": "play", "name": "edge", "node": null, "steps": ["01JW0000000000000000000001"], "ts": 1.73}
+{"event": "host", "host": "fw-02", "node": null, "ts": 1.77}
+{"event": "result", "status": "unreachable", "host": "fw-02", "task": "a1", "action": "ansible.builtin.shell", "node": null, "msg": "Task failed: Failed to connect to the host: Connection timed out", "changed": false, "out": {"msg": "Task failed: Failed to connect to the host: Connection timed out"}, "ts": 1.88}
+{"event": "stats", "hosts": {"fw-01": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 0, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 0, "failures": 0, "unreachable": 1, "changed": 0, "skipped": 0, "rescued": 0, "ignored": 0}}, "ts": 1.89}

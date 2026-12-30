@@ -125,6 +125,10 @@ export const scenarioRequest = (req: ScenarioRequest) =>
 /** AFD-116: takes back the last scenario change made from the designer. */
 export const scenarioUndo = () => request((reqId) => ({ type: 'scenarioUndo', reqId }));
 
+/** A decision on an approval; the answer says whether the host took it. */
+export const approve = (decision: Omit<Extract<WebviewMessage, { type: 'approve' }>, 'type'>) =>
+  request((reqId) => ({ type: 'approve', reqId, ...decision }));
+
 let collecting: Promise<Ack>[] | undefined;
 
 /**

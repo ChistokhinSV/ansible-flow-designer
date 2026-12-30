@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -109,21 +111,82 @@ def syntax_check(
     }
 
 
+def _unread(inv: Any, loader: Any) -> list[dict[str, Any]]:
+    """The inventory files a run would refuse, not read to their end: the same check as the run's
+    own (callback_plugins/afd_inventory.py). A vaulted file is left to the run: its password is
+    asked for then."""
+    from ansible.utils.display import Display
+
+    try:
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "callback_plugins",
+            "afd_inventory.py",
+        )
+        spec = importlib.util.spec_from_file_location("afd_inventory", path)
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        said = list(getattr(Display(), "_warns", None) or [])
+        found = [
+            {
+                "file": check._shown(p),
+                "reason": check.reason_of(p, said),
+                **({"folder": True} if check.in_folder(p, inv) else {}),
+            }
+            for p in check.unread_sources(inv, loader)
+        ]
+    except Exception:  # noqa: BLE001 - the run checks again: only the word before it is missing
+        return []
+    return [u for u in found if "vault" not in u["reason"].lower()][:5]
+
+
+def _of_groups(name: str, groups: Any, whole: bool) -> bool:
+    """Whether a name or pattern that takes no host is of groups the inventory has. What it leaves
+    out (`!db`) may be why it is empty; what it starts from has to be there."""
+    if name in groups:
+        return True
+    parts = [name] if whole else re.findall(r"(?:[^\s:\[\]]|\[[^\]]*\])+", name)
+    words = [w for w in parts if w[0] != "!"]
+    return bool(words) and all(
+        any(fnmatch.fnmatchcase(g, w.lstrip("&")) for g in groups) for w in words
+    )
+
+
 def inventory(
     root: str,
     inventory: str | None = None,
     targets: list[str] | None = None,
+    names: bool = False,
 ) -> dict[str, Any]:
-    """Hosts the flow's targets resolve to, their groups, and what looks like production."""
+    """Hosts the flow's targets resolve to, their groups, and what looks like production.
+
+    `names`: the targets are the items of a run's host list, read as the generated start play
+    reads them; else each is a pattern as it stands in a play's `hosts:`.
+    """
     from ansible import constants as C
     from ansible.inventory.manager import InventoryManager
     from ansible.parsing.dataloader import DataLoader
+    from ansible.utils.display import Display
 
     sources = [inventory] if inventory else C.DEFAULT_HOST_LIST
-    inv = InventoryManager(loader=DataLoader(), sources=sources)
-    names = [str(t) for t in (targets or []) if str(t).strip()]
-    hosts = inv.get_hosts(",".join(names)) if names else []
-    unknown = [n for n in names if not inv.get_hosts(n)]
+    loader = DataLoader()
+    # What it warned of before is of another read of these files.
+    warned = getattr(Display(), "_warns", None)
+    if hasattr(warned, "clear"):
+        warned.clear()
+    inv = InventoryManager(loader=loader, sources=sources)
+    given = [str(t) for t in (targets or []) if str(t).strip()]
+
+    def whole(name: str) -> bool:
+        # A comma after it keeps Ansible from cutting "core 01" or "sw:abc" into words.
+        return names and (len(given) > 1 or name in inv.hosts or " " in name.strip())
+
+    pattern = ",".join(given) + ("," if len(given) == 1 and whole(given[0]) else "")
+    hosts = inv.get_hosts(pattern) if given else []
+    idle = [n for n in given if not inv.get_hosts(n + "," if whole(n) else n)]
+    # AFS-569: a group without hosts is in the inventory: a run on it leaves nothing out.
+    empty = [n for n in idle if _of_groups(n, inv.groups, whole(n))]
+    unknown = [n for n in idle if n not in empty]
     groups: dict[str, int] = {}
     for host in hosts:
         for group in host.get_groups():
@@ -135,12 +198,16 @@ def inventory(
         "count": len(hosts),
         "hosts": [h.name for h in hosts[:50]],
         "unknown": unknown,
+        "empty": empty,
+        "unread": _unread(inv, loader),
+        # Devices whose name Ansible would read as "all but" (!) or "only those in" (&).
+        "misread": [n for n in given if names and n[0] in "!&" and n in inv.hosts],
         "groups": dict(sorted(groups.items())),
         "prod_groups": sorted(g for g in groups if PROD.search(g)),
         "prod_hosts": sorted(h.name for h in hosts if PROD.search(h.name))[:50],
         # AFD-402: with hosts matched, only their variables decide: a vaulted password of a host
         # the run does not target must not make the run ask for the vault password.
-        "vault": _vault_present(root, source_list, hosts if names else None),
+        "vault": _vault_present(root, source_list, hosts if given else None),
     }
 
 

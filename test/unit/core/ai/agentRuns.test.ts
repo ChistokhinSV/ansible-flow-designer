@@ -22,7 +22,12 @@ import { modelOf } from '../../../../src/core/flow/model';
 import { createSchemaValidator } from '../../../../src/core/flow/schema';
 import type { FlowDocument } from '../../../../src/core/flow/types';
 import type { RunView } from '../../../../src/core/protocol';
-import type { StepCommand, StepControl, StepPause } from '../../../../src/core/run/step';
+import {
+  pauseRefusal,
+  type StepCommand,
+  type StepControl,
+  type StepPause,
+} from '../../../../src/core/run/step';
 import { FsFlowIO } from '../../../../src/mcp/fsIO';
 import { HeadlessRuns } from '../../../../src/mcp/runBackend';
 import {
@@ -81,7 +86,9 @@ class FakeRun {
     readonly hooks: StartHooks,
   ) {
     const driver: StepDriver = {
-      send: async (c) => {
+      send: async (c, named) => {
+        const refused = pauseRefusal(c, named, this.paused);
+        if (refused) return refused;
         this.sent.push(c);
         if (c === 'retry' && this.paused?.retryRefused) return this.paused.retryRefused;
         if (c === 'stop') {
@@ -247,6 +254,7 @@ describe('AFD-398: the run registry', () => {
       failed: [{ host: 'sw-edge-01', task: 'Ping', msg: 'no route' }],
       retryRefused: 'Ansible took the failed host out of the run.',
     });
+    await runs.call('flow_run_status', {});
     const retry = await runs.call('flow_run_step', { command: 'retry' });
     expect(retry).toMatchObject({ isError: true });
     expect(retry.text).toMatch(/^Ansible took the failed host out/);
@@ -255,6 +263,25 @@ describe('AFD-398: the run registry', () => {
     const done = await runs.call('flow_run_step', { command: 'continue', wait_s: 2 });
     expect(done.text).toMatch(/ended/);
     expect(run.sent).toEqual(['step', 'retry', 'continue']);
+  });
+
+  it('AFD-559: a command answers the pause the agent was told of, not a later one', async () => {
+    await runs.call('flow_run_launch', { debug: true, stop_on_entry: true, wait_s: 2 });
+    const run = backend.runs[0] as FakeRun;
+    expect((await runs.call('flow_run_status', {})).text).toContain('Pause: k-1');
+    // The user pressed Step in VS Code meanwhile.
+    run.paused = pause('k-9', WORK);
+    const late = await runs.call('flow_run_step', { command: 'continue', wait_s: 0 });
+    expect(late).toMatchObject({ isError: true, text: expect.stringMatching(/^Nothing was sent/) });
+    // The answer tells of the pause it waits at now; a pause named by hand counts first.
+    expect(late.text).toContain('Pause: k-9');
+    const named = { command: 'continue', pause: 'k-1', wait_s: 0 };
+    expect((await runs.call('flow_run_step', named)).isError).toBe(true);
+    expect(run.sent).toEqual([]);
+    expect(
+      (await runs.call('flow_run_step', { command: 'continue', wait_s: 2 })).isError,
+    ).toBeFalsy();
+    expect(run.sent).toEqual(['continue']);
   });
 
   it('a run that is not a debug run: only stop, at any time', async () => {

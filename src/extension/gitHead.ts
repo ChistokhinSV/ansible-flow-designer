@@ -83,14 +83,38 @@ export async function onHeadMoved(
   });
 }
 
+/** Calls `changed` when git's state of the repository holding `uri` changed: a merge, its end. */
+export async function onGitChange(
+  uri: vscode.Uri,
+  changed: () => void,
+): Promise<vscode.Disposable | undefined> {
+  return (await gitApi())?.getRepository(uri)?.state.onDidChange?.(changed);
+}
+
 /**
  * AFD-384: calls `opened` when the Git extension opens a repository after the start (found by a
  * later scan, a folder added, `git init`): what was read of open flows before may be wrong.
  */
-export async function onRepositoryOpened(
-  opened: () => void,
-): Promise<vscode.Disposable | undefined> {
-  return (await gitApi())?.onDidOpenRepository?.(() => opened());
+export function onRepositoryOpened(opened: () => void): vscode.Disposable {
+  let over = false;
+  let listening: vscode.Disposable | undefined;
+  let waiting: vscode.Disposable | undefined;
+  const listen = async (late: boolean) => {
+    const git = await gitApi();
+    if (!git || over || listening) return;
+    waiting?.dispose();
+    waiting = undefined;
+    listening = git.onDidOpenRepository?.(() => opened());
+    if (late) opened();
+  };
+  // In a folder not trusted yet there is no Git extension: it comes once the folder is trusted.
+  waiting = vscode.extensions.onDidChange(() => void listen(true));
+  void listen(false);
+  return new vscode.Disposable(() => {
+    over = true;
+    listening?.dispose();
+    waiting?.dispose();
+  });
 }
 
 /**

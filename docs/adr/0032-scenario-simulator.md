@@ -38,7 +38,7 @@ Product-owner decisions (2026-11-07):
     `unchanged`, then `ok_hosts`. `always` takes every host. A forced port the step does not have
     is ignored, as the code ignores it.
   - **max_fail_percentage**: over the limit, every host of the play fails, and Ansible stops the
-    playbook.
+    playbook; where the failure is handled, every host takes `failed_hosts` instead (ADR-0009).
   - **A decision** takes true unless the host is forced false.
   - **An approval** takes the scenario's choice for the run (approved by default), or the port a
     host is forced to. A choice the approval has no port for stops the run, as the `fail` task does.
@@ -54,7 +54,7 @@ Product-owner decisions (2026-11-07):
   canvas and the run panel read both the same way. A scenario result says `engine: 'simulated'`
   or `engine: 'ansible'`.
 - **What it does not model** is listed in `needsAnsible`, and that verdict is a best effort:
-  - `serial-max-fail`: Ansible checks the limit per batch.
+  - `serial-max-fail`: the batches are known only when it runs (`serial` from a template).
   - `target-pattern`: regex (`~`), ranges or slices.
   - `start-pattern`: the hosts to run on include a pattern.
   - `jinja-text`: a title, intent or output default that a stub run renders.

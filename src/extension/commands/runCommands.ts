@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { parseFlow } from '../../core/flow/document';
 import type { Notice, NoticeLevel, RunView } from '../../core/protocol';
 import { impactLines, impactOf } from '../../core/run/impact';
+import { missingWords } from '../../core/run/inventoryCheck';
 import type { FailureFilters, PointSpec } from '../../core/run/step';
 import { stepRefusal } from '../../core/run/step';
 import { runVerdict } from '../../core/run/view';
@@ -182,8 +183,8 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
         [CMD.stepPause, 'pause'],
       ] as const
     ).map(([id, command]) =>
-      vscode.commands.registerCommand(id, async (uri?: vscode.Uri) => {
-        const outcome = await sendStep(command, host.targetUri(uri));
+      vscode.commands.registerCommand(id, async (uri?: vscode.Uri, pause?: unknown) => {
+        const outcome = await sendStep(command, host.targetUri(uri), pause);
         if (outcome === 'none')
           void vscode.window.showInformationMessage(
             'No step-by-step run is going for this flow: start one with Run Step by Step.',
@@ -224,8 +225,8 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
       },
     ),
     // AFD-372: Retry at a failure pause (the step bar's button, the exception's words).
-    vscode.commands.registerCommand(CMD.debugRetry, async (uri?: vscode.Uri) => {
-      const outcome = await sendStep('retry', host.targetUri(uri));
+    vscode.commands.registerCommand(CMD.debugRetry, async (uri?: vscode.Uri, pause?: unknown) => {
+      const outcome = await sendStep('retry', host.targetUri(uri), pause);
       if (outcome === 'none')
         void vscode.window.showInformationMessage(
           'No debug run waits at a failure: Retry is offered where a host failed a step.',
@@ -474,9 +475,11 @@ async function announceRun(run: RunView): Promise<void> {
       : run.mode === 'check'
         ? 'Skeleton run (check mode)'
         : 'Run';
-  const text = s?.stoppedEarly
-    ? `${what} stopped early (exit ${run.rc}): see the ${run.awx || run.runner ? 'job output' : 'terminal'}`
-    : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed`;
+  const text = run.error
+    ? run.error
+    : s?.stoppedEarly
+      ? `${what} stopped early (exit ${run.rc}): see the ${run.awx || run.runner ? 'job output' : 'terminal'}`
+      : `${what} finished (exit ${run.rc}): ${hostsWord(s?.hosts.length ?? 0)}, ${failed} failed${run.skippedTargets?.length ? `. ${missingWords(run.skippedTargets)}` : ''}`;
   const show = run.awx ? 'Open in AWX' : run.runner ? 'Open on Server' : 'Show Terminal';
   const pick = await (ok
     ? vscode.window.showInformationMessage(text, show)

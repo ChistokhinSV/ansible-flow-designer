@@ -43,7 +43,10 @@ export function playNodes(doc: FlowDocument): Map<string, Ulid> {
 export function playNode(plays: Map<string, Ulid>, name: string): Ulid | null {
   const exact = plays.get(name);
   if (exact) return exact;
-  const m = /^(.*): (arriving hosts|route|target done|rolling, .* at a time)$/.exec(name);
+  const m =
+    /^(.*): (arriving hosts|are its hosts in the run|its own hosts|route|target done|hosts its code ended|rolling, .* at a time)$/.exec(
+      name,
+    );
   return (m && plays.get(m[1] as string)) || null;
 }
 

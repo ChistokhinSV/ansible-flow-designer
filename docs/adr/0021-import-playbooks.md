@@ -100,7 +100,8 @@ Decisions (product owner, 2026-10-31):
     names;
   - an approval: `pause` with a prompt;
   - play `serial`, `any_errors_fatal` (as `max_fail_percentage: 0`) and `max_fail_percentage`
-    apply to each step;
+    apply to each step (not a `max_fail_percentage` in a block with a rescue, whose failures Ansible
+    does not count);
   - left out: `strategy` and `order`.
 
   Each is in the notes.

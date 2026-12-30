@@ -17,9 +17,25 @@ condition: fw_version == target_version
 - The field colours and completes the condition as a test: the node's variables, Ansible's,
   filters after `|` and tests after `is`; `@` puts in a name without braces, and a variable that is
   not an input yet becomes one ([Jinja in fields](binding-and-catalog.md#jinja-in-fields)).
+- The condition must give true or false. A variable of an INI inventory (`maintenance=false`) and a
+  string input hold text, and Jinja takes any text for true. A host whose condition gives the text
+  `false`, `no`, `off`, `n`, `f` or `0` stops as failed with a message that says so: write
+  `maintenance | bool`. (`when:` accepts no text at all.)
 - Write it as a `when:` is written. A condition wrapped whole in `{{ }}` works too, but braces
   inside it (`{{ fw_version }} == target_version`) are an error (`condition-braces`): the
-  generated code puts the condition inside a Jinja expression of its own.
+  generated code puts the condition inside a Jinja expression of its own. Braces inside a quoted
+  text (`'}}' in line`) are fine.
+- A backslash in quotes means what it means in a `when:`: `out.split('\n')` splits at line breaks,
+  and a regex can be written `'^\d+'` or `'^\\d+'`. In a condition wrapped in `{{ }}` Ansible keeps
+  backslashes as they are written, so `'\n'` is a backslash and an n there.
+- Where a `when:` would read a control character nobody means, a decision keeps the backslash as it
+  stands, as version 1.3 did: `'\bIOS\b'` is a word in a regex, `'\1'` its first group,
+  `'C:\temp'` a path. A `when:` with such a text never matches. Problems names both
+  (`condition-backslash`, `when-backslash`). Write the backslash twice, `'\\bIOS\\b'`: that reads the
+  same in both. A name such as `'LAB\nadia'` has a line break in it, and Problems says so too.
+- For a plain backslash in a regex write four: `'CORP\\\\backup'`. Version 1.3 read two as one; now
+  `'CORP\\backup'` has the edge of a word in it and never matches, and `'CORP\\'` is no regex, so every host
+  fails. Problems names those, but not `\\s`, `\\d` or `\\w` after a name, which may be meant.
 
 ## Parallel and join
 
@@ -37,7 +53,7 @@ straight to the join, and whose `true` goes through one more step, passes both.
 Two problems are said before a run:
 - `join-never-passes` (an error): the join waits for a branch no host can come by, for example the
   `failed_hosts` of a playbook step, whose failed hosts stop inside the playbook. The steps behind
-  the join would never run.
+  the join would never run. Where only failed hosts come to the join, it is a warning.
 - `join-holds-hosts` (a warning): a branch can end elsewhere without a failure, so its hosts stop at
   the join while the run reads as a success. Turn on the join's `failed_hosts` and wire it, or set
   the join to **any**.
@@ -71,5 +87,17 @@ A task, or a subflow (its inner steps inherit it), can run its work once on anot
 `{{ lb_group }}`.
 - The arriving hosts wait and leave together: `ok_hosts` when the target finished, `failed_hosts`
   when a target host failed (`max_fail_percentage` tolerates a share).
-- A pattern that matches no host fails them.
+- The step counts only the target's hosts that are in the run: hosts left out by a limit do not
+  fail it. When the pattern matches no host, or none of its hosts is left in the run, the arriving
+  hosts take `failed_hosts`, and the run says why.
+- **Target may be empty** changes that: the step is then passed over, the hosts go on by `ok_hosts`,
+  and the run marks it _passed over_ with the reason. Use it only where doing nothing is right. The
+  launch check still names a target that matches no host in the inventory.
+- In an imported play, and an imported AWX job with a limit, the target's hosts go through the steps
+  inside themselves, each its own way (`target_mode` in the flow file). After a play, the hosts that
+  arrived go on, but those that failed in it; after a job, one failed host sends all of them to
+  `failed_hosts`. A target you set yourself keeps the rules above. When its subflow has a decision, or a
+  rescue for hosts that failed, the problems say that all of its hosts go one way
+  (`target-leaves-together`): set `target_mode: play` to change that, or `target_mode: together` when it
+  is meant.
 - Real-run and AWX confirmations name every target and its host count.

@@ -155,7 +155,8 @@ the same rules as the [Inventory view](runs-and-environments.md#edit-the-invento
   dynamic source (an inventory plugin, a script) are not listed.
 - **Changes** are minimal edits of the YAML or INI file that keep comments; a batch applies whole
   or not at all. A new variable goes to `host_vars/` or `group_vars/` when the repository has that
-  folder, else into the inventory file.
+  folder, else into the inventory file. A variable written in several files is changed where the
+  value a run uses is written, or in the `file` the change names.
 - **Read-only:** hosts of a range or of a dynamic source (their variables still go to
   `host_vars/`), vault-encrypted values and files. A host's or group's details name its
   variables files encrypted whole with ansible-vault, without their contents.
@@ -189,7 +190,8 @@ registers.
    pause included), the first errors.
 4. At a pause, `flow_run_inspect` reads a host's variables by scope (step inputs, host variables,
    flow data, facts), evaluates an expression for a host, or compares expressions across hosts;
-   `flow_run_step` sends step, continue, retry or stop. Stop answers when the run has ended
+   `flow_run_step` sends step, continue, retry or stop. The first three answer the pause the
+   assistant was last told of (or the one it names as `pause`) and are refused at another. Stop answers when the run has ended
    (within `wait_s`); a run still ending then reads "stopping", and one that has ended reads
    "stopped". `flow_run_status` with `output_tail` shows the end of Ansible's output. After a
    stop it still lists the step a host failed at a failure pause, and the step the run was

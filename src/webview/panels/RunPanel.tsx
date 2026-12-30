@@ -1,13 +1,14 @@
 // Run mode's right panel (04 §10, M7): the run with nothing selected (source, status, AWX job,
 // revision, failed hosts, the `tested` proposal of decision 15), a node's per-host results, or the
 // hosts that took a wire.
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import { isFailPort } from '../../core/flow/ports';
 import type { Edge, Ulid } from '../../core/flow/types';
 import type { RunView } from '../../core/protocol';
 import type { OutputEntry } from '../../core/run/events';
 import { evidenceText } from '../../core/run/evidence';
+import { missingWords } from '../../core/run/inventoryCheck';
 import {
   hostOutcomes,
   outcomeCounts,
@@ -31,6 +32,7 @@ import {
   decidedAgainst,
   failedWords,
   hostsWord,
+  LOST,
   outcomeWords,
   type RunWords,
   unreachableFailed,
@@ -46,7 +48,7 @@ import {
 } from '../../core/scenario/view';
 import { shownOn, trailOf } from '../../core/view/find';
 import { run as runCommand } from '../actions';
-import { send } from '../bus';
+import { approve, send } from '../bus';
 import { SummaryHtml } from '../canvas/SummaryHtml';
 import { ago } from '../constants';
 import { useEditable } from '../editActions';
@@ -145,7 +147,8 @@ function describeRun(run: RunView, words: RunWords): string {
   if (run.scenario) return `Scenario: ${run.scenario.name} (stubs, local connection)`;
   // AFD-244: what a partial run ran, and what it left out.
   if (run.partial) return `Local skeleton run of part of the flow. ${run.partial.line}`;
-  if (run.source === 'awx' && run.awx) return `${awxRunWord(run.awx)} · ${run.awx.template}`;
+  if (run.source === 'awx')
+    return run.awx ? `${awxRunWord(run.awx)} · ${run.awx.template}` : 'AWX launch';
   // AFS-139: a run on Ansible Flow Server is not a local run.
   if (run.source === 'runner') {
     const check = words === 'server' ? 'Check run' : 'Skeleton run';
@@ -205,11 +208,13 @@ function statusOf(
       tone: 'warn',
       ...(run.error && run.error !== 'Stopped by the user' ? { why: run.error } : {}),
     };
+  if (run.errorCode === 'lost') return { label: LOST, tone: 'warn', why: run.error };
   if (run.state === 'error')
     return words === 'server'
       ? { label: 'failed', tone: 'warn', ...(run.error ? { why: run.error } : {}) }
       : { label: run.error ?? 'failed', tone: 'warn' };
   // AFS-153: a server's pages say went well or failed, not Ansible's exit code.
+  const lacks = run.skippedTargets?.length ? { why: missingWords(run.skippedTargets) } : {};
   if (words === 'server') {
     const { ok, failed } = runVerdict(run);
     if (ok) return { label: 'went well', tone: 'ok' };
@@ -219,7 +224,7 @@ function statusOf(
     if (against)
       return { label: against === 'rejected' ? 'rejected' : 'not decided in time', tone: 'warn' };
     const of = hostsWord(runHosts(run).length);
-    return { label: failed ? `failed · ${failed} of ${of}` : 'failed', tone: 'warn' };
+    return { label: failed ? `failed · ${failed} of ${of}` : 'failed', tone: 'warn', ...lacks };
   }
   if (runPassed(run)) return { label: `passed · exit ${run.rc}`, tone: 'ok' };
   const { ok, failed } = runVerdict(run);
@@ -228,7 +233,7 @@ function statusOf(
     ? ` · ${failedWords(failed, run.summary ? unreachableFailed(run.summary) : 0)}`
     : '';
   const label = run.awx ? `${run.awx.status} · exit ${run.rc}${hosts}` : `exit ${run.rc}${hosts}`;
-  return { label, tone: ok ? 'ok' : 'warn' };
+  return { label, tone: ok ? 'ok' : 'warn', ...lacks, ...(run.error ? { why: run.error } : {}) };
 }
 
 function OpenRun({ run }: { run: RunView }) {
@@ -944,6 +949,8 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
         </p>
       ) : approval ? (
         <ApprovalDecision
+          // Another run's approval of this step starts anew: nothing typed or sent is its own.
+          key={`${run?.id} ${id}`}
           id={id}
           title={node.title}
           approval={approval}
@@ -956,6 +963,12 @@ export function NodeRunPanel({ id }: { id: Ulid }) {
     </div>
   );
 }
+
+/** A question that comes up: the focus on its way out, and all of it in sight. */
+const showWhole = (e: HTMLElement | null): void => {
+  e?.querySelector<HTMLElement>('[data-keep-waiting]')?.focus({ preventScroll: true });
+  e?.scrollIntoView?.({ block: 'nearest' });
+};
 
 /**
  * AFD-273: an approval of a run that is not AWX's: how it was decided, by whom, when and why;
@@ -979,6 +992,24 @@ function ApprovalDecision({
   // AFD-329: each decision asks once more, as the server's pages do; a rejection says why.
   const [asking, setAsking] = useState<'approved' | 'rejected'>();
   const [error, setError] = useState<string>();
+  // Yes waits a moment: the second tap of a double tap may land on it, and nobody read the question.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (!asking) return;
+    const timer = setTimeout(() => setSettled(true), 600);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  // Other evidence since: what was asked or sent was about what the card showed then.
+  const version = approval.evidence?.version;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on another version only
+  useEffect(() => {
+    setAsking(undefined);
+    setSent(undefined);
+  }, [version]);
+  const run = useUi((s) => s.run);
+  const flow = useUi((s) => s.snapshot?.doc?.flow);
+  const of = `"${title}" of ${flow?.name || flow?.key || 'this flow'}${run?.runner ? ` #${run.runner.number}` : ''}${run ? `, a ${run.mode} run` : ''}`;
   const ask = (decision: 'approved' | 'rejected') => {
     if (decision === 'rejected' && !comment.trim()) {
       setError('Say why you reject it: the comment is kept with the run.');
@@ -988,19 +1019,27 @@ function ApprovalDecision({
     setError(undefined);
     setAsking(decision);
   };
+  const decided = useRef(0);
   const decide = (decision: 'approved' | 'rejected') => {
+    const nth = ++decided.current;
     setSent(decision);
-    send({
-      type: 'approve',
+    setAsking(undefined);
+    void approve({
+      ...(run ? { run: run.id } : {}),
       node: id,
       decision,
       ...(comment.trim() ? { comment: comment.trim() } : {}),
       // AFD-473: the decision is of the evidence this card showed.
-      ...(approval.evidence?.version ? { evidenceVersion: approval.evidence.version } : {}),
+      ...(version ? { evidenceVersion: version } : {}),
+    }).then((ack) => {
+      if (ack.ok || nth !== decided.current) return;
+      setSent(undefined);
+      setError(ack.error ?? 'The decision was not taken.');
     });
   };
   const evidence = approval.status === 'waiting' ? evidenceText(approval.evidence) : undefined;
   const next = approval.next;
+  const absent = approval.notHere ?? [];
   const deciders = approval.deciders?.length
     ? approval.deciders.length === 1
       ? approval.deciders[0]
@@ -1038,15 +1077,29 @@ function ApprovalDecision({
           <SummaryHtml text={message} level={level} />
         </div>
       ) : null}
+      {approval.status === 'waiting' && absent.length ? (
+        <div data-approval-not-here>
+          <p>{absent.length === 1 ? '1 host' : `${absent.length} hosts`} did not get here:</p>
+          <ul>
+            {absent.slice(0, 12).map((h) => (
+              <li key={h.name}>
+                {h.name}: {h.words}
+                {h.reason ? ` (${h.reason})` : ''}
+              </li>
+            ))}
+            {absent.length > 12 ? <li>and {absent.length - 12} more</li> : null}
+          </ul>
+        </div>
+      ) : null}
       {approval.status === 'waiting' && approval.mayDecide ? (
         sent ? (
           <p role="status">Sent: {sent}. The run goes on once the server has it.</p>
         ) : asking ? (
-          <div data-approval-confirm={asking}>
+          <div data-approval-confirm={asking} ref={showWhole}>
             <p>
               {asking === 'approved'
-                ? `Approve "${title}"? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
-                : `Reject "${title}"? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'}, not on to the change.`}
+                ? `Approve ${of}? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
+                : `Reject ${of}? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'}, not on to the change.`}
             </p>
             {comment.trim() ? (
               <blockquote data-approval-comment>{comment.trim()}</blockquote>
@@ -1054,10 +1107,15 @@ function ApprovalDecision({
               <p className="muted">No comment.</p>
             )}
             <div className="afd-approval-actions">
-              <button type="button" onClick={() => decide(asking)}>
+              <button type="button" disabled={!settled} onClick={() => decide(asking)}>
                 {asking === 'approved' ? 'Approve' : 'Reject'}
               </button>
-              <button type="button" className="secondary" onClick={() => setAsking(undefined)}>
+              <button
+                type="button"
+                className="secondary"
+                data-keep-waiting
+                onClick={() => setAsking(undefined)}
+              >
                 Keep waiting
               </button>
             </div>
@@ -1271,7 +1329,7 @@ function RunSummaries({ summaries }: { summaries: Record<Ulid, string> }) {
       {said.map((s) => (
         <div key={s.id} className="afd-run-summary" data-run-summary={s.id}>
           {said.length > 1 || s.node?.type !== 'end' ? (
-            <p className="muted">{s.node?.title ?? s.id}</p>
+            <p className="muted">{s.node?.title ?? 'A step that is not in this flow now'}</p>
           ) : null}
           <SummaryHtml text={s.text} level={level} />
         </div>

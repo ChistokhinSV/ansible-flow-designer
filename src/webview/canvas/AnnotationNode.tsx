@@ -10,7 +10,7 @@ import { plainText } from '../../core/view/markdown';
 import { tieLine } from '../../core/view/tie';
 import { run } from '../actions';
 import { useUi } from '../store';
-import { saveTyped } from '../typed';
+import { saveTyped, useSaveOnLeave } from '../typed';
 import { MarkdownView } from './MarkdownView';
 
 export type AnnotationRFNode = Node<{ view: AnnotationView; editable: boolean }, 'annotation'>;
@@ -56,6 +56,7 @@ function Editor({
     );
     done();
   };
+  useSaveOnLeave(id, save);
   return (
     <textarea
       ref={box}
@@ -138,7 +139,10 @@ export const AnnotationNodeView = memo(function AnnotationNodeView({
   ]
     .filter(Boolean)
     .join(' ');
-  const stop = () => setEditing(null);
+  // Not when another one is edited by now.
+  const stop = () => {
+    if (useUi.getState().editingAnnotation === id) setEditing(null);
+  };
   const body = editing ? (
     <Editor id={id} text={a.text} done={stop} />
   ) : (

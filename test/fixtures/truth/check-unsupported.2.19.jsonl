@@ -1,0 +1,13 @@
+{"event": "start", "record_inputs": true, "tells": 2, "ts": 0.0}
+{"event": "play", "name": "[one] one", "node": "01JW0000000000000000000001", "ts": 0.02}
+{"event": "host", "host": "fw-01", "node": "01JW0000000000000000000001", "ts": 0.06}
+{"event": "host", "host": "fw-02", "node": "01JW0000000000000000000001", "ts": 0.08}
+{"event": "host", "host": "fw-03", "node": "01JW0000000000000000000001", "ts": 0.09}
+{"event": "result", "status": "skipped", "host": "fw-02", "task": "[one] one", "action": "set_banner", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "remote module (set_banner) does not support check mode"}, "ts": 1.51}
+{"event": "result", "status": "skipped", "host": "fw-03", "task": "[one] one", "action": "set_banner", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "remote module (set_banner) does not support check mode"}, "ts": 1.56}
+{"event": "result", "status": "skipped", "host": "fw-01", "task": "[one] one", "action": "set_banner", "node": "01JW0000000000000000000001", "unchecked": true, "changed": false, "out": {"msg": "remote module (set_banner) does not support check mode"}, "ts": 1.75}
+{"event": "result", "status": "ok", "host": "fw-02", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 1.81}
+{"event": "result", "status": "ok", "host": "fw-01", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 1.83}
+{"event": "result", "status": "ok", "host": "fw-03", "task": "[one] route ok_hosts, unreachable", "action": "ansible.builtin.group_by", "node": "01JW0000000000000000000001", "group": "flow_one_ok_hosts", "ts": 1.87}
+{"event": "play", "name": "[effects] Outcome", "node": null, "ts": 1.91}
+{"event": "stats", "hosts": {"fw-01": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-02": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}, "fw-03": {"ok": 1, "failures": 0, "unreachable": 0, "changed": 1, "skipped": 1, "rescued": 0, "ignored": 0}}, "ts": 1.92}

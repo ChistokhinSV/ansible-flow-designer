@@ -8,7 +8,7 @@ import { parseFlow } from '../../core/flow/document';
 import { modelOf } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import { importPlaybook } from '../../core/import/playbook';
-import { planReimport, type ReimportPlan } from '../../core/import/reimport';
+import type { ReimportPlan } from '../../core/import/reimport';
 import { readPlaybook } from '../../core/import/source';
 import type { CommandOutcome } from '../flowSession';
 import type { Host } from '../host';
@@ -28,6 +28,13 @@ export interface ReimportOutcome {
 
 type Change = 'update' | 'conflict' | 'add' | 'gone';
 type Item = vscode.QuickPickItem & { change?: Change; index?: number };
+
+/** What is not merged, a line each. */
+const listed = ({ unmerged }: ReimportPlan, most = 15): string =>
+  [
+    ...unmerged.slice(0, most),
+    ...(unmerged.length > most ? [`and ${unmerged.length - most} more`] : []),
+  ].join('\n');
 
 function previewItems(plan: ReimportPlan, flow: FlowDocument): Item[] {
   const title = (id?: string) => (id ? modelOf(flow).nodes.get(id)?.node.title : undefined);
@@ -68,6 +75,8 @@ function previewItems(plan: ReimportPlan, flow: FlowDocument): Item[] {
       change: 'gone',
       index,
     });
+  if (plan.unmerged.length) section('Not merged, whether picked or not: check by hand');
+  for (const line of plan.unmerged) items.push({ label: `$(info) ${line}` });
   return items;
 }
 
@@ -107,10 +116,20 @@ export async function reimportFromSource(
     newId: host.deps.newId,
     generatedDir: `flows/${key}/generated`,
   }).doc;
+  // Bundled apart, as extension.js loads in every window.
+  const { planReimport } = await import('../mergeParts');
   const plan = planReimport(flow, fresh);
   const total = plan.updates.length + plan.conflicts.length + plan.adds.length + plan.gone.length;
   if (total === 0) {
-    if (!host.testMode)
+    if (!host.testMode && plan.unmerged.length)
+      void vscode.window.showWarningMessage(
+        `${from.path} has no changes to merge, but the flow differs from it`,
+        {
+          modal: true,
+          detail: `Re-import does not merge these, changed here or in the source. Check them by hand:\n\n${listed(plan)}`,
+        },
+      );
+    else if (!host.testMode)
       void vscode.window.showInformationMessage(`Up to date: ${from.path} has no new changes`);
     return { plan };
   }
@@ -160,8 +179,8 @@ export async function reimportFromSource(
   });
   if (!applied.ok) return fail(applied.error ?? 'Re-import failed');
   if (!host.testMode)
-    void vscode.window.showInformationMessage(
-      `Re-imported ${from.path}: ${took.size} step(s) updated, ${of('add').length} new, ${of('gone').length} flagged as gone${keep.length ? `, ${keep.length} kept as designed` : ''}`,
+    void vscode.window[plan.unmerged.length ? 'showWarningMessage' : 'showInformationMessage'](
+      `Re-imported ${from.path}: ${took.size} step(s) updated, ${of('add').length} new, ${of('gone').length} flagged as gone${keep.length ? `, ${keep.length} kept as designed` : ''}${plan.unmerged.length ? `. Not merged, check by hand: ${listed(plan, 3).replaceAll('\n', '; ')}` : ''}`,
     );
   return { plan, applied };
 }

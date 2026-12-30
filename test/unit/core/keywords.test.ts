@@ -194,6 +194,20 @@ describe('impl.keywords edits and display', () => {
       ctx,
     ).text;
     expect(nodeOf(cleared, 'validate').impl?.keywords).toBeUndefined();
+    // AFD-558: null says "take it off": as a value, check_mode: null runs for real in a check.
+    const off = planCommand(
+      set,
+      { kind: 'updateNode', id, patch: { keywords: { check_mode: null, when: 'b' } } },
+      ctx,
+    ).text;
+    expect(nodeOf(off, 'validate').impl?.keywords).toEqual({ when: 'b' });
+    const impl = { kind: 'module' as const, ref: 'ansible.builtin.ping' };
+    const bound = planCommand(
+      set,
+      { kind: 'setBinding', id, impl: { ...impl, keywords: { check_mode: null } } },
+      ctx,
+    ).text;
+    expect(nodeOf(bound, 'validate').impl?.keywords).toBeUndefined();
     const unbound = nodeOf(EDGE, 'precheck');
     expect(() =>
       planCommand(

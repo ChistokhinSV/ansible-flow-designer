@@ -201,6 +201,16 @@ describe('ADR-0040: localInspector', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it('has the time an answer took as a number, and a value as the run has it', async () => {
+    const serve = setInterval(() => {
+      if (existsSync(join(dir, 'request-1.json')))
+        writeFileSync(join(dir, 'answer-1.json'), '{"n": 1, "value": 17.0, "ms": 1003.0}');
+    }, 10);
+    const a = await localInspector(dir).ask(1, { op: 'eval' });
+    clearInterval(serve);
+    expect(a).toMatchObject({ value: '17.0', ms: 1003 });
+  });
+
   it('says the run did not answer, and takes its request back', async () => {
     const a = await localInspector(dir, 120).ask(1, { op: 'scopes' });
     expect(a.error).toMatch(/did not answer/);
@@ -334,7 +344,11 @@ describe('ADR-0040: runFlow debug runs', () => {
     const a = await driver?.inspect('vars', { host: 'h2', scope: 'host' });
     expect(a).toEqual({ n: 1, pause: 'k-1', host: 'h2', op: 'vars' });
     expect(driver?.control().hits).toEqual({ N0: 4 });
-    expect(await driver?.send('retry')).toBeUndefined();
+    expect(await driver?.send('retry', 'k-0')).toMatch(
+      /^Nothing was sent: the run waits at another/,
+    );
+    expect(run.seen.controls).toEqual([]);
+    expect(await driver?.send('retry', 'k-1')).toBeUndefined();
     const done = await pending;
     expect(run.seen.controls[0]).toMatchObject({
       command: 'retry',

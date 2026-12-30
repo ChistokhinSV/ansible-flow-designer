@@ -8,6 +8,8 @@ The flow is the source of truth; the playbooks are generated from it.
   `generated/<flow key>.<subflow key>.yml` for each subflow level (setting `afd.codegen.onSave`).
 - Flows with top-level approvals also get AWX segment playbooks:
   `generated/<flow key>.seg_<segment>.yml`.
+- The files are named by the flow's key. Two flows of one folder with one key write the same files,
+  and the one saved last stands there: Problems warns on both. Give one of them another key.
 - **Ansible Flow: Generate Code** writes them on demand. Files are written only when their
   content changed.
 - **Ansible Flow: Check Flow** runs `ansible-playbook --syntax-check` in your
@@ -19,6 +21,10 @@ The flow is the source of truth; the playbooks are generated from it.
   and drift map back to the nodes through these tags.
 - Hosts move between plays with `group_by`. Every step **rescues** its failures, so failed hosts
   take their port instead of stopping the run.
+- When a later step runs once, runs in batches or reads the play's list of hosts, a first play keeps
+  the order the hosts were given in (group `afd_order`), and such steps take their hosts in it. A
+  role, task file or playbook that does this inside is not seen: its hosts come in the order they
+  finished the step before.
 - A final **outcome play** fails the hosts left on open ports or failed end nodes, with the reason.
   The job ends red, but every branch runs first.
 - Unbound steps run a `TODO: <intent>` debug message. Bound modules and roles run for real.

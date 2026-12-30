@@ -66,6 +66,12 @@ export type Environment =
       host: string;
       /** Absolute, or starting with `$HOME/` (expanded on the host). */
       dir: string;
+      /** AFD-564: whose copies the ones there are: a person's on a machine have names of their own. */
+      who?: string;
+      /** AFD-564: set for a run: its own copy there. */
+      copy?: string;
+      /** What the stamp of that copy says: a run begins with these files or not at all. */
+      stamp?: string;
       python?: string;
       container?: { engine: 'docker' | 'podman'; image: string; options: string[] };
       label: string;
@@ -92,6 +98,8 @@ export function resolveEnvironment(
   platform: string,
   /** The workspace folder's name: the default folder on an SSH host is named after it. */
   workspace = 'workspace',
+  /** AFD-564: who copies to an SSH host (`copiesOf` of `node/ssh/copies`). */
+  who?: string | (() => string),
 ): EnvironmentResult {
   if (afd.kind === 'ssh') {
     const host = (afd.sshHost ?? '').trim();
@@ -115,6 +123,7 @@ export function resolveEnvironment(
         kind: 'ssh',
         host,
         dir,
+        ...(who ? { who: typeof who === 'string' ? who : who() } : {}),
         python: afd.python || undefined,
         ...(container ? { container } : {}),
         label: `ssh: ${host} (${how})`,

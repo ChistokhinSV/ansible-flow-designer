@@ -163,10 +163,10 @@ describe('what a source is', () => {
     expect(sourceKind('hosts.toml', '')).toBe('toml');
   });
 
-  it('a directory inventory skips variables, notes and, as Ansible does, .ini files', () => {
+  it('a directory inventory skips variables and notes, and reads .ini files as Ansible does', () => {
     expect(ignoredInFolder('inventory/hosts.yml')).toBe(false);
     expect(ignoredInFolder('inventory/hosts')).toBe(false);
-    expect(ignoredInFolder('inventory/lab.ini')).toBe(true);
+    expect(ignoredInFolder('inventory/lab.ini')).toBe(false);
     expect(ignoredInFolder('inventory/group_vars/all.yml')).toBe(true);
     expect(ignoredInFolder('inventory/README.md')).toBe(true);
     expect(ignoredInFolder('inventory/.gitkeep')).toBe(true);
@@ -230,7 +230,7 @@ describe('AFD-262: what Ansible refuses in an inventory file', () => {
           'h01: "192.0.2.11" is not name=value (a host\'s address is written ansible_host=192.0.2.11)',
       },
     ]);
-    expect(iniProblems('hosts', '[lab:hosts]\n')[0]?.message).toMatch(/a section is a group/);
+    expect(iniProblems('hosts', '[lab:host]\n')[0]?.message).toMatch(/a section is a group/);
     expect(iniProblems('hosts', '[lab:vars]\nansible_user netops\n')[0]?.message).toMatch(
       /name=value/,
     );

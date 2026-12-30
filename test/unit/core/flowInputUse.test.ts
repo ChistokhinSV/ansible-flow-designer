@@ -97,6 +97,18 @@ describe('a flow input on the launch form (AFD-342)', () => {
     expect(unused).toMatchObject({ asked: 'asked when the run starts, required', readBy: [] });
     // AFS-189: a required one says that a run gives it all the same.
     expect(unused.text).toBe('No step reads it, though a run must give it.');
+    // AFD-558: a role sees every input: that no step names it does not say that nothing reads it.
+    const withRole = flow([], { unused: { type: 'string' } });
+    withRole.nodes.push({
+      id: '01JCRBN00000000000000000R1',
+      key: 'ntp',
+      type: 'task',
+      title: 'NTP',
+      impl: { kind: 'role', ref: 'ntp' },
+    } as never);
+    expect(flowInputUse(buildModel(withRole), 'unused').text).toBe(
+      'No step names it, but the role ntp may read it.',
+    );
     // The targets input is what the run starts on, read by a step or not.
     expect(flowInputUse(model, 'devices')).toMatchObject({
       asked: 'the hosts the run starts on',

@@ -55,6 +55,7 @@ export async function runDriftAction(action: DriftAction): Promise<Ack | undefin
         name: action.from,
         rename: action.to,
         field,
+        was: field,
       });
     }
     case 'removeOutput':
@@ -74,6 +75,7 @@ export async function runDriftAction(action: DriftAction): Promise<Ack | undefin
         side: 'outputs',
         name: action.name,
         field: { ...field, from: action.from },
+        was: field,
       });
     }
     case 'addInput':

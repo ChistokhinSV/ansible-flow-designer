@@ -99,7 +99,8 @@ rolled back". Two settings make that count say what you mean.
 - **Verifies the recovery** (a task or a subflow, Details › Behavior): mark the step that checks a
   host after a rollback, such as a version check or a service test. A ping is enough for "recovery
   verified", where the point is that the host answers again; its effect then reads unknown, because
-  nothing looked at what is on it. Wire the step after the rollback.
+  nothing looked at what is on it. Wire the step after the rollback: inside the rollback's subflow it
+  runs before the rollback is over and verifies nothing (Problems says so).
 
 A rollback step that did not fail says only that it ran. So a host a rollback ran for reads:
 
@@ -112,7 +113,8 @@ A rollback step that did not fail says only that it ran. So a host a rollback ra
   cut off (the run was stopped or lost inside it) did run, and nothing has verified it.
 - When several rollbacks run for a host, only a check after the last one verifies: a later
   rollback may undo what an earlier check saw. A rollback skipped for the host does not count.
-- Such a host is counted once, as **rolled back**, also when it goes on to a failed end.
+- Such a host is counted once, as **rolled back**, also when it goes on to a failed end. One whose
+  recovery failed is counted as **recovery failed** instead.
 - A verifying step proves something only for a host one of its own tasks ran on. It verifies nothing
   when it was skipped there (also when every task of a role was), is bound to nothing, ran once for
   another host (`run_once`) or ran on its own target, or when its playbook has no play for the host.
@@ -269,5 +271,33 @@ A module step without the optional `unreachable` port treats unreachable hosts a
 they fail the run (or the enclosing subflow's `unreachable` port, when it has one). The banner does
 not count this, since nearly every step would be listed; enable `unreachable` on the steps where
 you want to handle it.
+
+Ansible ends a run when a play loses every host it has. A role or task file step keeps the run going
+for the hosts of other branches: `localhost` is in its play and leaves before the work, so you see
+it in the output and in `ansible_play_hosts_all`. With a `--limit` that leaves `localhost` out, with
+batches, and for a playbook step this is not possible: the run fails there, the hosts it never got
+to are shown as stopped, and Problems says so beforehand (`step-can-end-run`). In batches that is
+when all hosts of one batch are lost, with `serial: 1` the first lost device: the batches before it
+get no later step either.
+
+**Max failures** (`max_fail_percentage`) says how many hosts may fail before the step has failed for
+all. Past it, what comes next depends on the step's wires, or those of a subflow around it:
+
+- A fail port or `always` leads to a step, such as a rollback: every host of the step takes
+  `failed_hosts`, also the ones that did not fail, so all are rolled back. With `serial`, the batches
+  not yet started do not do the work and take the same way.
+- It leads to no step: the run stops there for every host.
+
+The limit is a share of all hosts of the step. With `serial`, the failed hosts are counted after each
+batch. **Max fail per batch** (`max_fail_per_batch`) makes it a share of each batch, counted for that
+batch alone, as in a playbook: with two hosts at a time and a limit of 49, one failed host stops the
+batches behind it.
+
+A device that is lost counts as a failed one, in a module step and inside a role or a task file. A
+playbook step counts nothing (set the limit in the playbook's own plays), nor does a subflow (set it
+on the steps inside): Problems names a limit there (`fail-limit-not-counted`).
+
+Where the way of the failed hosts comes back to the main way, the run goes on after it. Problems says
+so (`fail-limit-goes-on`); end that way where too many failures must stop the run.
 
 See also: [control flow](control-flow.md), [problem codes](../reference/problems.md).

@@ -75,6 +75,7 @@ class Gate:
         self._secret: set[str] | None = None
         self._templar = None
         self._raw: dict[str, Mapping | None] = {}
+        self._hostvars: dict[str, Mapping | None] = {}
         self._taints: dict[str, Taint] = {}
 
     # ---- what a host has -------------------------------------------------------------------
@@ -96,6 +97,21 @@ class Gate:
             self._raw[name] = self.variables(host) if host is not None else None
         return self._raw[name]
 
+    def hostvars(self, name: str) -> Mapping | None:
+        """What `hostvars[name]` holds (raw), once per pause: the host's variables without the
+        play's. Its vaulted plain texts are learned too, so derived copies of them are caught."""
+        if name not in self._hostvars:
+            s = self.strategy
+            host = s._inventory.get_host(name)  # noqa: SLF001
+            found = None
+            if host is not None:
+                found = s._variable_manager.get_vars(  # noqa: SLF001
+                    host=host, include_hostvars=False
+                )
+                capture.learn_all(self.session.masker, found, self.session.nolog)
+            self._hostvars[name] = found
+        return self._hostvars[name]
+
     def inventory_hosts(self) -> list[str]:
         return [h.get_name() for h in self.strategy._inventory.get_hosts("all")]  # noqa: SLF001
 
@@ -116,6 +132,7 @@ class Gate:
                 name,
                 nolog=self.session.nolog,
                 secret=self.secret(),
+                hostvars=self.hostvars,
             )
         return self._taints[name]
 
@@ -180,7 +197,7 @@ class Gate:
                 try:
                     answer = self.answer(req)
                 except Exception as ex:  # noqa: BLE001 - an answer, never a broken run
-                    answer = {"error": render.error_text(ex)}
+                    answer = {"error": self.said(ex)}
             answer.update(
                 v=VERSION, pause=self.pause, n=req.get("n", n) if isinstance(req, dict) else n
             )
@@ -192,6 +209,10 @@ class Gate:
                 pass
             done += 1
         return done
+
+    def said(self, ex: BaseException) -> str:
+        """An error in words, masked: Ansible's messages may quote a value."""
+        return self.session.masker.scrub(render.error_text(ex))[0]
 
     def _host(self, req: dict) -> str | dict:
         name = str(req.get("host") or "")
@@ -230,6 +251,12 @@ class Gate:
 
         return Templar(loader=self.strategy._loader, variables=self.variables(host))  # noqa: SLF001
 
+    def _child(self, work, limit: float) -> dict:
+        out = render.in_child(work, limit)
+        if "error" in out:
+            out["error"] = self.session.masker.scrub(str(out["error"]))[0]
+        return out
+
     def _result(self, value: object) -> dict:
         """An expression's value as an answer: masked, plain, cut."""
         value = plain(self.session.masker.mask("", value))
@@ -248,7 +275,7 @@ class Gate:
         """The answer for an expression that reads a masked value: masked whole, with the kind
         of what it reads (a filter's result keeps it: reverse, list, length, hash, ==)."""
         try:
-            why = self.masked_by(host, expr)
+            why = self.masked_by(host, render.as_decision(expr))
         except TooMany:
             return {
                 "host": host,
@@ -264,7 +291,8 @@ class Gate:
         return None
 
     def evaluate(self, host: str, expr: str, timeout: object = None) -> dict:
-        refused = render.precheck(expr, self.environment())
+        # Checked as it is read: 'C:\Users' is no Jinja before as_decision.
+        refused = render.precheck(render.as_decision(expr), self.environment())
         if refused:
             return {"host": host, "expr": expr, **render.refusal(refused)}
         # The plain texts of this host's vaulted values are learned here, before the child.
@@ -274,10 +302,10 @@ class Gate:
         target = self.hosts[host]
 
         def work() -> object:
-            value = self._templar_for(target).evaluate_expression(render.trusted(expr))
+            value = render.evaluated(self._templar_for(target), expr)
             return self._result(value)
 
-        out = render.in_child(work, float(timeout or render.TIME_LIMIT))
+        out = self._child(work, float(timeout or render.TIME_LIMIT))
         result = out.pop("value", None)
         answer: dict = {"host": host, "expr": expr, **out}
         if isinstance(result, dict):
@@ -288,7 +316,7 @@ class Gate:
         exprs = [str(e) for e in (req.get("exprs") or []) if isinstance(e, str)][:50]
         hosts = [str(h) for h in (req.get("hosts") or list(self.hosts)) if str(h) in self.hosts]
         env = self.environment()
-        refused = {e: render.precheck(e, env) for e in exprs}
+        refused = {e: render.precheck(render.as_decision(e), env) for e in exprs}
         masked = {(h, e): self._masked_row(h, e) for h in hosts for e in exprs if not refused[e]}
         targets = {h: self.hosts[h] for h in hosts}
 
@@ -304,14 +332,14 @@ class Gate:
                         rows.append(masked[(h, e)])
                         continue
                     try:
-                        value = templar.evaluate_expression(render.trusted(e))
+                        value = render.evaluated(templar, e)
                         rows.append({"host": h, "expr": e, **self._result(value)})
                     except Exception as ex:  # noqa: BLE001
-                        rows.append({"host": h, "expr": e, "error": render.error_text(ex)})
+                        rows.append({"host": h, "expr": e, "error": self.said(ex)})
             return rows
 
         limit = float(req.get("timeout") or render.TIME_LIMIT) * max(1, len(exprs))
-        out = render.in_child(work, min(limit, render.MAX_TIME_LIMIT))
+        out = self._child(work, min(limit, render.MAX_TIME_LIMIT))
         if "error" in out:
             return {"error": out["error"], "ms": out.get("ms")}
         return {"results": out.get("value") or [], "ms": out.get("ms")}
@@ -349,6 +377,8 @@ def at_point(session: Session, strategy, play, hosts: list, node: str, point: Ma
     Returns {pause, matched, events}: events to append (log lines, errors, the hit count)."""
     settings = point_settings(point)
     cond, hits, log = settings.get("condition"), settings.get("hits"), settings.get("log")
+    if cond:
+        cond = render.as_decision(cond)
     events: list[dict] = []
     names = [h.get_name() for h in hosts]
     matched = names
@@ -396,7 +426,7 @@ def at_point(session: Session, strategy, play, hosts: list, node: str, point: Ma
                     try:
                         row["cond"] = bool(templar.evaluate_conditional(render.trusted(cond)))
                     except Exception as ex:  # noqa: BLE001
-                        row["cond"] = render.error_text(ex)
+                        row["cond"] = gate.said(ex)
                 if log and not bad_log and row.get("cond", True) is True:
                     try:
                         # A message that reads masked values renders with those parts masked
@@ -412,11 +442,11 @@ def at_point(session: Session, strategy, play, hosts: list, node: str, point: Ma
                         if kinds:
                             row["masked"] = sorted(kinds)
                     except Exception as ex:  # noqa: BLE001
-                        row["logError"] = render.error_text(ex)
+                        row["logError"] = gate.said(ex)
                 rows[h.get_name()] = row
             return rows
 
-        out = render.in_child(work, GATE_LIMIT) if not (bad_cond and (bad_log or not log)) else {}
+        out = gate._child(work, GATE_LIMIT) if not (bad_cond and (bad_log or not log)) else {}
         rows: dict = out.get("value") or {}
         if "error" in out:
             events.append({"event": "log", "node": node, "source": "point", "error": out["error"]})

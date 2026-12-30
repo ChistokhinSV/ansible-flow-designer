@@ -4,7 +4,7 @@ import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { ExpandButton, TextDialog } from '../details/TextDialog';
 import { useFocusRequest } from '../focus';
 import type { FocusRequest } from '../store';
-import { TypedNote, useTyped } from '../typed';
+import { saveChecked, TypedNote, useTyped } from '../typed';
 
 interface CommitProps {
   label: string;
@@ -60,12 +60,7 @@ export function CommitField({
       reverting.current = false;
       return;
     }
-    // An invalid text is taken back; not one typed over a value that is no longer there.
-    if (draft !== value && validate?.(draft)) {
-      if (!typed.overtaken) typed.revert();
-      return;
-    }
-    typed.save(onCommit, opts);
+    saveChecked(typed, validate, onCommit, opts);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (e.key === 'Escape') {
@@ -93,7 +88,7 @@ export function CommitField({
     'aria-label': label,
     ...(title ? { title } : {}),
     'aria-invalid': !!error,
-    'aria-describedby': error ? `${id}-error` : undefined,
+    'aria-describedby': error && !typed.refused ? `${id}-error` : undefined,
   };
   return (
     <div className="afd-field">
@@ -113,7 +108,9 @@ export function CommitField({
           {...(help ? { help } : {})}
           keep={(text) => {
             typed.change(text, large.was);
-            if (!validate?.(text)) typed.save(onCommit, { retry: true });
+            const why = validate?.(text);
+            if (why) typed.refuse(why);
+            else typed.save(onCommit, { retry: true });
           }}
           // The dialog gives the focus back to Expand.
           close={() => setLarge(null)}
@@ -136,7 +133,7 @@ export function CommitField({
         </datalist>
       ) : null}
       <TypedNote typed={typed} save={() => commit({ mine: true })} />
-      {error ? (
+      {error && !typed.refused ? (
         <div className="afd-field-error" id={`${id}-error`}>
           {error}
         </div>

@@ -79,7 +79,8 @@ A step of the flow. Its type decides its ports; its status says how far it is bu
 
 How the node runs (play keywords).
 
-- `max_fail_percentage` (number): Fail the whole node when more than this share of hosts fail.
+- `max_fail_percentage` (number): Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step.
+- `max_fail_per_batch` (boolean): With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it.
 - `serial` (string | integer): Batch size or percentage for rolling execution.
 - `rolling` (string | integer): Subflows: hosts per batch (a number, or a percentage like 25%) through every step inside, one batch after another. The steps run in one play with this serial; a step that needs plays of its own (a subflow, approval, parallel, join, playbook binding, inventory_target, or its own serial or max_fail_percentage) stops it (rolling-unsupported).
 - `timeout` (string): Limit for one try, e.g. 300, 30s or 5m; a try that runs over ends the step, and its hosts leave through the timeout port. On a step it may be given at run time as a Jinja template of whole seconds, e.g. "{{ drain_limit }}" reading a node input; an approval's timeout is always a duration.
@@ -91,6 +92,8 @@ How the node runs (play keywords).
 - `credential` (string): AWX credential name (AWX runs only).
 - `execution_environment` (string): AWX execution environment name.
 - `inventory_target` (string): Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards).
+- `target_optional` (boolean): With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it.
+- `target_mode` (play | job | together): Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent).
 - `tags` (list of string): Extra Ansible tags for the generated play.
 
 ### subflow

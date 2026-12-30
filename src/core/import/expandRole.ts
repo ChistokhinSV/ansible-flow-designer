@@ -17,8 +17,9 @@ import type {
 } from '../flow/types';
 import { walkNodes } from '../flow/walk';
 import { importPlaybook } from './playbook';
-import { join, normalize, parseAnsible, type SourceIO } from './read';
-import { type ReadOptions, type RoleForm, readPlaybook } from './source';
+import { isMapping, join, normalize, parseAnsible, repeatedNotes, type SourceIO } from './read';
+import { VAULT } from './secrets';
+import { mergeKeywords, type ReadOptions, type RoleForm, readPlaybook } from './source';
 
 /** What a host hands the expandRole command: the subflow to put in place and where it came from. */
 export interface RoleExpansion {
@@ -96,7 +97,7 @@ export function nested(text: string | undefined, indent: string): string {
     .replace(/^﻿/, '')
     .split(/\r?\n/)
     .filter((l) => !/^(---|\.\.\.)\s*$/.test(l) && !l.startsWith('%'));
-  return lines.map((l) => (l.trim() ? indent + l : l)).join('\n');
+  return lines.map((l) => (l ? indent + l : l)).join('\n');
 }
 
 const readText = async (io: SourceIO, base: string) =>
@@ -229,12 +230,27 @@ export async function expandRoleSource(
   ]
     .filter(Boolean)
     .join('\n');
+  // The roles it depends on run before its tasks: steps of their own before the copy.
+  const meta = parseAnsible((await readText(io, `${dir}/meta/main`)) ?? '').value;
+  const needs = isMapping(meta) && Array.isArray(meta.dependencies) ? meta.dependencies : [];
+  let hidden = false;
+  const seen = (_: string, v: unknown) => {
+    if (v === VAULT) hidden = true;
+    return v;
+  };
+  const roles = needs.map((d) => `    - ${JSON.stringify(d, seen)}`);
+  if (hidden)
+    return {
+      notes: [],
+      error: `${dir}/meta/main.yml gives a role it depends on a vaulted value: a copy cannot keep it`,
+    };
   const handlers = isList(handlersText) ? nested(handlersText, '    ') : '';
   const text = [
     `- name: ${JSON.stringify(impl.ref)}`,
     '  hosts: all',
     '  gather_facts: false',
     ...(vars ? ['  vars:', vars] : []),
+    ...(roles.length ? ['  roles:', ...roles] : []),
     '  tasks:',
     nested(tasksText, '    '),
     ...(handlers ? ['  handlers:', handlers] : []),
@@ -289,7 +305,14 @@ export async function expandRoleSource(
     }
   }
   clean(body);
-  const notes = result.notes.filter((n) => !n.includes(VIRTUAL));
+  const notes = [
+    ...repeatedNotes(`${dir}/tasks/main.yml`, tasks),
+    ...repeatedNotes(
+      `${dir}/handlers/main.yml`,
+      parseAnsible(handlers ? (handlersText ?? '') : ''),
+    ),
+    ...result.notes.filter((n) => !n.includes(VIRTUAL)),
+  ];
   if (varsText && isMap(varsText))
     notes.push(
       `The variables in ${dir}/vars are inputs of the subflow now: inventory and group_vars can set them, which they could not in the role.`,
@@ -316,20 +339,6 @@ const isList = (text: string | undefined) => {
   const v = parseAnsible(text).value;
   return Array.isArray(v) && v.length > 0;
 };
-
-/** The step's keywords on top of a task's own: `when`s add up, the task's own win otherwise. */
-function mergeKeywords(
-  outer: Record<string, unknown>,
-  own: Record<string, unknown>,
-): Record<string, unknown> {
-  const out = { ...outer, ...own };
-  if (outer.when !== undefined && own.when !== undefined)
-    out.when = [
-      ...(Array.isArray(outer.when) ? outer.when : [outer.when]),
-      ...(Array.isArray(own.when) ? own.when : [own.when]),
-    ];
-  return out;
-}
 
 /** Imported steps carry where they came from (AFD-61); a copy of a role is no import. */
 function clean(body: SubflowBody): void {

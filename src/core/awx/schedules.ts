@@ -31,6 +31,21 @@ export interface ScheduleSource {
   extraVars?: Record<string, unknown>;
   secretVars?: string[];
   limit?: string;
+  /** What else it sets for its runs, in place of the template's; absent when nothing. */
+  own?: ScheduleOwn;
+}
+
+/** The launch settings a schedule gives its runs, beside its variables and its limit (AFS-569). */
+export interface ScheduleOwn {
+  jobType?: 'run' | 'check';
+  tags?: string;
+  skipTags?: string;
+  /** By name; `#5` when AWX gave its number only. */
+  inventory?: string;
+  branch?: string;
+  environment?: string;
+  /** What changes no target and no task, in words: `verbosity 2`, `diff mode on`. */
+  other?: string[];
 }
 
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -191,10 +206,50 @@ interface ApiSchedule {
   extra_data?: unknown;
   limit?: string | null;
   unified_job_template?: number | { name?: string; type?: string } | null;
+  job_type?: string | null;
+  job_tags?: string | null;
+  skip_tags?: string | null;
+  inventory?: number | { name?: string } | null;
+  scm_branch?: string | null;
+  execution_environment?: number | { name?: string } | null;
+  diff_mode?: boolean | null;
+  verbosity?: number | null;
+  forks?: number | null;
+  job_slice_count?: number | null;
+  timeout?: number | null;
+  summary_fields?: { inventory?: { name?: string }; execution_environment?: { name?: string } };
+}
+
+/** What a schedule sets for its runs; undefined when it leaves all of it to the template. */
+export function scheduleOwn(s: Omit<ApiSchedule, 'name' | 'rrule'>): ScheduleOwn | undefined {
+  const named = (key: 'inventory' | 'execution_environment') => {
+    const v = s[key];
+    const name = s.summary_fields?.[key]?.name ?? (typeof v === 'object' ? v?.name : undefined);
+    return name || (v ? `#${typeof v === 'object' ? '?' : v}` : undefined);
+  };
+  const other = [
+    typeof s.diff_mode === 'boolean' && `diff mode ${s.diff_mode ? 'on' : 'off'}`,
+    typeof s.verbosity === 'number' && `verbosity ${s.verbosity}`,
+    typeof s.forks === 'number' && `forks ${s.forks}`,
+    typeof s.job_slice_count === 'number' && `job slicing ${s.job_slice_count}`,
+    typeof s.timeout === 'number' && `timeout ${s.timeout} s`,
+  ].filter((w) => w !== false);
+  const own = {
+    jobType: s.job_type === 'check' || s.job_type === 'run' ? s.job_type : undefined,
+    tags: s.job_tags?.trim(),
+    skipTags: s.skip_tags?.trim(),
+    inventory: named('inventory'),
+    branch: s.scm_branch?.trim(),
+    environment: named('execution_environment'),
+    other: other.length ? other : undefined,
+  };
+  const set = Object.entries(own).filter(([, v]) => v);
+  return set.length ? (Object.fromEntries(set) as ScheduleOwn) : undefined;
 }
 
 function scheduleOf(s: ApiSchedule): ScheduleSource {
   const { plain, secret } = splitVars(varsOf(s.extra_data));
+  const own = scheduleOwn(s);
   return {
     name: s.name,
     ...(s.description?.trim() ? { description: s.description } : {}),
@@ -204,6 +259,7 @@ function scheduleOf(s: ApiSchedule): ScheduleSource {
     ...(Object.keys(plain).length ? { extraVars: plain } : {}),
     ...(secret.length ? { secretVars: secret } : {}),
     ...(s.limit?.trim() ? { limit: s.limit } : {}),
+    ...(own ? { own } : {}),
   };
 }
 

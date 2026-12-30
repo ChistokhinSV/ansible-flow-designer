@@ -103,6 +103,9 @@ The user decided on four points:
 
 - The catalog needs one probe call per folder and environment. The status reaches the page (loading, ready, error), and _Rebuild Module Catalog_ re-dumps.
 - A playbook binding cannot route failed or unreachable hosts. The page explains this, and the validator still treats its fail ports like any other.
+  Update (2.0): it no longer does. A wire from a port of a playbook step that never carries a host is
+  a warning. It refuses nothing: a flow that ran before must go on running, and a host that fails
+  there fails the run.
 - Variable precedence: a fact (a registered result or a stub) of the same name as an input's play var wins over the play var. Inputs should not reuse another node's output names; the checklist shows where each variable comes from.
 - M6 compares compiled plays with bindings (drift). Role spec generation can build on the free-form vars.
 

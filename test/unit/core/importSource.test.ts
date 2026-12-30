@@ -183,7 +183,7 @@ describe('includes and imports', () => {
       vars: { step: a }
 `,
         'pb/phases/poll.yml':
-          '- command: "{{ playbook_dir }}/tool.py"\n- include_tasks: callbacks/event.yml\n',
+          '- command: "{{ playbook_dir }}/tool.py"\n- include_tasks: callbacks/event.yml\n- block:\n    - cisco.ios.ios_config: { src: base.j2 }\n',
         'pb/callbacks/event.yml': '- ping:\n',
       },
       'pb/play.yml',
@@ -192,8 +192,72 @@ describe('includes and imports', () => {
     expect(poll?.vars).toEqual({ step: 'a' });
     expect(poll?.portability).toEqual([
       'reads playbook_dir',
+      'names base.j2 relative to the playbook',
       'includes callbacks/event.yml relative to the playbook',
     ]);
+  });
+
+  it('a source with a template after its folder: the folder says where it is', async () => {
+    const p = await play(
+      {
+        'pb/play.yml': `
+- hosts: all
+  tasks:
+    - cisco.ios.ios_config: { src: "configs/{{ inventory_hostname }}.cfg" }
+    - template: { src: "edge/{{ inventory_hostname }}.j2", dest: /x }
+    - copy: { src: "two/{{ inventory_hostname }}", dest: /x }
+    - copy: { src: "none/{{ inventory_hostname }}", dest: /x }
+    - copy: { src: "{{ any }}/x", dest: /x }
+`,
+        'pb/configs/fw-01.cfg': 'x\n',
+        'pb/templates/edge/fw-01.j2': 'x\n',
+        'pb/files/two/fw-01': 'x\n',
+        'pb/two/fw-02': 'x\n',
+      },
+      'pb/play.yml',
+    );
+    const run = 'when only the run knows';
+    expect(
+      (p.tasks as TaskForm[]).map((t) => t.files.map((f) => f.path ?? (f.templated && run))),
+    ).toEqual([
+      ['pb/configs/{{ inventory_hostname }}.cfg'],
+      ['pb/templates/edge/{{ inventory_hostname }}.j2'],
+      ['pb/files/two/{{ inventory_hostname }}'],
+      [run],
+      [],
+    ]);
+  });
+
+  it('a network module gets the file Ansible gives it when there are several', async () => {
+    const text = (dir: string) => `
+- hosts: all
+  tasks:
+    - cisco.ios.ios_config: { src: base.j2 }
+    - cisco.ios.ios_config: { src: "configs/{{ inventory_hostname }}.cfg" }
+    - include_tasks: ${dir}inc/more.yml
+`;
+    const files = (dir: string) => ({
+      [`${dir}play.yml`]: text(''),
+      [`${dir}inc/more.yml`]: '- cisco.ios.ios_config: { src: base.j2 }\n',
+      [`${dir}inc/base.j2`]: 'not looked at\n',
+      [`${dir}base.j2`]: 'x\n',
+      [`${dir}templates/base.j2`]: 'x\n',
+      [`${dir}configs/fw-01.cfg`]: 'x\n',
+      [`${dir}templates/configs/fw-01.cfg`]: 'x\n',
+    });
+    const read = async (all: Record<string, string>, path: string) => {
+      const found: (string | undefined)[] = [];
+      const walk = (items: Item[]) => {
+        for (const t of items)
+          if ('files' in t && t.files?.length) found.push(...t.files.map((f) => f.path));
+          else if ('items' in t) walk(t.items as Item[]);
+      };
+      walk((await play(all, path)).tasks);
+      return found;
+    };
+    const taken = ['base.j2', 'configs/{{ inventory_hostname }}.cfg', 'base.j2'];
+    expect(await read(files(''), 'play.yml')).toEqual(taken.map((p) => `templates/${p}`));
+    expect(await read(files('pb/'), 'pb/play.yml')).toEqual(taken.map((p) => `pb/templates/${p}`));
   });
 
   it('AFD-149: import_tasks puts its when and tags on each task; include_tasks only its vars and apply', async () => {
@@ -259,11 +323,11 @@ describe('includes and imports', () => {
 });
 
 describe('secrets, files and roles', () => {
-  it('drops vault ciphertext and skips files encrypted as a whole', async () => {
+  it('drops vault ciphertext, keeps !unsafe text as text and skips files encrypted as a whole', async () => {
     const { value } = parseAnsible(
       'a: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  6162\nb: !unsafe "{{ x }}"\n',
     );
-    expect(toValue(value)).toEqual({ a: VAULT, b: '{{ x }}' });
+    expect(toValue(value)).toEqual({ a: VAULT, b: "{{ '{{' }} x }}" });
     const r = await readPlaybook(
       memory({ 'p.yml': '$ANSIBLE_VAULT;1.1;AES256\n616263\n' }),
       'p.yml',

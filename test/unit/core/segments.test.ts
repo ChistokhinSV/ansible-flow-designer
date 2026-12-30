@@ -154,7 +154,7 @@ describe('segment playbooks', () => {
       '[approval-segments] Outcome',
     ]);
     expect(approved[1]?.hosts).toBe(
-      "{{ groups['flow_gate_waiting'] | default([]) | join(',') or 'afd_no_hosts' }}",
+      "{{ 'flow_gate_waiting' if groups['flow_gate_waiting'] | default([]) else 'afd_no_hosts' }}",
     );
     expect(approved[1]?.tasks?.[0]?.['ansible.builtin.group_by']).toEqual({
       key: 'flow_gate_approved',
@@ -240,7 +240,11 @@ describe('step outputs across an approval (AFD-420)', () => {
     };
     expect(stats.aggregate).toBe(true);
     expect(stats.data.afd_carried).toContain('inventory_hostname');
-    expect(stats.data.afd_carried).toContain('(afd_check__window) | default(none)');
+    // A null is carried as null; only a value the host never got is left out (AFD-560).
+    expect(stats.data.afd_carried).toContain(
+      "{'afd_check__window': afd_check__window} if afd_check__window is defined else {}",
+    );
+    expect(stats.data.afd_carried).not.toContain("'none'");
   });
 
   it('the segment after restores it as a fact of each host before its steps run', () => {
@@ -255,7 +259,7 @@ describe('step outputs across an approval (AFD-420)', () => {
           name: 'restore afd_check__window',
           'ansible.builtin.set_fact': {
             afd_check__window:
-              "{{ ((afd_carried | default({}))[inventory_hostname] | default({}))['afd_check__window'] }}",
+              "{{ (((afd_carried | default({}))[inventory_hostname] | default({})).afd_exact | default({}))['afd_check__window'] | from_yaml if 'afd_check__window' in (((afd_carried | default({}))[inventory_hostname] | default({})).afd_exact | default({})) else ((afd_carried | default({}))[inventory_hostname] | default({}))['afd_check__window'] }}",
           },
           when: "'afd_check__window' in ((afd_carried | default({}))[inventory_hostname] | default({}))",
         },
@@ -266,8 +270,233 @@ describe('step outputs across an approval (AFD-420)', () => {
     expect(whole).toContain('window: "{{ afd_check__window }}"');
   });
 
+  it('what JSON would change is carried as YAML beside it, for a later reader (AFD-560)', () => {
+    const [plain, exact] =
+      file('start').find((p) => p.name?.endsWith('carry step outputs'))?.tasks ?? [];
+    // A run whose other part is of an earlier version finds the values where they were.
+    expect(JSON.stringify(plain)).not.toContain('afd_exact');
+    expect(exact).toMatchObject({
+      'ansible.builtin.set_stats': { per_host: false, aggregate: true },
+      when: 'afd_exact | length > 0',
+    });
+    const { afd_unlike_json: unlike } = (exact as { vars: Record<string, string> }).vars;
+    const re = new RegExp(unlike as string);
+    for (const python of [
+      "{443: 'https'}",
+      "{'a': [{1.5: 'x'}]}",
+      '{True: 1}',
+      "{'a': 1, None: 2}",
+      "{'a': datetime.date(2026, 12, 28)}",
+      '2026-12-28',
+      "{'a': b'x'}",
+    ])
+      expect(re.test(python), python).toBe(true);
+    for (const python of ["{'443': 'https'}", "['a', 1, 17.0, True]", '17.0', '-5', 'True'])
+      expect(re.test(python), python).toBe(false);
+  });
+
   it('a flow that passes no values between steps carries none', () => {
     const plain = optionA.generate(load(SEG), { source: 'approval-segments.flow.yaml' });
     expect(plain.files.map((f) => f.text).join('\n')).not.toContain('afd_carried');
+  });
+});
+
+// A host that waits at an approval on one branch of a parallel is on the other branch too. The
+// steps where the branches meet ran before the decision, twice, or (behind an "all" join) never.
+describe('an approval beside another branch', () => {
+  const id = (key: string) =>
+    `01JCRBQ${key
+      .toUpperCase()
+      .replace(/[ILOU]/g, 'X')
+      .padStart(19, '0')}`;
+  const node = (key: string, type = 'task', more: object = {}) =>
+    ({ id: id(key), key, type, title: key, ...more }) as FlowNode;
+  const flow = (nodes: FlowNode[], wires: string[]): FlowDocument =>
+    ({
+      schema_version: 1,
+      flow: {
+        id: id('f'),
+        key: 'beside',
+        name: 'Beside',
+        version: 1,
+        inputs: { devices: { type: 'host_list', required: true, targets: true } },
+      },
+      nodes: [
+        node('start', 'start'),
+        ...nodes,
+        node('done', 'end', { outcome: 'success' }),
+        node('failed', 'end', { outcome: 'failed' }),
+      ],
+      edges: wires.map((w, i) => {
+        const [from, port, to] = w.split(' ') as [string, string, string];
+        return {
+          id: id(`w${i}`),
+          from: { node: id(from), port },
+          to: { node: id(to), port: 'in' },
+        };
+      }),
+    }) as unknown as FlowDocument;
+  it('says of a step that works once that it does so on both sides (AFD-560)', () => {
+    const sides = (ticket: object, wires: string[] = []) => {
+      const doc = flow(
+        [
+          node('split', 'decision', { condition: 'big' }),
+          node('approve', 'approval'),
+          node('ticket', 'task', ticket),
+        ],
+        [
+          'start ok_hosts split',
+          'split true approve',
+          ...(wires.length ? wires : ['split false ticket']),
+          'approve approved ticket',
+          'approve rejected failed',
+          'ticket ok_hosts done',
+          'ticket failed_hosts failed',
+        ],
+      );
+      return validateFlow(doc).findings.filter((f) => f.code === 'once-per-part');
+    };
+    const impl = { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } };
+    const [said] = sides({ impl, settings: { inventory_target: 'desk' } });
+    expect(said).toMatchObject({ severity: 'warning', node: id('ticket') });
+    expect(said?.message).toContain('inventory_target');
+    expect(sides({ impl: { ...impl, keywords: { run_once: true } } })).toHaveLength(1);
+    // Work per host is done once per host; and all through the approval is one part.
+    expect(sides({ impl })).toEqual([]);
+    const all = sides({ impl, settings: { inventory_target: 'desk' } }, ['split false approve']);
+    expect(all).toEqual([]);
+  });
+
+  const joined = (mode: string, upgrade: FlowNode = node('upgrade')) =>
+    flow(
+      [
+        node('par', 'parallel', { branches: 2 }),
+        node('approve', 'approval'),
+        node('drain'),
+        node('both', 'join', { join_mode: mode }),
+        upgrade,
+      ],
+      [
+        'start ok_hosts par',
+        'par branch_1 approve',
+        'par branch_2 drain',
+        'approve approved both',
+        'approve rejected failed',
+        'drain ok_hosts both',
+        'drain failed_hosts failed',
+        'both ok_hosts upgrade',
+        'upgrade ok_hosts done',
+        'upgrade failed_hosts failed',
+      ],
+    );
+  const built = (doc: FlowDocument) => {
+    const out = optionA.generate(doc, { source: 'beside.flow.yaml' });
+    expect(out.ok).toBe(true);
+    const plays = (name: string) =>
+      parse(out.files.find((f) => f.name === `beside.${name}yml`)?.text ?? '') as Play[];
+    return { out, plays: (seg: string) => plays(`seg_${seg}.`), level: plays };
+  };
+  const hosts = (plays: Play[], key: string) =>
+    plays.find((p) => p.name?.startsWith(`[${key}]`))?.hosts;
+
+  it('holds the join and what follows it until the decision, whichever it is', () => {
+    for (const mode of ['all', 'any']) {
+      const { out, plays } = built(joined(mode));
+      expect(new Set(out.segments?.[0]?.held)).toEqual(
+        new Set(['both', 'upgrade', 'done', 'failed'].map(id)),
+      );
+      const start = plays('start');
+      // The other branch first: a host it loses is not asked for.
+      expect(start.map((p) => p.name)).toEqual([
+        '[par] par',
+        '[drain] drain',
+        '[approve] approve',
+        '[both] both',
+        '[upgrade] upgrade',
+        '[beside] Segment start: carry host sets',
+      ]);
+      expect(hosts(start, 'drain')).toBe('flow_par_branch_2');
+      expect(hosts(start, 'both')).toEqual([
+        'flow_approve_approved:flow_drain_ok_hosts',
+        '!flow_approve_held',
+      ]);
+      expect(hosts(start, 'upgrade')).toEqual(['flow_both_ok_hosts', '!flow_approve_held']);
+      const carried = start.at(-1)?.tasks?.[0]?.['ansible.builtin.set_stats'] as {
+        data: { afd_hostsets: Record<string, string> };
+      };
+      expect(carried.data.afd_hostsets.flow_drain_ok_hosts).toBe(
+        "{{ groups['flow_drain_ok_hosts'] | default([]) | intersect(groups['flow_approve_waiting'] | default([])) }}",
+      );
+      for (const seg of ['approve-approved', 'approve-rejected']) {
+        const next = plays(seg);
+        expect(hosts(next, 'both'), seg).toBe('flow_approve_approved:flow_drain_ok_hosts');
+        expect(hosts(next, 'upgrade'), seg).toBe('flow_both_ok_hosts');
+        // Host sets of a version that did not carry the branch would let the wrong hosts on.
+        expect(next[0]?.tasks?.[0]?.when).toBe(
+          '["flow_drain_ok_hosts"] | difference((afd_hostsets | default({})) | list) | length > 0',
+        );
+      }
+      // The one playbook of a local run has nobody to hold.
+      expect(out.files[0]?.text).not.toContain('_held');
+    }
+  });
+
+  it('holds the steps inside a subflow behind the join: its level file is every segment’s', () => {
+    const stage = node('upgrade', 'subflow', {
+      subflow: {
+        nodes: [node('write')],
+        edges: [],
+        boundary: {
+          in: id('write'),
+          outputs: { ok_hosts: [{ node: id('write'), port: 'ok_hosts' }] },
+        },
+      },
+    });
+    const { level } = built(joined('all', stage));
+    expect(hosts(level('upgrade.'), 'write')).toEqual(['flow_both_ok_hosts', '!flow_approve_held']);
+  });
+
+  it('a flow with no way to be in two places is as it was', () => {
+    const out = optionA.generate(load(SEG), { source: 'approval-segments.flow.yaml' });
+    expect(out.segments?.map((s) => s.held)).toEqual([[], undefined, undefined, undefined]);
+    expect(out.files.map((f) => f.text).join('')).not.toContain('_held');
+  });
+
+  // Without its notifiers' results a handler step is skipped for everybody, and nothing says so.
+  it('carries to a handler step behind the approval that its notifier changed something', () => {
+    const change = node('change', 'task', {
+      notify: ['restart'],
+      impl: { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'true' } },
+    });
+    const doc = flow(
+      [change, node('approve', 'approval'), node('restart', 'task', { notified: {} })],
+      [
+        'start ok_hosts change',
+        'change ok_hosts approve',
+        'approve approved restart',
+        'restart ok_hosts done',
+      ],
+    );
+    const { plays } = built(doc);
+    expect(JSON.stringify(plays('start'))).toContain(
+      "{'change_result': {'changed': true}} if change_result | default({}) is changed else {}",
+    );
+    expect(JSON.stringify(plays('approve-approved'))).toContain('restore change_result');
+  });
+
+  it('the always port of a step is another branch too', () => {
+    const doc = flow(
+      [node('change', 'task', { ports: ['always'] }), node('approve', 'approval'), node('report')],
+      [
+        'start ok_hosts change',
+        'change ok_hosts approve',
+        'change always report',
+        'approve approved report',
+        'report ok_hosts done',
+      ],
+    );
+    const { p } = plan(doc);
+    expect(p?.segments[0]?.held).toEqual(new Set([id('report'), id('done')]));
+    expect(p?.segments.find((s) => s.name === 'approve-rejected')?.nodes).toContain(id('report'));
   });
 });

@@ -69,6 +69,12 @@ export interface SegmentFile {
   gate?: Ulid;
   entry?: { approval: Ulid; outcome: 'approved' | 'rejected' };
   parent?: string;
+  /**
+   * With `gate`: the top-level steps that run after the decision for the hosts that wait, because
+   * another branch brings them there too (a join after a parallel). Always there, also when empty:
+   * code without it comes from a version that ran such steps too early, twice or not at all.
+   */
+  held?: Ulid[];
   /** Runs the outcome only, when no host reached a gate. */
   finish?: boolean;
 }
@@ -136,8 +142,19 @@ export type PlanStep =
       kind: 'task';
       /** The stub's message, `TODO: intent`, recorded on a failed host. */
       todo: string;
-      /** max_fail_percentage: the limit, against the hosts this step fails (AFD-144). */
-      maxFail?: { limit: number };
+      /**
+       * max_fail_percentage: the limit, against the hosts this step fails (AFD-144). `handled`: past
+       * it every host takes the step's failure route; without it the run stops there.
+       */
+      maxFail?: {
+        limit: number;
+        handled?: true;
+        /** The batches of the play; `perBatch`: the limit is a share of each (AFD-562). */
+        serial?: string | number;
+        perBatch?: true;
+      };
+      /** AFD-560: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
+      playbook?: true;
       once?: RunOnce;
     })
   | (StepBase & { kind: 'decision' })
@@ -155,11 +172,43 @@ export type PlanStep =
       needs: { took?: string[]; any: string[] }[];
     })
   | (StepBase & {
+      /** AFD-562: the hosts go on by `ports` when none of the pattern's hosts is in the run. */
+      kind: 'gate';
+      pattern: string;
+      /** The group of the hosts that go in. */
+      inside: string;
+    })
+  | (StepBase & {
+      /** AFD-562: a subflow's own hosts go in; by `empty` the hosts that arrive when it has none. */
+      kind: 'enter';
+      pattern: string;
+      optional: boolean;
+      /** The groups of the hosts that wait, of those that go in, and set when some failed before. */
+      arriving: string;
+      inside: string;
+      short: string;
+      /** The groups of the hosts that failed before. */
+      before: string[];
+      /** The group with all the hosts there are (a job with a limit around it). */
+      within?: string;
+    })
+  | (StepBase & {
+      /** The hosts that waited go on, by what became of those inside (`bad`: the failed ones). */
+      kind: 'leave';
+      mode: 'play' | 'job';
+      arriving: string;
+      inside: string;
+      short: string;
+      bad: string[];
+      failed: string;
+    })
+  | (StepBase & {
       kind: 'target';
       /** The inventory_target pattern the work runs on (AFD-14). */
       pattern: string;
       todo: string;
       maxFail?: number;
+      playbook?: true;
       once?: RunOnce;
     });
 

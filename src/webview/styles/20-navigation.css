@@ -15,7 +15,7 @@
 .afd-find-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
   padding: 4px 4px 4px 8px;
 }
 
@@ -72,6 +72,10 @@
   border: 1px solid var(--afd-border);
   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.2));
   text-align: center;
+  /* A canvas narrower than the card: a narrower card, still centred under the steps (440px is
+     EMPTY_CARD's width). */
+  max-width: calc(100cqw - 48px);
+  margin-left: max(0px, calc((440px - 100cqw + 48px) / 2));
 }
 
 .afd-empty-level h2 {
@@ -82,7 +86,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }
 
 /* The palette folded to its icons. */
@@ -99,7 +103,7 @@
 
 .afd-left.collapsed .afd-palette-head {
   justify-content: center;
-  margin-bottom: 6px;
+  margin-bottom: var(--afd-space-3);
 }
 
 .afd-left.collapsed .afd-palette button {
@@ -175,7 +179,10 @@
   border: 1px solid var(--afd-border);
   border-radius: 4px;
   padding: var(--afd-space-3);
-  max-width: 280px;
+  /* On a narrow canvas: clear of the zoom buttons, and never over more than half of the flow. */
+  max-width: min(280px, calc(100cqw - 88px));
+  max-height: 45vh;
+  overflow: auto;
   font-size: var(--afd-fs-12);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
 }
@@ -244,5 +251,5 @@
 .afd-arrange {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--afd-space-3);
 }

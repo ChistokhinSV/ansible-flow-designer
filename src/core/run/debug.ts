@@ -153,6 +153,10 @@ export function retryWarning(pause: StepPause, title: string): string {
   return `Retry runs ${title} again on ${hosts.length ? list(hosts) : 'the failed hosts'}. Changes on hosts are not undone.`;
 }
 
+/** AFD-559: what Retry runs when the flow was corrected meanwhile. Said beside `retryWarning` by the hosts. */
+export const RETRY_AS_STARTED =
+  'It runs the step as it was when the run started: for a corrected flow, stop and start a new run.';
+
 /** Each failed host in a line: "edge-02: Push config: interface rejected the change". */
 export function failedLines(pause: StepPause): string[] {
   return (pause.failed ?? []).map(
@@ -296,7 +300,9 @@ export function entryText(
   if (e.type === 'masked') return maskedText(e.masked);
   if (e.type === 'dict') return keysText(e.count ?? 0);
   if (e.type === 'list') return itemsText(e.count ?? 0);
-  const text = valueText(e.value);
+  // A number JavaScript would change comes as its text (17.0).
+  const number = e.type === 'int' || e.type === 'float';
+  const text = number ? String(e.value) : valueText(e.value);
   // The note goes first: VS Code shortens a long value's line, which hid a note at its end.
   return e.cut ? `(cut at 64 KB: ${e.cut} characters in all) ${text} …` : text;
 }

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { awxEventsToLines, playNodes } from '../../../src/core/awx/events';
 import type { AwxJobEvent } from '../../../src/core/awx/types';
 import { optionA } from '../../../src/core/engine/optionA';
+import type { FlowDocument } from '../../../src/core/flow/types';
 import { hostEffects } from '../../../src/core/run/effect';
 import { type RunSummary, summarizeRun } from '../../../src/core/run/events';
 import { hostOutcomes, outcomeText } from '../../../src/core/run/outcome';
@@ -206,6 +207,141 @@ describe('what a run proves of each host', () => {
     // A run kept before its hosts' work was recorded claims no more than it did.
     const { work: _w, ...old } = cut;
     expect(said(old)).toEqual(cut.hosts.map(() => `stopped before ${more.title}`));
+  });
+
+  describe('a run stopped in a step with a limit, after its recovery was checked (AFD-559)', () => {
+    const ids = ['start', 'change', 'restore', 'back', 'reflash', 'tell', 'done'];
+    const id = (key: string) => `01JW00000000000000000000${10 + ids.indexOf(key)}`;
+    const shell = (cmd: string) => ({
+      kind: 'module',
+      ref: 'ansible.builtin.shell',
+      params: { cmd },
+    });
+    const task = (key: string, over: object) => ({
+      id: id(key),
+      key,
+      title: key,
+      type: 'task',
+      ...over,
+    });
+    const flowOf = (reflash: object) =>
+      ({
+        schema_version: 2,
+        flow: {
+          key: 'limited',
+          name: 'Limited',
+          version: 1,
+          inputs: { targets: { type: 'host_list' } },
+        },
+        nodes: [
+          { id: id('start'), key: 'start', type: 'start', title: 'start' },
+          task('change', { impl: shell('install') }),
+          task('restore', { impl: shell('restore'), purpose: 'rollback' }),
+          task('back', { impl: shell('check'), verifies_recovery: true }),
+          task('reflash', { impl: shell('reflash'), purpose: 'rollback', ...reflash }),
+          task('tell', { impl: shell('tell') }),
+          { id: id('done'), key: 'done', type: 'end', title: 'Done', outcome: 'failed' },
+        ],
+        edges: [
+          ['start', 'ok_hosts', 'change'],
+          ['change', 'failed_hosts', 'restore'],
+          ['restore', 'ok_hosts', 'back'],
+          ['back', 'ok_hosts', 'reflash'],
+          ['reflash', 'failed_hosts', 'tell'],
+          ['reflash', 'ok_hosts', 'done'],
+          ['change', 'ok_hosts', 'done'],
+        ].map(([node, port, to], i) => ({
+          id: `01JW00000000000000000001${10 + i}`,
+          from: { node: id(node as string), port },
+          to: { node: id(to as string), port: 'in' },
+        })),
+      }) as unknown as FlowDocument;
+    const hosts = ['fw-01', 'fw-02', 'fw-03'];
+    const group = 'ansible.builtin.group_by';
+    const result = (node: string, host: string, over: object) => ({
+      event: 'result',
+      status: 'ok',
+      node: id(node),
+      host,
+      action: 'ansible.builtin.shell',
+      ...over,
+    });
+    const begins = (node: string, on: string[]) => [
+      { event: 'play', node: id(node), name: `[${node}] ${node}` },
+      ...on.map((host) => ({ event: 'host', host, node: id(node) })),
+    ];
+    const step = (node: string, status: string, changed: boolean) => [
+      ...begins(node, hosts),
+      ...hosts.map((h) =>
+        result(node, h, { task: `[${node}] ${node}`, status, changed, changed_when: !changed }),
+      ),
+      ...hosts.map((h) =>
+        result(node, h, {
+          task: `[${node}] route`,
+          action: group,
+          group: `flow_${node}_${status === 'ok' ? 'ok' : 'failed'}_hosts`,
+        }),
+      ),
+    ];
+    const cut = (reflash: object, starts: object[]) => {
+      const doc = flowOf(reflash);
+      const events = [
+        { event: 'start', record_inputs: true, tells: 2 },
+        ...step('change', 'failed', true),
+        ...step('restore', 'ok', true),
+        ...step('back', 'ok', false),
+        ...begins('reflash', ['fw-01']),
+        ...starts.map((s) => result('reflash', 'fw-01', s)),
+        result('reflash', 'fw-01', { task: '[reflash] reflash', changed: true }),
+        ...begins('reflash', ['fw-02']),
+        ...starts.map((s) => result('reflash', 'fw-02', s)),
+      ];
+      const { routes } = optionA.generate(doc, { source: 'limited.flow.yaml' });
+      return { doc, s: summarizeRun(events.map((e) => JSON.stringify(e)).join('\n'), routes) };
+    };
+    const said = ({ doc, s }: { doc: FlowDocument; s: RunSummary }) =>
+      hostOutcomes(doc, s, { stopped: true, stoppedAt: id('reflash') }).map((o) => [
+        outcomeText(o),
+        o.recovery,
+        hostEffects(doc, s, 'real')(o),
+      ]);
+    const words = [
+      ['stopped in reflash', 'not verified', 'unknown'],
+      ['stopped in reflash', 'not verified', 'unknown'],
+      ['stopped before reflash', 'verified', 'verified'],
+    ];
+    const limit = { settings: { serial: 1, max_fail_percentage: 0 } };
+    const held = {
+      task: '[reflash] keep this batch from the work after too many failures',
+      action: group,
+      status: 'skipped',
+    };
+    const counted = {
+      task: '[reflash] count the hosts it starts on',
+      action: group,
+      group: 'flow_reflash_started',
+    };
+
+    it.each([
+      ['held back or not', [held]],
+      ['counted at the start', [counted]],
+      ['both', [counted, held]],
+    ])('%s: a group before the work is not its end', (_, starts) => {
+      expect(said(cut(limit, starts))).toEqual(words);
+    });
+
+    it('a run recorded before this claims no recovery either', () => {
+      const run = cut(limit, [held]);
+      const { ends: _e, ...work } = run.s.work ?? { steps: {} };
+      // As the summary was kept: through the step by the skipped task at its start.
+      const steps = Object.fromEntries(
+        Object.entries(work.steps).map(([id, groups]) => [
+          id,
+          groups.map(({ cut: _c, ...g }) => ({ ...g, done: true as const })),
+        ]),
+      );
+      expect(said({ doc: run.doc, s: { ...run.s, work: { ...work, steps } } })).toEqual(words);
+    });
   });
 
   it('a retried check counts by its last attempt', () => {

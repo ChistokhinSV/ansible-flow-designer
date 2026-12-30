@@ -2,6 +2,8 @@
 // a folder, a role or an AWX export as compact text. Each task carries the exact binding an import
 // would write (`impl:`), so an intent-based flow keeps the playbook's modules, parameters and
 // keywords. Secrets show by name only. Long outlines come in pages.
+
+import { partWords } from '../awx/part';
 import {
   exportTemplates,
   jobTemplateFromExport,
@@ -204,6 +206,7 @@ function itemLines(items: Item[], ctx: Ctx, indent: string): void {
           ),
           item.tags.length ? `tags ${item.tags.join(',')}` : '',
           item.become ? 'become' : '',
+          item.dropped.length ? `no flow form: ${item.dropped.join(', ')}` : '',
         ].filter(Boolean);
         ctx.lines.push(`${indent}${parts.join(' · ')}`);
         ctx.lines.push(`${indent}   impl: ${compact(roleBinding(item), n, ctx.full)}`);
@@ -232,6 +235,7 @@ function playLines(p: PlayForm, ctx: Ctx, indent: string): void {
     `gather_facts ${p.gatherFacts}`,
     p.become ? 'become' : '',
     p.serial !== undefined ? `serial ${p.serial}` : '',
+    p.batches ? `serial ${p.batches} (a batch goes through all tasks before the next)` : '',
     p.anyErrorsFatal ? 'any_errors_fatal' : '',
     p.maxFailPercentage !== undefined ? `max_fail_percentage ${p.maxFailPercentage}` : '',
     p.collections.length ? `collections ${p.collections.join(',')}` : '',
@@ -468,7 +472,20 @@ function nodeLine(n: WorkflowNodeSource, present: Set<string>): string {
     `${n.identifier}: ${what}`,
     n.converge ? 'converge all' : '',
     n.limit ? `limit ${n.limit}` : '',
+    n.job?.asks
+      ? `asks at launch for ${
+          Object.entries(n.job.asks)
+            .filter(([, v]) => v)
+            .map(([k]) => k)
+            .join(', ') || 'nothing'
+        }`
+      : '',
     n.extraData ? `extra_data ${Object.keys(n.extraData).join(', ')}` : '',
+    n.job?.extraVars ? `template variables ${Object.keys(n.job.extraVars).join(', ')}` : '',
+    n.job?.survey?.length
+      ? `template survey ${n.job.survey.map((q) => q.variable).join(', ')}`
+      : '',
+    ...partWords({ ...n.job?.part, ...n.part }).map((w) => `AWX runs it ${w}`),
     ...edges,
   ]
     .filter(Boolean)
@@ -490,7 +507,9 @@ async function awxOutline(io: SourceIO, req: OutlineRequest): Promise<string> {
     for (const ref of playbooksOf(src))
       if (await exists(io, ref.replace(/^\.?\//, ''))) present.add(ref);
     lines.push(`${indent}${kind} "${src.name}"${src.description ? `: ${src.description}` : ''}`);
-    if (src.limit) lines.push(`${indent}  limit ${src.limit}`);
+    if (src.limit) lines.push(`${indent}  limit ${src.limit} (for its jobs that ask for one)`);
+    for (const w of partWords(src.part ?? {}))
+      lines.push(`${indent}  AWX runs its jobs that ask for that ${w}`);
     if (src.survey?.length)
       lines.push(
         `${indent}  survey: ${src.survey.map((q) => `${q.variable} (${q.type}${q.type === 'password' ? ', secret' : ''})`).join(', ')}`,

@@ -60,7 +60,8 @@ steps, mapped as [an import](import.md#how-playbooks-map) maps them:
 The selection does not have to be tidy: extra indentation, a missing first `-` or a first line cut
 in the middle is fine. Text that starts below the first line of a task is refused.
 
-A message says what needs a look:
+A message says what needs a look; with more than a few words, **Show notes** lists it in the
+_Ansible Flow_ output:
 
 - **Relative paths** (`src`, `include_tasks`, `vars_files`, `playbook_dir`) stay as written: the
   copied text does not say which folder they start from. Write them from the repository root, for
@@ -69,7 +70,8 @@ A message says what needs a look:
   others are listed.
 - **Vaulted values** are never copied. Each becomes a flow input to give when the flow runs.
 - **Passwords in plain text** are copied, and named so that you can take them out before you save.
-- **Handlers** that were not copied: the `notify` is left out.
+- **Handlers** that were not copied: the `notify` is left out. One notified by a templated name
+  (`restart {{ svc }}`) does not run in the flow; the message names the handler it may mean.
 - **Roles** are found by name in the repository; a role that is not there is named: add it to `roles/`,
   or bind the step to another.
 

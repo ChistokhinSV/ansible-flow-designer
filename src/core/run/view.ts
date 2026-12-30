@@ -7,6 +7,9 @@ import { nodeDesigns } from '../flow/semantic';
 import type { Edge, FlowDocument, Ulid } from '../flow/types';
 import type { RunView } from '../protocol';
 import type { RecordedInput, RunProblem, RunSummary } from './events';
+import { lostOnly } from './words';
+
+export { runVerdict } from './words';
 
 /**
  * ok: every host left through a normal port; warn: some took a fail port; failed: a failure was
@@ -169,16 +172,6 @@ export function stepTime(r: Pick<NodeRun, 'seconds' | 'waited'>): string {
   return `ran ${formatSeconds(r.seconds)}, waited ${formatSeconds(r.waited)}`;
 }
 
-/**
- * A finished run at a glance, one verdict for the top bar and the run panel (AFD-30): ok when it
- * exited 0, did not stop early and failed no host (a failure routed to a handler still counts).
- */
-export function runVerdict(run: RunView): { ok: boolean; failed: number } {
-  const s = run.summary;
-  const failed = s ? Object.keys(s.outcome).length + s.failures.length : 0;
-  return { ok: run.rc === 0 && failed === 0 && !s?.stoppedEarly, failed };
-}
-
 /** The run passed: real (not check mode), exit 0, every host routed and no failed outcome. */
 export function runPassed(run: RunView | null): boolean {
   const s = run?.summary;
@@ -190,8 +183,23 @@ export function runPassed(run: RunView | null): boolean {
     run.rc === 0 &&
     !s.stoppedEarly &&
     s.failures.length === 0 &&
+    lostOnly(s).length === 0 &&
+    !run.skippedTargets?.length &&
+    !s.dropped?.length &&
     Object.keys(s.outcome).length === 0
   );
+}
+
+/** Whether a host ran the step: a play with none has a time too, and one skipped did not. */
+function wasRun(s: RunSummary, id: Ulid): boolean {
+  const hosts = [
+    ...Object.values(nodePorts(s, id) ?? {}).flat(),
+    ...(s.work?.steps[id] ?? []).flatMap((g) => (g.did ? g.hosts : [])),
+  ];
+  const t = s.timings?.[id];
+  return hosts.length || s.work
+    ? hosts.some((h) => !s.skipped?.[id]?.includes(h))
+    : !!t && t.end > t.start;
 }
 
 /**
@@ -208,7 +216,9 @@ export function testedCandidates(doc: FlowDocument, run: RunView | null): Ulid[]
     .filter(
       (n) =>
         n.status === 'implemented' &&
-        (nodePorts(s, n.id) || s.timings?.[n.id]) &&
+        // Its hosts went by: nothing of it ran.
+        !s.passedOver?.[n.id] &&
+        wasRun(s, n.id) &&
         (!now || run.design?.[n.id] === now[n.id]),
     )
     .map((n) => n.id);

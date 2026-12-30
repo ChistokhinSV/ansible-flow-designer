@@ -6,6 +6,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as vscode from 'vscode';
+import { parse } from 'yaml';
+import type { FlowDocument } from '../../src/core/flow/types';
+import { MERGE_DRIVER } from '../../src/node/flowMerge';
 import { closeAll, openDesigner, testApi } from './helpers';
 
 /** The repository (the bundle runs from out/test/integration). */
@@ -49,7 +52,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
         .replace('  title: Validate\n', '  title: Check it\n')
         .replace('  title: Backup config\n', '  title: Back up the config\n'),
     );
-    run('commit', '-q', '-am', 'mia');
+    run('commit', '-q', '-am', 'mia', '--author', 'Mia Torres <mia@example.net>');
     run('checkout', '-q', 'main');
     writeFileSync(
       file,
@@ -99,9 +102,33 @@ describe('AFD-283: flows merge in git by their steps', () => {
     assert.equal((await api.merge(flow))?.conflicts[0]?.chosen, 'theirs');
     await api.mergeChoose(flow, c?.id as string, 'ours');
     assert.ok(doc.getText().includes('  title: Validate it\n'), 'a choice can be taken back');
-    await api.mergeChoose(flow, c?.id as string, 'theirs');
 
-    assert.equal(await api.mergeFinish(flow), true);
+    // AFD-561: an edit by hand between two choices stays, saved, and is staged.
+    const backup = (parse(doc.getText()) as FlowDocument).nodes.find(
+      (n) => n.title === 'Back up the config',
+    );
+    assert.ok(backup);
+    const renamed = await api.run(flow, {
+      kind: 'updateNode',
+      id: backup.id,
+      patch: { title: 'Back up by hand' },
+    });
+    assert.ok(renamed.ok, renamed.error);
+
+    // AFD-561: Finish right after a choice, as fast as two clicks: it waits for the choice.
+    // The flow is clean before (as opened, or saved): Finish then saw nothing to save.
+    assert.ok(await doc.save());
+    const [, finished] = await Promise.all([
+      api.mergeChoose(flow, c?.id as string, 'theirs'),
+      api.mergeFinish(flow),
+    ]);
+    assert.equal(finished, true);
+    assert.match(
+      git('show', ':flows/edge-baseline.flow.yaml').stdout,
+      / {2}title: Check it\n/,
+      'what is staged is what was chosen',
+    );
+    assert.match(git('show', ':flows/edge-baseline.flow.yaml').stdout, /title: Back up by hand\n/);
     assert.equal(doc.isDirty, false, 'Finish saves');
     assert.ok(readFileSync(flow.fsPath, 'utf8').includes('  title: Check it\n'));
     assert.equal(
@@ -118,6 +145,49 @@ describe('AFD-283: flows merge in git by their steps', () => {
     assert.equal(git('commit', '-q', '--no-edit').status, 0);
   });
 
+  it("AFD-561: in a rebase Mine is one's own commit, and Finish waits for a choice", async () => {
+    const title = (from: string, to: string) => {
+      const text = readFileSync(flow.fsPath, 'utf8');
+      assert.ok(text.includes(`  title: ${from}\n`));
+      writeFileSync(flow.fsPath, text.replace(`  title: ${from}\n`, `  title: ${to}\n`));
+    };
+    git('checkout', '-q', '-b', 'mia2');
+    title('Check it', 'Check by Mia');
+    git('commit', '-q', '-am', 'by Mia', '--author', 'Mia Torres <mia@example.net>');
+    git('checkout', '-q', 'main');
+    title('Check it', 'Check by Dana');
+    git('commit', '-q', '-am', 'by Dana');
+    const rebase = git('rebase', 'mia2');
+    assert.match(rebase.stderr, /1 conflict; open it in the designer/);
+
+    // VS Code's Git does not watch this repository inside the workspace: opened anew.
+    await closeAll();
+    const doc = await openDesigner(flow);
+    const api = await testApi();
+    const until = Date.now() + 20_000;
+    while ((await api.inspect(flow)).merge !== 1) {
+      assert.ok(Date.now() < until, 'the Merge note shows one conflict');
+      await pause(200);
+    }
+    const view = await api.merge(flow);
+    assert.equal(view?.mine, 'theirs');
+    const [c] = view?.conflicts ?? [];
+    assert.equal(c?.theirs, 'Check by Dana');
+    assert.equal(c?.chosen, undefined);
+    assert.equal(await api.mergeFinish(flow), false, 'nothing is chosen yet');
+    assert.notEqual(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');
+
+    await api.mergeChoose(flow, c?.id as string, 'theirs');
+    assert.ok(doc.getText().includes('  title: Check by Dana\n'));
+    assert.equal(await api.mergeFinish(flow), true);
+    assert.equal(git('-c', 'core.editor=true', 'rebase', '--continue').status, 0);
+    assert.match(
+      git('show', 'HEAD:flows/edge-baseline.flow.yaml').stdout,
+      /title: Check by Dana\n/,
+    );
+    assert.equal(git('log', '-1', '--format=%s').stdout.trim(), 'by Dana');
+  });
+
   it('Set Up Flow Merging copies the driver, adds the attributes and sets git', async () => {
     const top = root();
     const attributes = join(top, '.gitattributes');
@@ -130,7 +200,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
         cwd: top,
         encoding: 'utf8',
       }).trim();
-      assert.equal(driver, 'node .afd/afd-merge.js %O %A %B %P');
+      assert.equal(driver, MERGE_DRIVER);
     } finally {
       if (had === undefined) rmSync(attributes, { force: true });
       else writeFileSync(attributes, had);

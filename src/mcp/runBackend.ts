@@ -34,6 +34,7 @@ import type { Execution } from '../node/run/exec';
 import { launchFacts, type RunProbe, repositoryCallbacks } from '../node/run/facts';
 import { runFlow } from '../node/run/runFlow';
 import { keepAgentVerdicts } from '../node/scenario/verdictFile';
+import { copiesOf } from '../node/ssh/copies';
 import { syncWorkspace } from '../node/ssh/remote';
 import type { FsFlowIO } from './fsIO';
 
@@ -50,6 +51,7 @@ const posix = (p: string) => p.replaceAll('\\', '/');
 
 // AFD-416: FsFlowIO.repoFindings loads the repository file checks from this bundle. AFD-418: and
 // its scenario checks in Ansible the scenario runner (with the process start and stop).
+export { sameKeyBeside, sameKeyFindings, sameKeyText } from '../node/flowSiblings';
 export { repoFileFindings } from '../node/repoFiles';
 export { runScenarios } from '../node/scenario/runner';
 
@@ -129,8 +131,12 @@ export class HeadlessRuns implements AgentRunBackend {
       const before =
         env.kind === 'ssh'
           ? async () => {
-              const error = await syncWorkspace(env, paths);
+              let fresh = false;
+              const error = await syncWorkspace(env, paths, [], false, () => {
+                fresh = true;
+              });
               if (error) throw new Error(error);
+              return fresh;
             }
           : undefined;
       client = new ProbeClient(spec, root, inside, this.o.log, before);
@@ -164,7 +170,7 @@ export class HeadlessRuns implements AgentRunBackend {
     const { preflight, doc } = read;
     const settings = await environmentSettings(target.root);
     const { afd, redhat } = settingsFromJson(settings.json);
-    const env = resolveEnvironment(afd, redhat, process.platform, basename(target.root));
+    const env = resolveEnvironment(afd, redhat, process.platform, basename(target.root), copiesOf);
     const inventory = (await runInventory(target.root)) || undefined;
     preflight.inventory = inventory ?? 'the default of ansible.cfg';
     const context: Context = {

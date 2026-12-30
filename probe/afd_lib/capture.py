@@ -238,6 +238,17 @@ def _where(path: list) -> str:
     return out
 
 
+def learn_all(masker: Masker, all_vars: Mapping, nolog: set[str]) -> None:
+    """A value under a secret-looking name is learned, so its copies are caught. Magic variables
+    are not: they hold host and group names (groups: flow_<step>_ok_hosts, where a step key may
+    look secret), and `vars` holds every variable again. Nor is a no_log register: it is masked
+    whole by its name. Learning them masked a host's name for the rest of the run."""
+    for name, v in all_vars.items():
+        if str(name) in MAGIC or str(name) in nolog:
+            continue
+        masker.learn(v, secret=bool(SECRET_NAME.search(str(name))))
+
+
 class HostView:
     """A host's variables at one pause: masked and made plain once, then listed and paged."""
 
@@ -261,14 +272,7 @@ class HostView:
         self._nolog = nolog or set()
         self._masker = masker
         self._scopes: dict[str, dict[str, object]] = {}
-        # A value under a secret-looking name is learned, so its copies are caught. Magic variables
-        # are not: they hold host and group names (groups: flow_<step>_ok_hosts, where a step key
-        # may look secret), and `vars` holds every variable again. Nor is a no_log register: it is
-        # masked whole by its name. Learning them masked a host's name for the rest of the run.
-        for name, v in all_vars.items():
-            if str(name) in MAGIC or str(name) in self._nolog:
-                continue
-            masker.learn(v, secret=bool(SECRET_NAME.search(str(name))))
+        learn_all(masker, all_vars, self._nolog)
 
     def scope_of(self, name: str) -> str | None:
         if name in MAGIC or name in OWN_PLAY_VARS or name.startswith("ansible_facts"):

@@ -24,6 +24,10 @@ const image: Ssh = {
   container: { engine: 'podman', image: 'reg.example.net/ee:2.19', options: ['--network', 'host'] },
 };
 const paths = { root: 'C:\\repo', probe: 'C:\\ext\\dist\\probe' };
+/** The names of these folders' copies on the host. */
+const copies = remotePaths(host, undefined, paths);
+const REPO = copies.root.split('/').at(-1);
+const PROBE = copies.probe.split('/').at(-1);
 const request = {
   playbook: 'flows/x/generated/x.yml',
   inventory: 'inventory/lab.ini',
@@ -85,17 +89,17 @@ describe('the probe on the host', () => {
   it("ansible on the PATH: the login profile, its Python, the copy's root", () => {
     const s = script(probeProcess(host, paths, 'afd-probe-1'));
     expect(s).toMatch(/^sh -c '/);
-    expect(s).toContain('cd "$HOME"/.afd/netops/repo');
-    expect(s).toContain('PYTHONPATH="$HOME"/.afd/netops/probe');
-    expect(s).toContain('-m afd_probe serve --root "$HOME"/.afd/netops/repo');
-    expect(insidePaths(host, paths).root).toBe('$HOME/.afd/netops/repo');
+    expect(s).toContain(`cd "$HOME"/.afd/netops/${REPO}`);
+    expect(s).toContain(`PYTHONPATH="$HOME"/.afd/netops/${PROBE}`);
+    expect(s).toContain(`-m afd_probe serve --root "$HOME"/.afd/netops/${REPO}`);
+    expect(insidePaths(host, paths).root).toBe(`$HOME/.afd/netops/${REPO}`);
   });
 
   it('in an image: mounts over the copies, removed by name on stop', () => {
     const spec = probeProcess(image, paths, 'afd-probe-2');
     const s = script(spec);
     expect(s).toContain('exec podman run -i --rm --name afd-probe-2');
-    expect(s).toContain('-v "$HOME"/.afd/netops/repo:/work:ro');
+    expect(s).toContain(`-v "$HOME"/.afd/netops/${REPO}:/work:ro`);
     expect(s).toContain('-v "$HOME"/.afd/netops/cache:/afd-cache');
     expect(s).toContain('--network host reg.example.net/ee:2.19 python3 -m afd_probe serve');
     expect(script(spec.stop as never)).toBe(`sh -c 'podman rm -f afd-probe-2'`);
@@ -112,14 +116,14 @@ describe('a run on the host', () => {
     expect(s.indexOf('read -r afd_in')).toBeGreaterThan(0);
     expect(s.indexOf('AFD_VAULT_PASSWORD=$(')).toBeLessThan(s.indexOf('AFD_SECRET_VARS=$('));
     expect(s).toContain('base64 -d');
-    expect(s).toContain('cd "$HOME"/.afd/netops/repo');
+    expect(s).toContain(`cd "$HOME"/.afd/netops/${REPO}`);
     expect(s).toContain('AFD_EVENTS="$HOME"/.afd/netops/runs/20261112T140200Z/events.jsonl');
-    expect(s).toContain('ANSIBLE_CONFIG="$HOME"/.afd/netops/repo/ansible.cfg');
+    expect(s).toContain(`ANSIBLE_CONFIG="$HOME"/.afd/netops/${REPO}/ansible.cfg`);
     expect(s).toContain('ansible-playbook -i inventory/lab.ini');
     expect(s).toContain('--check');
-    // The run's name is the shell's $0: the stop finds it there, in two halves.
+    // The run's name is the shell's $0: the stop finds it there, and never itself.
     expect(s.endsWith(` afd-run-1'`)).toBe(true);
-    expect(script(spec.stop as never)).toContain('afd-stop afd-r un-1');
+    expect(script(spec.stop as never)).toMatch(/afd-stop .*\[a\]fd-run-1/);
   });
 
   it('without secrets nothing is read from the input', () => {
@@ -142,21 +146,15 @@ describe('a run on the host', () => {
 
 describe('files to the host', () => {
   it('the workspace folder is the account’s alone; the copies inside are readable', () => {
-    const s = script(syncCommand(host, { into: 'repo', clean: true, fixModes: true }));
+    const s = script(syncCommand(host, { into: 'repo' }));
     const at = (text: string) => {
       expect(s).toContain(text);
       return s.indexOf(text);
     };
     expect(at('umask 077')).toBeLessThan(at('chmod 700 "$HOME"/.afd/netops'));
     expect(at('chmod 700')).toBeLessThan(at('umask 022'));
-    // The first copy mirrors in place: the folder stays (a container may have it mounted), and
-    // the files the archive did not bring go.
-    expect(s).not.toContain('rm -rf');
-    expect(at('tar -xif -')).toBeLessThan(at('comm -z -23 .afd-have .afd-keep'));
-    expect(at('xargs -0 chmod a-x')).toBeLessThan(at('xargs -0 chmod u+x'));
-    const later = script(syncCommand(host, { into: 'repo', clean: false, fixModes: false }));
-    expect(later).not.toContain('comm -z');
-    expect(later).not.toContain('chmod a-x');
+    // Paths to delete go before the new files come, and never as an option of rm.
+    expect(at('rm -rf --')).toBeLessThan(at('tar -xf -'));
   });
 
   it('a file written there is the account’s alone, unless an image must read it', () => {

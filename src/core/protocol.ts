@@ -74,7 +74,9 @@ export type RunErrorCode =
   | 'runner-token'
   | 'runner-project'
   /** AFD-82: the launch dialog's facts are not the inventory's any more. */
-  | 'changed';
+  | 'changed'
+  /** The run may still go on, unseen: its connection broke, or a stop did not reach it. */
+  | 'lost';
 
 export interface RunView {
   id: string;
@@ -120,6 +122,13 @@ export interface RunView {
    * at, too). The canvas marks that step stopped.
    */
   stoppedAt?: Ulid;
+  /**
+   * Hosts and groups the run was started for that its inventory does not have: nothing ran there,
+   * so the run did not go well whatever Ansible's exit code says.
+   */
+  skippedTargets?: string[];
+  /** An earlier run of the folder that nobody follows any more went on when this began, in words. */
+  beside?: string;
   /**
    * AFD-346 (ADR-0039): a step-by-step run: where it waits now (still `running`), which hosts wait
    * there, the pause points, and where it was stopped.
@@ -203,6 +212,11 @@ export interface RunApproval {
   deciders?: string[];
   /** AFD-329: the hosts waiting at it, while it waits (they have not left it yet). */
   hosts?: string[];
+  /**
+   * The run's hosts that did not get to it, while it waits: what became of each in the host's words
+   * ("unreachable at Precheck"), and why, when the host knows.
+   */
+  notHere?: { name: string; words: string; reason?: string }[];
   /** AFD-329: the step each decision sends the waiting hosts to, by its title. */
   next?: { approved?: string; rejected?: string; timeout?: string };
   /**
@@ -649,7 +663,8 @@ export type WebviewMessage =
    * AFD-346: Step, Continue, Pause or Stop for the step-by-step run going. ADR-0040: Retry at a
    * failure pause of a debug run (the host answers a refusal with its words).
    */
-  | { type: 'stepRun'; command: StepCommand }
+  /** `pause`: the pause on the canvas (`step.paused.id`) that Step, Continue or Retry answers. */
+  | { type: 'stepRun'; command: StepCommand; pause?: string }
   /**
    * AFD-381: the node selected on the canvas (null: none, or not one node), sent where the host has
    * its own toolbar (config.hostToolbar).
@@ -770,6 +785,13 @@ export type WebviewMessage =
    */
   | {
       type: 'approve';
+      /**
+       * Answered by an `ack` (`ok: false` with `error` when the decision was not taken), so the
+       * card asks again. A host that does not answer in 2 minutes counts as not having taken it.
+       */
+      reqId?: number;
+      /** The run the card showed (`RunView.id`): refuse when another one is shown by now. */
+      run?: string;
       node: Ulid;
       decision: 'approved' | 'rejected';
       comment?: string;
@@ -853,11 +875,20 @@ export interface DomSummary {
   };
 }
 
-/** AFD-283: a merge git left to the designer: its conflicts with what is chosen for each. */
+/**
+ * AFD-283: a merge git left to the designer: its conflicts with what is chosen for each (nothing
+ * yet: AFD-561).
+ */
 export interface MergeView {
   /** The file's path in the repository. */
   file: string;
-  conflicts: (MergeConflict & { chosen: MergeSide })[];
+  /** The side this person wrote; absent where git cannot tell. */
+  mine?: MergeSide;
+  /** Where each side comes from: a short name (a commit, a stash entry), its author and subject. */
+  names?: Record<MergeSide, { id: string; says: string }>;
+  conflicts: (MergeConflict & { chosen?: MergeSide })[];
   /** Rules the merged flow breaks that neither side broke. */
   broken: string[];
+  /** Why Finish did not finish it just now. */
+  unfinished?: string;
 }

@@ -52,13 +52,16 @@ type Msg = Record<string, unknown> & { body: Record<string, unknown> };
 
 class FakeDriver implements StepDriver {
   sent: StepCommand[] = [];
+  /** The pause each command named. */
+  named: (string | undefined)[] = [];
   points: PointSpec[][] = [];
   failures: FailureFilters[] = [];
   asked: { op: InspectOp; args: InspectArgs }[] = [];
   pause?: StepPause;
   answers: (op: InspectOp, args: InspectArgs) => InspectAnswer = () => ({});
-  async send(command: StepCommand) {
+  async send(command: StepCommand, pause?: string) {
     this.sent.push(command);
+    this.named.push(pause);
     if (command === 'retry' && this.pause?.retryRefused) return this.pause.retryRefused;
     return undefined;
   }
@@ -394,10 +397,15 @@ describe('AFD-369: the debug adapter', () => {
     expect(info.body.description).toBe(
       'Paused after Check marker: 1 of 3 hosts failed (attempt 1)',
     );
-    expect(JSON.stringify(info.body.details)).toMatch(/Changes on hosts are not undone/);
+    expect(JSON.stringify(info.body.details)).toMatch(
+      /Changes on hosts are not undone\. It runs the step as it was when the run started/,
+    );
     // Retry (a custom request: DAP has none), then the run goes on: continued.
     expect((await t.req('retry')).success).toBe(true);
     expect(t.driver.sent).toEqual(['retry']);
+    // AFD-559: the pause VS Code was told of.
+    expect(t.driver.named).toEqual([t.driver.pause?.id]);
+    expect(t.driver.named[0]).toBeTruthy();
     t.driver.pause = undefined;
     t.hooks().report(view());
     expect(t.events('continued')).toHaveLength(1);
@@ -582,6 +590,42 @@ describe('AFD-369: the debug adapter', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(t.events('exited')[0]?.body).toEqual({ exitCode: 0 });
     expect(t.events('terminated')).toHaveLength(1);
+  });
+
+  it('AFD-564: Stop while the run is prepared holds: it does not start after it', async () => {
+    const t = setup();
+    // As VS Code's host: it prepares the run (the inventory, a copy to a host), then starts it.
+    let ready: () => void = () => undefined;
+    const prepared = new Promise<void>((r) => {
+      ready = r;
+    });
+    let started = false;
+    t.host.start = async (_args, hooks) => {
+      await prepared;
+      if (hooks.stopSignal?.aborted)
+        return { ...view(), state: 'error', error: 'Cancelled', errorCode: 'cancelled' };
+      started = true;
+      hooks.started(t.driver);
+      return view();
+    };
+    t.host.stop = async () => undefined;
+    await t.req('launch', { flow: FLOW });
+    await t.req('configurationDone');
+    const ending = t.req('disconnect');
+    ready();
+    await ending;
+    expect(started).toBe(false);
+    expect(t.events('terminated')).toHaveLength(1);
+    // A run that goes and is paused is stopped at its step, not cut off.
+    const u = setup();
+    await u.req('launch', { flow: FLOW });
+    await u.req('configurationDone');
+    u.driver.pause = { id: 'p1' } as StepPause;
+    const stopping = u.req('disconnect');
+    u.finish({ ...view(), state: 'error', error: 'Stopped' });
+    await stopping;
+    expect(u.driver.sent).toEqual(['stop']);
+    expect(u.hooks().stopSignal?.aborted).toBe(false);
   });
 
   it('disconnect while paused stops the run at its step; while going, stops it', async () => {

@@ -9,9 +9,12 @@
 //   (its other parent cannot have run) is left out, so the flow never runs a step AWX would not;
 // - a failure no edge handles stays open: AWX fails the workflow there too.
 // Values that are encrypted or look secret are imported by name only.
+import { patternWords } from '../engine/targets';
 import { duration } from '../engine/util';
 import { importedFlow, LevelBuilder } from '../flow/builder';
 import { type IdFactory, slugify } from '../flow/ids';
+import { deadPlaybookPorts } from '../flow/joins';
+import { buildModel } from '../flow/model';
 import type {
   BoundaryExit,
   Contract,
@@ -26,8 +29,16 @@ import { flatPlays, importPlaybook } from '../import/playbook';
 import type { ImportResult } from '../import/result';
 import { cleanVars, isSecret } from '../import/secrets';
 import type { PlaybookForm } from '../import/source';
+import { patternTerms } from '../scenario/hostPattern';
 import { edgeKey, idleEdges, type Result, runsMore } from './convergence';
-import type { SurveyQuestion, WorkflowNodeSource, WorkflowSource } from './workflow';
+import { partWords } from './part';
+import type {
+  Asks,
+  LaunchFields,
+  SurveyQuestion,
+  WorkflowNodeSource,
+  WorkflowSource,
+} from './workflow';
 
 export interface ImportOptions {
   key: string;
@@ -85,6 +96,25 @@ const SURVEY_TYPE: Record<string, ContractType> = {
   float: 'any',
 };
 
+/** What the workflow a node is in gives it: that workflow's own, or what it took (AFD-562). */
+interface Above extends Omit<LaunchFields, 'limit'> {
+  /** Names the flow's inputs hold: the outer workflow's variables win over those of its jobs. */
+  inputs: string[];
+  /** Variables of nested workflows, which win over those of the jobs in them. */
+  vars: Record<string, unknown>;
+  /** Its limit; several when the source does not say which of them holds. */
+  limits: string[];
+}
+
+const SIMPLE = /^[\w.-]+$/;
+
+/**
+ * What a template runs with: what it is given, in place of its own, when it asks for it. When the
+ * source does not say whether it does, `sure` tells which of the two to take it for.
+ */
+const taken = <T>(own: T, given: T | undefined, ask: boolean | undefined, sure = false): T =>
+  (ask ?? !sure) ? (given ?? own) : own;
+
 const uniq = (xs: string[]) => [...new Set(xs)];
 
 class Importer {
@@ -94,11 +124,29 @@ class Importer {
   private steps = 0;
   private implemented = 0;
   private drafts = 0;
+  /** The limit the flow's hosts come from, and the steps it holds for. */
+  private top: string[] = [];
+  private readonly limited: FlowNode[] = [];
+  private inventory: string | undefined;
+  /** Steps of which one thing is to be said, by what that is. */
+  private readonly said = new Map<string, string[]>();
 
   constructor(private readonly opts: ImportOptions) {}
 
   run(src: WorkflowSource): ImportResult {
-    const { level } = this.level(src, true);
+    // Without one of its own, the first a job has is the one the flow is most likely run on.
+    this.inventory = src.inventory ?? src.nodes.find((n) => n.job?.inventory)?.job?.inventory;
+    this.top = src.limit ? [src.limit] : [];
+    const { level } = this.level(src, true, {
+      inputs: [...Object.keys(src.extraVars ?? {}), ...(src.survey ?? []).map((q) => q.variable)],
+      vars: {},
+      limits: this.top,
+      inventory: src.inventory,
+      branch: src.branch,
+      part: src.part,
+    });
+    if (src.limit) this.limitPlays(this.limited, src.limit);
+    for (const [what, steps] of this.said) this.notes.push(what.replace('%', steps.join(', ')));
     const inputs = this.inputs(src);
     // Variables of expanded playbooks join the flow inputs; AWX extra vars and surveys win.
     for (const [k, f] of Object.entries(this.playbookInputs)) if (!(k in inputs)) inputs[k] = f;
@@ -120,6 +168,12 @@ class Importer {
       },
       level,
     );
+    // AFD-560: AWX runs these after a failed job; Ansible takes the failed hosts out of the run.
+    for (const { node, port, behind } of deadPlaybookPorts(buildModel(doc)))
+      if (behind)
+        this.notes.push(
+          `"${node.key}" · ${port} leads to "${behind.key}", which AWX runs after a failure. Here the step runs a whole playbook, and a host that fails inside it stops there, so "${behind.key}" never runs for it (Problems warns about it). With the playbook in this repository, import again to get its steps, whose failures can be routed; or take the wire off and run it apart.`,
+        );
     if (this.hidden.size)
       this.notes.push(
         `Imported by name only (encrypted or secret-looking): ${[...this.hidden].sort().join(', ')}.`,
@@ -129,6 +183,40 @@ class Importer {
       notes: this.notes,
       counts: { steps: this.steps, implemented: this.implemented, drafts: this.drafts },
     };
+  }
+
+  private say(what: string, step: string): void {
+    this.said.set(what, [...(this.said.get(what) ?? []), step]);
+  }
+
+  /** AFD-562: a template's limit holds for every play, also for those on hosts of their own. */
+  private limitPlays(nodes: FlowNode[], limit: string): void {
+    const job = this.opts.kind === 'awx_job_template';
+    const own: FlowNode[] = [];
+    // Inside a job with a target, only hosts of that target run.
+    const find = (list: FlowNode[]) => {
+      for (const n of list)
+        if (n.settings?.inventory_target) own.push(n);
+        else find(n.subflow?.nodes ?? []);
+    };
+    find(nodes);
+    if (!own.length) return;
+    const of = job ? 'template' : 'workflow';
+    const names = own.map((n) => `${n.title} (${n.settings?.inventory_target})`).join(', ');
+    if (!SIMPLE.test(limit)) {
+      this.notes.push(
+        `The limit of the ${of} (${limit}) picks the hosts the flow starts on, and is not on the plays on hosts of their own: ${names}. AWX limits those too: narrow their Inventory target, or give the run the limit.`,
+      );
+      return;
+    }
+    for (const { settings } of own) {
+      const hosts = settings?.inventory_target ?? '';
+      if (settings && hosts !== limit)
+        settings.inventory_target = `${hosts}${hosts.includes(',') ? ',' : ':'}&${limit}`;
+    }
+    this.notes.push(
+      `The limit of the ${of} (${limit}) also holds for the plays on hosts of their own, as in AWX: ${names}. Another choice of hosts for the run does not change that: change their Inventory target.`,
+    );
   }
 
   /** Copy without encrypted or secret-looking entries (their names go to the notes). */
@@ -151,8 +239,11 @@ class Importer {
         ...(src.limit
           ? {
               default: /^[\w.-]+([,:][\w.-]+)*$/.test(src.limit)
-                ? src.limit.split(/[,:]/)
-                : [src.limit],
+                ? patternTerms(src.limit)
+                : // "web db" is two names to AWX; kept as one item it would be one device.
+                  !src.limit.includes(',') && /\s/.test(src.limit)
+                  ? patternWords(src.limit)
+                  : [src.limit],
             }
           : {}),
       },
@@ -181,6 +272,7 @@ class Importer {
   private level(
     src: WorkflowSource,
     top: boolean,
+    above: Above,
   ): {
     level: LevelBuilder;
     entry?: Ulid;
@@ -195,7 +287,7 @@ class Importer {
 
     const mapped = new Map<string, FlowNode>();
     for (const n of src.nodes) {
-      const f = this.node(n, level);
+      const f = this.node(n, level, above);
       mapped.set(n.identifier, f);
       nodes.push(f);
     }
@@ -330,7 +422,163 @@ class Importer {
     return { level, entry, outputs };
   }
 
-  private node(n: WorkflowNodeSource, level: LevelBuilder): FlowNode {
+  /** The limits a template runs with: `own`, or the ones it is given. */
+  private limits(
+    own: string | undefined,
+    n: WorkflowNodeSource,
+    above: Above,
+    ask: boolean | undefined,
+    label: string,
+  ): string[] {
+    const mine = own ? [own] : [];
+    const given = above.limits.length ? above.limits : n.limit ? [n.limit] : mine;
+    if (given.join() === own) return mine;
+    if (ask === false) {
+      if (given.length)
+        this.say(
+          'AWX gives a limit only to a template that asks for one at launch, and these do not: %. Where no limit is named, AWX runs on the whole inventory, and here the step runs on the hosts of the flow.',
+          `${label} (${own ?? 'no limit'}, not ${given.join(', ')})`,
+        );
+      return mine;
+    }
+    // Which of the two holds is not known: only the hosts in both.
+    if (ask === undefined && own) {
+      this.say(
+        'The source does not say whether these templates ask for a limit at launch (ask_limit_on_launch), so whether AWX gives them that of the workflow or node. They run only on hosts in all the limits: %.',
+        label,
+      );
+      return uniq([own, ...given]);
+    }
+    return given;
+  }
+
+  /** The variables a template takes of those its node and its workflow give it. */
+  private takes(
+    t: { asks?: Asks; survey?: SurveyQuestion[] },
+    names: string[],
+    label: string,
+    inputs: string[] = [],
+  ): (name: string) => boolean {
+    const asked = new Set((t.survey ?? []).map((q) => q?.variable));
+    const ok = (name: string) => t.asks?.variables !== false || asked.has(name);
+    const not = names.filter((name) => !ok(name));
+    if (not.length)
+      this.notes.push(
+        `${label} does not take ${not.join(', ')} in AWX: its template does not ask for variables at launch.${not.some((name) => inputs.includes(name)) ? ' Here the inputs of the flow reach its steps all the same.' : ''}`,
+      );
+    return ok;
+  }
+
+  /** What the jobs of a nested workflow get from it, and from the node that runs it. */
+  private within(n: WorkflowNodeSource, w: WorkflowSource, above: Above, label: string): Above {
+    const asks = w.asks ?? {};
+    const given = { ...n.extraData, ...above.vars };
+    const ok = this.takes(w, uniq([...Object.keys(given), ...above.inputs]), label, above.inputs);
+    return {
+      inputs: above.inputs.filter(ok),
+      vars: {
+        ...w.extraVars,
+        ...this.answers(w.survey),
+        ...Object.fromEntries(Object.entries(given).filter(([name]) => ok(name))),
+      },
+      limits: this.limits(w.limit, n, above, asks.limit, label),
+      inventory: taken(w.inventory, above.inventory ?? n.inventory, asks.inventory),
+      branch: taken(w.branch, above.branch ?? n.branch, asks.scm_branch),
+      // A workflow has no job type to give, nor a task to start at.
+      part: {
+        tags: taken(w.part?.tags, above.part?.tags ?? n.part?.tags, asks.tags),
+        skipTags: taken(w.part?.skipTags, above.part?.skipTags ?? n.part?.skipTags, asks.skip_tags),
+      },
+    };
+  }
+
+  /** The survey's own answers: what a job gets for a question nobody answers. */
+  private answers(survey: SurveyQuestion[] | undefined): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const q of survey ?? []) {
+      if (!q?.variable) continue;
+      const { default: value } = this.question(q);
+      if (value !== undefined) out[q.variable] = value;
+    }
+    return out;
+  }
+
+  /**
+   * A job as AWX runs it: with what its template takes of its node and of the workflows it is in;
+   * and, as `off`, what a step here cannot do.
+   */
+  private asRun(
+    n: WorkflowNodeSource,
+    above: Above,
+    label: string,
+  ): { node: WorkflowNodeSource; off: string[]; limited: boolean } {
+    const jt = n.job;
+    // A template that is a flow of its own: its limit is the flow's.
+    const asks: Asks =
+      this.opts.kind === 'awx_job_template' ? { ...jt?.asks, limit: true } : (jt?.asks ?? {});
+    const ok = this.takes({ ...jt, asks }, Object.keys(n.extraData ?? {}), label);
+    const vars: Record<string, unknown> = {
+      ...jt?.extraVars,
+      ...this.answers(jt?.survey),
+      ...Object.fromEntries(Object.entries(n.extraData ?? {}).filter(([name]) => ok(name))),
+      // These it gets in any case.
+      ...above.vars,
+    };
+    for (const name of above.inputs) delete vars[name];
+
+    const own = jt?.part;
+    const words = (sure: boolean) =>
+      partWords({
+        check: taken(own?.check, n.part?.check, asks.job_type, sure),
+        tags: taken(own?.tags, above.part?.tags ?? n.part?.tags, asks.tags, sure),
+        skipTags: taken(
+          own?.skipTags,
+          above.part?.skipTags ?? n.part?.skipTags,
+          asks.skip_tags,
+          sure,
+        ),
+        startAt: own?.startAt,
+      });
+    const [known, maybe] = [words(true), words(false)];
+    const off = uniq([...known, ...maybe]).map((w) =>
+      known.includes(w) && maybe.includes(w)
+        ? w
+        : `${w} (or not: the source does not say what its template asks for at launch)`,
+    );
+
+    const limits = this.limits(jt?.limit, n, above, asks.limit, label);
+    const limited = limits === this.top;
+    if (limits.length > 1 && !limits.every((l) => SIMPLE.test(l)))
+      off.push(`on the hosts of one of several limits (${limits.join('; ')})`);
+    const limit = limited || !limits.length ? undefined : limits.join(':&');
+    if (limits === above.limits && limits.length && (!limited || jt?.limit))
+      this.notes.push(`${label} runs on ${limits.join(':&')}: the limit of the workflow it is in.`);
+
+    const inventory = taken(jt?.inventory, above.inventory ?? n.inventory, asks.inventory);
+    if (inventory && this.inventory && inventory !== this.inventory)
+      this.say(
+        'AWX runs these on another inventory than the flow: %. Here they run on the one of the flow, where the same names may be other devices: check their hosts.',
+        `${label} (${inventory})`,
+      );
+    const branch = taken(jt?.branch, above.branch ?? n.branch, asks.scm_branch);
+    if (branch)
+      this.say(
+        'AWX runs these from a branch of their own: %. Here they run what is in this repository.',
+        `${label} (${branch})`,
+      );
+    return {
+      node: {
+        ...n,
+        extraData: Object.keys(vars).length ? vars : undefined,
+        limit,
+        credentials: asks.credential === false ? undefined : n.credentials,
+      },
+      off,
+      limited,
+    };
+  }
+
+  private node(n: WorkflowNodeSource, level: LevelBuilder, above: Above): FlowNode {
     const title = n.name || 'Missing template';
     const key = level.key(
       slugify(n.identifier && !UUID.test(n.identifier) ? n.identifier : title, 'step'),
@@ -360,7 +608,7 @@ class Importer {
         ...(n.description ? { intent: n.description } : {}),
       };
       if (n.workflow?.nodes.length) {
-        const inner = this.level(n.workflow, false);
+        const inner = this.level(n.workflow, false, this.within(n, n.workflow, above, label));
         node.subflow = {
           nodes: inner.level.nodes,
           edges: inner.level.edges,
@@ -380,10 +628,12 @@ class Importer {
       }
       return node;
     }
-    const book =
-      n.kind === 'job' && n.job?.playbook ? this.opts.playbooks?.get(n.job.playbook) : undefined;
-    if (book && n.job?.playbook && expandable(n.job.playbook, book))
-      return this.expand(n, book, { id, key, title, label });
+    if (n.kind === 'job' && n.job) {
+      const { node: job, off, limited } = this.asRun(n, above, label);
+      const made = this.switchedOff(() => this.job(job, { id, key, title, label }), off, label);
+      if (limited) this.limited.push(made);
+      return made;
+    }
     this.steps++;
     if (n.kind !== 'job') {
       this.drafts++;
@@ -394,8 +644,46 @@ class Importer {
       if (n.kind === 'missing') this.notes.push(`${label} has no template in AWX: a draft task.`);
       return { id, key, type: 'task', title, intent, status: 'draft' };
     }
+    this.notes.push(`${label}: the job template "${title}" is not in the source, so no binding.`);
+    this.drafts++;
+    return {
+      id,
+      key,
+      type: 'task',
+      title,
+      ...(n.description ? { intent: n.description } : {}),
+      status: 'draft',
+    };
+  }
 
+  /**
+   * AFD-562: a job AWX runs as a check, or in part, is switched off here: a step runs the whole
+   * playbook for real. Its content stays, for the person who decides what becomes of it.
+   */
+  private switchedOff(make: () => FlowNode, off: string[], label: string): FlowNode {
+    const ready = this.implemented;
+    const node = make();
+    if (!off.length) return node;
+    this.drafts += this.implemented - ready;
+    this.implemented = ready;
+    const how = off.join(', ');
+    this.notes.push(
+      `${label} is switched off: AWX runs it ${how}, and here it would run all of its playbook for real. Take out what must not run, then switch it on.`,
+    );
+    node.disabled = true;
+    node.intent = `Switched off by the import: AWX runs it ${how}; here it would run all of it for real.${node.intent ? ` ${node.intent}` : ''}`;
+    return node;
+  }
+
+  private job(
+    n: WorkflowNodeSource,
+    at: { id: Ulid; key: string; title: string; label: string },
+  ): FlowNode {
+    const { id, key, title, label } = at;
     const jt = n.job;
+    const book = jt?.playbook ? this.opts.playbooks?.get(jt.playbook) : undefined;
+    if (book && jt?.playbook && expandable(jt.playbook, book)) return this.expand(n, book, at);
+    this.steps++;
     const node: FlowNode = {
       id,
       key,
@@ -404,12 +692,7 @@ class Importer {
       ...(n.description || jt?.description ? { intent: n.description ?? jt?.description } : {}),
       status: 'draft',
     };
-    if (!jt) {
-      this.notes.push(`${label}: the job template "${title}" is not in the source, so no binding.`);
-      this.drafts++;
-      return node;
-    }
-    if (jt.playbook) {
+    if (jt?.playbook) {
       const params = this.clean(n.extraData);
       node.impl = { kind: 'playbook', ref: jt.playbook, ...(params ? { params } : {}) };
       if (this.opts.hasPlaybook(jt.playbook)) node.status = 'implemented';
@@ -428,7 +711,7 @@ class Importer {
   /**
    * A job template node as a subflow of its playbook's steps (AFD-26): the playbook imported as is,
    * its start and ends replaced by the subflow's entry and exits. The node's credential, EE, limit
-   * and tags stay on the subflow; become, timeout and the node's extra vars reach every step.
+   * stay on the subflow; become, timeout and the node's extra vars reach every step.
    */
   private expand(
     n: WorkflowNodeSource,
@@ -486,6 +769,8 @@ class Importer {
     this.implemented += sub.counts.implemented;
     this.drafts += sub.counts.drafts;
     const { timeout: _t, become: _b, ...settings } = this.settings(n) ?? {};
+    // AFD-562: the hosts of a limit go through its steps each their own way, as in the job.
+    if (settings.inventory_target) settings.target_mode = 'job';
     return {
       id: at.id,
       key: at.key,
@@ -517,13 +802,7 @@ class Importer {
       jt?.credentials.find((c) => c.kind !== 'vault' && !c.kind?.startsWith('cloud'))?.name;
     if (credential) s.credential = credential;
     if (jt?.executionEnvironment) s.execution_environment = jt.executionEnvironment;
-    const target = n.limit ?? jt?.limit;
-    if (target) s.inventory_target = target;
-    const tags = n.jobTags
-      ?.split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    if (tags?.length) s.tags = tags;
+    if (n.limit) s.inventory_target = n.limit;
     return Object.keys(s).length ? s : undefined;
   }
 }

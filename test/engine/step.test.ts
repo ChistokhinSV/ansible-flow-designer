@@ -245,7 +245,8 @@ async function drive(sdir: string, s: Scenario): Promise<Outcome> {
 /** What every host did, as a list: the run's results without the step events. */
 const results = (o: Outcome) =>
   o.events
-    .filter((e) => e.event === 'result')
+    // A meta task that is skipped is so for the play; the host Ansible names is any one of them.
+    .filter((e) => e.event === 'result' && e.action !== 'ansible.builtin.meta')
     .map((e) => `${e.host} ${e.status} ${e.task}`)
     .sort();
 

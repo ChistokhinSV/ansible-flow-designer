@@ -3,12 +3,14 @@
 // inventory (`InventoryFs`), so the VS Code extension, the MCP tools and later the server build the
 // same index. The index is plain JSON: the host builds it and sends it to the designer. Pure apart
 // from that interface; no Jinja is rendered and nothing secret is kept, not even in part.
+import { mapStrings, tags } from '../flow/jinja';
 import type { FlowNode } from '../flow/types';
 import { holdsSecret, SECRET } from '../import/secrets';
 import { parseAnsibleValue } from '../yaml/ansible';
 import { fileVars, groupTree, inlineVars, type VarEntry } from './edit';
+import { buildFileReads, type FileReads, stepTemplates } from './fileReads';
 import { type InventoryFs, readInventory } from './files';
-import { isStatic } from './origins';
+import { cfgValue, isStatic } from './origins';
 
 /** Where a definition is, by the part of Ansible's precedence it takes. */
 export type VarScope =
@@ -34,6 +36,8 @@ export interface VarDef {
   value?: string;
   /** A templated value, raw (never rendered). Never set on a secret. */
   template?: string;
+  /** The expressions of a value that `template` does not show whole. Never set on a secret. */
+  jinja?: string;
   /** Vaulted, or a secret-looking name or value: no value at all. */
   secret?: true;
   /** An argument_specs description. */
@@ -47,6 +51,8 @@ export interface VarIndex {
   groups: Record<string, { parents: string[]; hosts: string[]; priority?: number }>;
   /** Every host the static files name, sorted. */
   hosts: string[];
+  /** AFD-560: what the files the flow's steps run read by name, by role name or file. */
+  reads?: Record<string, FileReads>;
   /** Some source is dynamic (a plugin or a script): its hosts and variables are known at run time. */
   dynamic?: true;
   /** The build stopped at a limit: some files were not read. */
@@ -119,6 +125,15 @@ function defOf(e: VarEntry, scope: VarScope, rank: number): VarDef {
   else if (typeof e.value === 'string' && (e.value.includes('{{') || e.value.includes('{%')))
     def.template = oneLine(e.value);
   else def.value = oneLine(e.value);
+  if (!def.secret && def.template !== e.value) {
+    const found: string[] = [];
+    mapStrings(e.value, (s) => {
+      for (const t of tags(s))
+        found.push(`{${t.statement ? '%' : '{'}${t.body}${t.statement ? '%' : '}'}}`);
+      return s;
+    });
+    if (found.length) def.jinja = found.join(' ');
+  }
   return def;
 }
 
@@ -128,7 +143,7 @@ export interface VarIndexRequest {
   inventory: string;
   /** Roles the flow's steps run (as bound: `name` or `ns.coll.role`). */
   roles?: readonly string[];
-  /** Playbooks and task files the flow's steps run, from the repository root. */
+  /** Playbooks and task files the flow's steps run and templates they read, from the root. */
   files?: readonly string[];
   /** Files read at most (default 400) and milliseconds spent at most (default 2000). */
   maxFiles?: number;
@@ -163,23 +178,6 @@ function inside(path: string): string | undefined {
 const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 
-/** A key of ansible.cfg's `[defaults]`. */
-function cfgValue(cfg: string, key: string): string | undefined {
-  let on = false;
-  for (const raw of cfg.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    const header = /^\[(.+)\]$/.exec(line);
-    if (header) {
-      on = header[1] === 'defaults';
-      continue;
-    }
-    const m = on ? /^([\w]+)\s*[=:]\s*(.*)$/.exec(line) : null;
-    if (m && m[1] === key) return (m[2] as string).trim();
-  }
-  return undefined;
-}
-
 const INCLUDE_VARS = /^(ansible\.(builtin|legacy)\.)?include_vars$/;
 const isMap = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -198,10 +196,15 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     else if (now() - start > budget) cut = 'time';
     return !!cut;
   };
+  const texts = new Map<string, Promise<string | undefined>>();
   const read = async (path: string) => {
+    const had = texts.get(path);
+    if (had) return had;
     if (over()) return undefined;
     reads++;
-    return fs.read(path);
+    const text = fs.read(path);
+    texts.set(path, text);
+    return text;
   };
   const defs: Record<string, VarDef[]> = Object.create(null);
   const add = (d: VarDef) => {
@@ -213,7 +216,8 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
   // The inventory: its own files' variables, then host_vars/ and group_vars/ beside it and at the
   // root (AFD-291: runs load the root's as a playbook's).
   const inv = await readInventory(fs, req.inventory);
-  reads += inv.texts.length + inv.varFiles.length;
+  // Of the variables files, 200 at most count: one for each host leaves reads for roles too.
+  reads += inv.texts.length + Math.min(inv.varFiles.length, 200);
   const tree = groupTree(inv.texts);
   const groups: VarIndex['groups'] = {};
   const hosts = new Set<string>();
@@ -245,7 +249,7 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
   const base = inv.varDirs.base;
   for (const f of inv.varFiles) {
     // Beside the inventory unless the inventory is at the root: then they are the same files.
-    const root = base !== '' && !f.path.startsWith(`${base}/`);
+    const root = base !== '' && f.path.startsWith(`${f.of}_vars/`);
     for (const v of fileVars(f.path, f.text)) {
       const rank =
         f.of === 'host'
@@ -266,18 +270,19 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
       add(defOf(v, scope, rank));
     }
   }
-  // ansible_group_priority, when a group writes it as a number.
+  // ansible_group_priority, when a group writes it as a number: in the inventory file, as Ansible
+  // does not look for it in group_vars/.
   for (const d of Object.hasOwn(defs, 'ansible_group_priority')
     ? (defs.ansible_group_priority as VarDef[])
     : [])
-    if (d.scope.kind === 'group' && d.value && /^\d+$/.test(d.value)) {
+    if (d.scope.kind === 'group' && d.scope.inline && d.value && /^\d+$/.test(d.value)) {
       const g = groups[d.scope.group];
       if (g) g.priority = Number(d.value);
     }
 
   // Roles the flow runs: defaults, vars and argument_specs.
   const cfg = (await read('ansible.cfg')) ?? '';
-  const rolesPath = (cfgValue(cfg, 'roles_path') ?? '')
+  const rolesPath = (cfgValue(cfg, 'defaults', 'roles_path') ?? '')
     .split(':')
     .map((p) => inside(p.trim()))
     .filter((p): p is string => !!p);
@@ -313,7 +318,7 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     if (text === undefined) continue;
     let data: unknown;
     try {
-      data = parseAnsibleValue(text);
+      data = parseAnsibleValue(text, true);
     } catch {
       continue;
     }
@@ -368,7 +373,32 @@ export async function buildVarIndex(fs: InventoryFs, req: VarIndexRequest): Prom
     else await tasks(data, false);
   }
 
+  // Last, so that it takes nothing of the limits from the values above.
+  const yamlIn = async (dir: string, depth = 0): Promise<string[]> => {
+    const found: string[] = [];
+    for (const e of (await fs.list(dir)) ?? []) {
+      if (e.dir && depth < 4) found.push(...(await yamlIn(join(dir, e.name), depth + 1)));
+      else if (!e.dir && /\.ya?ml$/i.test(e.name)) found.push(join(dir, e.name));
+    }
+    return found;
+  };
+  const before = cut;
+  const fileReads = await buildFileReads(
+    {
+      read: async (path) => ((await fs.kind(path)) === 'file' ? read(path) : undefined),
+      over,
+      inside: (path) => inside(path.replace(/^\/+/, '')),
+      roleDir: (name) => roleDir(fs, name, rolesPath),
+      yamlIn,
+    },
+    [...new Set(req.roles ?? [])],
+    [...new Set(req.files ?? [])],
+  );
+  // The definitions are whole when only this ran into a limit.
+  cut = before;
+
   const out: VarIndex = { defs, groups, hosts: [...hosts].sort() };
+  if (Object.keys(fileReads).length) out.reads = fileReads;
   if (inv.sources.some((s) => s.kind !== 'missing' && s.kind !== 'outside' && !isStatic(s.kind)))
     out.dynamic = true;
   if (cut) out.cut = cut;
@@ -407,7 +437,7 @@ async function mainFiles(fs: InventoryFs, dir: string): Promise<string[]> {
 function specDefs(file: string, text: string, role: string): VarDef[] {
   let data: unknown;
   try {
-    data = parseAnsibleValue(text);
+    data = parseAnsibleValue(text, true);
   } catch {
     return [];
   }
@@ -567,11 +597,14 @@ export function repoAnswer(
           d.scope.group,
         ]
       : [d.rank, 0, 0, ''];
-  // Highest first: Ansible sorts groups by depth, priority and name, and the later one wins.
+  // Highest first: Ansible sorts groups by depth, priority and name, and the later one wins. So does
+  // the later of two files of one group or host.
+  const order = new Map(all.map((d, i) => [d, i]));
   const defs = [...all].sort((a, b) => {
     const [ka, kb] = [key(a), key(b)];
     for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return (kb[i] as number) - (ka[i] as number);
-    return ka[3] < kb[3] ? 1 : ka[3] > kb[3] ? -1 : 0;
+    if (ka[3] !== kb[3]) return ka[3] < kb[3] ? 1 : -1;
+    return a.rank > 0 ? (order.get(b) as number) - (order.get(a) as number) : 0;
   });
   const values = defs.filter((d) => d.rank > 0);
   const unsure = index.dynamic
@@ -633,7 +666,8 @@ export function repoAnswer(
   };
 }
 
-/** The roles, playbooks and task files a flow's steps run: what its index needs to read. */
+/** The roles, playbooks and task files a flow's steps run, and the templates they read: what its
+ * index needs to read. */
 export function indexInputs(nodes: readonly FlowNode[] | undefined): {
   roles: string[];
   files: string[];
@@ -646,6 +680,10 @@ export function indexInputs(nodes: readonly FlowNode[] | undefined): {
       const own = stepFile(n);
       if (n.impl?.kind === 'role' && n.impl.ref) roles.add(n.impl.ref);
       if (own) files.add(own);
+      for (const t of stepTemplates(n)) {
+        const path = inside(t);
+        if (path) files.add(path);
+      }
       walk(n.subflow?.nodes, depth + 1);
     }
   };

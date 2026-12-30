@@ -5,15 +5,19 @@
 // wherever the two readings differ (render.ts, engine/yamlWriter.ts), so it reads the same in both.
 import {
   type Document,
+  type DocumentOptions,
   isAlias,
   isMap,
+  isPair,
   isScalar,
   isSeq,
   type Node,
   type Pair,
+  type ParseOptions,
   parseDocument,
   type Scalar,
   type ScalarTag,
+  type SchemaOptions,
   stringify,
   visit,
   type YAMLMap,
@@ -208,12 +212,52 @@ export function readMergeKeys(doc: Document, text: string): void {
   });
 }
 
-/** Gives every unquoted value under `node` the value Ansible reads. Keys stay as they are. */
+/** The values of a flow file that Ansible reads as 17.0 and JavaScript as 17 (AFD-560). */
+const changed = new WeakMap<Document, Set<unknown>>();
+
+/**
+ * Where those stand in the file, and how they are written there. `key`: a key that Ansible reads as
+ * no text (`443:`, `yes:`) and that is one here (AFD-560).
+ */
+export function changedNumbers(
+  doc: Document,
+  text: string,
+): { path: (string | number)[]; written: string; key?: true }[] {
+  const nodes = changed.get(doc);
+  const out: ReturnType<typeof changedNumbers> = [];
+  if (!nodes && !/[\s{,](?:[-+.]?\d[\w.:+-]*|yes|no|on|off|true|false|null|~)\s*:/i.test(text))
+    return out;
+  visit(doc, {
+    Scalar: (at, node, up) => {
+      const key = at === 'key';
+      if (
+        key
+          ? !isPlainScalar(node) || typeof ansibleScalar(node.source) === 'string'
+          : !nodes?.has(node)
+      )
+        return;
+      const path = up.flatMap((n, i): (string | number)[] =>
+        isPair(n)
+          ? [keyText(n.key)]
+          : isSeq(n)
+            ? [(n.items as unknown[]).indexOf(up[i + 1] ?? node)]
+            : [],
+      );
+      out.push({ path, written: (node as { source: string }).source, ...(key ? { key } : {}) });
+    },
+  });
+  return out;
+}
+
+/** Gives every unquoted value under `node` the value Ansible reads. Keys stay as they are: text. */
 export function readAsAnsible(node: unknown, doc: Document, seen = new Set<unknown>()): void {
   if (!node || seen.has(node)) return;
   seen.add(node);
-  if (isPlainScalar(node)) node.value = ansibleScalar(node.source);
-  else if (isMap(node)) for (const p of node.items) readAsAnsible(p.value, doc, seen);
+  if (isPlainScalar(node)) {
+    node.value = ansibleScalar(node.source);
+    if (Number.isInteger(node.value) && FLOAT.test(node.source))
+      changed.set(doc, (changed.get(doc) ?? new Set()).add(node));
+  } else if (isMap(node)) for (const p of node.items) readAsAnsible(p.value, doc, seen);
   else if (isSeq(node)) for (const item of node.items) readAsAnsible(item, doc, seen);
   else if (isAlias(node)) readAsAnsible(targetOf(node, doc), doc, seen);
 }
@@ -246,6 +290,15 @@ export function readFlowValues(doc: Document, text: string): void {
       const contract = key === 'default' && (upper === 'inputs' || upper === 'outputs');
       if (binding || (contract && !TEXT_TYPES.has(String(node.get('type')))))
         readAsAnsible(p.value, doc, seen);
+      // A text input's 17.0, 1.10 or 007 is that text, not the number YAML makes of it.
+      else if (
+        contract &&
+        node.get('type') === 'string' &&
+        isPlainScalar(p.value) &&
+        typeof p.value.value === 'number' &&
+        String(p.value.value) !== p.value.source
+      )
+        p.value.value = p.value.source;
       else walk(p.value as Node | null, key, up);
     }
   };
@@ -260,16 +313,108 @@ export function readFile(doc: Document, text: string): void {
 }
 
 /** The library's rule for keys written twice, but `<<` may stand twice, as in Ansible. */
-export const uniqueKeys = (a: unknown, b: unknown): boolean =>
+const uniqueKeys = (a: unknown, b: unknown): boolean =>
   a === b ||
   (isScalar(a) && isScalar(b) && a.value === b.value && !isMergeKey(a) && !isMergeKey(b));
 
-/** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
-export const parseAnsibleValue = (text: string): unknown => parseAnsible(text).toJS();
+/**
+ * `parseDocument` that refuses a key written twice, unless `repeated` keys are let in. AFS-569: the
+ * library compares each key with every other (12 million times for 5,000 hosts), so one pass looks
+ * for such a key, and only when there is one the library is asked for its words.
+ */
+export function parseUnique<
+  O extends Omit<ParseOptions & DocumentOptions & SchemaOptions, 'uniqueKeys'>,
+>(text: string, options: O, repeated = false) {
+  let doc = parseDocument(text, { ...options, uniqueKeys: false });
+  if (!repeated)
+    visit(doc, {
+      Map: (_, map) => {
+        const seen = new Set<unknown>();
+        for (const { key } of map.items) {
+          // `.nan` is no key's equal, not even its own.
+          if (!isScalar(key) || isMergeKey(key) || Number.isNaN(key.value)) continue;
+          if (seen.has(key.value)) {
+            doc = parseDocument(text, { ...options, uniqueKeys });
+            return visit.BREAK;
+          }
+          seen.add(key.value);
+        }
+      },
+    });
+  return doc;
+}
 
-/** The same as a document, for readers that also need the places in the text. */
-export function parseAnsible(text: string): Document {
-  const doc = parseDocument(afterMark(text), { logLevel: 'error', uniqueKeys });
+/** A key written more than once in one mapping: Ansible warns, and takes the last. */
+export interface RepeatedKey {
+  name: string;
+  /** The last of them, which counts, and those before it. */
+  last: Node;
+  before: Node[];
+}
+
+/**
+ * AFS-569: reads a mapping that writes a key twice as Ansible does: the last value counts, at the
+ * place of the first. For a document parsed without `uniqueKeys`; called before the merge keys.
+ */
+export function readRepeatedKeys(doc: Document): RepeatedKey[] {
+  const out: RepeatedKey[] = [];
+  visit(doc, {
+    Map: (_, map) => {
+      const pairs = new Map<string, Pair>();
+      const keys = new Map<string, Node[]>();
+      for (const pair of map.items) {
+        if (!isScalar(pair.key)) return;
+        if (isMergeKey(pair.key)) continue;
+        const id = `${typeof pair.key.value}:${pair.key.value}`;
+        pairs.set(id, pair);
+        const had = keys.get(id);
+        if (had) had.push(pair.key);
+        else keys.set(id, [pair.key]);
+      }
+      if (pairs.size === map.items.length) return;
+      for (const [, nodes] of keys)
+        if (nodes.length > 1)
+          out.push({
+            name: keyText(nodes[0]),
+            last: nodes.at(-1) as Node,
+            before: nodes.slice(0, -1),
+          });
+      // With merge keys, `readMerges` lays the pairs over each other in the same way.
+      if (!map.items.some((p) => isMergeKey(p.key))) merged.set(map, [...pairs.values()]);
+    },
+  });
+  return out;
+}
+
+/** `parse` of the YAML library with Ansible's reading of values; throws on bad YAML as it does. */
+export const parseAnsibleValue = (text: string, repeated = false): unknown =>
+  parseAnsible(text, repeated).toJS();
+
+/**
+ * The same for a value handed on to Ansible: `exact` gives a number by its text where JavaScript
+ * has no such number (17.0, a whole number of 18 digits).
+ */
+export function parseAnsibleExact(text: string, exact: (text: string) => unknown): unknown {
+  const doc = parseAnsible(text);
+  visit(doc, {
+    Scalar: (place, node) => {
+      if (place === 'key' || !isPlainScalar(node)) return;
+      const { source, value } = node;
+      const whole = Number.isInteger(value);
+      if (whole && !INT.test(source)) node.value = exact(`${BigInt(value as number)}.0`);
+      else if (typeof value === 'string' && INT.test(source)) node.value = exact(value);
+    },
+  });
+  return doc.toJS();
+}
+
+/**
+ * The same as a document, for readers that also need the places in the text. `repeated`: a file
+ * Ansible reads as it stands, where a key may be written twice (`readRepeatedKeys`).
+ */
+export function parseAnsible(text: string, repeated = false): Document {
+  const doc: Document = parseUnique(afterMark(text), { logLevel: 'error' }, repeated);
+  if (repeated && !doc.errors[0]) readRepeatedKeys(doc);
   if (!doc.errors[0]) readFile(doc, text);
   if (doc.errors[0]) throw doc.errors[0];
   return doc;
@@ -306,15 +451,20 @@ const REFUSED: ScalarTag = {
   stringify: ({ value }) => JSON.stringify(value),
 };
 
-/** `stringify` of the YAML library, quoting what Ansible would not read as the same text. */
+/**
+ * `stringify` of the YAML library, quoting what Ansible would not read as the same text.
+ * `aliases: false` writes out what the value holds more than once, where the library would write
+ * an anchor and aliases.
+ */
 export function stringifyAnsible(
   value: unknown,
-  options: { lineWidth?: number; flow?: boolean } = {},
+  options: { lineWidth?: number; flow?: boolean; aliases?: boolean } = {},
 ): string {
   return stringify(value, {
     compat: 'yaml-1.1',
     customTags: (tags) => [EXPONENT, REFUSED, ...tags],
     lineWidth: options.lineWidth ?? 0,
+    aliasDuplicateObjects: options.aliases ?? true,
     ...(options.flow ? { collectionStyle: 'flow', flowCollectionPadding: false } : {}),
   });
 }

@@ -62,7 +62,8 @@ describe('kept runs (AFD-245)', () => {
     const real = pastRunOf(
       run({
         mode: 'real',
-        summary: { hosts: ['sw1'], nodes: {}, outcome: {}, failures: [] } as never,
+        rc: 0,
+        summary: { hosts: ['sw1'], nodes: {}, outcome: {}, failures: [], unreachable: [] } as never,
       }),
     );
     expect(real && pastRunLabel(real, 'en-GB')).toMatch(/· real run · 1 host, all passed$/);
@@ -76,6 +77,22 @@ describe('kept runs (AFD-245)', () => {
     // AFD-418: a run the user stopped says so.
     const byUser = pastRunOf(run({ state: 'error', errorCode: 'cancelled' }));
     expect(byUser && pastRunLabel(byUser, 'en-GB')).toMatch(/· skeleton · 3 hosts, stopped$/);
+  });
+
+  it('says "all passed" only of a run Ansible itself ended well', () => {
+    const clean = { hosts: ['sw1'], nodes: {}, outcome: {}, failures: [], unreachable: [] };
+    const label = (more: Partial<RunView>) => {
+      const past = pastRunOf(run({ mode: 'real', summary: clean as never, ...more }));
+      return past && pastRunLabel(past, 'en-GB').replace(/^.*1 host, /, '');
+    };
+    expect(label({ rc: 0 })).toBe('all passed');
+    for (const rc of [1, 5, 99, 250]) expect(label({ rc })).toBe(`exit ${rc}`);
+    expect(label({ rc: 0, summary: { ...clean, stoppedEarly: true } as never })).toBe(
+      'stopped early',
+    );
+    expect(label({})).not.toBe('all passed');
+    expect(label({ state: 'error', errorCode: 'lost' })).toBe('connection lost, may still go on');
+    expect(label({ rc: 2, awx: { jobId: 7 } as never })).toBe('failed');
   });
 
   it('a debug run is listed as a debug run, not a skeleton (AFD-385)', () => {
@@ -119,6 +136,11 @@ describe('kept runs (AFD-245)', () => {
     expect(
       pastRunLabel({ ...ended, ok: false, hosts: 2, failed: 0, ended: 'stopped' }, 'en-GB'),
     ).toMatch(/· real run · 2 hosts, stopped$/);
+    // AFS-575: and which flow it ran, when the server says it.
+    const place = 'branch lab, commit 999999999999';
+    expect(
+      pastRunLabel({ ...ended, ok: true, hosts: 2, failed: 0, place }, 'en-GB', 'server'),
+    ).toMatch(/· real run · 2 hosts, went well · branch lab, commit 999999999999$/);
   });
 
   it("in a server's words: check, went well, failed, and the time with its zone (AFS-153)", () => {

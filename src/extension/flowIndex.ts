@@ -372,6 +372,22 @@ export class FlowIndex implements vscode.Disposable {
     return sharedIds(flows);
   }
 
+  /** AFD-558: flows of one folder with one key, which write each other's generated files. */
+  clashes(): { uri: vscode.Uri; key: string; others: vscode.Uri[] }[] {
+    const by = new Map<string, { uri: vscode.Uri; key: string }[]>();
+    for (const [at, k] of this.known) {
+      if (!k.facts.key) continue;
+      const uri = vscode.Uri.parse(at);
+      const place = `${vscode.Uri.joinPath(uri, '..').toString()} ${k.facts.key}`;
+      by.set(place, [...(by.get(place) ?? []), { uri, key: k.facts.key }]);
+    }
+    return [...by.values()]
+      .filter((list) => list.length > 1)
+      .flatMap((list) =>
+        list.map((f) => ({ ...f, others: list.filter((o) => o !== f).map((o) => o.uri) })),
+      );
+  }
+
   /** Forget every flow's facts (Flows view Refresh). */
   clear(): void {
     this.known.clear();

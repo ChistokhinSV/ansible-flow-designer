@@ -324,6 +324,8 @@ describe('AFD-398: answers', () => {
     expect(text).toContain('Paused after Probe: 1 of 2 hosts failed (attempt 1) [probe]');
     expect(text).toContain('- sw-edge-01: Ping: timed out');
     expect(text).toContain('Retry: Retry runs Probe again on sw-edge-01.');
+    // AFD-559
+    expect(text).toContain('It runs the step as it was when the run started');
     expect(text).toContain('- probe: ok_hosts 1 (fw-01); failed_hosts 1 (sw-edge-01)');
     expect(text).toMatch(/flow_run_step with retry/);
     expect(text).not.toMatch(ULID);

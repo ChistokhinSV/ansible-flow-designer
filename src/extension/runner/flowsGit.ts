@@ -7,9 +7,11 @@ import { basename, dirname, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { createIdFactory, SLUG } from '../../core/flow/ids';
 import { copiedFlowText } from '../../core/flow/template';
+import { GitNotTrusted } from '../../node/gitTrusted';
 import { repositoryRoot } from '../../node/history/gitLog';
 import { nestedRepos } from '../../node/runner/nestedRepos';
 import { commitAndPush, pullBranch, upstreamOf } from '../../node/runner/projectGit';
+import { needFinished } from '../../node/runner/unfinished';
 import { generatedDir } from '../codegen';
 import { isCancelled } from '../errors';
 import type { Host } from '../host';
@@ -69,6 +71,10 @@ async function repositoryFor(
   const of = (root: string) => ({ root, scope: vscode.Uri.file(root) });
   const start = dir ? dir.fsPath : flow ? dirname(flow.fsPath) : folder?.uri.fsPath;
   if (!start) return undefined;
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showErrorMessage(new GitNotTrusted().message);
+    return undefined;
+  }
   const root = await repositoryRoot(start);
   if (root) return of(root);
   const nested = folder ? nestedRepos(folder.uri.fsPath) : [];
@@ -112,6 +118,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     try {
       // Unsaved flows are part of what is sent.
       await vscode.workspace.saveAll(false);
+      await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       // AFD-326: a folder sends what changed in it; the repository's top sends everything.
       const inside = dir ? relative(repo.root, dir.fsPath).split(sep).join('/') : '';
@@ -162,6 +169,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     if (!repo) return;
     try {
       await vscode.workspace.saveAll(false);
+      await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       const auth = await authFor(repo.scope, up.url, secrets);
       const from = await vscode.window.withProgress(

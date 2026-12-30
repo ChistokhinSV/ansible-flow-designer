@@ -4,11 +4,16 @@
 
 import { outputVar, registerName } from '../flow/dataNames';
 import { resolveFrom } from '../flow/dataRefs';
+import { defaultExpr, jinjaValue } from '../flow/jinjaValue';
 import { ROLE_TASK_KEYWORDS, WITH } from '../flow/keywords';
+import { isIncludeTasks } from '../flow/lastHosts';
 import { rootedParams } from '../flow/localFiles';
 import type { FlowModel } from '../flow/model';
 import { controllerInterpreter, scriptParams, scriptPath, targetInterpreter } from '../flow/script';
 import type { ContractType, FlowNode, ImplBinding } from '../flow/types';
+
+export { defaultExpr, jinjaValue };
+
 import { jinjaLiteral } from './util';
 import { flow, type Out, type OutMap, oneLine, writeBlock } from './yamlWriter';
 
@@ -34,11 +39,6 @@ const INCLUDE_TASK_KEYWORDS: ReadonlySet<string> = new Set([
   'run_once',
   'debugger',
 ]);
-
-/** A binding that runs a task file at run time (its tasks are not known to the flow). */
-export function isIncludeTasks(ref: string | undefined): boolean {
-  return /^(ansible\.(builtin|legacy)\.)?include_tasks$/.test(ref ?? '');
-}
 
 /** Whether a keyword value reads as true; a Jinja template may be, so it counts as true. */
 function keywordOn(value: unknown): boolean {
@@ -215,6 +215,17 @@ const OVER_SSH =
 const HANG_UP =
   'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
 
+/**
+ * AFD-560: a script on the controller gets its inputs from this shell, in `AFD_INPUT` and on standard
+ * input. Ansible writes `stdin:` once the command has started, and fails the task with "Broken pipe"
+ * when that ended without reading it: a script that needs no input did its work and still failed.
+ * The shell reads all of it first; what the script does not read is dropped, and the exit code is
+ * the script's. Not by `environment:`, which Ansible writes into a command line that every user of
+ * the controller can see. The `-` in `${AFD_INPUT-}` keeps Ansible, which puts environment variables
+ * into a command's arguments itself, from doing so here.
+ */
+const FEED = `sh -c 'AFD_INPUT=$(cat); export AFD_INPUT; printf "%s\\n" "\${AFD_INPUT-}" 2>/dev/null | "$@"' sh`;
+
 /** Whether a step on the targets runs its script beside the watcher, where the host allows it. */
 const watched = (node: FlowNode, keywords: OutMap, timeout?: number | string): boolean =>
   (Object.keys(node.outputs ?? {}).length > 0 || !!timeout) &&
@@ -235,18 +246,25 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
   const json = scriptInputJson(node);
   const own = keywords.environment;
   delete keywords.environment;
-  const environment: OutMap = {
-    ...(own && typeof own === 'object' && !Array.isArray(own) ? (own as OutMap) : {}),
-    AFD_INPUT: json,
+  const ours: OutMap = {
+    ...(p.run_on === 'controller' ? {} : { AFD_INPUT: json }),
     AFD_CHECK_MODE: "{{ ansible_check_mode | ternary('true', 'false') }}",
   };
+  // AFD-560: a template or a list of maps too. Ansible merges a list's maps in order, the last wins.
+  const environment = (
+    !own
+      ? ours
+      : typeof own === 'object' && !Array.isArray(own)
+        ? { ...(own as OutMap), ...ours }
+        : [own, ours].flat()
+  ) as Out;
   const line = (head: string) => [head, file, p.args].filter(Boolean).join(' ');
   let action: OutMap;
   if (p.run_on === 'controller') {
     const interpreter = p.interpreter ?? controllerInterpreter(impl.ref);
     action = {
       'ansible.builtin.command': {
-        cmd: interpreter ? line(interpreter) : [file, p.args].filter(Boolean).join(' '),
+        cmd: line(interpreter ? `${FEED} ${interpreter}` : FEED),
         chdir: '{{ afd_repo_root }}',
         stdin: json,
         creates: p.creates,
@@ -369,21 +387,21 @@ export function inputVars(model: FlowModel, level: string, node: FlowNode, via?:
     const from = field?.from?.trim();
     // AFD-187: an input's default is what the step gets when its source left nothing; before, the
     // checker counted it as fed while the code never saw it.
-    const fallback = field?.default;
     if (!from) {
-      if (fallback !== undefined) vars[name] = fallback as Out;
+      if (field?.default !== undefined) vars[name] = field.default as Out;
       continue;
     }
     const src = sourceExpr(model, node, level, from);
+    // The default of the subflow input it reads, also under another name here.
+    const fallback = field?.default ?? src?.fallback;
     const expr = src && (src.host && via ? `${via}.${src.expr}` : src.expr);
     if (!expr) continue;
     if (expr === name) {
       // `x: "{{ x }}"` would recurse; the host's own variables (inventory, facts, extra vars) do
       // not include task vars, so a value set there still wins over the default (AFD-293).
-      const dflt = fallback ?? src.fallback;
-      if (dflt !== undefined)
+      if (fallback !== undefined)
         vars[name] =
-          `{{ hostvars[inventory_hostname][${jinjaValue(name)}] | default(${defaultExpr(dflt)}) }}`;
+          `{{ hostvars[inventory_hostname][${jinjaValue(name)}] | default(${defaultExpr(fallback)}) }}`;
       continue;
     }
     const unset = fallback === undefined ? scriptOutputUnset(model, node, level, from) : undefined;
@@ -428,52 +446,6 @@ export function scriptOutputSource(
   if (src.kind !== 'output' || src.node.impl?.kind !== 'script' || src.node.disabled) return;
   if (src.node.outputs?.[src.name]?.from?.trim().startsWith('impl.')) return;
   return src;
-}
-
-/** A YAML value as a Jinja literal: strings quoted, null as none, lists and dicts element-wise. */
-export function jinjaValue(value: unknown): string {
-  if (value === null || value === undefined) return 'none';
-  if (typeof value === 'string')
-    return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
-  // `.inf` and `.nan`: Jinja has no word for them.
-  if (typeof value === 'number' && !Number.isFinite(value))
-    return `('${String(value).replace('Infinity', 'inf').toLowerCase()}' | float)`;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return `[${value.map(jinjaValue).join(', ')}]`;
-  if (typeof value === 'object')
-    return `{${Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${jinjaValue(k)}: ${jinjaValue(v)}`)
-      .join(', ')}}`;
-  return 'none';
-}
-
-/**
- * AFD-428: a default as the argument of `default(...)`. A default that holds a template (a role's
- * `seed_hosts: "{{ groups['lab'] }}"`, an image name with `{{ version }}` in it) is written as the
- * expression it stands for: as a quoted text it was never rendered, since Ansible does not template
- * the result of an expression again. A whole template keeps its value's type; text around
- * templates is joined. Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
- */
-export function defaultExpr(value: unknown): string {
-  if (typeof value === 'string') {
-    if (!value.includes('{{') || /\{[%#]/.test(value)) return jinjaValue(value);
-    const parts: string[] = [];
-    let at = 0;
-    for (const m of value.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
-      if (m.index > at) parts.push(jinjaValue(value.slice(at, m.index)));
-      parts.push(`(${(m[1] ?? '').trim()})`);
-      at = m.index + m[0].length;
-    }
-    if (!parts.length) return jinjaValue(value);
-    if (at < value.length) parts.push(jinjaValue(value.slice(at)));
-    return parts.length === 1 ? (parts[0] as string) : `(${parts.join(' ~ ')})`;
-  }
-  if (Array.isArray(value)) return `[${value.map(defaultExpr).join(', ')}]`;
-  if (value && typeof value === 'object')
-    return `{${Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${jinjaValue(k)}: ${defaultExpr(v)}`)
-      .join(', ')}}`;
-  return jinjaValue(value);
 }
 
 const PLACEHOLDER: Record<ContractType, Out> = {

@@ -41,12 +41,29 @@ function term(name: string, inv: Inventory): Set<string> | undefined {
   return out;
 }
 
-/** The hosts a pattern selects, in inventory order; undefined when it uses what this cannot read. */
-export function matchHosts(pattern: string, inv: Inventory): string[] | undefined {
-  const parts = pattern
-    .split(/[:,]/)
+/**
+ * A pattern's terms as Ansible splits them (AFD-560): at commas when it has one, and only then at
+ * colons, which an IPv6 address holds itself. `h1,web:db` is `h1` and one term no group is called.
+ */
+export function patternTerms(pattern: string): string[] {
+  const text = pattern.trim();
+  const address = /^[0-9a-f:.]+$/i.test(text) && /::|^([^:]*:){7}[^:]*$/.test(text);
+  return (text.includes(',') ? text.split(',') : address ? [text] : text.split(/:(?![^[]*\])/))
     .map((p) => p.trim())
     .filter(Boolean);
+}
+
+/**
+ * The entries of a host list, each split as Ansible splits an entry of a list: the start pattern
+ * joins them with commas, and behind a comma `web:!h3` would be one name nothing is called.
+ */
+export function listTerms(entries: readonly string[]): string[] {
+  return entries.length > 1 ? entries.flatMap(patternTerms) : [...entries];
+}
+
+/** The hosts a pattern selects, in inventory order; undefined when it uses what this cannot read. */
+export function matchHosts(pattern: string, inv: Inventory): string[] | undefined {
+  const parts = patternTerms(pattern);
   let union = new Set<string>();
   const and: Set<string>[] = [];
   const not: Set<string>[] = [];

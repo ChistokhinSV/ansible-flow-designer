@@ -80,7 +80,14 @@ export const EXECUTION_SETTINGS: readonly SettingField[] = [
     group: 'Targeting',
     label: 'Max fail percentage',
     kind: 'int',
-    help: 'Stop the flow when more hosts fail',
+    help: 'When more hosts fail, all of the step take failed_hosts; the run stops where that leads to no step',
+  },
+  {
+    key: 'max_fail_per_batch',
+    group: 'Targeting',
+    label: 'Max fail per batch',
+    kind: 'bool',
+    help: 'With Serial: of each batch, as in a playbook',
   },
   {
     key: 'become',
@@ -118,7 +125,15 @@ export const EXECUTION_SETTINGS: readonly SettingField[] = [
     group: 'Targeting',
     label: 'Inventory target',
     kind: 'text',
-    help: 'Run the work on these hosts (an inventory pattern) instead of the arriving ones; steps inside a subflow inherit it',
+    help: 'Run the work on these hosts (an inventory pattern) instead of the arriving ones; steps inside inherit it',
+  },
+  {
+    key: 'target_optional',
+    group: 'Targeting',
+    label: 'Target may be empty',
+    kind: 'bool',
+    help: 'When none of these hosts is in the run, go on without the work instead of failing',
+    types: ['task', 'subflow'],
   },
 ];
 
@@ -136,6 +151,7 @@ const LEVEL_KEYS: readonly SettingKey[] = [
   'become',
   'become_user',
   'inventory_target',
+  'target_optional',
   'credential',
 ];
 

@@ -73,16 +73,109 @@ const elkApart = {
 /**
  * AFD-398: the run tools' code (registry, words, runner glue) is a bundle of its own, loaded on the
  * first run tool call: VS Code's (dist/chat-runs.js) and the MCP server's (dist/mcp-runs.js, copied
- * beside mcp.js). The dynamic import of the source module becomes a require of that file.
+ * beside mcp.js). So is merging a flow by its steps (dist/flow-merge.js), loaded when an open flow has
+ * a merge waiting, and by Re-import from Source for its comparison, and what copies a folder to an
+ * SSH host (dist/ssh-copy.js), loaded by all of them at the first such copy. The dynamic import of
+ * the source module becomes a require of that file.
  * @type {import('esbuild').Plugin}
  */
 const runsApart = {
   name: 'runs-apart',
   setup(build) {
-    const parts = { './ai/chatRuns': './chat-runs.js', './runBackend': './mcp-runs.js' };
-    build.onResolve({ filter: /^\.\/(ai\/chatRuns|runBackend)$/ }, (args) =>
+    const parts = {
+      './ai/chatRuns': './chat-runs.js',
+      './runBackend': './mcp-runs.js',
+      './mergeParts': './flow-merge.js',
+      '../mergeParts': './flow-merge.js',
+      './hostCopy': './ssh-copy.js',
+      '../ssh/hostCopy': './ssh-copy.js',
+    };
+    const filter =
+      /^(\.\/ai\/chatRuns|\.\/runBackend|\.\.?\/mergeParts|\.\/hostCopy|\.\.\/ssh\/hostCopy)$/;
+    build.onResolve({ filter }, (args) =>
       args.kind === 'dynamic-import' ? { path: parts[args.path], external: true } : undefined,
     );
+  },
+};
+
+/**
+ * ajv (with fast-uri, about 130 KB) checks flows against the schema: extension.js and mcp.js load it
+ * from its own file dist/ajv.js when the first flow is checked. The import becomes a class whose
+ * `new` requires that file, so the callers stay synchronous and the source, which the npm packages
+ * and the tests share, imports ajv as usual. A server copied without the file still starts; a check
+ * then fails by name instead of passing a flow nobody checked.
+ * The CLI files people copy on their own (afd-scenarios, afd-merge) do not use ajv.
+ * @type {import('esbuild').Plugin}
+ */
+const ajvApart = {
+  name: 'ajv-apart',
+  setup(build) {
+    build.onResolve({ filter: /^ajv\/dist\/2020\.js$/ }, (args) =>
+      args.kind === 'import-statement' ? { path: args.path, namespace: 'ajv-apart' } : undefined,
+    );
+    build.onResolve({ filter: /.*/, namespace: 'ajv-apart' }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'ajv-apart' }, () => ({
+      contents: `
+        function load() {
+          try {
+            return require('./ajv.js').default;
+          } catch (e) {
+            if (e.code !== 'MODULE_NOT_FOUND') throw e;
+            throw new Error('Flows cannot be checked: ajv.js is missing in ' + __dirname +
+              '. Install the extension again, or run Set Up AI Assistants again.');
+          }
+        }
+        export default class {
+          constructor(options) {
+            return new (load())(options);
+          }
+        }`,
+      loader: 'js',
+    }));
+  },
+};
+
+/**
+ * The words that explain each problem code (about 31 KB) are read only by an agent's flow_describe
+ * and flow_reference: extension.js and mcp.js load them from dist/finding-codes.js at the first
+ * look. A server copied without the file still works; it then gives the codes without the words.
+ * @type {import('esbuild').Plugin}
+ */
+const codesApart = {
+  name: 'codes-apart',
+  setup(build) {
+    build.onResolve({ filter: /\/findingCodes$/ }, (args) =>
+      args.kind === 'import-statement' ? { path: 'codes', namespace: 'codes-apart' } : undefined,
+    );
+    build.onResolve({ filter: /.*/, namespace: 'codes-apart' }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'codes-apart' }, () => ({
+      contents: `
+        let codes;
+        function load() {
+          if (!codes) {
+            try {
+              codes = require('./finding-codes.js').FINDING_CODES;
+            } catch (e) {
+              if (e.code !== 'MODULE_NOT_FOUND') throw e;
+              codes = {};
+            }
+          }
+          return codes;
+        }
+        export const FINDING_CODES = new Proxy({}, {
+          get: (_, key) => load()[key],
+          has: (_, key) => key in load(),
+          ownKeys: () => Reflect.ownKeys(load()),
+          getOwnPropertyDescriptor: (_, key) => Object.getOwnPropertyDescriptor(load(), key),
+        });`,
+      loader: 'js',
+    }));
   },
 };
 
@@ -126,9 +219,13 @@ const hostOptions = {
     extension: 'src/extension/extension.ts',
     catalogWorker: 'src/node/catalog/catalogWorker.ts',
     elk: 'elkjs/lib/elk.bundled.js',
+    ajv: 'ajv/dist/2020.js',
+    'finding-codes': 'src/core/flow/findingCodes.ts',
     mcp: 'src/mcp/main.ts',
     'chat-runs': 'src/extension/ai/chatRuns.ts',
     'mcp-runs': 'src/mcp/runBackend.ts',
+    'flow-merge': 'src/extension/mergeParts.ts',
+    'ssh-copy': 'src/node/ssh/hostCopy.ts',
     // Scenario tests for CI (AFD-58): one file, the routing callback inside.
     'afd-scenarios': 'src/cli/scenarios.ts',
     // AFD-283: the git merge driver for flow files, copied into a repository.
@@ -137,11 +234,13 @@ const hostOptions = {
     'afd-ssh-run': 'src/node/ssh/sshRun.ts',
   },
   loader: { '.py': 'text' },
-  plugins: [elkApart, runsApart, noD3, yamlWithoutDebug],
+  plugins: [elkApart, ajvApart, codesApart, runsApart, noD3, yamlWithoutDebug],
   // jsonc-parser's default (UMD) build requires its parts at run time; the ESM build bundles.
   alias: { 'jsonc-parser': './node_modules/jsonc-parser/lib/esm/main.js' },
   outdir: 'dist',
   bundle: true,
+  // Node reads its files as UTF-8, so no character needs an escape of six bytes.
+  charset: 'utf8',
   platform: 'node',
   format: 'cjs',
   target: 'node20',
@@ -210,6 +309,8 @@ function minifyWebview() {
     minify: true,
     format: 'esm',
     target: 'es2023',
+    // A module is always read as UTF-8, so no character needs an escape of six bytes.
+    charset: 'utf8',
   });
   writeFileSync(file, code);
 }

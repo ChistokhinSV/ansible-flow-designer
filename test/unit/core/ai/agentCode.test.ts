@@ -49,7 +49,7 @@ describe('the code folders of killed servers', () => {
   });
 
   it('leaves another machine’s for a day, and never removes a folder no run made', async () => {
-    const dir = join(root, 'flows', '.afd-agent-r2');
+    const dir = join(root, 'flows', '.afd-run-r2');
     await makeCodeDir(storage, dir);
     change({ pid: deadPid(), host: 'other.example.com' });
     await sweepCodeDirs(storage, Date.now() + HOUR);

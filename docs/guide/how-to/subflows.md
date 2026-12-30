@@ -58,12 +58,16 @@ The steps and the wires between them move into the new subflow, with their IDs, 
 - wires in must reach one step, which becomes the entry;
 - wires out become exits through the subflow's ports; normal hosts that leave for two places
   get a named exit for the second one (named after the step and port, such as `check_true`);
+- so does a wired fail port when another of the steps has nothing on its fail port of that name: its
+  hosts leave by the subflow's own port and end where they did;
 - outputs that steps outside read become subflow outputs, and those references are rewritten.
 
 It works inside subflows too. The reverse is **Dissolve Subflow** in a subflow's right-click menu
 (the AI tools' `dissolve_subflow` op): its steps move back up to its level, in one undo step.
 Wires into the subflow go to its entry step, its exits become wires from the inner ports, and
-references follow. On the canvas the steps keep their arrangement, placed where the subflow
+references follow. The steps keep what they had from the subflow: the values of its inputs, its
+Inventory target and become, and whether it was disabled. A message names what goes with it, such as
+a rolling batch. On the canvas the steps keep their arrangement, placed where the subflow
 stood; run **Tidy Up** if they cover their neighbours. A shared subflow is unlinked first.
 
 ### Expand a subflow in place
@@ -116,7 +120,9 @@ Every step must fit in one play: tasks (bound to a module or a role, or not boun
 and end nodes. A nested subflow, an approval, a parallel or join, a playbook binding, an
 `inventory_target`, or a step's own `serial` or `max_fail_percentage` needs plays of its own: the
 validator reports `rolling-unsupported` on that step, and the code runs the steps play by play.
-`serial` on the subflow node itself batches nothing inside; use **Rolling batch**.
+`serial` on the subflow node itself batches nothing inside, so all hosts go through it together; use **Rolling batch**. Nor do
+`max_fail_percentage`, `timeout` or `retries` written on it hold for the steps inside: Problems says so
+(`setting-ignored`). A rolling subflow goes on with its next batch after a failure.
 
 To batch steps that are not a subflow yet, select them and use **Run in Batches** in the selection
 panel: type the hosts per batch and choose **Extract and Run in Batches**. The steps move into a new
@@ -147,8 +153,13 @@ here, pinned to that flow's version (format 2):
 
 - When the source flow has a newer version, the copy shows a problem with **Update Shared Subflow**:
   it copies the subflow again (its steps start untested: they have not run here). Saving the source
-  is enough for open flows to notice.
-- A copy changed here anyway (by hand or by an agent) is flagged (`shared-edited`); **Unlink Shared
+  is enough for open flows to notice. A step that is in both versions stays the same step.
+- Update takes the steps, the outputs and the inputs' types and defaults from the source. What belongs
+  to this flow stays: the copy's title, wires, settings (such as Inventory target), purpose, note on
+  what it does, whether it is disabled, where its inputs come from, and a value you gave an input
+  here. If something of yours cannot stay (a value for an input the new version no longer has), a
+  message says so.
+- A copy whose steps, outputs or input defaults were changed here (by hand or by an agent) is flagged (`shared-edited`); **Unlink Shared
   Subflow** makes it this flow's own, to edit here.
 - A source that is gone (the file or the subflow) is an error, with Unlink as the way out.
 - The source must be a `.flow.yaml` in the same workspace folder, named by a path relative to this

@@ -11,8 +11,9 @@ Run on Server, the Flows pane and Connect say which version the server is and st
 anything is sent; update the server, or keep the extension version that goes with it.
 
 A real run on the server runs what its confirmation showed: if the commit or the devices changed
-in between, it does not start and says so. Each run start carries a key of its own, so a launch
-sent again after a lost answer never starts a second run.
+in between, it does not start and says so. When the answer to a launch is lost, the launch is sent
+again with the same key, which never starts a second run. If no answer comes at all, the run says
+that it is not known whether it started: look at the runs on the server before you run it again.
 
 ## Connect
 
@@ -58,7 +59,10 @@ are read again when flows change, when VS Code gets the focus back, and on **Ref
 The **Flows** pane's title has **Pull** and **Commit & Push…** (in a git repository). Commit & Push
 saves open flows, asks for a message, commits every change of the folder and pushes the branch;
 Pull brings the branch's new commits, puts this folder's own commits on top and keeps changes that
-are not committed. Right-click a flow for **Commit & Push This Flow…** (the flow, its generated
+are not committed. When those do not fit the new commits, Pull says so: choose in the
+flow's **Merge** note, or resolve the conflict marks in Source Control. The changes as they were stay in
+git's stash. Commit & Push and Pull refuse while a conflict waits or git is in the middle of a merge or a
+rebase, and say how to go on ([merging flows](merging-flows.md#conflicts)). Right-click a flow for **Commit & Push This Flow…** (the flow, its generated
 playbook and its scenarios only), **Duplicate Flow…** (a copy beside it with its own id and key) and
 **Delete Flow** (those files to the trash).
 

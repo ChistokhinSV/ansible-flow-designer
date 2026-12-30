@@ -428,6 +428,32 @@ describe('Run mode', () => {
     expect(screen.getByText('Run as Skeleton')).toBeTruthy();
   });
 
+  it('AFD-558: a run that ended before its first step says so, with the reason', () => {
+    const error = 'Nothing ran: Ansible stopped before the first step (exit 4)';
+    act(() =>
+      useUi.getState().setRun({
+        ...job,
+        mode: 'check',
+        rc: 4,
+        source: 'local',
+        awx: undefined,
+        error,
+        summary: {
+          hosts: [],
+          nodes: {},
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        },
+      } as RunView),
+    );
+    render(<TopBar />);
+    const chip = document.querySelector<HTMLElement>('.afd-run-status');
+    expect(chip?.textContent).toContain('Nothing ran · exit 4');
+    expect(chip?.title).toContain(error);
+  });
+
   it('AFD-402: a host that could not be reached is unreachable in the chip, not failed', () => {
     act(() =>
       useUi.getState().setRun({
@@ -579,6 +605,30 @@ describe('a live local run (AFD-81)', () => {
     source: 'local',
     summary: { ...summary, failures: [], outcome: {}, running: id('exclude') },
   };
+
+  it('a step none of whose own hosts is in the run is passed over, with why (AFD-562)', () => {
+    const why = 'Passed over: the hosts of db are left out of this run';
+    act(() =>
+      useUi.getState().setRun({
+        ...live,
+        state: 'done',
+        rc: 0,
+        summary: { ...summary, passedOver: { [id('exclude')]: why } },
+      }),
+    );
+    render(
+      <ReactFlowProvider>
+        <div style={{ width: 1600, height: 600 }}>
+          <FlowCanvas cull={false} />
+        </div>
+      </ReactFlowProvider>,
+    );
+    const line = document.querySelector<HTMLElement>(
+      `[data-node-id="${id('exclude')}"] .afd-node-run`,
+    );
+    expect(line?.textContent).toMatch(/^passed over · 1 host$/);
+    expect(line?.title).toBe(why);
+  });
 
   it('the running step pulses and says so; the top bar names it and shows the terminal', () => {
     act(() => useUi.getState().setRun(live));

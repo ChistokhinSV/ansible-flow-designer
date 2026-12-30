@@ -1341,7 +1341,7 @@ function ParamField({
       );
       break;
     case 'yaml':
-      control = <YamlField id={id} value={value} onChange={onChange} />;
+      control = <YamlField id={id} typedAs={field.name} value={value} onChange={onChange} />;
       break;
     default:
       // AFD-286: an option of no set type (raw) takes a list or map typed in YAML flow syntax.
@@ -1651,6 +1651,7 @@ function FreeVars({
           ) : (
             <YamlField
               id={`afd-var-${n}`}
+              typedAs={n}
               value={params[n]}
               rows={1}
               onChange={(v) => onChange(n, v === undefined ? '' : v)}

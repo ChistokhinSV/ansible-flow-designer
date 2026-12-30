@@ -3,6 +3,7 @@
 import * as vscode from 'vscode';
 import type { RunTools } from '../core/ai/runToolNames';
 import { parseFlow } from '../core/flow/document';
+import { gitWaitsForTrust } from '../node/gitTrusted';
 import { KEEP_RUNS, sweepRuns } from '../node/run/storage';
 import { hostSummary, showAiDiagnostics } from './ai/diagnostics';
 import { HostIntegration } from './ai/hostIntegration';
@@ -18,6 +19,7 @@ import { environmentFor } from './env/environment';
 import { registerExport } from './export';
 import { Feedback, registerFeedback } from './feedback';
 import { registerFlowCopies } from './flowCopies';
+import { renewFlowMerging } from './flowMergeSetup';
 import { registerFlowsView } from './flowsView';
 import { registerGeneratedPreview } from './handEdits';
 import { registerHelp } from './help';
@@ -45,6 +47,8 @@ function hasSteps(text: string): boolean {
 }
 
 export function activate(context: vscode.ExtensionContext): AfdTestApi | undefined {
+  // AFD-561: before anything can ask git: a repository's config names programs git starts.
+  gitWaitsForTrust(() => vscode.workspace.isTrusted);
   const host = new Host(context);
   // AFD-73: first-flow progress for the walkthrough and the designer's checklist.
   initTour(context.globalState);
@@ -53,6 +57,9 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     host.storage.fsPath,
     vscode.workspace.getConfiguration('afd').get<number>('runs.keep', KEEP_RUNS),
   ).catch(() => undefined);
+  // AFD-561: a clone's older merge setting kept only our version where Node.js is missing. AFD-561:
+  // and an older driver file drops what this one keeps.
+  if (!host.testMode) context.subscriptions.push(...renewFlowMerging(context));
 
   // AFD-19: Copilot's flow tools see the workspace's flows; edits are one undo step each.
   const flowIO = hostFlowIO({
@@ -238,6 +245,10 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     // AFD-320: History, and the files of a commit as read-only documents.
     registerPastDocuments(),
     registerGeneratedPreview(),
+    // A merge that waits was not looked for before.
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      for (const s of host.sessions.values()) void s.mergeState().catch(() => undefined);
+    }),
     ...registerHistoryView(host),
     ...registerInventoryView(host),
   );

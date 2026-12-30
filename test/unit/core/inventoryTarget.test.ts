@@ -7,10 +7,18 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { playNode } from '../../../src/core/awx/events';
 import { optionA } from '../../../src/core/engine/optionA';
-import { effectiveTargets, resolvePattern, targetUses } from '../../../src/core/engine/targets';
+import {
+  effectiveTargets,
+  namesPattern,
+  patternWords,
+  resolvePattern,
+  targetUses,
+} from '../../../src/core/engine/targets';
 import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
+import { summarizeRun } from '../../../src/core/run/events';
+import { targetLines } from '../../../src/core/run/launch';
 
 const FIXTURE = join(__dirname, '../../fixtures/engine/inventory-target.flow.yaml');
 const base = () => parse(readFileSync(FIXTURE, 'utf8')) as FlowDocument;
@@ -60,6 +68,25 @@ describe('inventory_target in Option A', () => {
     );
   });
 
+  it('counts the target hosts this run includes, not those a limit leaves out (AFD-560)', () => {
+    const [, work, route] = of(find(doc, 'drain'));
+    const tasks = work?.tasks ?? [];
+    const fact = tasks.find((t) => t['ansible.builtin.set_fact']);
+    // The play's own host list: Ansible has taken the limit off it, and hosts lost in it are kept.
+    expect(JSON.stringify(fact)).toContain('intersect(ansible_play_hosts_all)');
+    const mark = tasks.findIndex((t) => t['ansible.builtin.group_by']);
+    expect(tasks[mark]).toMatchObject({
+      'ansible.builtin.group_by': { key: 'flow_drain_target_here' },
+    });
+    expect(mark).toBeLessThan(tasks.findIndex((t) => t.block));
+    expect(route?.vars?.afd_target).toBe(
+      "{{ hostvars[groups['flow_drain_target_here'] | first].afd_target_hosts if groups['flow_drain_target_here'] | default([]) else [] }}",
+    );
+    const none = route?.tasks?.find((t) => t.name === '[drain] target matched no host');
+    expect(none?.when).toBe('afd_target | length == 0');
+    expect(JSON.stringify(none)).toContain('has no host left in this run');
+  });
+
   it('inputs come from the first arriving host; outputs go back from the first finished target host', () => {
     const [, work, route] = of(find(doc, 'announce'));
     expect(work?.vars?.word).toBe('{{ hostvars[afd_arriving | first].afd_precheck__note }}');
@@ -97,7 +124,7 @@ describe('inventory_target in Option A', () => {
     drain.ports = ['timeout'];
     drain.settings = { inventory_target: 'lb', timeout: '30s' };
     const [, work, route] = plays(d).of(drain);
-    const block = work?.tasks?.[1] as { rescue: Record<string, { key: string }>[] };
+    const block = work?.tasks?.at(-1) as { rescue: Record<string, { key: string }>[] };
     expect(block.rescue[0]?.['ansible.builtin.group_by']?.key).toContain(
       "'flow_drain_target_timeout' if",
     );
@@ -133,6 +160,98 @@ describe('inventory_target in Option A', () => {
   });
 });
 
+describe('a target that may be empty is passed over (AFD-562)', () => {
+  const doc = base();
+  for (const key of ['announce', 'maint'])
+    Object.assign(find(doc, key).settings ?? {}, { target_optional: true });
+  const { of, all, out } = plays(doc);
+
+  it('a step and a subflow ask first whether any of their hosts is in the run', () => {
+    for (const key of ['announce', 'maint']) {
+      const [arrive, ask] = of(find(doc, key)).filter((p) => p.hosts);
+      expect(arrive?.tasks).toEqual([
+        {
+          name: `[${key}] arriving`,
+          'ansible.builtin.group_by': { key: `flow_${key}_arrived` },
+        },
+      ]);
+      const route = ask?.tasks?.find((t) => t.name === `[${key}] route the hosts that arrived`);
+      const to = (route?.['ansible.builtin.group_by'] as { key: string } | undefined)?.key;
+      // Ansible's own list of the play: the limit is off it, and hosts lost earlier still count.
+      expect(to).toContain('intersect(ansible_play_hosts_all) | length == 0');
+      expect(to).toContain(`'flow_${key}_ok_hosts' if`);
+      expect(to).toContain(`else 'flow_${key}_target_in_run'`);
+    }
+    const inner = all.find((p) => p.name === '[quiesce] Quiesce the pool: arriving hosts');
+    expect(inner?.hosts).toBe('flow_maint_target_in_run');
+  });
+
+  it('a target without the mark keeps its plays, and failing all is still the rule', () => {
+    const [arrive, work] = of(find(doc, 'drain'));
+    expect(arrive?.hosts).toBe('flow_precheck_ok_hosts');
+    expect(work?.hosts).toBe('{{ lb_group }}');
+  });
+
+  it('the plays are the node’s own in an AWX job too', () => {
+    const map = new Map([['[maint] Maintenance', 'ID']]);
+    const ask = of(find(doc, 'maint')).filter((p) => p.hosts)[1]?.name as string;
+    expect(playNode(new Map([[ask.replace(/: are its hosts.*/, ''), 'ID']]), ask)).toBe('ID');
+    expect(playNode(map, '[maint] Maintenance: are its hosts in the run')).toBe('ID');
+  });
+
+  it('the summary says which steps were passed over and why', () => {
+    const maint = find(doc, 'maint');
+    const msg = 'Passed over: the hosts of lb are left out of this run';
+    const line = {
+      event: 'result',
+      node: maint.id,
+      play: '[maint] Maintenance on the load balancers: are its hosts in the run',
+      task: '[maint] target is not in the run',
+      host: 'h01',
+      status: 'ok',
+      out: { msg },
+    };
+    const s = summarizeRun(`${JSON.stringify(line)}\n`, out.routes);
+    expect(s.passedOver).toEqual({ [maint.id]: msg });
+  });
+
+  it('the launch check still names a target the inventory does not have', () => {
+    const uses = targetUses(buildModel(doc));
+    expect(uses).toContainEqual({ target: 'lb', nodes: ['announce', 'quiesce'], optional: true });
+    const [line] = targetLines([
+      { declared: 'lbb', pattern: 'lbb', nodes: ['maint'], optional: true, count: 0, prod: [] },
+    ]);
+    expect(line).toContain('lbb: matches no host in the inventory');
+    expect(line).toContain('check the name');
+  });
+});
+
+describe('a subflow whose target’s hosts go their own way (AFD-562)', () => {
+  const doc = base();
+  Object.assign(find(doc, 'maint').settings ?? {}, { target_mode: 'play' });
+  const { of, out } = plays(doc);
+
+  it('its steps run on the target hosts themselves, and the hosts that arrived wait', () => {
+    const [work, ...more] = of(find(doc, 'quiesce'));
+    expect(more).toEqual([]);
+    expect(work?.hosts).toBe('flow_maint_target_in_run');
+    const last = of(find(doc, 'maint')).at(-1);
+    expect(last?.hosts).toBe('flow_maint_arriving:flow_maint_target_in_run');
+  });
+
+  it('the launch still names its hosts, and a drawn target is as it was', () => {
+    expect(targetUses(buildModel(doc)).map((u) => u.target)).toContain('lb');
+    const before = plays(base());
+    const drain = (p: typeof before, d: FlowDocument) => p.of(find(d, 'drain'));
+    expect(drain({ of, out } as typeof before, doc)).toEqual(drain(before, base()));
+  });
+
+  it('a target host that fails is failed in the outcome, also when it never arrived', () => {
+    const text = out.files.map((f) => f.text).join('\n');
+    expect(text).toMatch(/groups\['flow_maint_target_failed'\]|flow_maint_target_failed/);
+  });
+});
+
 describe('target helpers', () => {
   it('targetUses lists each target with its nodes, inherited ones included', () => {
     expect(targetUses(buildModel(base()))).toEqual([
@@ -156,5 +275,72 @@ describe('target helpers', () => {
     expect(playNode(map, '[drain] Drain the pool: arriving hosts')).toBe('ID');
     expect(playNode(map, '[drain] Drain the pool: route')).toBe('ID');
     expect(playNode(map, '[other] Thing: route')).toBeNull();
+  });
+});
+
+describe('a pattern as Ansible splits it (AFD-564)', () => {
+  it('commas alone, else blanks and colons, and never inside brackets or an address', () => {
+    expect(patternWords('core 01')).toEqual(['core', '01']);
+    expect(patternWords('core 01,')).toEqual(['core 01']);
+    expect(patternWords('web:&prod:!web-01')).toEqual(['web', '&prod', '!web-01']);
+    expect(patternWords('web[0:2]')).toEqual(['web[0:2]']);
+    expect(patternWords('2001:db8::1')).toEqual(['2001:db8::1']);
+    expect(namesPattern(['core 01'])).toBe('core 01,');
+    expect(namesPattern(['core 01', 'sw-01'])).toBe('core 01,sw-01');
+    expect(namesPattern(['web:&prod'])).toBe('web:&prod');
+  });
+});
+
+describe('hosts of a target that all go one way are said (AFD-562)', () => {
+  const said = (d: FlowDocument) =>
+    validateFlow(d)
+      .findings.filter((f) => f.code === 'target-leaves-together')
+      .map((f) => [f.severity, f.message.split('. If')[0]]);
+  /** The fixture's subflow on `lb` with two steps in a row in place of its decision. */
+  const two = () => {
+    const d = base();
+    const maint = find(d, 'maint');
+    const second = find(d, 'still-ok');
+    Object.assign(second, { type: 'task', title: 'Patch', condition: undefined });
+    for (const [port, wires] of Object.entries(maint.subflow?.boundary?.outputs ?? {}))
+      for (const w of wires) w.port = port;
+    return { d, maint };
+  };
+
+  it('a decision inside, unless it asks a value of the run or the file says it is meant', () => {
+    expect(said(base())).toEqual([
+      [
+        'warning',
+        'All hosts of lb leave "Maintenance on the load balancers" together: "Still healthy?" decides for the hosts that arrive, not for each host of lb',
+      ],
+    ]);
+    const run = base();
+    find(run, 'still-ok').condition = "lb_group == 'lb'";
+    expect(said(run)).toEqual([]);
+    for (const target_mode of ['play', 'job', 'together'] as const) {
+      const d = base();
+      Object.assign(find(d, 'maint').settings ?? {}, { target_mode });
+      expect(said(d)).toEqual([]);
+    }
+  });
+
+  it('steps in a row only where they were a play, a rescue also where they were drawn', () => {
+    const { d, maint } = two();
+    expect(said(d)).toEqual([]);
+    find(d, 'quiesce').origin = { task: 'site.yml#Quiesce#1', design: '0' };
+    expect(said(d)[0]?.[1]).toContain('fails at "Quiesce the pool", no host gets the steps behind');
+    maint.settings = { inventory_target: 'localhost' };
+    expect(said(d)).toEqual([]);
+
+    const drawn = two();
+    for (const e of drawn.maint.subflow?.edges ?? []) e.from.port = 'failed_hosts';
+    expect(said(drawn.d)[0]?.[1]).toContain('"Patch" runs on all of them');
+  });
+
+  it('target_mode: together generates the code that no mode does', () => {
+    const d = base();
+    Object.assign(find(d, 'maint').settings ?? {}, { target_mode: 'together' });
+    const names = (x: FlowDocument) => plays(x).all.map((p) => [p.name, p.hosts, p.tasks?.length]);
+    expect(names(d)).toEqual(names(base()));
   });
 });

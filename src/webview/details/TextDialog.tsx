@@ -82,7 +82,7 @@ export function TextDialog({
         />
         <div className="afd-modal-actions">
           <span className="muted afd-text-dialog-keys">Ctrl+Enter keeps · Escape drops</span>
-          <button type="button" onClick={close}>
+          <button type="button" className="secondary" onClick={close}>
             Cancel
           </button>
           <button type="button" className="primary" onClick={done}>

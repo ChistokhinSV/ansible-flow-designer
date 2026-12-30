@@ -138,6 +138,9 @@ export function union(a: Rect, b: Rect): Rect {
 /** The minimap's size on the canvas and its gap to the pane's edge (React Flow's default 15). */
 export const MINIMAP = { width: 160, height: 110, margin: 15 };
 
+/** The first-flow checklist's height, all its lines open. */
+const CHECKLIST = 230;
+
 /**
  * Where the minimap can sit without covering a node (AFD-72): bottom left (the zoom controls are
  * bottom right, Find is top right), else top left, else nowhere (a button shows it on demand).
@@ -167,7 +170,9 @@ export function minimapCorner(
         b.x < r.x + r.width && b.x + b.width > r.x && b.y < r.y + r.height && b.y + b.height > r.y,
     );
   const bottom = !bottomTaken && clear(corner(pane.height - size.margin - size.height));
-  const top = clear(corner(size.margin));
+  // In a low pane (a window zoomed to 200 %) the checklist reaches the top corner too.
+  const room = !bottomTaken || pane.height >= CHECKLIST + size.height + 3 * size.margin;
+  const top = room && clear(corner(size.margin));
   if (now === 'top-left' && top) return 'top-left';
   if (bottom) return 'bottom-left';
   if (top) return 'top-left';

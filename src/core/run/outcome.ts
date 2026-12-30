@@ -18,7 +18,9 @@
 // then passed a step marked `verifies_recovery`, failed when it failed one, not verified
 // otherwise. `putBack` and `ok` keep their meaning for those who read them; `outcomeCounts` and
 // `recoveryText` are the words to show.
+import { effectiveTargets } from '../engine/targets';
 import { purposeOf } from '../flow/format';
+import { modelOf } from '../flow/model';
 import { isFailPort } from '../flow/ports';
 import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { RunProblem, RunSummary } from './events';
@@ -29,7 +31,10 @@ export type HostOutcomeKind =
   /** It went well and a task changed it (in a check run: would change it). */
   | 'changed'
   | 'not changed'
-  /** It went well; the run does not say what changed (a run recorded before the designer did). */
+  /**
+   * It went well; the run does not say what changed (a run recorded before the designer did, or a
+   * check run that skipped a task for it).
+   */
   | 'went well'
   | 'failed'
   | 'unreachable'
@@ -81,7 +86,8 @@ export interface HostOutcome {
    * AFD-459: the end of the flow it reached (a top-level end; a subflow's end is an exit), with
    * the word a count shows for it: the end's result label, or its title. AFD-493: when its
    * parallel branches reached different ends, a failed one counts before the others; a host that
-   * failed in one branch and reached only ends that did not fail in others has none.
+   * failed in one branch and reached only ends that did not fail in others has none. AFD-559: a host
+   * that only a step's own target names has the one good end the run's hosts came to.
    */
   end?: HostEnd;
   /** AFD-493: every end it reached, in the flow's order, when `end` alone does not say it. */
@@ -241,6 +247,12 @@ export function hostOutcomes(
   };
   const first = (host: string) => problemsOf(host, false);
   const unrouted = (host: string) => problemsOf(host, true);
+  /** AFD-560: the step whose own code ended the host (`meta: end_host`). */
+  const endedIn = (host: string): Ulid | undefined =>
+    Object.entries(s.nodes).find(([, ports]) => ports.ended?.includes(host))?.[0];
+  /** AFD-559: the rolling subflow whose play a step's code ended before the host was through. */
+  const unreachedIn = (host: string): Ulid | undefined =>
+    Object.entries(s.nodes).find(([, ports]) => ports.unreached?.includes(host))?.[0];
   /** The approval that did not let the host on (rejected or timed out), if one did. */
   const notLetOn = (host: string): Ulid | undefined =>
     Object.entries(s.nodes).find(
@@ -306,9 +318,50 @@ export function hostOutcomes(
     const own = f.node ? s.problems?.[f.node]?.[f.host] : undefined;
     wrong(f.host, f.node && own ? { node: f.node, problem: own } : first(f.host), f);
   }
+  // A step with a target of its own went wrong on these: the flow sends on the hosts that arrived
+  // there, not them. A host of the flow that is a target too is said by where the flow sent it.
+  const targets = Object.entries(s.targetFailed ?? {}).sort(byStart);
+  for (const [node, failed] of targets)
+    for (const host of failed) {
+      const problem = s.problems?.[node]?.[host];
+      // Inside a subflow whose target's hosts go their own way, the step there has the problem.
+      if (!endsOf.has(host)) wrong(host, problem ? { node, problem } : first(host), { node });
+    }
+  /** The step whose target failed, for a host that left it by a fail port with nothing done to it. */
+  const byTarget = (host: string) => {
+    const at = targets.find(([node]) => left(node, host, isFailPort));
+    if (!at) {
+      const none = Object.entries(s.targetEmpty ?? {}).find(([n]) => left(n, host, isFailPort));
+      return none && { node: none[0], msg: none[1] };
+    }
+    const [node, failed] = at;
+    const why = failed
+      .map((h) => (s.problems?.[node]?.[h] ?? first(h)?.problem)?.msg)
+      .find(Boolean);
+    // AFS-571: a list a server took the controller out of: no "It failed on" and nothing after it.
+    const on = failed.length ? `It failed on ${failed.join(', ')}` : 'It failed there';
+    return { node, msg: `${on}${why ? `: ${why}` : ''}` };
+  };
   for (const host of Object.keys(s.outcome)) {
-    const p = unrouted(host) ?? first(host);
-    wrong(host, p, { node: p ? undefined : notLetOn(host) });
+    const ended = endedIn(host);
+    const before = ended ? undefined : unreachedIn(host);
+    const step = stepOf(before);
+    if (before && step && !unrouted(host)) {
+      const error = words(s.outcome[host]);
+      out.set(host, {
+        name: host,
+        outcome: 'stopped',
+        ok: false,
+        step,
+        stoppedWhere: work.of(before, host)?.ran ? 'in' : 'before',
+        putBack: false,
+        ...(error ? { error } : {}),
+      });
+      continue;
+    }
+    const p = ended ? undefined : (unrouted(host) ?? first(host));
+    if (ended) wrong(host, undefined, { node: ended, msg: s.outcome[host] });
+    else wrong(host, p, p ? {} : (byTarget(host) ?? { node: notLetOn(host) }));
   }
 
   // AFD-460: an end that stopped the run: its other hosts stopped before their next step.
@@ -331,10 +384,13 @@ export function hostOutcomes(
     return undefined;
   };
   const ends = ended ? atEnds(doc, s, s.hosts) : undefined;
+  // Ansible gave up on them with another host, and went on without them or ended.
+  const dropped = new Set(s.dropped);
+  const unchecked = new Set(Object.values(s.unchecked ?? {}).flat());
   const changed = s.changed ? new Set(Object.values(s.changed).flat()) : undefined;
   for (const host of s.hosts) {
     if (out.has(host)) continue;
-    if (ended) {
+    if (ended || dropped.has(host)) {
       const p = unrouted(host);
       if (p) {
         wrong(host, p, {});
@@ -357,15 +413,19 @@ export function hostOutcomes(
           s.running ??
           options.stoppedAt ??
           (work.told ? cutIn : undefined) ??
-          bound;
+          bound ??
+          // AFD-560: a run that ended by itself: the step it never got to, a rollback above all.
+          (s.stoppedEarly && !options.stopped ? boundFor(host) : undefined);
         const step = stepOf(at);
+        const w = at && work.told ? work.of(at, host) : undefined;
         const where = !step
           ? undefined
           : steps.get(at as Ulid)?.node.type === 'approval'
             ? 'at'
             : options.stoppedAfter
               ? 'after'
-              : work.told && work.of(at as Ulid, host)?.cut
+              : // Its work done, it may still wait there for the others (max_fail_percentage).
+                w?.cut || (w?.ran && !left(at as Ulid, host))
                 ? 'in'
                 : 'before';
         out.set(host, {
@@ -391,7 +451,10 @@ export function hostOutcomes(
           ? 'went well'
           : changed.has(host)
             ? 'changed'
-            : 'not changed',
+            : // What a check skipped may change it: a run that did not look does not say so.
+              unchecked.has(host)
+              ? 'went well'
+              : 'not changed',
       ok: true,
       ...(step ? { step } : {}),
       putBack,
@@ -399,8 +462,16 @@ export function hostOutcomes(
       ...(error ? { error } : {}),
     });
   }
+  // AFD-559: a host a step's own target names is on no way to an end. Its work done, it counts at the
+  // end the run came to, when there is one that did not fail.
+  const good = new Map(
+    [...endsOf.values()].flat().flatMap((e) => (e.failed ? [] : [[e.id, e] as const])),
+  );
+  const own = [...effectiveTargets(modelOf(doc)).keys()];
   for (const h of out.values()) {
     const reached = endsOf.get(h.name);
+    if (!reached && h.ok && good.size === 1 && own.some((id) => work.of(id, h.name)?.ran))
+      h.end = [...good.values()][0];
     if (reached && h.outcome !== 'stopped') {
       // A host that failed is never counted at an end that did not fail (AFD-493).
       const end = reached.find((e) => e.failed) ?? (h.ok ? reached.at(-1) : undefined);
@@ -474,7 +545,8 @@ export interface OutcomeCount {
 /**
  * AFD-459: the run's hosts counted once each by where they ended, so the counts add up to the
  * total ("5 devices: 2 upgraded · 1 rolled back · 2 skipped"). A host a rollback ran for is
- * "rolled back", also when it then reached a failed end: the end stays in its row. The others are
+ * "rolled back", also when it then reached a failed end: the end stays in its row; one whose
+ * rollback failed, or that failed the check of its recovery, is "recovery failed" (AFD-559). The others are
  * counted by the end of the flow they reached (keyed by the end, shown by its label), and a host
  * without one by a fixed word: unreachable, stopped, not reached, failed, or unknown (it went
  * well and the run does not say where). Ends first, in the flow's order, then the fixed words.
@@ -489,6 +561,7 @@ export function outcomeCounts(doc: FlowDocument, outcomes: readonly HostOutcome[
   for (const h of outcomes) {
     if (h.outcome === 'unreachable' || h.outcome === 'stopped' || h.outcome === 'not reached')
       add(h.outcome, h.outcome, h.name);
+    else if (h.recovery === 'failed') add('recovery failed', 'recovery failed', h.name);
     else if (h.rolledBack) add('rolled back', 'rolled back', h.name);
     else if (h.end) add(`end:${h.end.id}`, h.end.label, h.name);
     else if (h.outcome === 'failed') add('failed', 'failed', h.name);
@@ -497,6 +570,7 @@ export function outcomeCounts(doc: FlowDocument, outcomes: readonly HostOutcome[
   const order = [
     ...doc.nodes.filter((n) => n.type === 'end').map((n) => `end:${n.id}`),
     'rolled back',
+    'recovery failed',
     'failed',
     'unreachable',
     'stopped',

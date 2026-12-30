@@ -163,6 +163,28 @@ describe('tested proposals', () => {
     ) as FlowDocument;
     expect(testedCandidates(changed, passed)).toEqual([id('pre-checks')]);
   });
+
+  it('a step no host ran is not proposed, though its play has a time (AFD-559)', () => {
+    const at = { start: 100, end: 100 };
+    const summary = {
+      ...passed.summary,
+      timings: { [id('pre-checks')]: { start: 1, end: 9 }, [id('post-checks')]: at },
+      nodes: { [id('pre-checks')]: { ok_hosts: ['h01'] } },
+    } as NonNullable<RunView['summary']>;
+    expect(testedCandidates(doc, { ...passed, summary })).toEqual([id('pre-checks')]);
+    // Skipped for its only host: it did no work either.
+    const skipped = { [id('pre-checks')]: ['h01'] };
+    expect(testedCandidates(doc, { ...passed, summary: { ...summary, skipped } })).toEqual([]);
+    // A step with no port to leave by is known by what its hosts did.
+    const work = {
+      told: true as const,
+      looks: true as const,
+      steps: { [id('post-checks')]: [{ hosts: ['h01'], first: 1, last: 1, did: true as const }] },
+    };
+    expect(testedCandidates(doc, { ...passed, summary: { ...summary, work } }).sort()).toEqual(
+      [id('pre-checks'), id('post-checks')].sort(),
+    );
+  });
 });
 
 describe('tested by hand (AFD-44)', () => {

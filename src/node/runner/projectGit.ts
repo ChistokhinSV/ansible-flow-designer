@@ -7,6 +7,8 @@ import { execFile } from 'node:child_process';
 import { readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { porcelainPaths } from '../../core/view/serverFlows';
+import { GitNotTrusted, needGitTrust } from '../gitTrusted';
+import { needFinished, unmerged } from './unfinished';
 
 export interface GitAuth {
   token: string;
@@ -20,6 +22,9 @@ export class ProjectGitError extends Error {
     this.name = 'ProjectGitError';
   }
 }
+
+/** AFD-561: the new commits came, the changes not committed did not fit on top of them. */
+export class PullConflict extends ProjectGitError {}
 
 export function git(
   cwd: string,
@@ -39,6 +44,7 @@ export function git(
     else delete env.GIT_SSL_NO_VERIFY;
   }
   return new Promise((done, fail) => {
+    needGitTrust();
     execFile(
       'git',
       args,
@@ -58,7 +64,8 @@ export async function repositoryOf(folder: string): Promise<'none' | 'self' | { 
   try {
     const top = await git(folder, ['rev-parse', '--show-toplevel']);
     return resolve(top).toLowerCase() === resolve(folder).toLowerCase() ? 'self' : { above: top };
-  } catch {
+  } catch (e) {
+    if (e instanceof GitNotTrusted) throw e;
     return 'none';
   }
 }
@@ -138,7 +145,7 @@ export async function sendFolder(
     committed = true;
   } else if (!(await git(folder, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => ''))) {
     throw new ProjectGitError('The repository has no commit yet: commit the flows first');
-  }
+  } else await needFinished(folder);
   const remotes = (await git(folder, ['remote'])).split('\n').filter(Boolean);
   let remoteName = 'origin';
   if (remotes.includes('origin')) {
@@ -235,6 +242,8 @@ export async function commitAndPush(
   message: string,
   options: { paths?: string[]; auth?: GitAuth } = {},
 ): Promise<{ committed: boolean; pushed: string }> {
+  // `add` would take what git left for a person as settled, and the push would send it.
+  await needFinished(folder);
   const up = await upstreamOf(folder);
   let paths = options.paths;
   if (paths) {
@@ -275,21 +284,41 @@ export async function commitAndPush(
 }
 
 /**
+ * AFD-561: a pull puts the changes not committed aside and back on top. When they do not fit any
+ * more git only warns and ends well (exit 0): conflict marks are in the files, and the changes
+ * are kept in the stash. A new stash entry is how that shows, whatever language git speaks.
+ */
+async function pullKeeping(folder: string, from: string, pull: () => Promise<unknown>) {
+  const stash = () => git(folder, ['rev-parse', '-q', '--verify', 'refs/stash']).catch(() => '');
+  const before = await stash();
+  await pull();
+  if ((await stash()) === before) return;
+  const files = await unmerged(folder);
+  throw new PullConflict(
+    `Pulled from ${from}, but your changes that are not committed do not fit the new commits${files.length ? ` (${files.slice(0, 4).join(', ')}${files.length > 4 ? ', …' : ''})` : ''}: choose in the flow's Merge note, or resolve the conflicts in Source Control. Your changes as they were are kept in the stash ("autostash")`,
+  );
+}
+
+/**
  * AFD-304: the branch's new commits from its remote, with this folder's own commits put on top
  * (rebase) and changes not committed kept (autostash). A conflict is left for Source Control.
  */
 export async function pullBranch(folder: string, auth?: GitAuth): Promise<string> {
+  await needFinished(folder);
   const up = await upstreamOf(folder);
-  await git(folder, ['pull', '-q', '--rebase', '--autostash', up.remote, up.branch], auth).catch(
-    (e: Error) => {
-      throw new ProjectGitError(
-        /conflict/i.test(e.message)
-          ? `Pulling stopped at a conflict: resolve it in Source Control (${e.message})`
-          : e.message,
-      );
-    },
+  const from = `${up.remote}/${up.branch}`;
+  await pullKeeping(folder, from, () =>
+    git(folder, ['pull', '-q', '--rebase', '--autostash', up.remote, up.branch], auth).catch(
+      (e: Error) => {
+        throw new ProjectGitError(
+          /conflict/i.test(e.message)
+            ? `Pulling stopped at a conflict: open the flow and choose in its Merge note, or resolve it in Source Control; then git rebase --continue (${e.message})`
+            : e.message,
+        );
+      },
+    ),
   );
-  return `${up.remote}/${up.branch}`;
+  return from;
 }
 
 /**
@@ -297,7 +326,12 @@ export async function pullBranch(folder: string, auth?: GitAuth): Promise<string
  * forward only), as Update in the designer does. Answers the remote branch.
  */
 export async function fastForward(folder: string, auth?: GitAuth): Promise<string> {
+  await needFinished(folder);
   const up = await upstreamOf(folder);
-  await git(folder, ['pull', '-q', '--ff-only', up.remote, up.branch], auth);
-  return `${up.remote}/${up.branch}`;
+  const from = `${up.remote}/${up.branch}`;
+  // Git's own merge.autoStash puts changes aside here too.
+  await pullKeeping(folder, from, () =>
+    git(folder, ['pull', '-q', '--ff-only', up.remote, up.branch], auth),
+  );
+  return from;
 }

@@ -1,6 +1,7 @@
 // AFD-320: the project's history from git: commits with who, when, the message and the files each
 // one changed, for the History view and a flow's history. One `git log -z --name-status` call reads
 // a page of commits; the parser below is pure, so it is tested without a repository.
+import { GitNotTrusted } from '../gitTrusted';
 import { git } from '../runner/projectGit';
 
 export interface ChangedFile {
@@ -92,6 +93,8 @@ export async function readLog(root: string, query: LogQuery = {}): Promise<Commi
     '-z',
     '-M',
     '--name-status',
+    // AFD-561: log.showSignature would start the repository's gpg.program, and put its words in here.
+    '--no-show-signature',
     `--format=${LOG_FORMAT}`,
     `--max-count=${query.max ?? 100}`,
     ...(query.skip ? [`--skip=${query.skip}`] : []),
@@ -112,7 +115,8 @@ export async function readLog(root: string, query: LogQuery = {}): Promise<Commi
 export async function repositoryRoot(folder: string): Promise<string | undefined> {
   try {
     return await git(folder, ['rev-parse', '--show-toplevel'], undefined, 15_000);
-  } catch {
+  } catch (e) {
+    if (e instanceof GitNotTrusted) throw e;
     return undefined;
   }
 }
@@ -127,7 +131,8 @@ export async function textAtCommit(
   if (!/^[0-9a-f]{4,64}\^?$/i.test(hash)) return undefined;
   try {
     return await git(root, ['show', `${hash}:${path}`], undefined, 30_000, true);
-  } catch {
+  } catch (e) {
+    if (e instanceof GitNotTrusted) throw e;
     return undefined;
   }
 }

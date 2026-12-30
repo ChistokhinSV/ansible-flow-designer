@@ -34,7 +34,7 @@ import {
 import { missWhy } from '../../core/scenario/view';
 import { type Execution, startProcess } from '../run/exec';
 import { stopStarted } from '../run/stop';
-import { fetchRunFile, putRunFolder, removeRunDir, syncWorkspace } from '../ssh/remote';
+import { fetchRunFile, putRunFolder, removeRunDir } from '../ssh/remote';
 
 export interface ScenarioRunOptions {
   env: Environment;
@@ -106,6 +106,8 @@ async function exec(
   signal?: AbortSignal,
   execute: NonNullable<ScenarioRunOptions['execute']> = startProcess,
 ): Promise<number | null> {
+  // AFD-564: cancelled while its files were copied to a host: nothing starts.
+  if (signal?.aborted) return null;
   const started = execute(spec, spec.env, log);
   // Killing the client leaves a container or a WSL process running; spec.stop ends those.
   const stop = () => {
@@ -161,7 +163,8 @@ async function runOne(
   // EVENTS, open to all and sticky: nothing in it is loaded.
   const shared = o.env.kind === 'container';
   // AFD-247: an SSH host runs a copy of this folder; in an image there, the events folder too.
-  const ssh = o.env.kind === 'ssh' ? o.env : undefined;
+  let ssh = o.env.kind === 'ssh' ? o.env : undefined;
+  let release: () => void = () => undefined;
   const eventsDir = shared || ssh?.container ? EVENTS : undefined;
   chmodSync(dir, shared ? 0o755 : 0o700);
   if (shared) {
@@ -173,9 +176,12 @@ async function runOne(
     if (!generated)
       return judge(o.doc, s, undefined, 'The flow does not generate: fix its errors first');
     if (ssh) {
-      const failed =
-        (await syncWorkspace(ssh, { root: o.root, probe: o.probeDir }, [], !!o.commit)) ??
-        (await putRunFolder(ssh, dir, eventsDir));
+      const { copyForRun } = await import('../ssh/hostCopy');
+      const own = await copyForRun(ssh, { root: o.root, probe: o.probeDir }, [], !!o.commit);
+      if ('error' in own) return judge(o.doc, s, undefined, own.error);
+      release = own.release;
+      ssh = own.env;
+      const failed = await putRunFolder(ssh, dir, eventsDir);
       if (failed) return judge(o.doc, s, undefined, failed);
     }
     const inside =
@@ -184,7 +190,7 @@ async function runOne(
         : (insidePaths(o.env, { root: o.root, probe: o.probeDir, run: dir }).run ?? dir);
     const at = (name: string) => `${inside}/${name}`;
     const spec = runProcess(
-      o.env,
+      ssh ?? o.env,
       { root: o.root, probe: o.probeDir },
       {
         playbook: at(generated.files[0]?.name as string),
@@ -231,6 +237,7 @@ async function runOne(
     // AFD-159: a scenario that cannot be staged fails alone; the others still run.
     return judge(o.doc, s, undefined, (e as Error).message);
   } finally {
+    release();
     if (!o.keep) rmSync(dir, { recursive: true, force: true });
   }
 }

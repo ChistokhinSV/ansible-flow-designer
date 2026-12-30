@@ -10,6 +10,13 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* What the code moves is there at once: that moment would show the canvas a frame late, and a
+     submenu would measure its item where the menu was. */
+  .react-flow__viewport,
+  .afd-menu {
+    transition-property: none;
+  }
 }
 
 /* Windows contrast themes: ports, dots and chips keep the colours the theme tokens give them

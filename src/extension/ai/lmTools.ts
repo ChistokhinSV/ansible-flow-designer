@@ -22,6 +22,8 @@ import { flowFacts } from '../../core/view/flowFacts';
 import { inventoryPath } from '../../core/view/inventorySources';
 import { diffEdits } from '../../core/yaml/edits';
 import { layoutLevel, shownPositions } from '../../node/autoLayout';
+import { sameKeyFindings } from '../../node/flowSiblings';
+import { limitedReplace } from '../../node/limitedReplace';
 import { repoFileFindings } from '../../node/repoFiles';
 import { generatedDir, generateFlow, rootFromGenerated } from '../codegen';
 import { CMD } from '../commands/ids';
@@ -294,12 +296,24 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
         out.removed.length ? `removed ${out.removed.map(name).join(', ')}` : '',
         out.kept.length ? `kept ${out.kept.map(name).join(', ')} (edited by hand)` : '',
       ].filter(Boolean);
-      return [parts.length ? `generated/: ${parts.join('; ')}` : 'generated/: already current'];
+      return [
+        parts.length ? `generated/: ${parts.join('; ')}` : 'generated/: already current',
+        ...(out.clash ? [`Warning: ${out.clash}.`] : []),
+      ];
     },
     // AFD-416: what the Problems panel also shows, a missing script or playbook file.
     async repoFindings(path, doc) {
       const folder = vscode.workspace.getWorkspaceFolder(await resolve(path));
-      return folder?.uri.scheme === 'file' ? repoFileFindings(doc, folder.uri.fsPath) : [];
+      return folder?.uri.scheme === 'file'
+        ? [
+            ...sameKeyFindings((await resolve(path)).fsPath, doc.flow.key),
+            ...repoFileFindings(
+              doc,
+              folder.uri.fsPath,
+              vscode.Uri.joinPath(await resolve(path), '..').fsPath,
+            ),
+          ]
+        : [];
     },
     async codeState(path) {
       const uri = await resolve(path);
@@ -356,6 +370,7 @@ export function hostFlowIO(deps: HostToolDeps): FlowIO {
     ops(path) {
       return {
         newId: deps.newId,
+        replacer: limitedReplace,
         author: async () => {
           try {
             return await authorName(await resolve(path));

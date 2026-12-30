@@ -7,8 +7,10 @@
 // The generator writes this rule and the simulator runs it; validation asks (with a small decision
 // diagram over the outcomes of the steps) whether any host can pass at all.
 import { bubbles, type LevelTaken, levelTaken, portKey, unreachableBubbles } from './bubbling';
+import { enclosing } from './dataRefs';
 import { disabledBy } from './disabled';
 import { type FlowModel, ROOT } from './model';
+import { sharedTarget } from './ownWay';
 import { isFailPort, mainOutputs, portsFor } from './ports';
 import type { Edge, FlowNode, Ulid } from './types';
 
@@ -130,6 +132,21 @@ export class FlowPaths {
     return this.model.levels.get(ROOT)?.nodes.find((n) => n?.type === 'start');
   }
 
+  /** The first step that does something (a task, an approval) behind these wires. */
+  workBehind(wires: Edge[]): FlowNode | undefined {
+    const seen = new Set<Ulid>();
+    const queue = [...wires];
+    for (let e = queue.shift(); e; e = queue.shift()) {
+      const at = this.enter(e.to.node);
+      if (!at || seen.has(at)) continue;
+      seen.add(at);
+      const node = this.node(at) as FlowNode;
+      if (!this.off(at) && ['task', 'subflow', 'approval'].includes(node.type)) return node;
+      queue.push(...this.onwards(at));
+    }
+    return undefined;
+  }
+
   /** The wires into a node, in document order. */
   into(id: Ulid): Edge[] {
     const level = this.model.levels.get(this.model.nodes.get(id)?.level ?? '');
@@ -215,6 +232,34 @@ export class FlowPaths {
         .filter((f) => f.ways.length > 1);
     }
     return this.forked;
+  }
+
+  /**
+   * What a host that is at `step` can have reached besides, sent there by a fork before it, without
+   * passing `step` itself. Undefined: no fork leads there, so a host at the step is nowhere else.
+   */
+  beside(step: Ulid): Set<Ulid> | undefined {
+    let out: Set<Ulid> | undefined;
+    for (const { ways } of this.forks()) {
+      const behind = ways.map((way) => {
+        const seen = new Set<Ulid>();
+        const queue = [...way];
+        for (let e = queue.pop(); e; e = queue.pop()) {
+          const at = this.enter(e.to.node);
+          if (!at || seen.has(at)) continue;
+          seen.add(at);
+          if (at !== step) queue.push(...this.onwards(at));
+        }
+        return seen;
+      });
+      for (const [i, one] of behind.entries()) {
+        if (!one.has(step)) continue;
+        out ??= new Set();
+        for (const [j, other] of behind.entries())
+          if (i !== j) for (const id of other) if (id !== step) out.add(id);
+      }
+    }
+    return out;
   }
 
   /** What an "all" join asks of a host; empty: whoever arrives goes on. */
@@ -494,6 +539,62 @@ export interface JoinProblem {
   kind: 'never' | 'holds';
   /** The wires of one branch that cannot deliver a host (`never`). */
   wires: Edge[];
+  /** Only hosts a step failed come to it (`never`): nothing is missing while all goes well. */
+  onlyFailed?: boolean;
+}
+
+/** The steps whose work goes to an inventory_target: their own, or a subflow's around them. */
+const onTarget = (model: FlowModel): Set<Ulid> =>
+  new Set(
+    [...model.nodes.values()]
+      .filter(
+        ({ node, level }) =>
+          !node.subflow?.nodes?.length && sharedTarget(node, enclosing(model, level)),
+      )
+      .map((e) => e.node.id),
+  );
+
+/** AFD-560: a step whose binding is a playbook (Ansible imports it whole). */
+export const runsPlaybook = (node: FlowNode | undefined): boolean =>
+  node?.impl?.kind === 'playbook' && !!node.impl.ref && !node.subflow?.nodes?.length;
+
+/** Whether a port of a step can carry hosts, by what the generated code does. */
+export function portCarries(model: FlowModel): (node: FlowNode, port: string) => boolean {
+  return routable(onTarget(model));
+}
+
+/** AFD-560: a port of a playbook step that never carries a host, with what waits behind it. */
+export interface DeadPort {
+  node: FlowNode;
+  port: string;
+  /** The wires it leads to, also where it leaves its subflow. */
+  wires: Edge[];
+  /** A step behind those wires: it never runs for these hosts. */
+  behind?: FlowNode;
+}
+
+/**
+ * The wired ports of playbook steps no host ever takes: a host that fails or is lost inside a
+ * playbook is out of the run, and Ansible does not say which hosts it changed.
+ */
+export function deadPlaybookPorts(model: FlowModel): DeadPort[] {
+  const steps = [...model.nodes.values()]
+    .map((e) => e.node)
+    .filter((n) => runsPlaybook(n) && !disabledBy(model, n.id));
+  if (steps.length === 0) return [];
+  const can = portCarries(model);
+  const paths = new FlowPaths(model);
+  const out: DeadPort[] = [];
+  for (const node of steps)
+    for (const { name: port, direction } of portsFor(node)) {
+      // `cancelled` was never built for any step, and has a problem of its own.
+      if (direction !== 'out' || port === 'cancelled' || can(node, port)) continue;
+      const wires = paths.wires(node.id, port);
+      if (wires.length === 0) continue;
+      const behind = paths.workBehind(wires);
+      out.push({ node, port, wires, ...(behind ? { behind } : {}) });
+    }
+  return out;
 }
 
 /** A port the binding of a step can never send hosts to, by what the generated code does. */
@@ -551,17 +652,11 @@ export function joinProblems(model: FlowModel): JoinProblem[] {
     .map((e) => e.node)
     .filter((n) => n.type === 'join' && n.join_mode !== 'any' && !disabledBy(model, n.id));
   if (joins.length === 0) return [];
-  const targets = new Set<Ulid>();
-  for (const [id, { node, level }] of model.nodes) {
-    if (node.subflow?.nodes?.length) continue;
-    for (let at: { node: FlowNode; level: string } | undefined = { node, level }; at; ) {
-      if (at.node.settings?.inventory_target?.trim()) targets.add(id);
-      at = at.level === ROOT ? undefined : model.nodes.get(at.level);
-    }
-  }
-  const can = routable(targets);
+  const can = portCarries(model);
   const paths = new FlowPaths(model, can);
   const live = liveWires(paths, (id) => paths.needs(id));
+  const well = new FlowPaths(model, (n, p) => can(n, p) && !isFailPort(p));
+  let liveWell: Set<Edge> | undefined;
   const out: JoinProblem[] = [];
   const never = new Set<Ulid>();
   for (const join of joins) {
@@ -571,16 +666,16 @@ export function joinProblems(model: FlowModel): JoinProblem[] {
     const empty = needs.find((n) => !n.took && !n.wires.some((w) => live.has(w)));
     if (!empty) continue;
     never.add(join.id);
-    out.push({ join, kind: 'never', wires: empty.wires });
+    liveWell ??= liveWires(well, (id) => well.needs(id));
+    const onlyFailed = !well.into(join.id).some((w) => liveWell?.has(w));
+    out.push({ join, kind: 'never', wires: empty.wires, ...(onlyFailed ? { onlyFailed } : {}) });
   }
   // Only what happens while nothing fails. On a flow too tangled to follow this quickly (it runs on
   // every edit) the warning is left out.
   const quiet = joins.filter(
     (j) => !never.has(j.id) && !portsFor(j).some((p) => p.name === 'failed_hosts'),
   );
-  const good = quiet.length
-    ? Arrivals.of(new FlowPaths(model, (n, p) => can(n, p) && !isFailPort(p)), 3_000)
-    : undefined;
+  const good = quiet.length ? Arrivals.of(well, 3_000) : undefined;
   for (const join of good ? quiet : []) {
     const c = (good as Arrivals).conditions;
     const held = c.and((good as Arrivals).at(join.id), c.not((good as Arrivals).passes(join.id)));

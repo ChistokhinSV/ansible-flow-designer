@@ -124,7 +124,7 @@ describe('the inputs editor: rows with a form', () => {
     fireEvent.blur(name);
     expect(commands().at(-1)).toMatchObject({ name: 'release', rename: 'target_release' });
     fireEvent.click(screen.getByRole('button', { name: 'Remove release' }));
-    expect(commands().at(-1)).toMatchObject({ name: 'release', field: null });
+    expect(commands().at(-1)).toMatchObject({ name: 'target_release', field: null });
   });
 
   it('Add opens the form with the name focused; a taken name is said', () => {

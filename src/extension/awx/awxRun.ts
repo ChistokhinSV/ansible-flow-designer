@@ -22,8 +22,10 @@ import {
   type AwxRunBase,
   cancelOf,
   followAgain,
+  isOfAwx,
   isUnfinishedAwx,
   jobView,
+  otherAwxWords,
   unfinishedView,
   unreachableWords,
   workflowEnd,
@@ -31,6 +33,7 @@ import {
 import { runWorkflow, setupWorkflow } from '../../node/awx/awxWorkflow';
 import { AwxClient, cleartextTo, followLimit, StoppedFollowing } from '../../node/awx/client';
 import { type FollowedJob, followJob } from '../../node/awx/followJob';
+import { lostLaunchWords, maybeLaunched, newestJob } from '../../node/awx/lostLaunch';
 import { forgetRun, keepFinishedRun, unfinishedRuns } from '../../node/run/pastRuns';
 import { KEEP_RUNS } from '../../node/run/storage';
 import { TIMEOUTS } from '../../node/timeouts';
@@ -40,7 +43,7 @@ import { gitState } from '../gitHead';
 import { appendAudit } from '../run/audit';
 import { collectInputs, targetsOf } from '../run/inputs';
 import { auditHeader, prepareRun, stamp } from '../run/prepare';
-import { runStarted } from '../run/stop';
+import { runPreparing, runStarted } from '../run/stop';
 import { relativeTo } from '../sync/codeSync';
 
 /**
@@ -381,6 +384,8 @@ export async function setupTemplate(
     }
     // Top-level approvals: an AWX workflow of segment playbooks (AFD-11, ADR-0016).
     const plan = engineFor(doc).generate(doc, { source: document.uri.path.split('/').pop() ?? '' });
+    if (!plan.ok)
+      return { ok: false, error: plan.findings[0]?.message ?? 'Code generation failed' };
     const blocked = plan.findings.filter((f) => f.code === 'codegen-segments');
     if (blocked.length > 0)
       return {
@@ -480,11 +485,30 @@ async function keepAwxRun(
   await keepFinishedRun(deps.storage.fsPath, doc.flow.id, run, keep);
 }
 
+/** AFD-564: a Stop during the launch that AWX did not take: it is said, since the job goes on. */
+const notStopped = (e: unknown) =>
+  void vscode.window.showErrorMessage(`The run in AWX was not stopped: ${(e as Error).message}`);
+
 /** Launch in AWX: inputs, a confirmation, the job, then its events until it ends. */
 export async function launchInAwx(
   document: vscode.TextDocument,
   deps: AwxDeps,
   options: { inputs?: Record<string, unknown>; yes?: boolean } = {},
+): Promise<RunView> {
+  // AFD-564: Stop holds while the launch is prepared too.
+  const preparing = runPreparing(document.uri);
+  try {
+    return await prepareAndLaunch(document, deps, options, preparing.signal);
+  } finally {
+    preparing.done();
+  }
+}
+
+async function prepareAndLaunch(
+  document: vscode.TextDocument,
+  deps: AwxDeps,
+  options: { inputs?: Record<string, unknown>; yes?: boolean },
+  signal: AbortSignal,
 ): Promise<RunView> {
   const id = stamp();
   const startedAt = new Date().toISOString();
@@ -542,6 +566,7 @@ export async function launchInAwx(
 
   const flowDir = relativeTo(folder.uri, vscode.Uri.joinPath(document.uri, '..'));
   const git = await gitState(folder.uri, (p) => p.startsWith(`${flowDir}/`));
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // Nodes with an inventory_target run there, in AWX's inventory (AFD-14).
   const uses = targetUses(buildModel(doc));
   if (!(deps.testMode && options.yes)) {
@@ -569,6 +594,18 @@ export async function launchInAwx(
     );
     if (choice !== go) return fail(CANCELLED, 'cancelled');
   }
+
+  const launched = { id: template.id, name, workflow: !!workflow };
+  const vars = launchVars(doc, inputs);
+  // AFD-564: what is there now tells this launch's job from earlier ones when no answer comes.
+  const before = await newestJob(awx, launched);
+  if (signal.aborted) return fail(CANCELLED, 'cancelled');
+  const lost = async (e: Error): Promise<RunView> => {
+    const error = await lostLaunchWords(awx, launched, vars, before, e.message);
+    const run: RunView = { id, mode: 'real', state: 'error', startedAt, error, source: 'awx' };
+    deps.report(run);
+    return run;
+  };
 
   if (workflow && segments) {
     const audited = {
@@ -608,6 +645,8 @@ export async function launchInAwx(
             stop,
             launched: (workflowJob) => {
               stopping = runStarted(document.uri, () => awx.cancelWorkflow(workflowJob));
+              // Stopped while AWX started it.
+              if (signal.aborted) void awx.cancelWorkflow(workflowJob).catch(notStopped);
               // AFD-399: kept as unfinished, so a reload follows it again.
               void keepAwxRun(
                 deps,
@@ -626,12 +665,14 @@ export async function launchInAwx(
               deps.report({ ...base, state: 'running', awx: s.info, summary: s.summary }),
           },
           template.id,
-          launchVars(doc, inputs),
+          vars,
         ),
       );
     } catch (e) {
       stopping?.dispose();
       followed.delete(id);
+      // No `stopping`: the launch itself failed.
+      if (!stopping) return maybeLaunched(e) ? await lost(e) : fail((e as Error).message);
       // Stopped following: the person let it go, so a reload does not pick it up again. AWX
       // dropping out leaves it unfinished, followed again on the next open.
       if (e instanceof StoppedFollowing) {
@@ -650,12 +691,25 @@ export async function launchInAwx(
   let job: AwxJob;
   try {
     // A survey takes a host list as text (AFD-59).
-    job = await awx.launch(template.id, launchVars(doc, inputs));
+    job = await awx.launch(template.id, vars);
   } catch (e) {
-    return fail((e as Error).message);
+    if (!maybeLaunched(e)) return fail((e as Error).message);
+    await appendAudit(deps.storage, {
+      event: 'launch',
+      run: id,
+      ...(await auditHeader(document, doc)),
+      mode: 'real',
+      source: 'awx',
+      awx: { url: awx.base, template: name },
+      hosts: targets.length,
+      targets: uses,
+      started: 'not known',
+    });
+    return lost(e);
   }
   // Stop Run (AFD-39) cancels the job in AWX; following then ends with it as canceled.
   const stopping = runStarted(document.uri, () => awx.cancel(job.id));
+  if (signal.aborted) void awx.cancel(job.id).catch(notStopped);
   const audit = {
     run: id,
     ...(await auditHeader(document, doc)),
@@ -749,14 +803,24 @@ export async function followUnfinishedAwx(
   const doc = parseFlow(document.getText()).doc;
   if (!doc) return undefined;
   const runs = await unfinishedRuns(deps.storage.fsPath, doc.flow.id, isUnfinishedAwx);
-  const run = runs.find((r) => !followed.has(r.id));
-  if (!run) return undefined;
+  const waiting = runs.filter((r) => !followed.has(r.id));
+  if (waiting.length === 0) return undefined;
+  const awx = await awxClient(document.uri, deps.secrets);
+  // AFD-564: the ones of the AWX in use first; one of another AWX is only said.
+  const here = 'error' in awx ? undefined : waiting.find((r) => isOfAwx(r, awx.base));
+  const run = here ?? (waiting[0] as RunView);
+  // Another opening of the flow took it while the token was read.
+  if (followed.has(run.id)) return undefined;
   followed.add(run.id);
   let stopping: vscode.Disposable | undefined;
   try {
-    const awx = await awxClient(document.uri, deps.secrets);
     if ('error' in awx) {
       const view: RunView = { ...run, state: 'error', error: unreachableWords(run, awx.error) };
+      deps.report(view);
+      return view;
+    }
+    if (!here) {
+      const view: RunView = { ...run, state: 'error', error: otherAwxWords(run, awx.base) };
       deps.report(view);
       return view;
     }

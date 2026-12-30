@@ -11,6 +11,7 @@ import type { FlowDocument, FlowNode, Ulid } from '../flow/types';
 import type { RunView } from '../protocol';
 import type { RunSummary } from '../run/events';
 import { arrivals, edgeHosts, nodeHosts } from '../run/view';
+import { patternTerms } from '../scenario/hostPattern';
 import { incoming, isWork, joinTitles, plural, targetsInput, title } from './common';
 import type {
   CodeFacts,
@@ -26,10 +27,7 @@ const REF = /\{\{\s*(?:flow\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
 /** Groups and host names of a pattern, without exclusions and intersections. */
 export function patternParts(pattern: string): string[] {
-  return pattern
-    .split(/[,:]/)
-    .map((p) => p.trim())
-    .filter((p) => p && !p.startsWith('!') && !p.startsWith('&'));
+  return patternTerms(pattern).filter((p) => !p.startsWith('!') && !p.startsWith('&'));
 }
 
 export interface DeclaredTarget {

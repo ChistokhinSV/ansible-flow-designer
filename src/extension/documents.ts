@@ -25,10 +25,11 @@ export function registerDocuments(host: Host): vscode.Disposable[] {
   const { sessions, lastSaved, savedCode, deps } = host;
   for (const doc of vscode.workspace.textDocuments) if (isFlow(doc)) void prefetchHead(doc.uri);
   // AFD-384: a repository the Git extension opens later changes what open flows' HEAD is.
-  const watching = onRepositoryOpened(() =>
-    refreshHeads(vscode.workspace.textDocuments.filter(isFlow).map((d) => d.uri)),
-  );
-  const repoWatch = new vscode.Disposable(() => void watching.then((d) => d?.dispose()));
+  const repoWatch = onRepositoryOpened(() => {
+    refreshHeads(vscode.workspace.textDocuments.filter(isFlow).map((d) => d.uri));
+    // A flow open before could not watch its repository for a merge.
+    for (const s of sessions.values()) void s.gitOpened().catch(() => undefined);
+  });
   return [
     repoWatch,
     vscode.workspace.onDidOpenTextDocument((doc) => {
@@ -64,6 +65,7 @@ export function registerDocuments(host: Host): vscode.Disposable[] {
       void saveFollowed(doc.uri);
       // AFD-92: saved in the designer, this is what it shows (save edits included).
       const session = sessions.get(doc.uri.toString());
+      session?.saved();
       if (session?.hasPanels) void session.rememberShown();
       if (vscode.workspace.getConfiguration('afd', doc.uri).get<boolean>('codegen.onSave', true)) {
         // AFD-164: a failure here was an unhandled rejection: no message, generated/ maybe half
@@ -90,8 +92,8 @@ export function codegenNotice(outcome: CodegenOutcome): Notice {
     ? `; ${outcome.kept.length} edited by hand left as they are`
     : '';
   return {
-    level: 'success',
-    text: `${n > 0 ? `Generated ${n} file(s) in ${where}` : `${where} is up to date`}${kept}`,
+    level: outcome.clash ? 'info' : 'success',
+    text: `${n > 0 ? `Generated ${n} file(s) in ${where}` : `${where} is up to date`}${kept}${outcome.clash ? `. ${outcome.clash}` : ''}`,
   };
 }
 
@@ -138,7 +140,10 @@ export async function writeCode(
     }
   }
   if (outcome.written.length > 0 || explicit)
-    vscode.window.setStatusBarMessage(`$(check) ${codegenNotice(outcome).text}`, 4000);
+    vscode.window.setStatusBarMessage(
+      `$(${outcome.clash ? 'warning' : 'check'}) ${codegenNotice(outcome).text}`,
+      outcome.clash ? 8000 : 4000,
+    );
   return outcome;
 }
 

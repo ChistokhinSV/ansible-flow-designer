@@ -212,12 +212,24 @@ connection: local
 
 A step bound to a playbook imports it with `afd_hosts` set to the hosts that arrive. Its plays
 should target `"{{ afd_hosts }}"`; the checklist says whether they do. Only `ok_hosts` can be routed
-for a playbook: hosts that fail inside it stop there.
+for a playbook: hosts that fail inside it stop there and fail the run. A recovery wired to
+`failed_hosts`, `unreachable`, `timeout` or `always` of a playbook step never gets a host: Problems
+and the launch check warn about such a wire, and scenarios end the host at the step. The flow still
+runs. To handle the failure, bind a role or modules, or import the playbook as steps.
 
 ## Role limits
 
-Ansible gives no per-host "changed" or "unreachable" for a role, so `unchanged` and `unreachable`
-on a role step never fire, and the validator says so. Put such a check in its own module step.
+Ansible gives no per-host "changed" or "unreachable" for a role or a task file (`include_tasks`), so
+`unchanged` and `unreachable` on such a step never fire, its hosts take `ok_hosts`, and a handler it
+notifies does not run. The validator says so. Put such a check in its own module step.
+
+A role's handlers run at the end of its step, so a handler that fails sends the host to
+`failed_hosts`. A host the role ends itself (`meta: end_host`, `end_play` or `end_batch`) takes no
+port but `always`: it stops there and counts as failed, unless no step follows. In an imported play on
+hosts of its own it has only left that play: it has not failed, and the later plays have it. In a rolling subflow
+the steps on `always` do not run for it: its batch has gone on without it.
+`end_play` there also ends the batches to come: their hosts show as stopped, and the run fails. This also holds for a task
+file (`include_tasks`).
 
 See also: [Code mode](code-mode.md) for design vs code drift,
 [generated code](code-generation.md).

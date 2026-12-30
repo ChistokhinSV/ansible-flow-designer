@@ -153,3 +153,177 @@ describe('re-import from source (AFD-61)', () => {
     expect(order.slice(0, 4)).toEqual(['Push A', 'Push B', 'Push C', 'Push AAA']);
   });
 });
+
+describe('what a re-import does not merge (AFD-562)', () => {
+  const FULL = `- name: One
+  hosts: edge
+  gather_facts: false
+  vars: {level: 1}
+  tasks:
+    - name: Look
+      ansible.builtin.ping:
+    - name: Change
+      block:
+        - name: Push
+          ansible.builtin.ping:
+        - name: Reload
+          ansible.builtin.ping:
+      rescue:
+        - name: Roll back
+          ansible.builtin.ping:
+    - include_tasks: more.yml
+      when: site == 'north'
+    - name: Save
+      ansible.builtin.debug: {msg: "{{ level }}"}
+      notify: Restart
+  handlers:
+    - name: Restart
+      ansible.builtin.ping:
+- name: Two
+  hosts: web
+  gather_facts: false
+  tasks:
+    - name: Report
+      ansible.builtin.ping:
+`;
+  const book = async (text: string) => {
+    const io: SourceIO = {
+      read: async (p) =>
+        p === 'more.yml'
+          ? '- name: North a\n  ansible.builtin.ping:\n- name: North b\n  ansible.builtin.ping:\n'
+          : text,
+      list: async () => [],
+    };
+    const read = await readPlaybook(io, 'site.yml');
+    if (!read.playbook) throw new Error(read.notes.join('\n'));
+    const r = importPlaybook(read.playbook, {
+      key: 'edge',
+      newId: createIdFactory(),
+      generatedDir: 'g',
+    });
+    return doc(flowText(r.doc));
+  };
+  const said = async (from: string, to: string) => {
+    expect(FULL).toContain(from);
+    const plan = planReimport(await book(FULL), await book(FULL.replace(from, to)));
+    return plan.unmerged;
+  };
+
+  it('says nothing for a flow that is as its source', async () => {
+    expect(await said('hosts: edge', 'hosts: edge')).toEqual([]);
+  });
+
+  it.each([
+    [
+      'the hosts of the first play',
+      'hosts: edge',
+      'hosts: core',
+      /^The hosts the flow starts on: .*core.*edge/,
+    ],
+    [
+      'the hosts of a later play',
+      'hosts: web',
+      'hosts: db',
+      /^"Two", its hosts: db in the source, web here$/,
+    ],
+    ['a condition', "'north'", "'south'", /its condition: .*south.*north/],
+    [
+      'a new condition',
+      '    - name: Save\n',
+      '    - meta: end_host\n      when: x\n    - name: Save\n',
+      /^"End here\?.*only in the source/,
+    ],
+    [
+      'who notifies a handler',
+      '      notify: Restart\n',
+      '',
+      /^"Save", the handlers it notifies: nothing in the source, "restart" here$/,
+    ],
+    ['a value of the play', 'level: 1', 'level: 2', /^Input level: 2 in the source, 1 here$/],
+    [
+      'the shape of a block',
+      '        - name: Reload\n          ansible.builtin.ping:\n      rescue:\n',
+      '      rescue:\n        - name: Reload\n          ansible.builtin.ping:\n',
+      /^"Reload": in "One" in the source, in "Change" here$/,
+    ],
+    [
+      'the order',
+      '        - name: Push\n          ansible.builtin.ping:\n        - name: Reload\n',
+      '        - name: Reload\n          ansible.builtin.ping:\n        - name: Push\n',
+      /^The first of "Change": "Reload" in the source, "Push" here$/,
+    ],
+  ])('names a change of %s', async (_, from, to, line) => {
+    expect(await said(from, to)).toContainEqual(expect.stringMatching(line));
+  });
+
+  it('AFD-562: names a play variable of two plays, and a role the source no longer has', async () => {
+    const plays = (second: string, roles = '[ntp, wipe]') => `- hosts: edge
+  gather_facts: false
+  vars: {image: v1, db_password: old}
+  tasks:
+    - name: Copy
+      ansible.builtin.debug: {msg: "{{ image }} {{ db_password }}"}
+- hosts: edge
+  gather_facts: false
+  vars: {image: ${second}, db_password: ${second}-key}
+  tasks:
+    - name: Copy again
+      ansible.builtin.debug: {msg: "{{ image }} {{ db_password }}"}
+    - name: And again
+      ansible.builtin.debug: {msg: "{{ image }}"}
+- name: Clean
+  hosts: edge
+  gather_facts: false
+  roles: ${roles}
+`;
+    const now = await book(plays('v5'));
+    expect(planReimport(now, await book(plays('v5'))).unmerged).toEqual([]);
+    const changed = planReimport(now, await book(plays('v6'))).unmerged;
+    expect(changed).toContain(
+      'Input image of "Copy again", "And again": v6 in the source, v5 here',
+    );
+    expect(changed.join()).not.toMatch(/v[56]-key/);
+    const fewer = planReimport(now, await book(plays('v5', '[ntp]'))).unmerged;
+    expect(fewer).toContain('"wipe" is not in the source');
+    // A step renamed here is read by its new key: no difference.
+    const reads = `- hosts: edge
+  gather_facts: false
+  tasks:
+    - name: Ask
+      ansible.builtin.command: id
+      register: who
+    - name: Tell
+      ansible.builtin.debug: {msg: "{{ who.stdout }}"}
+`;
+    const asked = flowText(await book(reads));
+    const renamed = run(asked, {
+      kind: 'updateNode',
+      id: step(asked, 'Ask').id,
+      patch: { key: 'asked' },
+    });
+    expect(step(renamed, 'Tell').inputs?.who_stdout?.from ?? renamed).toContain('asked');
+    expect(planReimport(doc(renamed), await book(reads)).unmerged).toEqual([]);
+  });
+
+  it('leaves out steps of the designer and those the merge adds or flags', async () => {
+    const mine = flowText(await book(FULL));
+    const push = step(mine, 'Push');
+    const wire = [...buildModel(doc(mine)).edges.values()].find(
+      ({ edge }) => edge.from.node === push.id && edge.from.port === 'ok_hosts',
+    )?.edge.id as string;
+    const text = run(mine, {
+      kind: 'addNode',
+      parent: buildModel(doc(mine)).nodes.get(push.id)?.level as string,
+      type: 'task',
+      title: 'My check',
+      insertOn: wire,
+    });
+    const source = FULL.replace(
+      '    - name: Save\n',
+      '    - name: New\n      ansible.builtin.ping:\n    - name: Save\n',
+    ).replace('    - name: Look\n      ansible.builtin.ping:\n', '');
+    const plan = planReimport(doc(text), await book(source));
+    expect([plan.adds.length, plan.gone.length]).toEqual([1, 1]);
+    expect(plan.unmerged).toEqual([]);
+  });
+});

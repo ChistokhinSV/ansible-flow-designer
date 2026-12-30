@@ -723,7 +723,13 @@ function RunStatus({ run }: { run: RunView | null }) {
       <span className="afd-run-status error" title={run.error} data-run-state="error">
         <span className="codicon codicon-error" aria-hidden="true" />{' '}
         {/* AFS-153: a server's run that broke off failed, in the words of its pages. */}
-        {server ? 'Failed' : run.awx || run.summary ? 'Run interrupted' : 'Run not started'}
+        {run.errorCode === 'lost'
+          ? 'Connection lost'
+          : server
+            ? 'Failed'
+            : run.awx || run.summary
+              ? 'Run interrupted'
+              : 'Run not started'}
       </span>
     );
   const s = run.summary;
@@ -732,7 +738,11 @@ function RunStatus({ run }: { run: RunView | null }) {
   const where = run.awx ? `AWX #${run.awx.jobId} · ` : '';
   const hosts = hostsWord(s?.hosts.length ?? 0);
   // AFD-402: hosts that could not be reached are said so, as on their step.
-  const lost = failedWords(failed, s ? unreachableFailed(s) : 0);
+  const missing = run.skippedTargets?.length ?? 0;
+  const lost = [
+    ...(failed || !missing ? [failedWords(failed, s ? unreachableFailed(s) : 0)] : []),
+    ...(missing ? [`${missing} not in the inventory`] : []),
+  ].join(', ');
   // AFS-153: a server's pages say how a run went, not Ansible's exit code.
   // AFD-359: hosts a decision sent to a failed end were not approved; nothing broke.
   const against = server && !ok && s ? decidedAgainst(s) : undefined;
@@ -744,16 +754,18 @@ function RunStatus({ run }: { run: RunView | null }) {
         : against
           ? `${hosts} · ${against === 'rejected' ? 'rejected' : 'not decided in time'}`
           : `${hosts} · ${lost}`
-    : s?.stoppedEarly
-      ? `${where}Stopped early · exit ${run.rc}`
-      : `${where}${hosts} · ${lost} · exit ${run.rc}`;
+    : run.rc !== 0 && !s?.hosts.length
+      ? `${where}Nothing ran · exit ${run.rc}`
+      : s?.stoppedEarly
+        ? `${where}Stopped early · exit ${run.rc}`
+        : `${where}${hosts} · ${lost} · exit ${run.rc}`;
   return (
     <button
       type="button"
       className={`afd-run-status ${ok ? 'ok' : 'warn'}`}
       data-run-state={run.state}
       onClick={() => send({ type: 'showRunOutput' })}
-      title={`${run.mode === 'check' ? (server ? 'Check run' : 'Skeleton run (check mode)') : 'Real run'} at ${run.finishedAt ?? run.startedAt} in ${run.environment ?? 'the environment'}. ${run.awx ? 'Open the job in AWX.' : 'Show the terminal.'}`}
+      title={`${run.error ? `${run.error}. ` : ''}${run.mode === 'check' ? (server ? 'Check run' : 'Skeleton run (check mode)') : 'Real run'} at ${run.finishedAt ?? run.startedAt} in ${run.environment ?? 'the environment'}. ${run.awx ? 'Open the job in AWX.' : 'Show the terminal.'}`}
     >
       <span className={`codicon ${ok ? 'codicon-pass' : 'codicon-warning'}`} aria-hidden="true" />{' '}
       {label}

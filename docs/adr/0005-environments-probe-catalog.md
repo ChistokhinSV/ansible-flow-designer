@@ -81,12 +81,25 @@ host's PATH and in an image there are both supported; real runs from the first v
   the host start with `$HOME` unless the setting is absolute; `rq` quotes a word and lets `$HOME`
   expand there. The probe then reports its real root, and `ProbeClient` maps paths back from it.
 - **The copy (`node/ssh/sync.ts`):** `git ls-files -co --exclude-standard` (a folder that is no
-  repository, or that a repository above ignores whole, is walked), each file's size and time
-  remembered per host and folder. The first sync of a session empties the folder there; later ones
-  send only changed files and a list of files to delete. Two tar archives go down one connection,
-  the lists then the files (bsdtar and GNU tar differ on two source folders with a name list),
-  unpacked with `tar -xif -`. On Windows the system `tar.exe` is used (a GNU tar on the PATH reads
-  `C:\x` as a remote host), and the executable bit comes from Git's index, since Windows has none.
+  repository, or that a repository above ignores whole, is walked), submodules and nested
+  repositories the same way. Links are sent as links, with what they lead to; one that leads out of
+  the folder refuses the copy. The executable bit, and on Windows which files are links, come from
+  Git's index.
+- **One round trip, and the host decides (2.0):** the script there first says which copy it has: the
+  digest in `.afd-stamp`, written last by the sync before, or none when a file was changed or is
+  missing since. On the same connection it then gets the difference to that copy, or everything:
+  a list of paths to delete, deleted first, and a tar archive written by the extension itself (names
+  with a dash, a tab or a line break need no quoting, and nothing depends on this machine's tar).
+  A copy made whole is unpacked beside the old one, so a probe that reads it finds files.
+- **Whose copy (2.0, AFD-564):** the copies are `repo-<hash>` and `probe-<hash>`, a hash of the
+  person, the machine, a random id of the installation (cloned machines share the rest) and the
+  folder's path here. With one `repo` two folders of one name, or two
+  people on one account, ran each other's files, since what was sent is remembered per folder
+  here. `sshDir` and its default did not change, so `files/` and paths to it still work.
+- **What a run reads (2.0, AFD-564):** the probe syncs before every call, so a run in the same copy
+  lost its generated folder and saw later edits. A run takes `<copy>-run<n>`, the first one free:
+  made on the host from the probe's copy, kept by one process (a note with its pid in the temporary
+  folder), and passed over while the host still has an ansible-playbook in it.
 - **Permissions:** the workspace's folder on the host is 0700; the copies inside are made with
   umask 022, because an image's own user reads them through its mounts, which do not pass through
   the folder above. A run folder an image writes to is opened for that (the events), as the
@@ -103,8 +116,15 @@ host's PATH and in an image there are both supported; real runs from the first v
   exported variables before anything else. A run is a VS Code task, whose process reads the
   terminal, so the task runs `dist/afd-ssh-run.js` (plain Node through the editor's own binary),
   which writes the lines and is ssh from then on. No value is an argument on either machine.
-- **Stop:** as for WSL, the run's shell carries its name and `pgrep` finds it; in an image,
+- **Stop:** as for WSL, the run's shell carries its name and is found by it in `/proc`. Its whole
+  tree is held first (SIGSTOP, parents first), then ended, so no shell goes on to its next command.
+  A `stop` file in the run's folder keeps a run from starting that has not begun yet. In an image,
   `docker rm -f <name>` on the host.
+- **How a run ended** is said by the run: its shell writes the exit code to `exit` beside the
+  events. When the process here ends otherwise than with 0 (ssh's 255, a killed client), or with 0 but
+  without Ansible's last event (VS Code says 0 of a killed shell), `settle`
+  asks the host for that file and whether the run still goes, follows it on, and after a minute
+  without an answer gives the run the error code `lost`; its folder stays on the host then.
 - **Not done:** a choice of environment at launch; a command-line `--ssh` for `afd-scenarios`;
   password sign-in; copying paths outside the repository (Copy a File to the SSH Host… copies
   single files by hand).

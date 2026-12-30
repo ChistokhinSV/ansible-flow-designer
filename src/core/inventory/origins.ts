@@ -4,7 +4,14 @@
 // its line. Pure: text in, entries out. What a file means is still Ansible's to say; this only
 // finds names.
 import { isMap, isScalar, LineCounter, parseDocument, type YAMLMap } from 'yaml';
-import { nodeOf, pairsOf, readMergeKeys, uniqueKeys } from '../yaml/ansible';
+import {
+  nodeOf,
+  pairsOf,
+  type RepeatedKey,
+  readMergeKeys,
+  readRepeatedKeys,
+} from '../yaml/ansible';
+import { hostWord, iniHost, nameProblem, shellWords } from './hostName';
 
 /** What an inventory source is, by how Ansible's inventory plugins take it. */
 export type SourceKind =
@@ -37,21 +44,76 @@ export function sourceKind(path: string, text: string): SourceKind {
   return 'ini';
 }
 
+/** What a directory inventory skips when ansible.cfg does not say: the same in 2.19 to 2.21. */
+const IGNORED_ENDINGS = [
+  ...['.pyc', '.pyo', '.swp', '.bak', '~', '.rpm', '.md', '.txt', '.rst', '.orig', '.cfg'],
+  '.retry',
+];
+
+/** Files and folders a directory inventory skips by name. */
+export interface FolderIgnores {
+  /** `inventory_ignore_extensions` of ansible.cfg, in place of Ansible's own list. */
+  endings?: readonly string[];
+  /** `inventory_ignore_patterns`: regular expressions, found anywhere in the name. */
+  patterns?: readonly RegExp[];
+}
+
 /**
- * Files a directory inventory skips (Ansible's `inventory_ignore_extensions` default, which
- * includes `.ini` and `.cfg`), and the variables beside it.
+ * Whether a directory inventory skips a file or a folder, by its name as Ansible does, and the
+ * variables beside it. `.ini` files are read.
  */
-export function ignoredInFolder(path: string): boolean {
+export function ignoredInFolder(path: string, ignores: FolderIgnores = {}): boolean {
   const parts = path.split('/');
-  const name = (parts.at(-1) as string).toLowerCase();
+  const name = parts.at(-1) as string;
   if (parts.some((p) => p === 'group_vars' || p === 'host_vars')) return true;
-  if (name.startsWith('.') || name.endsWith('~')) return true;
-  return /\.(pyc|pyo|swp|bak|rpm|md|txt|rst|orig|ini|cfg|retry)$/.test(name);
+  if (name.startsWith('.') || name === 'vars_plugins') return true;
+  if ((ignores.endings ?? IGNORED_ENDINGS).some((e) => name.endsWith(e))) return true;
+  return !!ignores.patterns?.some((p) => p.test(name));
+}
+
+/** What ansible.cfg has a directory inventory skip. */
+export function folderIgnores(cfg: string): FolderIgnores {
+  const list = (key: string) => {
+    const said = cfgValue(cfg, 'inventory', key) ?? cfgValue(cfg, 'defaults', `inventory_${key}`);
+    return said
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+  const endings = list('ignore_extensions');
+  const patterns = (list('ignore_patterns') ?? []).flatMap((p) => {
+    try {
+      return [new RegExp(p)];
+    } catch {
+      return [];
+    }
+  });
+  return { ...(endings ? { endings } : {}), ...(patterns.length ? { patterns } : {}) };
+}
+
+/** A value of ansible.cfg ends at a blank with `;` behind it: what follows is a comment (`#` is not). */
+const withoutComment = (value: string) => value.replace(/(^|\s);.*$/, '').trim();
+
+/** A key of a section of ansible.cfg. */
+export function cfgValue(cfg: string, section: string, key: string): string | undefined {
+  let on = false;
+  for (const raw of cfg.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const header = /^\[(.+)\]$/.exec(line);
+    if (header) {
+      on = header[1] === section;
+      continue;
+    }
+    const m = on ? /^([\w]+)\s*[=:]\s*(.*)$/.exec(line) : null;
+    if (m && m[1] === key) return withoutComment(m[2] as string);
+  }
+  return undefined;
 }
 
 export interface OriginEntry {
   type: 'host' | 'group';
-  /** The name as written: a host name, a host range (`sw[01:10]`), or a group name. */
+  /** A host name as Ansible has it (no port, no quotes), a host range (`sw[01:10]`), or a group name. */
   name: string;
   /** For a host: the group it is written under (`ungrouped` before the first section). */
   group?: string;
@@ -75,17 +137,18 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
   text.split(/\r?\n/).forEach((raw, line) => {
     const text = raw.trim();
     if (!text || text.startsWith('#') || text.startsWith(';')) return;
-    const header = /^\[([^\]:]+)(?::(vars|children))?\]/.exec(text);
+    // `[192.0.2.7]:22` is a host with a port.
+    const header = /^\[([^\]:]+)(?::(vars|children|hosts))?\](?!:\d)/.exec(text);
     if (header) {
       group = (header[1] as string).trim();
-      section = (header[2] as 'vars' | 'children' | undefined) ?? 'hosts';
+      section = (header[2] as typeof section | undefined) ?? 'hosts';
       out.push({ type: 'group', name: group, file, line });
       return;
     }
     if (section === 'vars') return;
-    const name = text.split(/\s+/)[0] as string;
-    if (section === 'children') out.push({ type: 'group', name, file, line });
-    else out.push({ type: 'host', name, group, file, line });
+    if (section === 'children')
+      out.push({ type: 'group', name: text.split(/\s+/)[0] as string, file, line });
+    else out.push({ type: 'host', name: iniHost(text).name, group, file, line });
   });
   return out;
 }
@@ -93,13 +156,46 @@ export function iniEntries(file: string, text: string): OriginEntry[] {
 interface YamlSource {
   lines: LineCounter;
   doc: ReturnType<typeof parseDocument>;
+  repeated: RepeatedKey[];
 }
 
+/** A file as Ansible reads it: a key written twice is no error (`repeatedKeys` names it). */
 function yamlSource(text: string): YamlSource {
   const lines = new LineCounter();
-  const doc = parseDocument(text.replace(/^\ufeff/, ''), { lineCounter: lines, uniqueKeys });
+  const doc = parseDocument(text.replace(/^\ufeff/, ''), {
+    lineCounter: lines,
+    uniqueKeys: false,
+  });
+  const repeated = doc.errors.length ? [] : readRepeatedKeys(doc);
   if (!doc.errors.length) readMergeKeys(doc, text);
-  return { lines, doc };
+  return { lines, doc, repeated };
+}
+
+/** The keys a YAML file writes more than once in one place, with their lines (zero-based). */
+export function repeatedKeys(text: string): { name: string; lines: number[] }[] {
+  try {
+    const { lines, repeated } = yamlSource(text);
+    return repeated.map((r) => ({
+      name: r.name,
+      lines: [...r.before, r.last].map((n) => lines.linePos(n.range?.[0] ?? 0).line - 1),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** AFS-569: what the inventory says of them: Ansible goes on, with the last. */
+export function repeatedProblems(file: string, text: string): InventoryProblem[] {
+  return repeatedKeys(text).map(({ name, lines }) => {
+    const before = lines.slice(0, -1).map((l) => l + 1);
+    return {
+      file,
+      line: lines.at(-1) as number,
+      message: `${name} is written more than once here (also on line ${before.join(', ')}): Ansible uses only this last one`,
+      goesOn: true,
+      repeated: name,
+    };
+  });
 }
 
 /** The entries of a static YAML inventory: groups with `hosts`, `children` and `vars`. */
@@ -130,7 +226,14 @@ export function yamlEntries(
         if (what === 'hosts' && isMap(names))
           for (const host of pairsOf(names)) {
             const name = keyName(host.key);
-            if (name) out.push({ type: 'host', name, group, file, line: lineOf(host.key) });
+            if (name)
+              out.push({
+                type: 'host',
+                name: hostWord(name).name,
+                group,
+                file,
+                line: lineOf(host.key),
+              });
           }
         else if (what === 'children' && isMap(names)) walk(names, depth + 1);
       }
@@ -146,6 +249,10 @@ export interface InventoryProblem {
   line: number;
   /** What is wrong, and how it is written instead. */
   message: string;
+  /** Ansible reads the file all the same: it leaves that line out, or takes it another way. */
+  goesOn?: true;
+  /** The key written more than once, of which only the last counts. */
+  repeated?: string;
 }
 
 const scalarText = (node: unknown): string => {
@@ -175,7 +282,12 @@ export function yamlProblems(
   if (out.length) return out;
   const name = (key: unknown) => (isScalar(key) ? String(key.value) : '?');
   const empty = (v: unknown) => v === null || v === undefined || (isScalar(v) && v.value === null);
+  const named = (key: unknown, of: 'host' | 'group') => {
+    const message = nameProblem(key, of);
+    if (message) out.push({ file, line: at(key), message });
+  };
   const group = (key: unknown, given: unknown, depth: number) => {
+    named(key, 'group');
     const value = nodeOf(given);
     if (empty(value) || depth > 32) return;
     if (!isMap(value)) {
@@ -183,6 +295,7 @@ export function yamlProblems(
         file,
         line: at(key),
         message: `The group ${name(key)} has a value where its hosts, vars and children belong: write them under it, or leave it empty`,
+        goesOn: true,
       });
       return;
     }
@@ -194,6 +307,7 @@ export function yamlProblems(
           file,
           line: at(part.key),
           message: `${what} under the group ${name(key)}: a group holds hosts, vars and children only (a host goes under hosts:)`,
+          goesOn: true,
         });
         continue;
       }
@@ -203,13 +317,18 @@ export function yamlProblems(
           file,
           line: at(part.key),
           message: `${what} of ${name(key)} is a ${isScalar(under) ? 'value' : 'list'}: write ${what === 'vars' ? 'name: value' : 'each name as a key'} under it`,
+          ...(isScalar(under) ? { goesOn: true as const } : {}),
         });
         continue;
       }
       if (what === 'hosts')
         for (const host of pairsOf(under)) {
+          named(host.key, 'host');
           const vars = nodeOf(host.value);
-          if (!empty(vars) && !isMap(vars))
+          const range = rangeProblem(name(host.key));
+          if (range) out.push({ file, line: at(host.key), message: range });
+          // Ansible takes an empty text for no variables.
+          if (!empty(vars) && !isMap(vars) && !(isScalar(vars) && vars.value === ''))
             out.push({
               file,
               line: at(host.key),
@@ -235,46 +354,45 @@ export function yamlProblems(
  * Undefined when a quote does not close or a backslash ends the line: Ansible refuses the file.
  */
 export function iniHostWords(line: string): string[] | undefined {
-  const words: string[] = [];
-  let word: string | undefined;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i] as string;
-    if (c === '#') break;
-    if (/[ \t\r\n]/.test(c)) {
-      if (word !== undefined) words.push(word);
-      word = undefined;
-    } else if (c === '\\') {
-      if (++i >= line.length) return undefined;
-      word = (word ?? '') + line[i];
-    } else if (c === '"' || c === "'") {
-      word ??= '';
-      for (i++; line[i] !== c; i++) {
-        if (i >= line.length) return undefined;
-        // Between double quotes only a quote or a backslash is escaped.
-        if (c === '"' && line[i] === '\\' && /["\\]/.test(line[i + 1] ?? '')) i++;
-        word += line[i];
-      }
-    } else word = (word ?? '') + c;
-  }
-  if (word !== undefined) words.push(word);
-  return words;
+  const { words, open } = shellWords(line);
+  return open ? undefined : words.map((w) => w.text);
 }
 
-/** A host whose name starts with a bracket: a range (`[01:10]-sw`) or an IPv6 address. */
+/** A host whose name starts with a bracket: a range (`[01:10]-sw`), an address, or either with a port. */
 const BRACKET_HOST =
-  /^\[(?:[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
+  /^\[(?:[^\]\s]+\]:\d+(?:\s|$)|[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
+
+/** How the line was likely meant (AFS-569). */
+function wordHint(words: readonly string[], at: number): string {
+  const word = words[at] as string;
+  if (word.startsWith(';')) return 'after a host only # starts a comment';
+  const before = at > 1 ? (words[at - 1] as string) : '';
+  const eq = before.indexOf('=');
+  // The value is not repeated: it may be a password.
+  if (eq > 0) return `a value with a blank stands in quotes: ${before.slice(0, eq)}="..."`;
+  if (/^(\d+(\.\d+){3}|[0-9a-f]*:[0-9a-f:]+|[\w-]+(\.[\w-]+)+)$/i.test(word))
+    return `a host's address is written ansible_host=${word}`;
+  return 'a variable is written name=value, each host stands on a line of its own';
+}
 
 /** What Ansible refuses in a static INI inventory: a word after a host that is not name=value. */
 export function iniProblems(file: string, text: string): InventoryProblem[] {
   const out: InventoryProblem[] = [];
   let section: 'hosts' | 'children' | 'vars' = 'hosts';
+  if (text.startsWith('\ufeff['))
+    out.push({
+      file,
+      line: 0,
+      message:
+        'The file starts with a byte order mark, which Ansible does not read: save it as UTF-8 without it',
+    });
   text.split(/\r?\n/).forEach((raw, line) => {
     const t = raw.trim();
     const problem = (message: string) => void out.push({ file, line, message });
     if (!t || t.startsWith('#') || t.startsWith(';')) return;
     const header = /^\[([^:\]\s]+)(?::(\w+))?\]\s*(?:#.*)?$/.exec(t);
     if (header) {
-      if (header[2] && header[2] !== 'vars' && header[2] !== 'children')
+      if (header[2] && !['vars', 'children', 'hosts'].includes(header[2]))
         problem(
           `[${header[1]}:${header[2]}]: a section is a group, [group:vars] or [group:children]`,
         );
@@ -299,13 +417,52 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
       problem(`${t.split(/\s/)[0]}: a quote on this line does not close, or it ends with a \\`);
       return;
     }
-    const bad = words.slice(1).find((w) => !w.includes('='));
-    if (bad !== undefined)
-      problem(
-        `${words[0]}: "${bad}" is not name=value (a host's address is written ansible_host=${bad})`,
-      );
+    const range = rangeProblem(words[0] ?? '');
+    if (range) problem(range);
+    const at = words.findIndex((w, i) => i > 0 && !w.includes('='));
+    if (at > 0) problem(`${words[0]}: "${words[at]}" is not name=value (${wordHint(words, at)})`);
   });
   return out;
+}
+
+/**
+ * AFS-569: groups an INI file only names, in `[group:vars]` or under `:children`: Ansible refuses the
+ * file at its end when no section and no source read before it (`known`) has them.
+ */
+export function iniUndefinedGroups(
+  file: string,
+  text: string,
+  known: ReadonlySet<string>,
+): InventoryProblem[] {
+  const groups = new Set(['all', 'ungrouped', ...known]);
+  const waiting = new Map<string, InventoryProblem>();
+  let parent = '';
+  text.split(/\r?\n/).forEach((raw, line) => {
+    const t = raw.trim();
+    if (!t || /^[#;]/.test(t)) return;
+    const header = /^\[([^:\]\s]+)(?::(\w+))?\]\s*(?:#.*)?$/.exec(t);
+    if (header) {
+      const [, name = '', what] = header;
+      parent = what === 'children' ? name : '';
+      if (what !== 'vars') waiting.delete(name);
+      else if (!groups.has(name))
+        waiting.set(name, {
+          file,
+          line,
+          message: `[${name}:vars]: no group ${name} is written, so Ansible refuses the file. Write [${name}] too`,
+        });
+      groups.add(name);
+      return;
+    }
+    const child = parent && t.split(/[\s#]/)[0];
+    if (child && !groups.has(child) && !waiting.has(child))
+      waiting.set(child, {
+        file,
+        line,
+        message: `${child} under [${parent}:children]: no group ${child} is written, so Ansible refuses the file. Write [${child}] too`,
+      });
+  });
+  return [...waiting.values()];
 }
 
 /** The entries of a source and what Ansible refuses in it, from one parse (AFD-485). */
@@ -335,7 +492,10 @@ export function readSource(
   }
   return {
     entries: orNone(() => yamlEntries(file, text, source)),
-    problems: orNone(() => yamlProblems(file, text, source)),
+    problems: orNone(() => [
+      ...yamlProblems(file, text, source),
+      ...(source.repeated.length ? repeatedProblems(file, text) : []),
+    ]),
   };
 }
 
@@ -348,33 +508,71 @@ export function sourceEntries(file: string, text: string, kind: SourceKind): Ori
   }
 }
 
-const RANGE = /\[([^\]:]+):([^\]:]+)(?::(\d+))?\]/;
+const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** An IPv6 address with a port: its brackets are no range. */
+const ADDRESS_PORT = /^\[[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*\]:\d+$/i;
+const WHOLE = /^\s*[+-]?\d+\s*$/;
+
+/**
+ * The first range of a host name as Ansible takes it (its `expand_hostname_range`): what stands
+ * for it, or why Ansible refuses it. Undefined: the name has none.
+ */
+function firstRange(
+  pattern: string,
+): { head: string; tail: string; count: number; at: (n: number) => string } | string | undefined {
+  const open = pattern.indexOf('[');
+  if (open < 0 || ADDRESS_PORT.test(pattern)) return undefined;
+  const close = pattern.indexOf(']');
+  if (close < open || pattern.includes('|')) return 'its brackets do not close';
+  const bounds = pattern.slice(open + 1, close).split(':');
+  if (bounds.length !== 2 && bounds.length !== 3)
+    return 'a range is [first:last] or [first:last:step]';
+  const from = bounds[0] || '0';
+  const [, to = '', by = '1'] = bounds;
+  if (!to) return 'it has no last value';
+  const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
+  if (width && width !== to.length) return `${from} and ${to} have different lengths`;
+  const parts = { head: pattern.slice(0, open), tail: pattern.slice(close + 1) };
+  if (!WHOLE.test(by) || Number(by) === 0) return `its step ${by} is not a number above 0`;
+  const step = Number(by);
+  const [a, z] = [LETTERS.indexOf(from), LETTERS.indexOf(to)];
+  if (a >= 0 && z >= 0) {
+    if (a > z) return `${from} comes after ${to}`;
+    const count = step < 0 ? 0 : Math.floor((z - a) / step) + 1;
+    return { ...parts, count, at: (n) => LETTERS[a + n * step] as string };
+  }
+  if (!WHOLE.test(from) || !WHOLE.test(to))
+    return `${from} and ${to} are not two numbers or letters`;
+  const [first, last] = [Number(from), Number(to)];
+  const count = Math.max(0, Math.floor((last - first) / step) + 1);
+  return { ...parts, count, at: (n) => String(first + n * step).padStart(width, '0') };
+}
+
+/**
+ * Why Ansible does not take a host's name for its range; undefined when it does. Ansible stops reading the file there: the hosts written after it are left out.
+ */
+export function rangeProblem(pattern: string): string | undefined {
+  // The brackets of `[192.0.2.7]:22` are no range.
+  const range = firstRange(hostWord(pattern).name);
+  if (range === undefined) return undefined;
+  if (typeof range === 'string')
+    return `${pattern}: Ansible does not read this range (${range}) and stops there, without the hosts after it. Write it like sw[01:04]`;
+  if (!range.count) return undefined;
+  const next = rangeProblem(`${range.head}${range.at(0)}${range.tail}`);
+  return next && `${pattern}${next.slice(next.indexOf(': '))}`;
+}
 
 /**
  * The names a host range stands for (`sw[01:10]`, `db-[a:c]`, with a step), 2000 at most; a plain
  * name is itself. Undefined when the range does not read.
  */
 export function expandRange(pattern: string): string[] | undefined {
-  const m = RANGE.exec(pattern);
-  if (!m) return [pattern];
-  const [whole, from, to, stepText] = m as unknown as [string, string, string, string | undefined];
-  const step = stepText ? Number(stepText) : 1;
-  if (step < 1) return undefined;
-  const head = pattern.slice(0, m.index);
-  const tail = pattern.slice(m.index + whole.length);
-  const middles: string[] = [];
-  if (/^\d+$/.test(from) && /^\d+$/.test(to)) {
-    // A leading zero keeps the width (01, 02, … 10).
-    const width = from.length > 1 && from.startsWith('0') ? from.length : 0;
-    for (let n = Number(from); n <= Number(to) && middles.length <= 2000; n += step)
-      middles.push(String(n).padStart(width, '0'));
-  } else if (/^[A-Za-z]$/.test(from) && /^[A-Za-z]$/.test(to)) {
-    for (let c = from.charCodeAt(0); c <= to.charCodeAt(0); c += step)
-      middles.push(String.fromCharCode(c));
-  } else return undefined;
+  const range = firstRange(pattern);
+  if (range === undefined) return [pattern];
+  if (typeof range === 'string' || range.count > 2000) return undefined;
   const out: string[] = [];
-  for (const middle of middles) {
-    const rest = expandRange(`${head}${middle}${tail}`);
+  for (let n = 0; n < range.count; n++) {
+    const rest = expandRange(`${range.head}${range.at(n)}${range.tail}`);
     if (!rest) return undefined;
     out.push(...rest);
     if (out.length > 2000) return undefined;
@@ -432,7 +630,7 @@ export function defaultInventory(cfg: string): string[] {
     }
     const m = inDefaults ? /^(inventory|hostfile)\s*[=:]\s*(.*)$/.exec(line) : null;
     if (m)
-      return (m[2] as string)
+      return withoutComment(m[2] as string)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);

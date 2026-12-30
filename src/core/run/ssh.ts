@@ -7,6 +7,7 @@
 // Every word that reaches the host is quoted here. The connection is the user's own OpenSSH setup
 // (the host is an alias or a name from their config, with their keys or agent): BatchMode keeps it
 // from ever asking for a password, and host keys are checked as their config says.
+import { fnv1a } from '../flow/semantic';
 
 /** Shell-quotes one word for `sh -c`. */
 export function shQuote(word: string): string {
@@ -34,6 +35,12 @@ export interface SshTarget {
   host: string;
   /** The folder on the host this workspace uses: absolute, or starting with `$HOME/`. */
   dir: string;
+  /** AFD-564: who copies there: the person and the machine, `dana@laptop`. Only its hash is sent. */
+  who?: string;
+  /** AFD-564: a run's own copy, beside the folder's (`run1`); none: the copy the probe reads. */
+  copy?: string;
+  /** With an image there: what runs it. */
+  container?: { engine: string };
 }
 
 /** A host name ssh takes as a destination, never as an option. */
@@ -59,17 +66,48 @@ export function remoteDir(setting: string, workspace: string): string | { error:
   return `${REMOTE_HOME}/${dir.replace(/^~\//, '')}`;
 }
 
-/** Where things are on the host, under the workspace's folder there. */
-export function remotePaths(target: SshTarget, runDir?: string) {
+/**
+ * The name of a folder's copy on the host. The folder there can be shared (two checkouts with one
+ * name, two people on one account, one `sshDir` for several projects), so each folder of each
+ * person and machine has a copy of its own: no run finds the files of another one, also while
+ * both run.
+ */
+function copyName(kind: string, from: string, { who = '', copy }: SshTarget): string {
+  // VS Code writes a drive letter small, a shell mostly not: the same folder.
+  const path = from
+    .replaceAll('\\', '/')
+    .replace(/\/+$/, '')
+    .replace(/^[A-Z]:/, (d) => d.toLowerCase());
+  const id = `${who}\n${path}`;
+  return `${kind}-${fnv1a(id)}${fnv1a(`2 ${id}`)}${copy ? `-${copy}` : ''}`;
+}
+
+/** Where things are on the host, under the workspace's folder there. `from`: the folders here. */
+export function remotePaths(
+  target: SshTarget,
+  runDir?: string,
+  from?: { root: string; probe: string },
+) {
   const run = runDir?.replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop();
   return {
-    root: `${target.dir}/repo`,
-    probe: `${target.dir}/probe`,
+    root: `${target.dir}/${from ? copyName('repo', from.root, target) : 'repo'}`,
+    probe: `${target.dir}/${from ? copyName('probe', from.probe, target) : 'probe'}`,
     cache: `${target.dir}/cache`,
     /** Files the user copied there by hand (a vault password file). */
     files: `${target.dir}/files`,
     run: run ? `${target.dir}/runs/${run}` : undefined,
   };
+}
+
+/**
+ * What the probe said of the repository's config, for a run in its own copy: the paths in the
+ * folder's copy are the same ones in the run's.
+ */
+export function inCopy<T>(said: T, from: string, to: string): T {
+  // The names are letters, digits and dashes: nothing to escape in JSON or in a pattern.
+  const name = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+  const there = new RegExp(`/${name(from)}(?![\\w-])`, 'g');
+  return JSON.parse(JSON.stringify(said).replace(there, () => `/${name(to)}`)) as T;
 }
 
 /** `ssh` up to the command the host runs. No terminal, no questions, a connection that gives up. */
@@ -112,59 +150,113 @@ export function readFromInput(names: readonly string[]): string {
     .join(' && ');
 }
 
+/** A pattern (ERE) for ansible-playbook of the run in this folder, by its inputs' file. */
+export const ofRun = (runDir: string) =>
+  `[/]${runDir.replace(/^.*[\\/]/, '').replace(/[^\w-]/g, '.')}/vars\\.json`;
+
 export interface SyncRequest {
-  /** `repo` or `probe`: the folder under the workspace's folder on the host. */
+  /** The copy (`remotePaths`): the folder under the workspace's folder on the host. */
   into: string;
-  /** Nothing is known of what is there: files the archive does not bring are deleted. */
-  clean: boolean;
-  /** The files come from Windows, which keeps no executable bit: set it from the lists sent. */
-  fixModes: boolean;
+  /** Another copy beside it that it can start from (a copy on the host, not over the connection). */
+  seed?: string;
+  /** Change nothing, and exit with COPY_USED, when a run on the host still uses the folder. */
+  unlessUsed?: boolean;
 }
 
-/** Deletes the files of the current folder that `.afd-sent` does not name, then empty folders. */
-const MIRROR = [
-  "find . -type f ! -name '.afd-*' -printf '%P\\0' | LC_ALL=C sort -z > .afd-have",
-  'LC_ALL=C sort -z .afd-sent > .afd-keep',
-  'LC_ALL=C comm -z -23 .afd-have .afd-keep | xargs -0 -r rm -f --',
-  'find . -mindepth 1 -type d -empty -delete',
-  'rm -f .afd-have .afd-keep',
-].join(' && ');
-
-/** Names of the lists that travel in the archive with the files, removed once used. */
-export const SYNC_LISTS = { remove: '.afd-remove', sent: '.afd-sent', exec: '.afd-exec' } as const;
+/** The exit code of a sync that found the folder in use. */
+export const COPY_USED = 75;
+/** The one of a sync that found an earlier one, whose connection was cut, still waiting there. */
+export const COPY_BUSY = 76;
 
 /**
- * Unpacks the archive on the connection's input into a folder on the host. The archive brings
- * three lists of its own (NUL-separated): files to delete, the files it holds, and those that are
- * executable. The workspace's folder is the account's alone.
+ * Whether an ansible-playbook of the account works in the folder, or a container has it mounted: a
+ * run that nobody here follows any more. Only those: the connections Ansible keeps open
+ * for a minute after a run stay in the folder too. A program is known by a whole argument of its
+ * own: this script, left waiting there by a connection that was cut, has the name in its text. The
+ * folder's name is taken apart, and no program is given it as an argument, so that this script never
+ * finds itself: a `grep` for it did, and each run then made a copy more.
+ */
+const usedCheck = (dir: string, into: string, engine?: string) =>
+  [
+    `afd_n=${shQuote(into)}`,
+    `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n "s#.* /proc/\\([0-9]*\\)/cwd -> .*/$afd_n\\(/.*\\)\\{0,1\\}\\$#\\1#p")`,
+    `do if grep -qzxE '(.*/)?ansible-playbook|afd-run-[^ ]*' "/proc/$p/cmdline" 2>/dev/null; then exit ${COPY_USED}; fi`,
+    `if grep -qa afd_b= "/proc/$p/cmdline" 2>/dev/null; then afd_b=1; fi; done`,
+    `case "$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n')" in *"/$afd_n:/work"*) exit ${COPY_USED};; esac`,
+    // Its client went with the connection, the container did not.
+    ...(engine
+      ? [
+          `if [ "$(${engine} ps -q --filter "volume=$(cd ${rq(dir)} 2>/dev/null && pwd)/$afd_n" 2>/dev/null)" ]; then exit ${COPY_USED}; fi`,
+        ]
+      : []),
+    `[ -z "$afd_b" ] || exit ${COPY_BUSY}`,
+  ].join('; ');
+
+/** The stamp of a whole copy: the digest of what it holds, and how many files that was there. */
+const STAMP = '.afd-stamp';
+
+/**
+ * `afd_s` sets `d` to the digest of the current folder's copy, `-` when it is no whole copy or one
+ * of its files was changed or deleted since. Python's bytecode, and files a run added, do not count.
+ * (0 files: a `find` that cannot tell.)
+ */
+const STAMP_OF = [
+  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf . | wc -c; }`,
+  `afd_s() { d=-; if [ -f ${STAMP} ]; then read -r d c < ${STAMP}; [ "$c" != 0 ] && [ "$c" = "$(afd_c ! -cnewer ${STAMP})" ] || d=-; fi; }`,
+].join('; ');
+
+/**
+ * Brings a copy on the host up to date, in one connection. The host first says what it has
+ * (`afd-copy <digest> <the seed's> <new, when there was no such folder>`); its input then says
+ * what to do (`same`: nothing, `own`: change this copy, `seed`: start from the other one, `full`:
+ * all of it anew) and how long the list of paths to delete is, then come that list (NUL-separated)
+ * and a tar archive. The workspace's folder is the account's alone.
  */
 export function syncCommand(target: SshTarget, r: SyncRequest) {
-  const dir = `${target.dir}/${r.into}`;
-  const lists = Object.values(SYNC_LISTS).join(' ');
   const steps = [
-    'umask 077',
-    `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)}`,
+    // Before this script is in the folder itself.
+    ...(r.unlessUsed
+      ? [
+          usedCheck(target.dir, r.into, target.container?.engine),
+          // What runs nobody followed to their end left (their inputs too), a week after that.
+          `find ${rq(`${target.dir}/runs`)} -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while IFS= read -r f; do rm -rf -- "\${f%/exit}"; done`,
+        ]
+      : []),
+    'w=; umask 077',
+    `mkdir -p ${rq(target.dir)} && chmod 700 ${rq(target.dir)} || exit 1`,
     // Inside that folder the copies are readable: an image's own user reads them through its
     // mounts, which do not pass through the folder above.
     'umask 022',
-    `mkdir -p ${rq(dir)} && cd ${rq(dir)}`,
-    // Files, not modes or owners, from the archive: the modes below are the ones that count.
-    // -i: the lists and the files are two archives, one after the other.
-    'tar -xif - --no-same-owner',
-    `if [ -s ${SYNC_LISTS.remove} ]; then xargs -0 rm -f -- < ${SYNC_LISTS.remove}; fi`,
-    // Nothing is known of what the folder held: every file the archive did not bring goes. The
-    // folder itself stays, since a probe's container may have it mounted.
-    ...(r.clean ? [MIRROR] : []),
-    ...(r.fixModes
-      ? [
-          `if [ -s ${SYNC_LISTS.sent} ]; then xargs -0 chmod a-x -- < ${SYNC_LISTS.sent}; fi`,
-          `if [ -s ${SYNC_LISTS.exec} ]; then xargs -0 chmod u+x -- < ${SYNC_LISTS.exec}; fi`,
-        ]
-      : []),
-    `rm -f ${lists}`,
+    `[ -d ${rq(`${target.dir}/${r.into}`)} ] || w=new`,
+    `mkdir -p ${rq(`${target.dir}/${r.into}`)} && cd ${rq(`${target.dir}/${r.into}`)} || exit 1`,
+    STAMP_OF,
+    `e=${r.seed ? `$(cd ../${shQuote(r.seed)} 2>/dev/null && afd_s && echo "$d")` : ''}`,
+    `afd_s; echo "afd-copy $d \${e:--} $w"`,
+    'read -r how n || exit 1; [ "$how" != same ] || exit 0',
+    // No stamp until all of it is there.
+    `rm -rf ${STAMP} .afd-new && case $how in ` +
+      `seed) find . -mindepth 1 -delete && cp -a ../${shQuote(r.seed ?? '')}/. . && rm -f ${STAMP} && [ "$e" = "$(cd ../${shQuote(r.seed ?? '')} && afd_s && echo "$d")" ];; ` +
+      `full) mkdir .afd-new;; esac && ` +
+      // What is gone here goes first, and what makes room for a file or a folder of its name.
+      `head -c "$n" | xargs -0 -r rm -rf -- && ` +
+      `if [ $how = full ]; then ` +
+      // The files there stay until the new ones have arrived: a probe may read them. The folder
+      // itself stays too, since a probe's container may have it mounted.
+      `tar -xf - --no-same-owner -C .afd-new && ` +
+      `find . -mindepth 1 -maxdepth 1 ! -name .afd-new -exec rm -rf {} + && ` +
+      `find .afd-new -mindepth 1 -maxdepth 1 -exec mv -t . {} + && rmdir .afd-new; ` +
+      `else tar -xf - --no-same-owner; fi && ` +
+      `find . -mindepth 1 -type d -empty -delete && ` +
+      `read -r d < .afd-done && rm .afd-done && c=$(afd_c) && echo "$d $c" > ${STAMP} || ` +
+      `{ rm -rf .afd-new; exit 1; }`,
   ];
-  return onHost(target.host, steps.join(' && '));
+  return onHost(target.host, steps.join('; '));
 }
+
+/** The run's own copy is still the one made for it: nobody else has made another of it since. */
+export const stampCheck = (root: string, digest: string) =>
+  `{ read -r afd_d afd_c < ${rq(`${root}/${STAMP}`)}; } 2>/dev/null; [ "$afd_d" = ${shQuote(digest)} ] || ` +
+  `{ echo "The copy of the files on this host was replaced before the run began: run it again" >&2; exit 1; }`;
 
 /** Writes the connection's input to a file on the host, readable by the account alone. */
 export function writeFileCommand(target: SshTarget, path: string, open = false, whole = false) {
@@ -192,15 +284,16 @@ export function openDirCommand(target: SshTarget, dir: string) {
 }
 
 /**
- * Follows a file on the host from its first line. The file is made first, open to the run that
+ * Follows a file on the host from its first byte (or past `from` bytes). The file is made first,
+ * open to the run that
  * appends to it (an image's own user): tail then follows it at once, where a file that appears
  * later is only found at tail's next look, a second or more into a short run.
  */
-export function followCommand(target: SshTarget, path: string) {
+export function followCommand(target: SshTarget, path: string, from = 0) {
   const f = rq(path);
   return onHost(
     target.host,
-    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -n +1 -F -s 0.2 ${f} 2>/dev/null`,
+    `{ : >> ${f}; chmod a+rw ${f}; } 2>/dev/null; exec tail -c +${from + 1} -F -s 0.2 ${f} 2>/dev/null`,
   );
 }
 
@@ -214,8 +307,12 @@ export function fetchDirCommand(target: SshTarget, dir: string) {
   return onHost(target.host, `mkdir -p ${rq(dir)} && tar -cf - -C ${rq(dir)} .`);
 }
 
-export function removeCommand(target: SshTarget, path: string) {
-  return onHost(target.host, `rm -rf ${rq(path)}`);
+export function removeCommand(target: SshTarget, path: string, run = false) {
+  // AFD-564: not under a run that goes on. It reads its inputs there and says there how it ends.
+  const goes = run
+    ? `grep -qaE -- ${shQuote(ofRun(path))} /proc/[0-9]*/cmdline 2>/dev/null || `
+    : '';
+  return onHost(target.host, `${goes}rm -rf ${rq(path)}`);
 }
 
 /**

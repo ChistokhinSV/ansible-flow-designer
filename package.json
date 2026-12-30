@@ -1285,7 +1285,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "The folder on the SSH host that holds the copy of this repository, the probe and the runs. Relative to the account's home folder, or absolute. Empty: `.afd/<workspace folder name>`. On an account several people use, give each person, or each purpose, a folder of its own."
+          "markdownDescription": "The folder on the SSH host that holds the copy of this repository, the probe and the runs. Relative to the account's home folder, or absolute. Empty: `.afd/<workspace folder name>`. Projects and people can share it: each has a copy of its own in it."
         },
         "afd.environment.sshImage": {
           "type": "string",
@@ -1873,7 +1873,8 @@
                           "required": [
                             "type"
                           ],
-                          "description": "One input or output field."
+                          "description": "One input or output field.",
+                          "additionalProperties": false
                         },
                         "description": "Values the node needs, usually from: an earlier node or a flow input."
                       },
@@ -1971,7 +1972,8 @@
                           "required": [
                             "type"
                           ],
-                          "description": "One input or output field."
+                          "description": "One input or output field.",
+                          "additionalProperties": false
                         },
                         "description": "Values the node produces for later nodes."
                       },
@@ -1980,7 +1982,11 @@
                         "properties": {
                           "max_fail_percentage": {
                             "type": "number",
-                            "description": "Fail the whole node when more than this share of hosts fail."
+                            "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
+                          },
+                          "max_fail_per_batch": {
+                            "type": "boolean",
+                            "description": "With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it."
                           },
                           "serial": {
                             "type": [
@@ -2043,6 +2049,19 @@
                             "type": "string",
                             "description": "Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards)."
                           },
+                          "target_optional": {
+                            "type": "boolean",
+                            "description": "With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it."
+                          },
+                          "target_mode": {
+                            "type": "string",
+                            "enum": [
+                              "play",
+                              "job",
+                              "together"
+                            ],
+                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent)."
+                          },
                           "tags": {
                             "type": "array",
                             "items": {
@@ -2051,7 +2070,8 @@
                             "description": "Extra Ansible tags for the generated play."
                           }
                         },
-                        "description": "How the node runs (play keywords)."
+                        "description": "How the node runs (play keywords).",
+                        "additionalProperties": false
                       },
                       "impl": {
                         "type": [
@@ -2181,7 +2201,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What the node runs: a module, a role or a playbook. Absent: a TODO stub."
+                        "description": "What the node runs: a module, a role or a playbook. Absent: a TODO stub.",
+                        "additionalProperties": false
                       },
                       "undo": {
                         "type": [
@@ -2311,7 +2332,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself."
+                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself.",
+                        "additionalProperties": false
                       },
                       "position": {
                         "type": "object",
@@ -2606,7 +2628,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it."
+                        "description": "What reverses the step, as a binding like impl (module, role, playbook or script with params). The Rollback pattern builds its undo steps from these; nothing runs one by itself. Null removes it.",
+                        "additionalProperties": false
                       },
                       "approval": {
                         "type": [
@@ -2684,7 +2707,14 @@
                               "number",
                               "null"
                             ],
-                            "description": "Fail the whole node when more than this share of hosts fail."
+                            "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
+                          },
+                          "max_fail_per_batch": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it."
                           },
                           "serial": {
                             "type": [
@@ -2772,6 +2802,23 @@
                             ],
                             "description": "Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards)."
                           },
+                          "target_optional": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it."
+                          },
+                          "target_mode": {
+                            "type": "string",
+                            "enum": [
+                              "play",
+                              "job",
+                              "together",
+                              null
+                            ],
+                            "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent)."
+                          },
                           "tags": {
                             "type": [
                               "array",
@@ -2783,7 +2830,8 @@
                             "description": "Extra Ansible tags for the generated play."
                           }
                         },
-                        "description": "Settings to change; a null value removes that setting."
+                        "description": "Settings to change; a null value removes that setting.",
+                        "additionalProperties": false
                       },
                       "keywords": {
                         "type": [
@@ -3289,7 +3337,8 @@
                         "required": [
                           "type"
                         ],
-                        "description": "The field; null removes it."
+                        "description": "The field; null removes it.",
+                        "additionalProperties": false
                       },
                       "rename": {
                         "type": "string",
@@ -3833,7 +3882,8 @@
                             "additionalProperties": false
                           }
                         },
-                        "description": "The binding; null removes it."
+                        "description": "The binding; null removes it.",
+                        "additionalProperties": false
                       },
                       "as": {
                         "type": "string",
@@ -4561,7 +4611,7 @@
                   },
                   "file": {
                     "type": "string",
-                    "description": "add_group: the file that holds it, when several inventory files could."
+                    "description": "add_group: the file that holds it, when several inventory files could. set_var, remove_var: the file whose value is changed, as list shows it, when several write the variable (default: the one a run uses, the last listed)."
                   },
                   "key": {
                     "type": "string",
@@ -4785,6 +4835,10 @@
                 "stop",
                 "retry"
               ]
+            },
+            "pause": {
+              "type": "string",
+              "description": "The pause step, continue or retry answers (Pause in the status; default: the one last told). Refused at another one: look at it first."
             },
             "wait_s": {
               "type": "number",

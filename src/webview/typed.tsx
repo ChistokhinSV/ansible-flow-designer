@@ -10,6 +10,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useSyncExternalStore,
 } from 'react';
 import { modelOf } from '../core/flow/model';
@@ -110,7 +111,10 @@ interface Scope {
 }
 const TypedScope = createContext<Scope | null>(null);
 
-/** The panel (or a part of it with field names of its own) whose typed texts are kept. */
+/**
+ * The panel (or a part of it with field names of its own) whose typed texts are kept. A part
+ * without a name keeps none (a form that is saved or dropped as a whole).
+ */
 export function TypedPart({
   name,
   owner,
@@ -125,7 +129,7 @@ export function TypedPart({
     () =>
       owner
         ? { id: name, owner }
-        : outer
+        : outer && name
           ? { id: `${outer.id}/${name}`, owner: outer.owner }
           : null,
     [name, owner, outer],
@@ -165,6 +169,23 @@ export function saveTyped(
   else put(key, { ...entry, refused: 'it was changed elsewhere while you typed' });
 }
 
+/**
+ * An editor on the canvas that goes from the screen without being left (another level or mode, the
+ * canvas drawn again) saves as if it was; nothing is saved to a step or note that is gone itself.
+ */
+export function useSaveOnLeave(owner: string, save: () => void): void {
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(
+    () => () => {
+      const doc = useUi.getState().snapshot?.doc;
+      const model = doc ? modelOf(doc) : undefined;
+      if (model?.nodes.has(owner) || model?.annotations.has(owner)) latest.current();
+    },
+    [owner],
+  );
+}
+
 export interface Typed {
   /** What the field shows: the typing, else the stored value. */
   text: string;
@@ -181,6 +202,10 @@ export interface Typed {
   change(text: string, was?: string): void;
   addInput(name: string, field: ContractField): void;
   revert(): void;
+  /** Puts back a text whose save was refused, unless something else is typed by now. */
+  restore(text: string): void;
+  /** The field was left with a text that cannot be saved: it stays, with why. */
+  refuse(why: string): void;
   /**
    * Saves the typing with `work` (which sends the command). Not over a value stored meanwhile, and a
    * refused text only when asked again (`retry`: Enter, Try again).
@@ -224,6 +249,8 @@ export function useTyped(field: string | undefined, value: string, same: Same = 
   });
   const follows = changed && !theirs && entry.phase !== 'typed' && !same(entry.text, value);
   const text = entry && !follows ? entry.text : value;
+  // Where the field is, for a text put back when the person may be elsewhere.
+  const here = whereNow();
 
   const about = kept
     ? { field: nameOf(field ?? ''), owner: kept.owner }
@@ -265,6 +292,20 @@ export function useTyped(field: string | undefined, value: string, same: Same = 
       });
     },
     revert: () => put(key, undefined),
+    restore(next) {
+      if (next && !entries.has(key))
+        put(key, {
+          text: next,
+          was: value,
+          phase: 'typed',
+          ...about,
+          ...(kept ? { where: here } : {}),
+        });
+    },
+    refuse(why) {
+      const e = entries.get(key);
+      if (e?.phase === 'typed' && e.refused !== why) put(key, { ...e, refused: why });
+    },
     save(work, opts) {
       const e = entries.get(key);
       if (e?.phase !== 'typed') return;
@@ -274,6 +315,23 @@ export function useTyped(field: string | undefined, value: string, same: Same = 
       sendEntry(key, { ...e, was: value }, () => work(e.text));
     },
   };
+}
+
+/**
+ * Saves a field that checks its text. One the check refuses stays as typed, with why: taken back, a
+ * condition typed with braces was gone, and the step ran on every host. An emptied field that needs
+ * a text shows the stored one again.
+ */
+export function saveChecked(
+  typed: Typed,
+  check: ((text: string) => string | undefined) | undefined,
+  work: (text: string) => void,
+  opts?: { retry?: boolean; mine?: boolean },
+): void {
+  const why = typed.text !== typed.value ? check?.(typed.text) : undefined;
+  if (!why) typed.save(work, opts);
+  else if (typed.text.trim()) typed.refuse(why);
+  else if (!typed.overtaken) typed.revert();
 }
 
 const short = (text: string) => {
@@ -295,7 +353,8 @@ export function TypedNote({ typed, save }: { typed: Typed; save(): void }) {
       {typed.overtaken ? (
         <span>
           This field was changed elsewhere while you typed, to{' '}
-          {typed.value.trim() ? <q>{short(typed.value)}</q> : 'nothing'}. Your text is not saved.
+          {typed.value.trim() ? <q>{short(typed.value)}</q> : 'nothing'}. Your text is not saved
+          {typed.refused ? ` (${typed.refused.replace(/\.$/, '')})` : ''}.
         </span>
       ) : (
         <span>Not saved: {typed.refused?.replace(/\.$/, '')}. Your text is kept here.</span>

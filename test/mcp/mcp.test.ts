@@ -140,6 +140,60 @@ describe('MCP server', () => {
     expect((parse(disk()) as FlowDocument).flow.version).toBe(4);
   });
 
+  it('AFD-557: an expression that backtracks without end is stopped, and the server goes on', async () => {
+    const path = 'flows/slow/slow.flow.yaml';
+    await call('flow_new', { path, name: 'Slow' });
+    const impl = {
+      kind: 'module',
+      ref: 'ansible.builtin.debug',
+      params: { msg: `${'a'.repeat(40)}!` },
+    };
+    await call('flow_edit', { path, ops: [{ op: 'add_node', type: 'task', title: 'Say', impl }] });
+    const replace = (find: string) =>
+      call('flow_edit', {
+        path,
+        ops: [{ op: 'replace_text', find, regex: true, replace: '<$1>' }],
+      });
+    const slow = await replace('(a+)+$');
+    expect(slow).toMatchObject({ isError: true, text: expect.stringContaining('took too long') });
+    expect((await replace('(a+)!')).isError).toBe(false);
+    expect(readFileSync(join(repo, path), 'utf8')).toContain(`<${'a'.repeat(40)}>`);
+    rmSync(join(repo, 'flows/slow'), { recursive: true });
+  });
+
+  it('AFD-557: a new flow has a place of its own; a path that is not there is said', async () => {
+    const at = async (path: string) => {
+      const r = await call('flow_new', { path, name: 'X' });
+      expect(r.isError, path).toBe(true);
+      return r.text;
+    };
+    expect(await at('.git/hooks/x.flow.yaml')).toContain('cannot be in .git/');
+    expect(await at('flows/a/generated/x.flow.yaml')).toContain('cannot be in generated/');
+    expect(await at('flows/\n/x.flow.yaml')).toContain('line break');
+    expect(await at(`flows/${'l'.repeat(300)}.flow.yaml`)).toContain('too long');
+    for (const path of ['/etc/passwd', '../elsewhere', 'no-such-folder']) {
+      const r = await call('source_outline', { path });
+      expect(r).toMatchObject({
+        isError: true,
+        text: expect.stringContaining('not found in the workspace'),
+      });
+    }
+    for (const path of ['.', './netops', '/netops'])
+      expect((await call('source_outline', { path })).isError, path).toBe(false);
+  });
+
+  it('AFD-558: two flows with one key say that they write one generated file', async () => {
+    const make = (at: string) =>
+      call('flow_new', { path: `flows/pair/${at}.flow.yaml`, name: 'Pair', key: 'pair' });
+    expect((await make('core')).text).not.toContain('has the key');
+    expect((await make('edge')).text).toContain('Warning: core.flow.yaml has the key "pair" too');
+    for (const at of ['core', 'edge'])
+      expect((await call('flow_validate', { path: `flows/pair/${at}.flow.yaml` })).text).toContain(
+        'generated/pair.yml: the flow saved last stands there',
+      );
+    rmSync(join(repo, 'flows/pair'), { recursive: true });
+  });
+
   it('AFD-115: renaming a step renames it in the scenarios file too', async () => {
     const scenarios = join(repo, 'flows/edge-baseline/edge-baseline.scenarios.yaml');
     const text = [

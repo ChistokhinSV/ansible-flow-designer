@@ -91,14 +91,33 @@ def leaves(value: object, out: set[str], depth: int = 0) -> None:
             leaves(v, out, depth + 1)
 
 
+# Shorter pieces of base64 stand in ordinary text too.
+MIN_INNER = 8
+
+
+def in_base64(raw: bytes) -> set[str]:
+    """A secret inside the base64 of a longer text (`user:password`, a manifest): one of three
+    ways by the byte it starts at, without the characters it shares with its neighbours."""
+    out: set[str] = set()
+    for before in range(3):
+        text = base64.b64encode(b"\0" * before + raw).decode()
+        inner = text[-(-before * 8 // 6) : (before + len(raw)) * 8 // 6]
+        if len(inner) >= MIN_INNER:
+            out.update((inner, inner.replace("+", "-").replace("/", "_")))
+    return out
+
+
 def forms(secret: str) -> set[str]:
-    """The forms a task commonly turns a secret into: plain, base64, JSON-escaped, URL-quoted."""
+    """The forms a task commonly turns a secret into: plain, base64 (alone or inside a longer
+    one), JSON-escaped, URL-quoted."""
     out = {secret}
     raw = secret.encode("utf-8", "surrogatepass")
     out.add(base64.b64encode(raw).decode())
+    out |= in_base64(raw)
     out.add(json.dumps(secret, ensure_ascii=False)[1:-1])
     out.add(json.dumps(secret)[1:-1])
-    out.add(urllib.parse.quote(secret, safe=""))
+    # Jinja's urlencode leaves `/` as it is.
+    out.update(urllib.parse.quote(secret, safe=safe) for safe in ("", "/"))
     return {f for f in out if len(f) >= MIN_KNOWN}
 
 
@@ -300,7 +319,7 @@ class Masker:
         if why:
             return Masked(why)
         if depth > DEPTH:
-            return value
+            return Masked("name")  # too deep to look at: not shown
         if isinstance(value, Mapping) and not _is_hostvars(value):
             return {k: self.mask(str(k), v, depth + 1) for k, v in value.items()}
         if isinstance(value, (list, tuple)):

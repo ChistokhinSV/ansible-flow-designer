@@ -46,6 +46,10 @@ The run starts and pauses before its first step. The canvas switches to **Run** 
 The buttons are in the top bar beside **Stop** and in the Run panel; the keys work while the
 flow's designer has focus. **Continue** and **Pause** share one place, so the focus stays on it.
 
+**Step** and **Continue** (and **Retry** in a debug run) answer the pause you see. If the run waits
+at another one by then, because another panel, the debug toolbar or an AI assistant sent it on,
+nothing is sent and a message says where it waits now.
+
 On Ansible Flow Server's pages the canvas has the same buttons. F5 reloads a web page, so there
 the keys are **F10** (Step) and **F8** (Continue, or Pause while a step runs), while the canvas
 has the focus; Stop has no key. Where the page has a debug toolbar of its own, the canvas names

@@ -66,7 +66,25 @@ describe('a step that verifies the recovery', () => {
     expect(node(text, TASK.id).verifies_recovery).toBe(true);
     expect(subLine(node(text, TASK.id))).toContain('verifies recovery');
     expect(describeFlow(buildModel(doc(text)), [], 'r1')).toContain('verifies the recovery');
-    expect(codes(text)).not.toContain('rollback-not-verified');
+    // AFD-560: a step before the rollback, or inside it, verifies no recovery, and the note says which.
+    const said = (d: FlowDocument) =>
+      validateFlow(d).findings.find((f) => f.code === 'rollback-not-verified')?.message;
+    expect(said(doc(text))).toContain('does not come after it');
+    const id = createIdFactory();
+    const check = { ...TASK, id: id(), key: 'check-after', verifies_recovery: true } as FlowNode;
+    const after = doc(FLOW);
+    const wire = after.edges.find(
+      (e) => e.from.node === ROLLBACK.id && e.from.port === 'ok_hosts',
+    ) as FlowDocument['edges'][number];
+    after.nodes.push(check);
+    after.edges.push({ id: id(), from: { node: check.id, port: 'ok_hosts' }, to: wire.to });
+    wire.to = { node: check.id, port: 'in' };
+    expect(said(after)).toBeUndefined();
+    const inside = doc(FLOW);
+    const rollback = inside.nodes.find((n) => n.id === ROLLBACK.id) as FlowNode;
+    rollback.type = 'subflow';
+    rollback.subflow = { nodes: [check], edges: [] };
+    expect(said(inside)).toContain('outside its subflow');
     // Taken off again: the key goes, it is not written as false.
     const off = update(text, TASK.id, { verifies_recovery: false });
     expect(node(off, TASK.id)).not.toHaveProperty('verifies_recovery');

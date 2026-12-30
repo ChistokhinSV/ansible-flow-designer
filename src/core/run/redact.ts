@@ -1,8 +1,9 @@
 // AFD-81: secret run inputs out of the events. The callback now records each task's output, so a
 // debug of a secret, or a module that echoes it, would put the value in events.jsonl (kept in the
-// extension storage, read into the designer). Every string inside each event loses the values;
-// keys and structure stay, so the line stays JSON.
+// extension storage, read into the designer). The words and values inside each event lose them;
+// keys, structure and the names of hosts stay, so the line stays JSON and says who it is about.
 import type { RunSummary } from './events';
+import { exactJson, isKept, parseExact, shownNumbers } from './exactNumbers';
 
 export const REDACTED = '********';
 
@@ -21,13 +22,14 @@ function leaves(value: unknown, out: Set<string>): void {
 /** The text forms a secret input can take in output: strings as they are, others as JSON. */
 export function secretValues(secret: Record<string, unknown>): string[] {
   const out = new Set<string>();
-  for (const v of Object.values(secret)) {
+  for (const value of Object.values(secret)) {
+    const v = isKept(value) ? shownNumbers(value) : value;
     if (v === undefined || v === null || v === '') continue;
     if (typeof v === 'string') out.add(v);
     else {
-      out.add(JSON.stringify(v));
+      out.add(exactJson(v));
       if (typeof v === 'number' || typeof v === 'boolean') out.add(String(v));
-      if (typeof v === 'object') leaves(v, out);
+      if (typeof v === 'object') leaves(shownNumbers(v), out);
     }
   }
   // Longest first: a secret that contains another is replaced whole.
@@ -50,11 +52,56 @@ function scrub(value: unknown, secrets: readonly string[]): unknown {
 export const redactPlain = <T extends string | undefined>(text: T, secrets: readonly string[]): T =>
   scrub(text, secrets) as T;
 
+/**
+ * What an event is, how its task went, and the hosts and groups it is about: never a secret,
+ * whatever secret has the same text. The callback knows the inventory and has masked the name of a
+ * host made from a secret already (probe/callback_plugins/afd_events.py).
+ */
+const FACTS = 'event status action node step steps kind command reason id'.split(' ');
+const NAMES = 'host hosts matched on group groups'.split(' ');
+/** The run's own values, whatever keys are inside them. */
+const VALUES = ['out', 'inputs', 'custom'];
+/** The words among the set_stats data; the rest is what the next part of a run starts with. */
+const SAID = ['afd_outputs', 'afd_summaries', 'afd_messages'];
+const ROUTING = /(^|\.)(group_by|add_host)$/;
+
+type Fields = Record<string, unknown>;
+const isFields = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function putNamesBack(was: Fields, now: Fields): void {
+  for (const [k, v] of Object.entries(was)) {
+    if (VALUES.includes(k)) continue;
+    if (NAMES.includes(k)) now[k] = v;
+    else if (isFields(v)) putNamesBack(v, now[k] as Fields);
+    else if (Array.isArray(v))
+      v.forEach((x, i) => {
+        if (isFields(x)) putNamesBack(x, (now[k] as Fields[])[i] as Fields);
+      });
+  }
+}
+
+function scrubEvent(e: unknown, secrets: readonly string[]): unknown {
+  const out = scrub(e, secrets);
+  if (!isFields(e) || !isFields(out)) return out;
+  putNamesBack(e, out);
+  for (const k of FACTS) if (k in e) out[k] = e[k];
+  // Its name holds the port its hosts leave by.
+  if (typeof e.action === 'string' && ROUTING.test(e.action) && 'task' in e) out.task = e.task;
+  if (typeof e.name === 'string' && e.name.endsWith('] Outcome')) out.name = e.name;
+  if (isFields(e.custom) && isFields(out.custom)) {
+    // Real values, the secret ones left out by the callback: masked text must not go on to a device.
+    const carried = 'afd_held' in e.custom;
+    for (const [k, v] of Object.entries(e.custom))
+      if (k === 'afd_hostsets' || (carried && !SAID.includes(k))) out.custom[k] = v;
+  }
+  return out;
+}
+
 /** One events.jsonl line without the secret values; a line that is not JSON is dropped. */
 export function redactLine(line: string, secrets: readonly string[]): string {
   if (secrets.length === 0 || !line.trim()) return line;
   try {
-    return JSON.stringify(scrub(JSON.parse(line), secrets));
+    return exactJson(scrubEvent(parseExact(line) as Fields, secrets));
   } catch {
     return '';
   }

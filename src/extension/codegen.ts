@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import type { GenerateResult } from '../core/engine/types';
 import { planGenerated, type WritePlan } from '../core/engine/writePlan';
 import type { SchemaValidator } from '../core/flow/schema';
+import { sameKeyBeside, sameKeyText } from '../node/flowSiblings';
 
 export interface CodegenOutcome {
   ok: boolean;
@@ -19,6 +20,8 @@ export interface CodegenOutcome {
   removed: vscode.Uri[];
   result?: GenerateResult;
   dir?: vscode.Uri;
+  /** AFD-558: files were written that another flow here writes too, in words. */
+  clash?: string;
 }
 
 const decoder = new TextDecoder();
@@ -112,5 +115,11 @@ export async function generateFlow(
     await vscode.workspace.fs.delete(at(name));
     outcome.removed.push(at(name));
   }
+  const key = plan.result?.files[0]?.name.replace(/\.yml$/, '') ?? '';
+  const others =
+    outcome.written.length && document.uri.scheme === 'file'
+      ? sameKeyBeside(document.uri.fsPath, key)
+      : [];
+  if (others.length) outcome.clash = sameKeyText(key, others);
   return outcome;
 }

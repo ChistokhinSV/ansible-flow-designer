@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { optionA } from '../../src/core/engine/optionA';
 import type { GenerateResult } from '../../src/core/engine/types';
+import { stringLiterals } from '../../src/core/flow/jinja';
 import { buildModel } from '../../src/core/flow/model';
 import type { FlowDocument } from '../../src/core/flow/types';
 import { summarizeRun } from '../../src/core/run/events';
@@ -35,6 +36,7 @@ import {
 } from '../../src/core/run/step';
 import { localInspector } from '../../src/node/run/inspect';
 import { writeControl } from '../../src/node/run/stepChannel';
+import { BACKSLASHES, TEXTS } from '../shared/backslashCases';
 
 const IMAGES = (
   process.env.AFD_ENGINE_IMAGES ?? 'ps-probe-env:2.19,ps-probe-env:2.20,ps-probe-env:2.21'
@@ -122,6 +124,52 @@ const cont =
     answer('continue', points, p.id);
 const failures = { failed: true };
 
+/** A condition with its variables as their texts, each backslash and control character by its number. */
+const withTexts = (condition: string): string => {
+  const strings = stringLiterals(condition);
+  const text = (v: unknown) =>
+    `(${String(v)
+      .split(/([^ -[\]-~])/)
+      .map((s) => (/^[ -[\]-~]*$/.test(s) ? `'${s}'` : `'%c' % ${s.charCodeAt(0)}`))
+      .map((s) => `(${s})`)
+      .join(' ~ ')})`;
+  return condition.replaceAll(/\w+/g, (name, at: number) =>
+    name in TEXTS && !strings.some((s) => at > s.start && at < s.end) ? text(TEXTS[name]) : name,
+  );
+};
+
+/** Each reads a masked value through templates; one watch request holds them all, some twice. */
+const AGAIN = [
+  'tpl_vault',
+  'tpl_vault[1:]',
+  'tpl_vault | reverse | join',
+  'tpl_vault | list',
+  'tpl_vault | length',
+  "tpl_vault == 'a-guess'",
+  'tpl_vault_far[1:]',
+  'tpl_vault_far[2:]',
+  'tpl_name[1:]',
+  'tpl_name | length',
+  'tpl_cred[1:]',
+  'tpl_cred | length',
+  'tpl_ext[1:]',
+  'tpl_ext | length',
+  'tpl_lookup[1:]',
+  'tpl_lookup | length',
+  'tpl_lookup_dyn[1:]',
+  'tpl_other[1:]',
+  'tpl_other[2:]',
+  'tpl_loop_b[1:]',
+  'tpl_loop_a[1:]',
+  'ansible_become_password[1:]',
+  "hostvars['h02'].tpl_vault[1:]",
+  "hostvars['h02'].tpl_vault | length",
+  "hostvars['h01'].shadowed[1:]",
+  "hostvars['h01'].shadowed | length",
+  'chain_25[1:]',
+  'chain_25 | length',
+];
+
 /** Requests at the mask playbook's second pause (before n-check), kept by name for the tests. */
 const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   scopes: ['scopes', { host: 'h01' }],
@@ -176,9 +224,35 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   okHostname: ['eval', { host: 'h01', expr: 'inventory_hostname | upper' }],
   okPlainFilter: ['eval', { host: 'h02', expr: 'site_tier | reverse | join' }],
   refusedUnderscore: ['eval', { host: 'h01', expr: '_x | default(1)' }],
+  // AFD-560: as a decision and a `when:` read them.
+  readsAsWhen: [
+    'watch',
+    {
+      hosts: ['h01'],
+      exprs: [
+        String.raw`('a' ~ '\n' ~ 'b').split('\n') | length`,
+        String.raw`'17.9' is match('^\\d+')`,
+        "'}}' in 'a }} b'",
+      ],
+    },
+  ],
+  // AFD-560: the probe has the generator's rules for backslashes.
+  backslashes: ['watch', { hosts: ['h01'], exprs: BACKSLASHES.map(([c]) => withTexts(c)) }],
   evalUnclosed: ['eval', { host: 'h01', expr: 'foo(' }],
   evalUnquoted: ['eval', { host: 'h01', expr: "'abc | upper" }],
   leakWatch: ['watch', { exprs: ['vault_secret | reverse | join', 'db_password | length'] }],
+  // AFD-557: the same question again, and others that read the same templates.
+  again: ['watch', { hosts: ['h01', 'h02'], exprs: AGAIN }],
+  againError: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
+  againErrorTwice: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
+  hiddenError: ['eval', { host: 'h01', expr: "('Fict-Vault' ~ '-9Kq2') | extract({})" }],
+  againPlain: [
+    'watch',
+    {
+      hosts: ['h01'],
+      exprs: ['tpl_plain', 'tpl_plain | length', 'tpl_lookup_plain', 'shadowed | upper'],
+    },
+  ],
   nobody: ['scopes', { host: 'h99' }],
 };
 
@@ -199,7 +273,23 @@ const HITS: PointSpec[] = [
   { node: idOf(EDGE, 'validate'), hits: 10, log: '{{ inventory_hostname }} {{ missing_var.x }}' },
 ];
 
+// AFD-557: templates that read a secret, in a condition and more than once in a log message.
+const TPL_POINTS: PointSpec[] = [
+  { node: 'n-prep', condition: "tpl_vault_far[0] == 'F' or tpl_vault[0] == 'F'" },
+  {
+    node: 'n-check',
+    log: '{{ inventory_hostname }} {{ tpl_vault }} {{ tpl_vault[1:] }} {{ tpl_vault | length }} {{ tpl_cred[1:] }} {{ tpl_plain }}',
+  },
+];
+
 const SCENARIOS: Scenario[] = [
+  {
+    name: 'templates of secrets in a condition and a log message',
+    playbook: 'mask.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: startControl(false, TPL_POINTS),
+    decide: cont(TPL_POINTS),
+  },
   {
     name: 'mask: variables, facts, evaluate and watch at a pause, secrets masked',
     playbook: 'mask.yml',
@@ -301,6 +391,13 @@ const SCENARIOS: Scenario[] = [
   {
     name: 'hard: a failure outside the rescue names its task and message, no Retry',
     playbook: 'hard.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: { ...startControl(false), failures },
+    decide: (p) => answer('continue', [], p.id),
+  },
+  {
+    name: 'include: a failed include the step took on',
+    playbook: 'include.yml',
     vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
     start: { ...startControl(false), failures },
     decide: (p) => answer('continue', [], p.id),
@@ -581,6 +678,7 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     });
     const inputs = scopes.find((s) => s.id === 'inputs')?.vars ?? [];
     expect(inputs.map((v) => v.name).sort()).toEqual([
+      'shadowed',
       'step_input_secret_password',
       'step_input_vlan',
     ]);
@@ -705,6 +803,10 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     // Plain words, not Jinja's parser terms.
     expect(a('evalLookup')?.error).toMatch(/lookups are not allowed in Evaluate/);
     // AFD-379: an expression not finished is an error, not a refusal.
+    expect(a('readsAsWhen')?.results?.map((r) => r.value)).toEqual([2, true, true]);
+    expect(a('backslashes')?.results?.map((r, i) => [BACKSLASHES[i]?.[0], r.value])).toEqual(
+      BACKSLASHES.map(([c, , , now]) => [c, now]),
+    );
     expect(a('evalUnclosed')).toMatchObject({ error: 'A bracket (() is not closed' });
     expect(a('evalUnclosed')?.refused).toBeUndefined();
     expect(a('evalUnquoted')?.error).toBe("A quote (') is not closed");
@@ -713,6 +815,36 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(rows).toHaveLength(6);
     expect(rows.every((r) => r.type === 'masked')).toBe(true);
     expect(leaks(JSON.stringify([...answers.values()]))).toEqual([]);
+  });
+
+  it('judges every question from a clean start: a template asked about again stays masked', () => {
+    const rows = a('again')?.results ?? [];
+    expect(rows).toHaveLength(AGAIN.length * 2);
+    expect(rows.filter((r) => r.type !== 'masked')).toEqual([]);
+    for (const k of ['againError', 'againErrorTwice'])
+      expect(a(k)).toMatchObject({ type: 'masked', masked: 'vault' });
+    // An error that quotes a known secret is masked too.
+    expect(a('hiddenError')?.error).toBeTruthy();
+    expect(a('hiddenError')?.error).not.toContain('9Kq2');
+    expect((a('againPlain')?.results ?? []).map((r) => r.value)).toEqual([
+      '192.0.2.250',
+      11,
+      'none',
+      'PLAIN',
+    ]);
+  });
+
+  it('templates of secrets in a condition and a log message are masked each time', () => {
+    const o = get('templates of secrets in a condition and a log message');
+    expect(o.pauses).toEqual([]);
+    const logs = stepState(o.events).logs ?? [];
+    const cond = logs.filter((l) => l.source === 'condition');
+    expect(cond.map((l) => l.host).sort()).toEqual(['h01', 'h02', 'h03']);
+    expect(cond.every((l) => /reads a masked value/.test(l.error ?? ''))).toBe(true);
+    const lines = logs.filter((l) => l.node === 'n-check').map((l) => l.message);
+    expect(lines.sort()).toEqual(
+      ['h01', 'h02', 'h03'].map((h) => `${h} ******** ******** ******** ******** 192.0.2.250`),
+    );
   });
 
   it('answers a request for another pause as gone; a plain run pauses as in 1.1', () => {
@@ -857,6 +989,16 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(fail?.failed?.[0]?.msg).toMatch(/no_such_role_here/);
     expect(fail?.retryRefused).toMatch(/^Ansible took the failed host out of the run/);
     expect(o.out).toMatch(/h02: \[prep\] include the role: .*no_such_role_here/);
+  });
+
+  it('pauses for a failed include the step took on, without the localhost in its play', () => {
+    const o = get('include: a failed include the step took on');
+    const fail = o.pauses.find((p) => p.kind === 'failure');
+    expect(fail?.failed?.map((f) => f.host)).toEqual(['h02']);
+    expect(fail?.failed?.[0]?.msg).toMatch(/no_such_tasks_here/);
+    expect(fail?.retryRefused).toBeUndefined();
+    expect(fail?.hosts).toContain('h01');
+    expect(fail?.hosts).not.toContain('localhost');
   });
 
   it('retry runs the step again for the failed hosts; a second failure pauses again', () => {

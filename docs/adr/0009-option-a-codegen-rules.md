@@ -46,7 +46,7 @@ The M3 spike (`docs/spikes/m3-option-a.md`, ansible-core 2.19/2.20/2.21) found t
 - `cancelled`: model only (ADR-0003).
 
 **Other node types and settings.**
-- `max_fail_percentage` (D-08) becomes a threshold task after the block. When the node's fail groups exceed the share of the play's hosts, it fails every host of the play, which stops the whole flow (s09). The play keyword is not used: it never sees rescued hosts.
+- `max_fail_percentage` (D-08) becomes a threshold task after the block. When the node's fail groups exceed the share of the play's hosts, it fails every host of the play, which stops the whole flow (s09). The play keyword is not used: it never sees rescued hosts. Where the step's failure leads to a step, see the amendment on handled limits.
 - `serial` and `become` become play keywords.
 - `retries` applies to module bindings (`until: <register> is succeeded`).
 - A decision routes with its `condition`; without one it is a TODO that sends every host to `true`.
@@ -61,14 +61,15 @@ The node compiles to three plays, all tagged `node_<ULID>` and carrying `flow_no
 2. `[key] Title` runs on the target pattern; Jinja such as `{{ lb_group }}` is filled in from the extra vars.
    - It ends at once (`meta: end_play`) when no host arrived.
    - `afd_arriving` lists the arriving hosts.
+   - A target host first records the target's hosts that this run includes, so the hosts a `--limit` leaves out are not counted.
    - Inputs that come from upstream outputs are read from the first arriving host (`hostvars[afd_arriving | first]`); `flow.*` inputs stay extra vars.
    - The binding runs in a block. Hosts that finish join `flow_<key>_target_done`. Unreachable module results and rescued hosts join `_target_failed`, or `_target_timeout` when the timeout port is enabled and the task timed out.
    - A playbook binding gets `afd_hosts` set to the target (or `afd_no_hosts` when nobody arrived), and a `: target done` play on the target collects the hosts still in the run.
 3. `[key] Title: route` runs on the arriving hosts:
    - outputs are copied from the first finished target host (`set_fact` of each output's root variable);
-   - they leave together through `ok_hosts`, or through `failed_hosts` (`timeout`) when the target matched no host, or when its unfinished share exceeds `max_fail_percentage` (with none set, when any target host did not finish);
+   - they leave together through `ok_hosts`, or through `failed_hosts` (`timeout`) when the target has no host in the run, or when its unfinished share exceeds `max_fail_percentage` (with none set, when any target host did not finish);
    - `always` takes every arriving host when it is enabled;
-   - debug messages name a target that matched nothing and the target hosts that did not finish.
+   - debug messages name a target that matched nothing or has no host left in the run, and the target hosts that did not finish.
 
 Arriving hosts never take `unreachable` or `unchanged` on such a node, and never take `timeout` with a playbook binding; codegen warns (`codegen-target-ports`). AWX play names map back to the node through the `: arriving hosts`, `: route` and `: target done` suffixes. Real-run and AWX confirmations name every target and its host count, which also feeds the production check. The audit log records the declared patterns and counts, never input values.
 
@@ -178,3 +179,67 @@ An agent converted eight playbooks and found three ways the generated code ran w
 - **Failure facts:** each step is its own play, so the step its `failed_hosts` lead to had no `ansible_failed_result`. Every rescue now ends with a `set_fact` of `afd_failed_result`, `afd_failed_task` and `afd_failed_node` (`ignore_errors`, after the routing, so it never changes where a host goes). An inventory-target step copies them from the target to the arriving hosts.
 - **`include_tasks` bindings:** ansible-core refuses keywords outside its include list on `include_tasks`. Such a step keeps `when`, `loop`, `loop_control`, `vars`, `ignore_errors`, `no_log`, `run_once` and `debugger` on the include, and puts the node's tag, its timeout and the other keywords under `apply`. It has no `ignore_unreachable`, retries or until.
 - **Input defaults:** a node input's `default` now reaches the code: `x: "{{ <source> | default(<value>) }}"`, or the value itself when the input has no `from`. Before, it only silenced the checker.
+
+## Amendment: a limit on failures that is handled (AFD-562, 2026-12-28)
+
+`max_fail_percentage` ended the run at the step, so a rollback wired to it never ran, also for an
+imported `any_errors_fatal` around a block with a rescue, where Ansible rolls every host back.
+
+- **When:** one of the step's `failed_hosts`, `timeout`, `unreachable`, `rejected` or `always` leads to
+  a node that is no end, by its wires or through the ports of the subflows around it
+  (`src/core/flow/failLimit.ts`). Elsewhere the code stays as it was, and the run stops.
+- **How:** the hosts the step did not fail go to a group `passed` (`passed_same` for unchanged ones). A
+  second play, `[key] Title: route`, counts and sends them on: past the limit a real `fail`, rescued
+  into `failed_hosts` with the failure facts, else their own port. It is a play of its own so that
+  all batches are counted, and so that a retry of the failed hosts at a pause counts.
+- **Batches:** a batch that starts past the limit is `held_back`: it does not do the work, and takes
+  the failure way, since earlier steps may have changed its hosts. Ansible starts later batches.
+- **Not covered:** hosts lost as unreachable inside a role are not counted, as before.
+
+## Amendment: a target that may be empty (AFD-562, 2026-12-28)
+
+An imported play became a subflow on an `inventory_target`, so a play whose hosts a limit leaves out,
+or whose group is not in the inventory, failed the hosts that came from the play before. Ansible
+passes over such a play. A step somebody designed on a target keeps failing: its work was due.
+
+- **Mark:** `settings.target_optional: true` on the step or subflow that has the target. Import sets
+  it on plays with hosts of their own. An older designer or server does not know it, says the
+  setting does nothing, and fails the hosts as before.
+- **How:** two plays go in front. `[key] Title: arriving hosts` puts the hosts in `arrived`;
+  `[key] Title: are its hosts in the run` runs on them and the target, by name. When the target has
+  no host in `ansible_play_hosts_all`, the arriving hosts leave by `ok_hosts` (and `always`) and a
+  debug message says why; else they go in, by the group `target_in_run`.
+- **Hosts lost earlier count as present,** so the step fails: its work was due and was not done.
+- **Said:** the launch check names a target that matches nothing, and the run summary lists
+  `passedOver` with the reason. A step passed over is never proposed as tested.
+
+## Amendment: a target whose hosts go their own way (AFD-562, 2026-12-29)
+
+An imported play on hosts of its own took one way for all of them: the values, decisions, rescue and
+failures of one host were everybody's, so a device the playbook spares was changed. A play is not
+one piece of work done for the hosts that arrive; its hosts are what goes through it.
+
+- **Mark:** `settings.target_mode` on a subflow with an `inventory_target`. Import sets `play` on
+  plays with hosts of their own; an AWX job with a limit gets `job`. Without it nothing changes:
+  each step works on the target once, and the generated code is the same. An older designer or
+  server does not know it, says so, and works as without it.
+- **Old imports** have no mark, so they would go on as one in silence: `target-leaves-together` warns
+  where something inside differs per host. Steps in a row count only for imported ones, since drawn
+  ones are documented as one piece of work. `together` is today's rule, written down as meant.
+- **In:** `[key] Title: arriving hosts` marks the hosts that come (`arrived`). `[key] Title: its own
+  hosts` runs on them and the target, by name. The arriving hosts wait in `arriving`; the target's
+  hosts of this run go in by `target_in_run`, which is what the level inside starts from. A host in
+  a failed group of an earlier step does not go in: Ansible has it in no later play. When the
+  target has no host in the run, the arriving hosts pass over it (`target_optional`) or fail.
+- **Out:** hosts leave the level into `target_through` or `target_out`, not into the wires behind
+  it. `[key] Title: route` then sends on the hosts that waited. `play`: a host that failed inside
+  takes `failed_hosts`; when all of the target failed, all do, as Ansible ends the playbook then.
+  `job`: one failed host is enough.
+- **Outcome:** a target host that failed (`target_failed`) fails the run wherever `failed_hosts` of
+  the subflow ends it, also when it never arrived.
+- **`end_play`** is asked of one host and holds for all: import puts a `set_fact` with `run_once`
+  before the decision.
+- **`ungrouped`** in the pattern is written as the hosts no other group has: routing puts hosts in
+  groups, which takes them out of it.
+- **Not covered:** when every host the flow started on fails or ends, the plays behind stop, also
+  where Ansible would run one on other hosts.

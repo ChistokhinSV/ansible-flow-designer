@@ -6,7 +6,7 @@ import type { FlowDocument, FlowNode, ImplBinding } from '../../src/core/flow/ty
 import type { Effect } from '../../src/core/run/effect';
 import type { Recovery } from '../../src/core/run/outcome';
 
-type Step = Omit<FlowNode, 'id' | 'type' | 'title' | 'key'> & {
+export type Step = Omit<FlowNode, 'id' | 'type' | 'title' | 'key'> & {
   key: string;
   /** Steps of a subflow; each goes on to the next by ok_hosts. */
   steps?: Step[];
@@ -42,7 +42,7 @@ export const sh = (cmd: string, keywords?: Record<string, unknown>): ImplBinding
   params: { cmd },
   ...(keywords ? { keywords } : {}),
 });
-const mod = (
+export const mod = (
   ref: string,
   params: Record<string, unknown> = {},
   keywords?: Record<string, unknown>,
@@ -52,18 +52,18 @@ const mod = (
   params,
   ...(keywords ? { keywords } : {}),
 });
-const role = (ref: string, keywords?: Record<string, unknown>): ImplBinding => ({
+export const role = (ref: string, keywords?: Record<string, unknown>): ImplBinding => ({
   kind: 'role',
   ref,
   ...(keywords ? { keywords } : {}),
 });
-const playbook = (ref: string): ImplBinding => ({ kind: 'playbook', ref });
+export const playbook = (ref: string): ImplBinding => ({ kind: 'playbook', ref });
 
 let last = 0;
 const id = () => `01JW${String(++last).padStart(22, '0')}`;
 
 /** A flow of steps in a row, ending at Done; a failure goes where `fails` says, else to Failed. */
-function flow(steps: Step[]): FlowDocument {
+export function flow(steps: Step[]): FlowDocument {
   last = 0;
   const level = (list: Step[], inner: boolean) => {
     const nodes: FlowNode[] = [];

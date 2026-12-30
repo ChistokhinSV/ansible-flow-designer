@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import {
   checkInputs,
+  hostNames,
   inventoryLine,
   type LaunchFacts,
   launchFields,
+  losesSpaces,
   parsedPreview,
   parseInput,
   readFields,
@@ -105,13 +107,17 @@ describe('parseInput', () => {
   });
 
   it('host lists, dicts, numbers and booleans read as their type or say what they expect', () => {
-    expect(parseInput('host_list', 'lab, lab-sw-01 core')).toEqual({
+    expect(parseInput('host_list', 'lab, lab-sw-01\ncore,')).toEqual({
       value: ['lab', 'lab-sw-01', 'core'],
     });
     expect(parseInput('dict', 'vlan: 10\nname: users')).toEqual({
       value: { vlan: 10, name: 'users' },
     });
     expect(parseInput('dict', '{"a": 1}')).toEqual({ value: { a: 1 } });
+    // AFS-566: YAML's own short form of a map.
+    expect(parseInput('dict', '{h1: a, n: 2}')).toEqual({ value: { h1: 'a', n: 2 } });
+    for (const no of ['{h1: a', '{{ given }}', '{% if x %}', '[a]'])
+      expect(parseInput('dict', no)).toHaveProperty('error');
     expect(parseInput('dict', '- not a dict')).toHaveProperty('error');
     expect(parseInput('integer', '12')).toEqual({ value: 12 });
     expect(parseInput('integer', '1.5')).toEqual({ error: 'a whole number' });
@@ -123,10 +129,25 @@ describe('parseInput', () => {
     expect(parseInput('host_list', ' ["sw-edge-01", "sw-edge-02", 7] ')).toEqual({
       value: ['sw-edge-01', 'sw-edge-02', '7'],
     });
-    for (const text of ['["sw-edge-01",', '[["a"]]', '["a b"]', '[""]', '[{}]'])
+    for (const text of ['["sw-edge-01",', '[["a"]]', '["a, b"]', '[""]', '[{}]'])
       expect(parseInput('host_list', text)).toEqual({
         error: 'a JSON list of names, or names separated by commas',
       });
+  });
+
+  it('a device whose name has a blank is one name, never two (AFD-564)', () => {
+    expect(parseInput('host_list', '["core 01"]')).toEqual({ value: ['core 01'] });
+    // Typed as text it may be one device or two names: refused, with how to say it.
+    expect(parseInput('host_list', 'db, core 01')).toEqual({
+      error: 'names separated by commas (one name with a blank in it: ["core 01"])',
+    });
+    // What was remembered or picked comes back as it was.
+    const fields = launchFields(doc, { devices: ['core 01'] }, false);
+    const devices = fields.filter((f) => f.name === 'devices');
+    expect(devices[0]?.text).toBe('["core 01"]');
+    expect(readFields(devices, {})).toEqual({ inputs: { devices: ['core 01'] } });
+    expect(hostNames('["core 01"]')).toEqual(['core 01']);
+    expect(hostNames('db, core 01')).toEqual(['db', 'core 01']);
   });
 });
 
@@ -208,7 +229,30 @@ describe('readFields', () => {
     });
     // Typed on one line, spaces round a text are not meant; several lines are kept whole.
     expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    // The field says so (AFD-564), only where it is so.
+    const typed = { type: 'string', text: '' };
+    expect(losesSpaces(typed, ' a ')).toBe(true);
+    expect([' ', 'a b', ' a\nb '].map((t) => losesSpaces(typed, t))).toEqual([false, false, false]);
+    expect(losesSpaces({ type: 'string', text: ' lead' }, ' b ')).toBe(false);
     expect(parseInput('string', 'a\nb\n')).toEqual({ value: 'a\nb\n' });
+  });
+
+  it('an empty default, and a value someone emptied, are given empty (AFD-560)', () => {
+    const inputs = {
+      note: { type: 'string', default: '' },
+      extra: { type: 'list', default: [] },
+      backup: { type: 'string', default: '192.0.2.7' },
+      servers: { type: 'list', default: ['192.0.2.7'] },
+      map: { type: 'dict', default: { a: 1 } },
+      retries: { type: 'integer', default: 3 },
+      comment: { type: 'string' },
+    };
+    const own = launchFields({ flow: { inputs } } as unknown as FlowDocument, {}, false);
+    const emptied = { backup: '', servers: ' ', map: '', retries: '', comment: '' };
+    expect(readFields(own, emptied)).toEqual({
+      // Never given: what started empty and stayed so, and an emptied number.
+      inputs: { note: '', extra: [], backup: '', servers: [], map: {} },
+    });
   });
 
   it('checkInputs counts the hosts while other fields are empty; only a host list holds it (AFD-91)', () => {

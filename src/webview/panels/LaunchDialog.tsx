@@ -9,8 +9,11 @@ import type { ContractType } from '../../core/flow/types';
 import { impactLines, impactOf } from '../../core/run/impact';
 import {
   checkInputs,
+  hostNames,
+  inputText,
   type LaunchField,
   type LaunchPlan,
+  losesSpaces,
   parsedPreview,
   readFields,
   realRunLines,
@@ -66,18 +69,31 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   const [steppedWhy, setSteppedWhy] = useState<string>();
   const real = plan.mode === 'real';
 
-  // The host counts the hosts again when the targets change (secrets do not pick hosts).
-  const targets = plan.fields
-    .filter((f) => f.type === 'host_list')
-    .map((f) => texts[f.name] ?? '')
-    .join('|');
-  const first = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `targets` stands for the host lists.
+  // The host counts the hosts again when what picks them changes: the host lists, and an input an
+  // inventory_target of the flow names (secrets do not pick hosts).
+  const uses = useRef(plan.facts?.uses ?? []);
+  if (plan.facts) uses.current = plan.facts.uses;
+  const picks = (f: LaunchField) =>
+    f.type === 'host_list' ||
+    (!f.secret && uses.current.some((u) => new RegExp(`\\b${f.name}\\b`).test(u.declared)));
+  const targets = JSON.stringify(plan.fields.filter(picks).map((f) => texts[f.name] ?? ''));
+  // What the facts on show were read for: until it is what the fields say, nothing is asked about
+  // them and a real run waits. One question at a time, so every host's answers come in order.
+  const [readFor, setReadFor] = useState(targets);
+  const known = useRef(targets);
+  const answers = useUi((s) => s.launchAnswers);
+  const asked = useRef<{ targets: string; answers: number } | undefined>(undefined);
+  const [unread, setUnread] = useState<{ targets: string; error: string }>();
+  const reading = targets !== readFor;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `targets` stands for those fields.
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+    if (asked.current) {
+      if (answers === asked.current.answers) return;
+      known.current = asked.current.targets;
+      asked.current = undefined;
+      setReadFor(known.current);
     }
+    if (targets === known.current) return;
     const t = setTimeout(() => {
       // AFD-91: whatever the other fields hold; a host list that does not read says so now,
       // instead of what the dialog said when it opened (round 2: S5).
@@ -85,11 +101,19 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
         plan.fields.filter((f) => !f.secret),
         texts,
       );
-      if ('inputs' in r) send({ type: 'launchCheck', token: plan.token, inputs: r.inputs });
-      else useUi.getState().setLaunchFacts(plan.token, undefined, r.error);
+      if ('inputs' in r) {
+        asked.current = { targets, answers };
+        send({ type: 'launchCheck', token: plan.token, inputs: r.inputs });
+      } else setUnread({ targets, error: r.error });
     }, 400);
     return () => clearTimeout(t);
-  }, [targets]);
+  }, [targets, answers]);
+  const wrong = reading && unread?.targets === targets ? unread.error : undefined;
+  const now: LaunchPlan = wrong
+    ? { ...plan, facts: undefined, factsError: wrong }
+    : reading
+      ? { ...plan, facts: undefined, factsError: undefined }
+      : plan;
 
   // AFD-270: a viewer's host decides where a run goes.
   const viewer = useUi((s) => s.viewer);
@@ -120,6 +144,8 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     useUi.getState().setLaunch(null);
   };
   const submit = () => {
+    // Enter in a field, too: only what the question names is run for real.
+    if (now.factsError || (real && reading)) return;
     const r = readFields(plan.fields, texts);
     if ('error' in r) {
       setProblem({ field: r.field, text: r.error });
@@ -158,7 +184,9 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   };
   // AFD-300: the inputs as typed, kept by the host as an operation; secrets never are.
   const save = () => {
-    const shown = plan.fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
+    const shown = plan.fields.filter(
+      (f) => !f.secret && !(f.required && (texts[f.name] ?? '').trim() === ''),
+    );
     const r = readFields(shown, texts);
     if ('error' in r) {
       setProblem({ field: r.field, text: r.error });
@@ -272,7 +300,13 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
               </span>
             </div>
           ) : null}
-          <Facts plan={plan} />
+          {reading && !wrong ? (
+            <p className="afd-launch-facts muted" role="status" data-launch-facts="reading">
+              Reading the hosts…
+            </p>
+          ) : (
+            <Facts plan={now} />
+          )}
           <RealInCheck plan={plan} />
           {/* AFD-376: the tick stays in view with Run (it hid under the footer below a vault field). */}
           <div className="afd-launch-footer">
@@ -336,7 +370,11 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
               <button type="button" className="secondary" onClick={close}>
                 Cancel
               </button>
-              <button type="submit" disabled={!!plan.factsError} data-launch-run>
+              <button
+                type="submit"
+                disabled={!!now.factsError || (real && reading)}
+                data-launch-run
+              >
                 {runLabel}
                 {plan.steps && pauseFirst && !debug ? ' Step by Step' : ''}
               </button>
@@ -438,7 +476,7 @@ function Field({
   const type = field.type ?? 'string';
   const hint = TYPE_HINT[type];
   const preview = field.type === 'list' || field.type === 'dict' ? parsedPreview(type, text) : '';
-  const words = text.split(/[,\s]+/).filter(Boolean);
+  const words = hostNames(text);
   // AFD-434: a dozen groups at first, the chosen ones always among them; the rest one press away
   // (they were cut off for good, and an inventory with 20 groups could not pick its 13th here).
   const [allGroups, setAllGroups] = useState(false);
@@ -512,9 +550,10 @@ function Field({
               data-group-hosts={groupHosts?.[g]?.count}
               onClick={() =>
                 onChange(
-                  words.includes(g)
-                    ? words.filter((w) => w !== g).join(', ')
-                    : [...words, g].join(', '),
+                  inputText(
+                    words.includes(g) ? words.filter((w) => w !== g) : [...words, g],
+                    'host_list',
+                  ),
                 )
               }
             >
@@ -545,6 +584,7 @@ function Field({
           // AFD-95: the input's description (W9) first, then what the text reads as.
           [
             field.description,
+            losesSpaces(field, text) ? 'Runs without the spaces around it' : '',
             field.secret
               ? 'Typed hidden; not remembered.'
               : preview ||

@@ -3,7 +3,16 @@
 // and a WSL distribution sees this machine's drives under /mnt (AFD-75).
 import { SECRET } from '../import/secrets';
 import type { Environment } from './environment';
-import { LOGIN_PROFILE, onHost, readFromInput, remotePaths, rq, shQuote } from './ssh';
+import {
+  LOGIN_PROFILE,
+  ofRun,
+  onHost,
+  readFromInput,
+  remotePaths,
+  rq,
+  shQuote,
+  stampCheck,
+} from './ssh';
 import { STEP_CONTROL } from './step';
 
 export { shQuote };
@@ -39,6 +48,16 @@ export interface ProcessSpec {
    * ends, and they hold the module's arguments, a script step's inputs among them.
    */
   temp?: string;
+  /**
+   * What tells how the run goes when its process ended without saying it: prints `exit <code>`,
+   * `gone`, or something else (`going`, a container's id) while it goes on.
+   */
+  look?: { command: string; args: string[] };
+  /**
+   * The folder on this machine where a stop leaves `stop`, which a run that is only starting then
+   * looks for, and where the run leaves its exit code in `exit`. An SSH host has its own.
+   */
+  marks?: string;
 }
 
 const containerStop = (env: Extract<Environment, { kind: 'container' }>, name: string) => ({
@@ -47,39 +66,52 @@ const containerStop = (env: Extract<Environment, { kind: 'container' }>, name: s
 });
 
 /**
- * AFD-131: ends a WSL run from Windows. Killing wsl.exe leaves ansible-playbook running in the
- * distribution, so the run's shell carries its name as `$0`, and this finds it with pgrep and
- * ends it with every process under it, children first (ansible-playbook and its workers; the
- * shell's EXIT trap then removes the secret files). Not by process group: in WSL 1 the shells of
- * separate `wsl -e` sessions can share one, and this shell or another run would go with it. The
- * name is passed in two parts so the pattern never matches this shell.
- * AFD-418: the trap also removes the run's temporary folder. Ansible's own temp folders the
+ * A pattern (ERE) for a run's shell, by its name, and for its ansible-playbook, which goes on when
+ * the shell was killed. It does not match the command line it is itself in.
+ */
+const seen = (name: string, runDir: string) => `[${name[0]}]${name.slice(1)}|${ofRun(runDir)}`;
+
+/** Prints the processes whose command line has the pattern `$1`. */
+const NAMED = 'grep -laE -- "$1" /proc/[0-9]*/cmdline 2>/dev/null';
+
+/**
+ * AFD-131: ends a run in WSL or on an SSH host. Killing wsl.exe or ssh leaves ansible-playbook
+ * running there, so the run's shell carries its name as `$0`, and this finds it and every process
+ * under it. Not by process group: in WSL 1 the shells of separate `wsl -e` sessions can share one,
+ * and this shell or another run would go with it.
+ * All of them are held first, parents before what they start, and only then told to end: a shell
+ * whose `sleep` ended before it went on to its next command. What is left after 5 seconds is
+ * killed; exit 3: something of another user's (`become`) is still there.
+ * AFD-418: the run's trap also removes its temporary folder. Ansible's own temp folders the
  * modules run from (`ansible-tmp-*`, which hold their arguments) are read from each process's
  * command line before it is ended and removed once all are, as `endTree` does on this machine.
  */
-const WSL_STOP =
-  'k() { for c in $(pgrep -P "$1"); do k "$c"; done; ' +
-  `d="$d $(tr '\\0' '\\n' </proc/$1/cmdline | sed -n 's#^\\(/.*/ansible-tmp-[^/ ]*\\)/[^ ]*$#\\1#p')"; ` +
-  'kill -TERM "$1"; }; d=; ' +
-  'for p in $(pgrep -f -- "$1$2"); do k "$p"; done 2>/dev/null; ' +
-  '[ "$(echo $d)" ] && { sleep 1; rm -rf $d; }; true';
+const STOP_RUN = [
+  `a=" "; h() { for p in "$@"; do a="$a$p "; kill -STOP "$p"; done; } 2>/dev/null`,
+  `h $(${NAMED} | sed 's#^/proc/##;s#/.*##')`,
+  // pid, parent of each process: the command name between may hold anything.
+  `while b=$a; h $(cat /proc/[0-9]*/stat 2>/dev/null | sed -n 's/^\\([0-9]*\\) (.*) [A-Za-z] \\([0-9]*\\) .*/\\1 \\2/p' | ` +
+    `while read -r p q; do case "$a" in *" $p "*) ;; *" $q "*) echo "$p";; esac; done); [ "$a" != "$b" ]; do :; done`,
+  `d=$(for p in $a; do tr '\\0' '\\n' < "/proc/$p/cmdline"; done 2>/dev/null | sed -n 's#^\\(/.*/ansible-tmp-[^/ ]*\\)/[^ ]*$#\\1#p' | sort -u)`,
+  '{ kill -TERM $a; kill -CONT $a; } 2>/dev/null',
+  'i=0',
+  `while r=; for p in $a; do case "$(sed 's/.*) \\(.\\).*/\\1/' "/proc/$p/stat" 2>/dev/null)" in ""|Z|X) ;; *) r="$r $p";; esac; done; [ "$r" ]; do ` +
+    `[ $i != 50 ] || kill -KILL $r 2>/dev/null; [ $i -lt 60 ] || exit 3; i=$((i+1)); sleep 0.1; done`,
+  `printf '%s\\n' "$d" | while IFS= read -r p; do [ -z "$p" ] || rm -rf -- "$p"; done`,
+].join('; ');
 
-const wslStop = (env: Extract<Environment, { kind: 'wsl' }>, name: string) => {
-  const half = Math.ceil(name.length / 2);
-  return {
-    command: 'wsl.exe',
-    args: [
-      ...(env.distro ? ['-d', env.distro] : []),
-      '-e',
-      'sh',
-      '-c',
-      WSL_STOP,
-      'afd-stop',
-      name.slice(0, half),
-      name.slice(half),
-    ],
-  };
-};
+/** `ps` where there is no /proc (macOS). */
+const LOOK = `g=$(${NAMED} || ps -Aww -o args= 2>/dev/null | grep -E -- "$1"); [ "$g" ] && echo going || echo gone`;
+
+const wslDo = (
+  env: Extract<Environment, { kind: 'wsl' }>,
+  script: string,
+  what: string,
+  pattern: string,
+) => ({
+  command: 'wsl.exe',
+  args: [...(env.distro ? ['-d', env.distro] : []), '-e', 'sh', '-c', script, what, pattern],
+});
 
 export interface Paths {
   /** Repository root on this machine. */
@@ -96,7 +128,7 @@ const join = (a: string, b: string) => `${a.replace(/[\\/]+$/, '')}/${b}`;
  * AFD-463: the run's temporary folder. In WSL it is the distribution's own /tmp, not the run's
  * folder on this machine's drive (/mnt/c...): ansible-core's controller binds a Unix socket in
  * TMPDIR at start, which WSL 1 cannot make on a Windows drive ("Local RPC server did not start").
- * Named by the run's folder, not the run's process name, so WSL_STOP's search never matches it.
+ * Named by the run's folder, not the run's process name, so STOP_RUN's search never matches it.
  */
 const tempIn = (env: Environment, runDir: string): string =>
   env.kind === 'wsl'
@@ -159,7 +191,7 @@ export function insidePaths(
         run: CONTAINER.run,
         cache: CONTAINER.cache,
       };
-    const there = remotePaths(env, paths.run);
+    const there = remotePaths(env, paths.run, paths);
     return { root: there.root, probe: there.probe, run: there.run, cache: there.cache };
   }
   return paths;
@@ -186,22 +218,32 @@ const WSL_PROFILE = LOGIN_PROFILE;
  */
 const WSL_ANSIBLE_PYTHON = `p=$(sed -n '1s/^#! *//p' "$(command -v ansible-playbook)" 2>/dev/null); [ -n "$p" ] || p=python3`;
 
-/** AFD-247: the same stop as WSL's, on the host: the run's shell carries its name. */
-const sshStop = (host: string, name: string) => {
-  const half = Math.ceil(name.length / 2);
-  return onHost(
+/** AFD-247: the same stop on the host. Its mark is first: a run that begins just now sees it. */
+const sshStop = (host: string, name: string, find: string, marks: string, engine?: string) =>
+  onHost(
     host,
-    `sh -c ${shQuote(WSL_STOP)} afd-stop ${shQuote(name.slice(0, half))} ${shQuote(name.slice(half))}`,
+    `: > ${rq(`${marks}/stop`)}; ` +
+      (engine
+        ? `${engine} rm -f ${shQuote(name)}`
+        : `sh -c ${shQuote(STOP_RUN)} afd-stop ${shQuote(find)}`),
   );
-};
+
+/** Looked at in this order: a run writes its exit code before its process is gone. */
+const sshLook = (host: string, name: string, find: string, marks: string, engine?: string) =>
+  onHost(
+    host,
+    `set -- ${shQuote(find)}; g=$(${engine ? `${engine} ps -q -f ${shQuote(`name=^${name}$`)}` : NAMED}); ` +
+      `cd ${rq(marks)} 2>/dev/null || { echo gone; exit; }; ` +
+      `if [ -s exit ]; then echo "exit $(cat exit)"; elif [ "$g" ]; then echo going; else echo gone; fi`,
+  );
 
 /** AFD-247: `docker run` words for a container on the host, over the copies there. */
 function remoteContainer(
   env: Extract<Environment, { kind: 'ssh' }>,
+  paths: Paths,
   name: string,
-  runDir?: string,
 ): string[] {
-  const there = remotePaths(env, runDir);
+  const there = remotePaths(env, undefined, paths);
   const words = ['run', '--rm', '--name', name, '-v', `${there.root}:${CONTAINER.root}:ro`];
   words.push('-v', `${there.probe}:${CONTAINER.probe}:ro`, '-w', CONTAINER.root);
   return words;
@@ -231,10 +273,10 @@ export function probeProcess(env: Environment, paths: Paths, name: string): Proc
   }
   if (env.kind === 'ssh') {
     // AFD-247: the probe over the copies on the host; its input and output are the connection's.
-    const there = remotePaths(env);
+    const there = remotePaths(env, undefined, paths);
     if (env.container) {
       const c = env.container;
-      const words = remoteContainer(env, name);
+      const words = remoteContainer(env, paths, name);
       words.splice(1, 0, '-i');
       words.push('-v', `${there.cache}:${CONTAINER.cache}`);
       words.push('-e', `PYTHONPATH=${CONTAINER.probe}`, '-e', 'PYTHONDONTWRITEBYTECODE=1');
@@ -274,6 +316,8 @@ export function probeProcess(env: Environment, paths: Paths, name: string): Proc
 }
 
 export interface RunRequest {
+  /** One line said first in the run's output. */
+  note?: string;
   /** Root playbook, relative to the repository root (forward slashes). */
   playbook: string;
   /** Inventory relative to the repository root; empty = ansible.cfg default. */
@@ -318,6 +362,11 @@ export interface RunRequest {
    * failure.
    */
   step?: { timeoutS: number; inside?: string; debug?: boolean };
+  /**
+   * The run ends before its first play when Ansible could not read its inventory to the end (our
+   * callback afd_inventory), and says which names of this file in runDir the inventory lacks.
+   */
+  wanted?: string;
 }
 
 /**
@@ -374,13 +423,17 @@ function runEnv(
   root: string,
   config: Pick<
     RunRequest,
-    'hasConfig' | 'emptyConfig' | 'callbacks' | 'eventsDir' | 'recordInputs' | 'step'
+    'hasConfig' | 'emptyConfig' | 'callbacks' | 'eventsDir' | 'recordInputs' | 'step' | 'wanted'
   >,
 ) {
   const ours = join(probeDir, 'callback_plugins');
   // AFD-141: these variables replace ansible.cfg's values, so the repository's go first.
   const theirs = config.emptyConfig ? undefined : config.callbacks;
-  const enabled = [...(theirs?.enabled ?? []).filter((n) => CALLBACK_NAME.test(n)), 'afd_events'];
+  const enabled = [
+    ...(theirs?.enabled ?? []).filter((n) => CALLBACK_NAME.test(n)),
+    'afd_events',
+    ...(config.wanted ? ['afd_inventory'] : []),
+  ];
   const plugins = [...(theirs?.paths ?? []).filter(pluginPath), ours];
   const env: Record<string, string> = {
     ANSIBLE_CALLBACK_PLUGINS: [...new Set(plugins)].join(':'),
@@ -389,6 +442,7 @@ function runEnv(
     ANSIBLE_HOST_PATTERN_MISMATCH: 'ignore',
     ANSIBLE_FORCE_COLOR: '1',
   };
+  if (config.wanted) env.AFD_WANTED = join(runDir, config.wanted);
   if (config.recordInputs === false) env.AFD_RECORD_INPUTS = '0';
   if (config.step) {
     env.ANSIBLE_STRATEGY = 'afd_step';
@@ -493,9 +547,15 @@ export function runProcess(
     );
     temps.push('"$sv"');
   }
-  // EXIT runs on every exit; the signal traps turn a stop into an exit, so EXIT runs then too.
-  const trap = `trap 'rm -rf ${temps.join(' ')}' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
-  const script = setup.length ? `${trap}; ${setup.join(' && ')} && ${line}` : line;
+  // EXIT runs on every exit; the signal traps turn a stop into an exit, so EXIT runs then too. The
+  // exit code stays beside the events: a connection or a client that broke cannot say it.
+  const marks = `"\${AFD_EVENTS%/*}"`;
+  const clean = temps.length ? `rm -rf ${temps.join(' ')}; ` : '';
+  const trap = `trap 'c=$?; ${clean}{ echo $c > ${marks}/exit; } 2>/dev/null' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM`;
+  const note = request.note ? `echo ${shQuote(request.note)}; ` : '';
+  const find = seen(name, request.runDir);
+  const script = `${trap}; [ ! -e ${marks}/stop ] || exit 143; ${note}${[...setup, line].join(' && ')}`;
+  const here = request.eventsDir ? join(request.runDir, request.eventsDir) : request.runDir;
   const variables = runEnv(probeDir, runDir, root, request);
   if (own) variables.TMPDIR = variables.ANSIBLE_LOCAL_TEMP = tempIn(env, runDir);
   if (inContainer) {
@@ -505,7 +565,14 @@ export function runProcess(
     if (request.vault) args.push('-e', 'AFD_VAULT_PASSWORD');
     if (request.secrets) args.push('-e', 'AFD_SECRET_VARS');
     args.push(...env.options, env.image, 'sh', '-c', script);
-    return { command: env.engine, args, env: {}, stop: containerStop(env, name) };
+    return {
+      command: env.engine,
+      args,
+      env: {},
+      stop: containerStop(env, name),
+      look: { command: env.engine, args: ['ps', '-q', '-f', `name=^${name}$`] },
+      marks: here,
+    };
   }
   if (env.kind === 'ssh') {
     // AFD-247: ssh passes no environment, so the secrets come on the connection's input.
@@ -513,11 +580,21 @@ export function runProcess(
       ...(request.vault ? ['AFD_VAULT_PASSWORD'] : []),
       ...(request.secrets ? ['AFD_SECRET_VARS'] : []),
     ];
-    const first = input.length ? [readFromInput(input)] : [];
+    const there = remotePaths(env, request.runDir, paths);
+    const at = request.eventsDir ? join(there.run as string, request.eventsDir) : `${there.run}`;
+    const first = [
+      ...(input.length ? [readFromInput(input)] : []),
+      // A stopped run's folder is gone when its command arrives late.
+      `{ [ -d ${rq(at)} ] || exit 143; }`,
+      ...(env.stamp ? [`{ ${stampCheck(there.root, env.stamp)}; }`] : []),
+    ];
+    const ends = {
+      stop: sshStop(env.host, name, find, at, env.container?.engine),
+      look: sshLook(env.host, name, find, at, env.container?.engine),
+    };
     if (env.container) {
       const c = env.container;
-      const there = remotePaths(env, request.runDir);
-      const dockerWords = remoteContainer(env, name, request.runDir);
+      const dockerWords = remoteContainer(env, paths, name);
       dockerWords.push('-v', `${there.run}:${CONTAINER.run}`);
       for (const [k, v] of Object.entries(variables)) dockerWords.push('-e', `${k}=${v}`);
       for (const n of input) dockerWords.push('-e', n);
@@ -526,7 +603,7 @@ export function runProcess(
       return {
         ...onHost(env.host, [...first, run].join(' && ')),
         env: {},
-        stop: onHost(env.host, `${c.engine} rm -f ${shQuote(name)}`),
+        ...ends,
         ...(input.length ? { input } : {}),
       };
     }
@@ -536,7 +613,7 @@ export function runProcess(
     return {
       ...onHost(env.host, `${LOGIN_PROFILE}; ${[...first, run].join(' && ')}`),
       env: {},
-      stop: sshStop(env.host, name),
+      ...ends,
       ...(input.length ? { input } : {}),
     };
   }
@@ -549,11 +626,13 @@ export function runProcess(
     const vars = Object.entries(variables).map(([k, v]) => `${k}=${v}`);
     return {
       command: 'wsl.exe',
-      // The name is the shell's $0, which WSL_STOP finds it by (AFD-131).
+      // The name is the shell's $0, which STOP_RUN finds it by (AFD-131).
       args: [...wslArgs(env, root), 'env', ...vars, 'sh', '-c', `${WSL_PROFILE}; ${script}`, name],
       env: pass.length ? { WSLENV: pass.join(':') } : {},
-      stop: wslStop(env, name),
-      // The folder is inside the distribution: the trap and WSL_STOP remove it there.
+      stop: wslDo(env, STOP_RUN, 'afd-stop', find),
+      look: wslDo(env, LOOK, 'afd-look', find),
+      marks: here,
+      // The folder is inside the distribution: the trap and STOP_RUN remove it there.
     };
   }
   return {
@@ -561,6 +640,8 @@ export function runProcess(
     args: ['-c', script],
     env: variables,
     cwd: paths.root,
+    look: { command: 'sh', args: ['-c', LOOK, 'afd-look', find] },
     temp: join(request.runDir, 'tmp'),
+    marks: here,
   };
 }

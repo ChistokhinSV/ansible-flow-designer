@@ -49,7 +49,9 @@ because the generated play reads it from `{{ afd_repo_root }}`.
 ### Data in and out
 
 - **In:** the node's inputs as one JSON object in the `AFD_INPUT` environment variable, on both
-  sides; on the controller also on standard input. Both are written `" {{ {...} | to_json }}"`
+  sides; on the controller also on standard input. There a small shell reads the task's `stdin:` to its
+  end and gives the script both: Ansible alone fails a task whose script ends without reading
+  (`Broken pipe`), and writes `environment:` into a command line. Both are written `" {{ {...} | to_json }}"`
   with a leading space: Ansible reads rendered text that starts with `{` as a Python literal and
   would pass the dict's repr instead of JSON. JSON allows the space.
 - **`AFD_CHECK_MODE`** is `true` or `false`, for a script that runs in check mode on purpose.

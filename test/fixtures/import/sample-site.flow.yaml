@@ -657,6 +657,8 @@ nodes:
       status: implemented
       settings:
         inventory_target: local
+        target_optional: true
+        target_mode: play
     edges:
     - id: 01JDSMP0000000000000000051
       from:

@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type FlowCommand, planCommand } from '../../../src/core/flow/commands';
 import { parseFlow } from '../../../src/core/flow/document';
+import { createIdFactory } from '../../../src/core/flow/ids';
 import { mergeFlows } from '../../../src/core/flow/merge';
 import { writeMergedFlow } from '../../../src/core/flow/mergeText';
-import type { FlowDocument } from '../../../src/core/flow/types';
+import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 
 const doc = (text: string) => parseFlow(text).doc as FlowDocument;
 const sample = (name: string) => readFileSync(join('samples', `${name}.flow.yaml`), 'utf8');
@@ -70,6 +71,57 @@ describe('moves after undo and redo (AFS-203)', () => {
       expect(doc(text).layout).toMatchObject({ [id]: { x: 1, y: 2 } });
       expect(doc(text).nodes).toHaveLength(doc(t0).nodes.length);
     }
+  });
+
+  it('grouping steps twice is undone twice, and redone as it was (AFD-558)', () => {
+    const newId = createIdFactory();
+    const group = (text: string, keys: string[]) => {
+      const nodes = doc(text).nodes.filter((n) => keys.includes(n.key));
+      const cmd = {
+        kind: 'extractSubflow',
+        nodes: nodes.map((n) => n.id),
+        title: 'Group',
+        position: { x: 5, y: 6 },
+      };
+      return planCommand(text, cmd as FlowCommand, { newId }).text;
+    };
+    // As the server's drafts do: the text before the edit is offered as the known answer.
+    const step = (after: string, current: string, before: string) => {
+      const merged = mergeFlows(doc(after), doc(current), doc(before));
+      expect(merged.conflicts).toEqual([]);
+      return writeMergedFlow(current, merged.doc, [before]);
+    };
+    const start = sample('edge-baseline');
+    const all = Object.fromEntries(doc(start).nodes.map((n, i) => [n.id, { x: i * 100, y: i }]));
+    const t0 = plan(start, 'moveNodes', all);
+    const [a, b, c] = doc(t0).nodes.filter((n) => n.type === 'task') as FlowNode[];
+    const t1 = group(t0, [a?.key as string, b?.key as string]);
+    const t2 = group(t1, [c?.key as string]);
+    const u1 = step(t2, t2, t1);
+    expect(doc(u1)).toEqual(doc(t1));
+    const u2 = step(t1, u1, t0);
+    expect(doc(u2)).toEqual(doc(t0));
+    const r1 = step(u2, u2, u1);
+    expect(doc(r1)).toEqual(doc(t1));
+    expect(doc(step(u1, r1, t2))).toEqual(doc(t2));
+  });
+
+  it('undo with another change since keeps the positions of steps inside subflows (AFD-558)', () => {
+    const t0 = sample('edge-baseline');
+    const steps = doc(t0).nodes.filter((n) => n.type === 'task');
+    const inside = steps[0]?.id as string;
+    const placed = plan(t0, 'moveNodes', { [inside]: { x: 11, y: 12 } });
+    const grouped = planCommand(
+      placed,
+      { kind: 'extractSubflow', nodes: [inside], title: 'Group' } as FlowCommand,
+      { newId: createIdFactory() },
+    ).text;
+    const other = steps[2]?.id as string;
+    const moved = plan(grouped, 'moveNodes', { [other]: { x: 7, y: 8 } });
+    const third = plan(moved, 'moveNodes', { [steps[3]?.id ?? other]: { x: 1, y: 1 } });
+    const undone = back(moved, third, grouped);
+    expect(doc(undone).layout?.[inside]).toEqual(doc(third).layout?.[inside]);
+    expect(doc(third).layout?.[inside]).toBeDefined();
   });
 
   it('a move undone and redone comes back, and the next move works', () => {

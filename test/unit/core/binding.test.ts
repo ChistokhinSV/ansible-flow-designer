@@ -489,7 +489,20 @@ describe('a default that holds a template (AFD-428)', () => {
     // Inside a list or a map too; plain values as before.
     expect(defaultExpr(['{{ gw }}', 'eth0', 2])).toBe("[(gw), 'eth0', 2]");
     expect(defaultExpr({ image: '{{ img }}', keep: true })).toBe("{'image': (img), 'keep': true}");
-    expect(defaultExpr("it's")).toBe("'it\\'s'");
+    // AFD-560: the whitespace marks are no part of the expression; a string may hold braces.
+    expect(defaultExpr('{{- base_vlan }}')).toBe('(base_vlan)');
+    expect(defaultExpr('{{- site -}}')).toBe('(site)');
+    expect(defaultExpr('{{ -x }}')).toBe('(-x)');
+    expect(defaultExpr('a {{- x -}} b {{ y }} ')).toBe("('a' ~ (x) ~ 'b ' ~ (y) ~ ' ')");
+    expect(defaultExpr("{{ d['}}'] }}")).toBe("(d['}}'])");
+    expect(defaultExpr("{{ {'a': {'b': 1}} }}")).toBe("({'a': {'b': 1}})");
+    expect(defaultExpr("it's")).toBe(`"it's"`);
+    // AFD-560: Ansible keeps backslashes inside {{ }} as written, so none escapes anything.
+    expect(defaultExpr('C:\\temp\\new')).toBe("'C:\\temp\\new'");
+    expect(defaultExpr('C:\\')).toBe("('C:' ~ '%c' % 92)");
+    expect(defaultExpr(`it's "so"`)).toBe(`('it' ~ "'s " ~ '"so"')`);
+    expect(defaultExpr('a\r\nb')).toBe("('a' ~ '%c' % 13 ~ '\nb')");
+    expect(defaultExpr('')).toBe("''");
     // A block or a comment cannot be an expression: it stays the text it was.
     expect(defaultExpr('{% if x %}a{% endif %}{{ y }}')).toBe("'{% if x %}a{% endif %}{{ y }}'");
   });

@@ -4,6 +4,10 @@ All notable changes to Ansible Flow Designer.
 
 ## Unreleased
 
+**Update the extension and Ansible Flow Server together.** This version needs a 2.0 server; the 1.3 extension
+cannot run flows on one. The server's guide has a page
+[Upgrading from 1.3](https://github.com/ChistokhinSV/ansible-flow-server/blob/main/docs/guide/upgrading.md).
+
 ### Added
 
 - **Paste Ansible tasks:** copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, with its parameters and keywords, wired in order; a play becomes one subflow. A message says what needs a look: relative paths, variables nothing sets, handlers that were not copied. Vaulted values are not copied. See [Paste Ansible tasks](docs/guide/how-to/copy-paste.md#paste-ansible-tasks).
@@ -42,9 +46,25 @@ All notable changes to Ansible Flow Designer.
 - For Ansible Flow Server and other hosts that run scenario tests: a key that tells whether a verdict still holds (it changes only when the flow's routing, the scenarios or the image change), each scenario's result as soon as it ends, with the host's masking applied, and runs from a plain copy of a commit without its Git history. See [Packages](docs/packages.md#scenario-tests).
 - For Ansible Flow Server's pages: the flow's canvas can show its scenarios read-only, each with where its hosts must end and the server's latest check (passed or failed, at which commit and when, and stale when the flow or the scenario changed since); **Show on Canvas** shows one as a run, and **Verify in Ansible** asks the server to check one or all of them, offered only to people who may check them. Nothing there edits them, also while the flow is edited in the pages. VS Code does not change.
 - **Script steps:** a step can run a shell or Python script from the repository, on each host or on the machine that runs Ansible. Choose **Script** in the **Binding** tab and type its path. The script gets the step's inputs as JSON in `AFD_INPUT`, prints a JSON object for the step's outputs, and an exit code other than 0 sends the host to `failed_hosts`. It runs through Ansible, so it behaves the same in VS Code, AWX and Ansible Flow Server; a check run skips it, and a step that reads its output there fails naming that output (the AI tools' run check warns first). A script skipped because its `creates` path exists keeps the host going; one that prints something other than a JSON object fails the host saying so. A path the flow cannot run is refused at the path field, and a missing script or playbook file is also reported by the AI tools' `flow_validate`. Needs flow format 2.
+- An Inventory target can be marked **Target may be empty**: the step is passed over when none of its hosts is in the run, and the run says so.
+- **Max fail per batch** on a rolling subflow. An imported play with `serial` and `max_fail_percentage` stops after the batch where the playbook stops.
+- Problems warns when a step passes a secret input over an approval, and when a step after an approval reads values, facts, groups or hosts from before it that are gone by then, also in templates, roles, playbooks and task files. The import says it too.
+- Problems warns where Ansible would end the whole run because a playbook step, or one batch of a role in batches, loses all its hosts.
+- Problems warns when a step that works once can run on both sides of an approval, and when a failure limit, a timeout, retries or an Until does nothing where it is set.
+- Problems warns when a flow writes a number such as 17.0 that a run would get as 17, and names a map whose number keys become text.
+- Problems names conditions and regular expressions whose backslashes Ansible reads another way, and says what to write.
+- Problems shows two flows of one folder with the same key, which write the same generated file, and a file path whose folder is missing.
+- A scenario file with a field nothing reads gets a warning. Scenario tests check `max_fail_percentage` with `serial` in the simulation, and take the batches in the order of the hosts.
+- The launch dialog says when spaces around a text are left out.
+- An approval names the hosts that did not get to it, when the server tells them.
+- For AI assistants: `flow_run_step` takes `pause`, the pause a command is meant for.
+- **A run whose SSH connection breaks is followed to its end.** When the host does not answer, the run reads "connection lost, may still go on" and says where to look. The next run says first when an earlier one still goes on, and asks before it starts beside it.
+- The list of runs can show which branch and commit a run ran, when the server says it.
 
 ### Changed
 
+- The canvas and its side panel keep even distances: buttons, fields and their hints stand apart by the same steps in every panel, dialog and note, the button that puts an input into a field stands inside the field, icons stand on the line of their words, and a panel's side actions no longer look like its main one. What a lens shows is said over the canvas, not again in its panel, and each module Quick Add offers has its description whole under its name.
+- While the Run panel shows a failed step's hosts, the warning and the buttons, the bar over the canvas says only why the run paused and the time left. The whole bar is back as soon as any of them is out of view.
 - A check run says "It reports what would change, where a step supports it": not every module can tell in a check.
 - AI assistants send at most 100 edits in one `flow_edit` call. A longer list is refused with what to do, instead of taking very long.
 - A host whose name cannot be looked up may be any other device: its effect reads unknown when another host is changed after the check.
@@ -58,11 +78,11 @@ All notable changes to Ansible Flow Designer.
 - Importing a playbook makes a play variable a flow input only when nothing else in the playbook sets it. Otherwise the steps that read it have its value as a default, and the import notes say which and why.
 - Running on Ansible Flow Server needs a 2.0 server: the extension speaks its 2.0 API and asks the server which APIs it speaks before it sends anything. Against an older server it says which version the server is and stops. A real run started from VS Code runs what its confirmation showed, or does not start; a launch sent again after a lost answer never starts a second run.
 - **Where a run goes is said:** with Ansible Flow Server set up, the run menu reads **Run on Server (afs.example.com)**, and **Run** and **Run for Real…** name the local environment they run in (`WSL: Debian`). **Switch Ansible Environment…** shows its two choices under **Runs here** and **Modules and checks from Ansible Flow Server (runs stay here)**.
-- **Operations, and Ansible Flow Server 1.4:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 1.4 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
+- **Operations, and Ansible Flow Server 2.0:** the server's launch configurations are now **operations**, and this version talks to Ansible Flow Server 2.0 or newer only. Against an older server, Run on Server, Debug on Server and Check My Work on Server say that the server is too old and stop. What was renamed:
   - "Launch configuration" reads "Operation" in the pick, the confirmations and the messages; **New launch configuration…** is **New operation…**.
   - **Save as Launch Configuration…** in the launch dialog is **Save as Operation…**.
   - In `launch.json`, `config` (the server's launch configuration by name) is `operation`; `config` is still read.
-  - For hosts and scripts: the contract with the server (`@ansible-flow/assets`) is version 2: `/api/v1/projects/<id>/launch-configs` is `/api/v1/projects/<id>/operations`, `/api/v1/launch-configs/<id>/check` and `/launch` are `/api/v1/operations/<id>/check` and `/launch`, and the server's `meta.features` names `operations`.
+  - For hosts and scripts: the contract with the server (`@ansible-flow/assets`) is version 2: `/api/v1/projects/<id>/launch-configs` is `/api/v2/projects/<id>/operations`, `/api/v1/launch-configs/<id>/check` and `/launch` are `/api/v2/operations/<id>/check` and `/launch`, and the server's `meta.features` names `operations`.
 - **Accept with Reason…** no longer needs a reason for an open port, a problem, a drift item or a lens finding: Accept records the decision, and a reason is kept when given. A flow can require reasons again in its settings. Mark Tested still asks why.
 - For pages that embed the canvas: the host can say which menu items it carries out (Expand into Subflow, Insert Shared Subflow, Paste Here, Open in Text Editor and partial runs), and the menu leaves out the rest, so no item does nothing. The packages guide now lists what a host does for each. See [Packages](docs/packages.md#menu-items-the-host-carries-out). VS Code does not change.
 - **Secret** box on an input: tick it for a secret under a harmless name (`device_pin`), untick it for a plain value whose name only looks secret (`api_token_ttl`). A secret input is typed hidden, never remembered and never shown; the launch dialog, the run's files, the AWX survey and the AI tools follow the box. With no choice made, the name decides, as before.
@@ -79,9 +99,31 @@ All notable changes to Ansible Flow Designer.
 - **When and loop:** a step's `when`, `loop`, `changed_when`, `failed_when` and `ignore_errors` are fields in the **Behavior** tab, in a first fold of **How it runs**, instead of YAML in the last one. Nothing changes in the flow file or the generated code. A value a field cannot hold stays in the YAML box, now named **Other keywords**, and the field says so; a `with_list` loop offers **Change to loop**.
 - More task keywords are fields in the **Behavior** tab: **Delegate to** and **Run once** in Targeting, **Become method** and **Hide output** (`no_log`) in Privilege, a new **Check and diff** fold (what the step does in a check run, and whether it shows what changed), and a new **Variables and environment** fold with rows of a name and a value. A `become_user` written as a keyword can be moved to its field. The flow file and the generated code do not change.
 - In Code mode, **How it runs** in a step's **Behavior** tab can be changed, as its binding can: it changes what the step's task says, not the graph. Ports and failure handling still only read there.
+- **Generate the code of your flows again.** The generated code of steps bound to roles, task files, playbooks, scripts on the controller and network `*_config` modules changed, and so did decisions with a backslash in the condition. Flows read as out of date until then, and run as they are.
+- A decision with a backslash in its condition answers as the same text does in a `when:`. Look at what Problems names, and by hand at a pattern where `\\` before `s`, `d` or `w` meant a real backslash.
+- A decision whose condition gives the text "false", "no", "off", "n", "f" or "0" (INI inventories, text inputs) stops that host with a message, where it went to true. Write `maintenance | bool`.
+- Past the failure limit, every host takes the failure route when it leads to a step, so a rollback runs. Without such a route the run stops as before.
+- A task file step no longer takes "unchanged" and does not trigger handlers: Ansible cannot say whether it changed something. Problems says so.
+- A recovery wired to a playbook step's failed, unreachable, timeout or always port gets a warning: Ansible cannot send those hosts on. A scenario that expected it must expect the host to end at the step.
+- A keyword written where it is not run, such as a `when` beside a step's parameters, is shown with its right place. It stops a run only when losing it would change the run.
+- A flow whose disabled step cannot be taken out of the code is not generated, and Problems names the step.
+- Playbooks and jobs imported before keep running as they were: import them again to get the fixes of the import.
+- The import names what it cannot keep: a `serial` of several batches, templates a flow cannot hold, lookups with a relative path, keys written twice, keys Ansible does not know (their steps are switched off), handlers that do not run in the flow, a role listed twice, and plays on hosts of their own.
+- Update Shared Subflow keeps this flow's settings, purpose, note, input sources and values, and the identity of steps that are in both versions, and says what it could not keep. Giving a shared subflow's inputs a source no longer marks it as changed.
+- **Finish merge** asks first when the merged flow has a problem. A repository set up for flow merging with an earlier version is offered the new merge driver: until it is renewed and committed, merges there can lose comments and wires.
+- Retry says that it runs the step as it was when the run started. **Mark tested** is not offered for a step no host ran.
+- The AI tools refuse fields they do not know inside a step's binding and say where they belong, and refuse new flows in `.git`, in `generated` and with unusable names.
+- A link that leads out of the folder stops a run on an SSH host or in a container only when the run needs it. Others are left out and named in the output.
+- Conflict marks in a flow merged as text say `HEAD` and `incoming`. Run Set Up Flow Merging again if you copied the git settings by hand.
 
 ### Fixed
 
+- **Security, 1.3 is affected:** in Restricted Mode the designer ran git for the history and for Pull, and settings of a repository you had not trusted could make git run a program. It runs no git there now: the history, Pull and Commit & Push are there once you trust the workspace.
+- **Security:** secret inputs are hidden in base64 too, a secret with a slash is hidden in URLs, values a server hands to a run are hidden in its events, and a paused debug run no longer shows a secret read through a template.
+- **Security:** the inputs of a script step on the controller are no longer visible in the controller's process list. Generate the code again for this.
+- In a narrow window the toolbar's run buttons and a failure's buttons go to the next line instead of under each other, the first-flow checklist leaves the zoom buttons free and the card of an empty flow is not cut at the sides. In a narrow side panel a failure's four buttons stand two and two, a scenario's links stay together, the tabs of a step fit, and long file paths in a lens wrap. An open menu stays inside a window that gets smaller.
+- A merge note shows both values whole, on as many lines as they take, and a long end title no longer runs out of its shape.
+- In a web page whose theme gives no colour for a button under the mouse, rows, mode buttons and merge answers no longer turn to dark words on dark blue.
 - An included task file runs with the `become` of its play, block or `apply` when the import or a paste keeps it as one step. It ran without it, and nothing said so. Import or paste it again for this.
 - **No log** and **Ignore errors** on a step that includes a task file reach the tasks of the file. The output of those tasks was printed. Generate the flow again for this.
 - Pasting Ansible tasks names passwords copied as plain text, refuses text that starts inside a task, and no longer asks to look at paths already written from the repository root.
@@ -176,6 +218,85 @@ All notable changes to Ansible Flow Designer.
 - **Edit Pause Point…** is offered only on a step that has a pause point.
 - For Ansible Flow Server's pages: no Generate Code button, which did nothing there, and Code mode no longer says to Re-sync right under the note that the server does not compile code. A Scenarios chip on a row of its own is no longer cut short. VS Code does not change.
 - For hosts that list how each host of a run ended: a stopped host says "stopped before" (or after, or at) its step, as the run's summary does.
+- A run on several named devices, or with an exclusion such as `site,!fw-03`, could skip a device or run on the excluded one when a step was fed both by the start and by another step. An exclusion in one entry of a host list also holds when the list has other entries.
+- A device whose name has a blank runs as that device; a group with a part of that name no longer runs instead.
+- An input given as an empty text or an empty list reaches the run empty; the inventory's value no longer takes its place.
+- A playbook that asks a question at its start (`vars_prompt`) is refused when nothing answers it, instead of running with the word None.
+- A run whose inventory Ansible cannot read to its end does not start, and says which file and why. A run for a host the inventory does not have is not shown as passed, and names the host. **Run for Real** waits until the hosts of what you typed are read.
+- Steps after an approval on one branch of a parallel wait for the decision and run once for each host, in AWX and in runs with approvals. They could run before it, twice, or never.
+- A handler step after an approval runs when the step it listens to changed something before the approval.
+- Versions such as 17.0, long IDs, dates, maps with number keys and empty outputs keep their exact value over an approval and from the launch dialog.
+- A value that holds a secret is no longer replaced by `********` for the steps after an approval: if such a step reads it, the run stops before the approval and names the step, the output and the flow's secret inputs. Hosts and groups keep their names when a secret has the same text.
+- When a role or task file includes a file or role that is missing, its hosts take the failed port, so a rollback runs and the run fails.
+- A role's handlers run inside its step: a handler that fails sends the host to the failed port. When a role step loses all its hosts, hosts on other branches still get their later steps, and hosts that wait at an approval go on.
+- **Max failures** counts a device that is lost inside a role or a task file, so the others roll back or stop as set.
+- The always steps run for a host its role ended in a subflow with parallel branches.
+- A step with an Inventory target no longer fails when a limit left out some of the target's hosts, or when one of the groups has no hosts.
+- A disabled step ran when it shared YAML anchors with another step. A subflow that starts with a disabled step no longer stops the whole playbook from running.
+- Steps that run once or in batches take the hosts in inventory order, not in the order the step before finished. Two steps with similar names (`x` and `x-target`) no longer mix up their hosts.
+- Defaults of subflow inputs with backslashes, quotes or line breaks reach the devices as written. A default written `{{- x }}` no longer becomes minus x, and braces inside quoted text are allowed in a condition.
+- `ios_config`, `nxos_config`, `eos_config`, `junos_config`, other network `*_config` modules and `net_put` find a relative `src` from the repository root, also with a variable after its folder (`configs/{{ inventory_hostname }}.cfg`).
+- A script step on the controller no longer fails with "Broken pipe" when its script ends without reading its input.
+- **Stop** also holds while a run is still being prepared: it does not start afterwards.
+- Step, Continue and Retry answer the pause you saw. If the run waits at another by then, nothing is sent and a message says where.
+- A double tap on **Approve…** or **Reject…** in the run panel no longer decides; the question names the run. An approval card no longer says a decision was sent when it was refused, or for another run.
+- When the answer to a launch is lost, the designer no longer says that nothing started: it asks the server again without starting a second run, and shows the AWX job that may be yours.
+- An unfinished AWX run is followed and stopped only on the AWX it was launched on.
+- Two folders with the same name, or two people on one account, no longer share a copy on an SSH host.
+- Runs with many hosts no longer slow the designer down while they go.
+- Devices Ansible gave up on because of another device, and hosts a rolling subflow never reached, read stopped, not gone well.
+- A failure a playbook rescues or clears itself no longer fails the device. A device that reboots and answers again is no longer unreachable; one that never answers is.
+- A step with its own target names the device it failed on. A step that fails in a loop says which items failed and why. A host that a role ends itself (`end_host`, `end_play`) is reported by name.
+- A check run no longer says "not changed" for commands and modules it skipped. Changes made by a playbook step are counted in its result.
+- A host whose rollback or recovery check failed is counted as "recovery failed", not as "rolled back". A check inside the rollback no longer hides the note that nothing verifies the recovery.
+- A run stopped by a fail limit no longer says that the hosts still in the step recovered. A run that Ansible stopped before the first step says so, and why.
+- Two fields of a step changed one right after the other are both kept. The second could undo the first, so a task meant for one host ran on all.
+- A text a field cannot take, such as a condition with braces, stays in the field with the reason. A title or note being typed on the canvas is not lost when it scrolls or zooms out of view.
+- Dissolve Subflow keeps the values of its inputs, its Inventory target and become, and leaves the steps of a disabled subflow disabled. Steps pasted out of a subflow keep the Inventory target and become they had from it.
+- Extract to Subflow and Dissolve keep the comments of the steps they move, and work on a step that ends with a comment. Extract no longer sends hosts of a step with an open failure port to another step's failure handler.
+- Undo works again after grouping steps twice, and Redo puts steps back where they were.
+- Update Expanded Role keeps where its inputs come from.
+- Deleting the step behind all outputs of a subflow no longer leaves a flow that is not valid. A flow output can be added whether or not the flow has inputs. A dict input takes `{key: value}`.
+- An edit stopped by a YAML anchor names the step and the line.
+- Automatic layout of a flow with hundreds of steps takes about a second.
+- Inputs that a role or template may read are not called unread. The notes after pasting or importing can be read whole, one per line.
+- **File: Revert File** is no longer reported as a change made outside the designer.
+- A slow regular expression in an AI assistant's replace no longer stops the tool server.
+- Merging two versions of a flow keeps the comments, formatting and wires of both sides, also when one side grouped steps into a subflow or dissolved one. A wire or comment that has no place is asked about or named, never dropped.
+- Merging two branches that had been merged into each other could drop one side's answer to an earlier conflict without a word. It is a conflict again. Open the repository once in the designer, or run Set Up Flow Merging, to renew a clone.
+- Choosing Mine or Theirs keeps what you edited by hand meanwhile, or names it and asks first. Finish merge right after it no longer stages the other side, and a merge is not finished while the flow's YAML does not read.
+- Two people who update the same shared subflow to the same version get one copy after a merge; two different versions are one conflict.
+- After a merge, a step tested on one side and changed on the other is implemented again, and a merge that leaves a step reading a renamed value waits for you.
+- Flow merging without Node.js merges the text with conflict markers instead of keeping only your version, and setup says when Node.js is missing. Set Up Flow Merging works when only a folder inside the repository is open, and does not replace a later driver with an older one.
+- The Merge note goes when the merge is aborted or finished in git. A file with git conflict markers says so, with the line.
+- Pull and Update say when your uncommitted changes conflict with the new commits, and Commit & Push does not send conflict marks.
+- An imported play on hosts of its own treats each host as the playbook does: decisions, rescue, registered values, handlers and failures are per host, a host that failed in an earlier play is left out, and a play whose hosts are not in the run no longer fails the others.
+- Import, paste and opening a role keep the text of shell, command, script and raw tasks as Ansible reads it: lines, comments, quotes and assignments. Text marked `!unsafe` stays text.
+- Handlers another handler notifies run, and a handler flushed in a rescue still runs for the hosts that went well.
+- Imported steps add up the environment and module defaults of the play, the blocks and the task, and keep the `timeout` of plays, blocks and roles. A role's condition is kept beside the file's own.
+- Nested blocks without a name, or with the same name, no longer share their failure mark, and failed hosts in them still run the outer `always` steps. An `any_errors_fatal` window rolls back all hosts.
+- File loops (`with_fileglob`, `with_first_found`), `include_vars` folders and lists of vars files find their files after an import. A pasted decision gets the play variables it reads.
+- A pause with a time stays a pause, a role with dependencies stays whole, and `end_play` ends the play for all its hosts.
+- AWX import: jobs that AWX runs as a check, with tags or from a later task come in switched off, with the reason. Variables, survey answers and limits are kept.
+- Re-import from Source lists the differences it does not merge instead of saying "Up to date".
+- A folder inventory reads its `.ini` files, as Ansible does, and follows the skip settings of `ansible.cfg`. Names written twice, host ranges, and hosts written with a port or in quotes are read as Ansible reads them.
+- Variables files of names with dots (`host_vars/fw-01.example.com`) and in deeper folders are read and changed in place. A variables file Ansible does not use is named.
+- Editing or deleting a variable written in several files changes the one you picked, and the value shown as used is the one Ansible uses.
+- A range Ansible refuses, and a host or group name YAML reads as a number, a date or yes/no, is listed as an inventory problem. A file Ansible cannot read comes with the way out.
+- Deleting a group keeps the groups in it and the comment of the next one, and a host that leaves a group keeps its address and other values. Setting a value beside a comment keeps both. Large inventories open faster.
+- In a rebase, a Pull, or when changes come back from a stash, the Merge note called the other person's version "Mine". Mine is now always what you wrote. Where git cannot tell, both versions are named by commit, author and subject, and nothing is chosen for you.
+- Finish merge waits until every place has a choice. Commit & Push, Pull, Update and dev runs refuse while a flow waits for a choice or git is in the middle of a merge or a rebase, and say what to do and which stash entry has your changes.
+- The Inventory view and the Merge note come as soon as you trust the workspace, also for a flow that is open already.
+- Linked folders, submodules and repositories inside the folder reach the SSH host, and so do file names with a leading dash, a tab or a line break. A copy that was changed, restored or deleted on the host is made new. A full disk on the host is named.
+- **Stop** no longer lets a shell step on an SSH host go on to its next command. A run without Ansible's last event is no longer shown as passed.
+- A step's path that begins with `../` and has a template works again, and Problems says when such a path leads nowhere.
+- A script step gets its `environment` keyword as a template or a list too.
+- Re-import from Source also lists step values that differ and steps the source no longer has.
+- AWX import: a job gets the limit, tags, job type and variables of its node or workflow only when its template asks for them at launch, as in AWX.
+- Moving a group in the inventory keeps the values its hosts have in a run, and a group cannot be put inside itself through another file. Renaming or deleting a group changes every inventory file that names it.
+- A host or group that moves takes its comments along, or a message says which stayed.
+- A flow template, a note or another file beside the inventory no longer stops a run as an inventory that cannot be read.
+- A run that could not be started says why.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

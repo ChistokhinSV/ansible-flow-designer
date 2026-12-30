@@ -1,0 +1,13 @@
+all:
+  hosts:
+    core 01:
+    "!odd":
+  children:
+    core:
+      hosts:
+        sw-core-01:
+        sw-core-02:
+    spare:
+    parent:
+      children:
+        spare:

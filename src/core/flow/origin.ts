@@ -24,6 +24,7 @@ import { outputVar, registerName, registersResult } from './dataNames';
 import { liftOf, resolveFrom, upstreamNodes } from './dataRefs';
 import { factSource, setFactNames } from './facts';
 import { exprRefs, refsIn } from './jinja';
+import { lostInFiles } from './lostInFiles';
 import type { FlowModel } from './model';
 import { fieldSecret } from './secretInput';
 import type { ContractField, FlowNode, Ulid } from './types';
@@ -819,6 +820,7 @@ export function repoFindings(model: FlowModel, index: VarIndex): RepoFinding[] {
         message: `"${node.title ?? node.key}" runs ${node.impl?.ref}, which needs a network connection, but the inventory sets ansible_connection: local (${places(local)})`,
       });
   }
+  out.push(...lostInFiles(model, index));
   return out;
 }
 
@@ -1019,7 +1021,11 @@ export function withRepoFindings<
   F extends OriginFinding & { severity: string; path?: readonly (string | number)[] },
 >(findings: readonly F[], model: FlowModel, index: VarIndex | undefined): (F | RepoFinding)[] {
   if (!index) return [...findings];
-  return [...quietRepoReads(findings, model, index), ...repoFindings(model, index)];
+  const more = repoFindings(model, index);
+  // A server's page adds them to findings that may have them from the server: said once.
+  const key = (f: OriginFinding) => `${f.code} ${f.node} ${f.subject} ${f.message}`;
+  const added = new Set(more.map(key));
+  return [...quietRepoReads(findings, model, index).filter((f) => !added.has(key(f))), ...more];
 }
 
 /** AFD-342: a step that reads a flow input. */
@@ -1088,6 +1094,28 @@ function directReads(node: FlowNode): Set<string> {
 }
 
 /**
+ * AFD-558: what the flow runs whose own text is not looked at here and that sees every input (an
+ * extra var): roles, task files, playbooks and templates. An input no step names may be read there.
+ */
+export function mayReadInputs(nodes: Iterable<FlowNode>): string[] {
+  const out = new Set<string>();
+  for (const { impl } of nodes) {
+    if (!impl?.ref) continue;
+    const module = impl.ref.replace(/^ansible\.(builtin|legacy)\./, '');
+    const param = (name: string) =>
+      typeof impl.params?.[name] === 'string' ? ` ${impl.params[name]}` : '';
+    if (impl.kind === 'role') out.add(`the role ${impl.ref}`);
+    else if (impl.kind === 'playbook') out.add(`the playbook ${impl.ref}`);
+    else if (impl.kind !== 'module') continue;
+    else if (module === 'import_role') out.add(`the role${param('name')}`);
+    else if (module === 'include_tasks' || module === 'import_tasks')
+      out.add(`the task file${param('file') || param('_raw_params')}`);
+    else if (module === 'template') out.add(`the template${param('src')}`);
+  }
+  return [...out];
+}
+
+/**
  * AFD-342: a flow input as a launch form explains it: how a run gives it, its default, the steps
  * that read it (through an input chain, or directly as an extra var), and what it wins over: a
  * flow input is an extra var, so it beats a step input of the same name and every definition of
@@ -1135,14 +1163,17 @@ export function flowInputUse(
   const readers = readBy.length
     ? `read by ${allOf(readBy.map((r) => `${r.title}${r.input && r.input !== name ? ` (as ${r.input})` : ''}`))}`
     : undefined;
+  const unseen = readers ? [] : mayReadInputs([...model.nodes.values()].map((n) => n.node));
   // The targets input is the hosts the run starts on: no step needs to read it.
   const first = field?.targets
     ? `The hosts the run starts on${readers ? `; ${readers}` : ''}`
     : readers
       ? `R${readers.slice(1)}`
-      : field?.required
-        ? 'No step reads it, though a run must give it'
-        : 'No step reads it';
+      : unseen.length
+        ? `No step names it, but ${fewOf(unseen)} may read it`
+        : field?.required
+          ? 'No step reads it, though a run must give it'
+          : 'No step reads it';
   const parts = [
     first,
     ...(dflt !== undefined ? [`default ${dflt}`] : []),

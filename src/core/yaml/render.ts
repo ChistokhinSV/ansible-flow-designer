@@ -29,7 +29,27 @@ export class FlowList {
   constructor(readonly items: readonly Plain[]) {}
 }
 
-export type YamlValue = Plain | Literal | FlowList | YamlValue[] | { [key: string]: YamlValue };
+/**
+ * AFD-558: an item of a list as its file writes it, for a list it moves to: comments, quotes and the
+ * order of its keys go with it. In a flow collection, which has no lines, it is its value.
+ */
+export class Source {
+  constructor(
+    /** The comment lines directly above it. */
+    readonly lead: readonly string[],
+    /** Its lines after the `- `, indented from where its content starts. */
+    readonly rows: readonly string[],
+    readonly value: YamlValue,
+  ) {}
+}
+
+export type YamlValue =
+  | Plain
+  | Literal
+  | FlowList
+  | Source
+  | YamlValue[]
+  | { [key: string]: YamlValue };
 
 /** `|-` / `|` and the content lines at `col`, or undefined where a literal block would not fit. */
 export function literalLines(
@@ -158,6 +178,7 @@ function flowSafe(rendered: string): string {
 
 /** Flow style for a value inside a flow collection (`[a, b]`, `{x: 1}`). */
 export function renderFlow(v: YamlValue, hint?: QuoteHint): string {
+  if (v instanceof Source) return renderFlow(v.value);
   if (isPlainValue(v)) return flowSafe(renderScalar(plainOf(v), hint));
   if (v instanceof FlowList) return renderFlow([...v.items]);
   if (Array.isArray(v)) return `[${v.map((x) => renderFlow(x)).join(', ')}]`;
@@ -173,6 +194,7 @@ export function renderFlow(v: YamlValue, hint?: QuoteHint): string {
 export function renderNested(v: YamlValue, style: Style, pad?: string, hint?: QuoteHint): string {
   const { json } = style;
   if (!json) return renderFlow(v, hint);
+  if (v instanceof Source) return renderNested(v.value, style, pad, hint);
   const given = v instanceof FlowList ? [...v.items] : v;
   if (isPlainValue(given)) {
     const plain = plainOf(given);
@@ -212,6 +234,12 @@ export function renderBlock(
   };
   if (Array.isArray(v)) {
     for (const item of v) {
+      if (item instanceof Source) {
+        for (const c of item.lead) push(pad + c);
+        push(`${pad}-${item.rows[0] ? ` ${item.rows[0]}` : ''}`);
+        lines.push(...item.rows.slice(1).map((r) => (r ? `${pad}  ${r}` : r)));
+        continue;
+      }
       const inline = item instanceof Literal ? renderScalar(item.text) : renderInline(item);
       if (inline !== undefined) {
         push(`${pad}- ${inline}`);

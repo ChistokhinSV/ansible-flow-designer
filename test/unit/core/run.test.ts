@@ -200,7 +200,7 @@ describe('command lines', () => {
     expect(script).toContain('unset AFD_VAULT_PASSWORD');
     expect(script).toContain(`printf '#!/bin/sh\\ncat "%s"\\n' "$pw" > "$vp"`);
     expect(script).not.toContain('echo "$AFD_VAULT_PASSWORD"');
-    expect(script.startsWith(`trap 'rm -rf "$pw" "$vp"' EXIT;`)).toBe(true);
+    expect(script.startsWith(`trap 'c=$?; rm -rf "$pw" "$vp"; `)).toBe(true);
     const local = resolveEnvironment(afd(), {}, 'linux');
     const plain = runProcess(
       local.ok ? local.env : (undefined as never),
@@ -214,7 +214,7 @@ describe('command lines', () => {
       command: 'sh',
       args: [
         '-c',
-        `trap 'rm -rf "$ANSIBLE_LOCAL_TEMP" "$afd_link"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; afd_link= && mkdir -p "$TMPDIR" && if [ \${#TMPDIR} -ge 60 ]; then afd_link=$(mktemp -d /tmp/afd-XXXXXX) && ln -s "$TMPDIR" "$afd_link/t" && export TMPDIR="$afd_link/t"; true; fi && ansible-playbook -e @/tmp/r/vars.json g/x.yml`,
+        `trap 'c=$?; rm -rf "$ANSIBLE_LOCAL_TEMP" "$afd_link"; { echo $c > "\${AFD_EVENTS%/*}"/exit; } 2>/dev/null' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; [ ! -e "\${AFD_EVENTS%/*}"/stop ] || exit 143; afd_link= && mkdir -p "$TMPDIR" && if [ \${#TMPDIR} -ge 60 ]; then afd_link=$(mktemp -d /tmp/afd-XXXXXX) && ln -s "$TMPDIR" "$afd_link/t" && export TMPDIR="$afd_link/t"; true; fi && ansible-playbook -e @/tmp/r/vars.json g/x.yml`,
       ],
       cwd: '/repo',
       temp: '/tmp/r/tmp',
@@ -245,7 +245,7 @@ describe('command lines', () => {
     expect(both).toContain('-e @/afd-run/vars.json -e @"$sv" --vault-password-file "$vp" g/x.yml');
     // AFD-138: every exit removes the files, a stop included; the variables are gone after use.
     expect(both).toContain(
-      `trap 'rm -rf "$pw" "$vp" "$sv"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM;`,
+      `trap 'c=$?; rm -rf "$pw" "$vp" "$sv"; { echo $c > "\${AFD_EVENTS%/*}"/exit; } 2>/dev/null' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM;`,
     );
     expect(both).toContain('unset AFD_SECRET_VARS && export AFD_SECRETS_FILE="$sv"');
     expect(both).toContain('export AFD_VAULT_FILE="$pw"');

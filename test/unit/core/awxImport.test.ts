@@ -107,7 +107,13 @@ describe('AWX workflow → flow', () => {
   it('is a valid flow: schema, no errors, and the text round-trips', () => {
     expect(schema(doc)).toEqual([]);
     const errors = validateFlow(doc).findings.filter((f) => f.severity === 'error');
+    // AFD-560: its jobs are whole playbooks here, whose failed hosts cannot reach a recovery:
+    // said, not refused (AFS-572).
     expect(errors).toEqual([]);
+    expect(validateFlow(doc).findings.map((f) => f.code)).toContain('playbook-port-unroutable');
+    expect(result.notes.join('\n')).toMatch(
+      /"backup" · failed_hosts leads to "rollback", which AWX runs after a failure\. Here .* never runs/,
+    );
     const text = flowText(doc);
     expect(parseFlow(text).doc).toEqual(doc);
     expect(doc.flow).toMatchObject({
@@ -174,20 +180,21 @@ describe('AWX workflow → flow', () => {
       type: 'parallel',
       branches: 2,
     });
-    expect(result.counts).toEqual({ steps: 10, implemented: 7, drafts: 3 });
+    expect(result.counts).toEqual({ steps: 10, implemented: 6, drafts: 4 });
   });
 
   it('binds job templates; status by the playbook in this repository', () => {
     expect(node('precheck')).toMatchObject({
       title: 'AFD fixture · precheck',
-      intent: 'Check reachability and free flash before the upgrade',
+      // AFD-562: tags pick tasks in AWX; on a step they would only label them, and all would run.
+      disabled: true,
+      intent:
+        'Switched off by the import: AWX runs it with only the tasks tagged precheck; here it would run all of it for real. Check reachability and free flash before the upgrade',
       status: 'implemented',
       impl: { kind: 'playbook', ref: PLAYBOOK, params: { min_flash_mb: 512 } },
-      settings: {
-        inventory_target: 'edge',
-        tags: ['precheck'],
-      },
     });
+    // The workflow's limit goes before the node's in AWX, and the flow starts on it.
+    expect(node('precheck').settings?.inventory_target).toBeUndefined();
     expect(node('install', inner)).toMatchObject({ status: 'implemented' });
     expect(node('install', inner).settings?.become).toBe(true);
     expect(node('reload', inner).settings?.timeout).toBe('15m');

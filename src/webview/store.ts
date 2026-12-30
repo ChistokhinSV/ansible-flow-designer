@@ -181,7 +181,7 @@ export interface PickState {
   edge?: Ulid;
 }
 
-interface UiState {
+export interface UiState {
   snapshot: Snapshot | null;
   testMode: boolean;
   /** AFD-270: the designer only shows and runs the flow; it stays in Run mode. */
@@ -209,6 +209,11 @@ interface UiState {
    * Retry or Stop buttons, and tells the host which node is selected.
    */
   hostToolbar: boolean;
+  /**
+   * The failure pause whose failed hosts, warning and buttons are all in view in the Run panel:
+   * the bar over the canvas then says the reason alone. Null whenever that is not known.
+   */
+  pauseInPanel: string | null;
   /** AFD-395: the host saves subflows to a library (config.saveToLibrary): Save to Library… shows. */
   saveToLibrary: boolean;
   /** AFD-437: the menu items the host said it handles (config.hostActions); null: all of them. */
@@ -316,6 +321,8 @@ interface UiState {
    */
   launch: LaunchPlan | null;
   launchNotice?: string;
+  /** How many times the host answered with the dialog's hosts. */
+  launchAnswers: number;
   /** AFD-84: the flow's last scenario results, the one shown on the canvas, and the run it hides. */
   scenarios: ScenarioResult[] | null;
   /** AFD-115: the live check of the flow's scenarios (simulated), with the last Ansible verdicts. */
@@ -534,6 +541,7 @@ export const useUi = create<UiState>((set, get) => ({
   pausePoints: [],
   debugRuns: false,
   hostToolbar: false,
+  pauseInPanel: null,
   saveToLibrary: false,
   hostActions: null,
   scenariosReadonly: false,
@@ -582,6 +590,7 @@ export const useUi = create<UiState>((set, get) => ({
   pastRuns: [],
   pastRunsKnown: false,
   launch: null,
+  launchAnswers: 0,
   scenarios: null,
   scenarioCheck: null,
   scenarioUndo: 0,
@@ -923,6 +932,7 @@ export const useUi = create<UiState>((set, get) => ({
     // AFD-379: the hosts now known may hold vaulted values: the Vault password field follows.
     // AFD-406: both ways: targets with no vaulted values take the field (and its check) away.
     set({
+      launchAnswers: get().launchAnswers + 1,
       launch: {
         ...plan,
         facts,

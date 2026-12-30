@@ -4,8 +4,10 @@
 import { renderBlock, type YamlValue } from '../yaml/render';
 import { annotationValue } from './annotations';
 import { withIds } from './completeIds';
+import { enclosing } from './dataRefs';
 import { acceptedOf } from './decisions';
 import { containsItself, flowData, SELF_ALIAS } from './document';
+import { formatOf } from './format';
 import { buildModel } from './model';
 import {
   type Annotation,
@@ -16,6 +18,7 @@ import {
   type FlowNode,
   type Layout,
   NODE_TYPES,
+  type NodeSettings,
   type Position,
   type Ulid,
 } from './types';
@@ -32,6 +35,27 @@ export interface Clip {
   decisions: Decision[];
   /** AFD-524: flow inputs the nodes read, added to a flow that has none of that name. */
   inputs?: Contract;
+  /** What the steps take from the subflows around them, and would lose on another level. */
+  settings?: InheritedSettings;
+}
+
+export type InheritedSettings = Pick<NodeSettings, 'inventory_target' | 'become' | 'become_user'>;
+
+/** The settings steps take from the subflows around them, innermost first; the nearest one wins. */
+export function inheritedSettings(
+  doc: Pick<FlowDocument, 'schema_version'>,
+  around: readonly FlowNode[],
+): InheritedSettings {
+  // Format 1 steps inherit no privilege (flow/inherit).
+  const keys: readonly (keyof InheritedSettings)[] =
+    formatOf(doc) >= 2 ? ['inventory_target', 'become', 'become_user'] : ['inventory_target'];
+  const out: Record<string, unknown> = {};
+  for (const sub of around)
+    for (const k of keys) {
+      const v = sub.settings?.[k];
+      if (out[k] === undefined && v !== undefined && v !== '') out[k] = v;
+    }
+  return out;
 }
 
 /**
@@ -74,6 +98,8 @@ export function copyNodes(
   if (annotations.length > 0) value.annotations = annotations.map(annotationValue);
   if (Object.keys(layout).length > 0) value.layout = layout;
   if (decisions.length > 0) value.decisions = decisions;
+  const settings = inheritedSettings(doc, enclosing(model, level.id));
+  if (Object.keys(settings).length > 0) value.settings = settings;
   const lines = renderBlock(value as YamlValue, 0, {
     eol: '\n',
     indentUnit: 2,
@@ -102,6 +128,16 @@ const isInputs = (v: unknown): v is Contract =>
   typeof v === 'object' &&
   !Array.isArray(v) &&
   Object.values(v).every((f) => !!f && typeof f === 'object' && typeof f.type === 'string');
+
+function readSettings(v: unknown): InheritedSettings {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const { inventory_target, become, become_user } = v as Record<string, unknown>;
+  return {
+    ...(typeof inventory_target === 'string' ? { inventory_target } : {}),
+    ...(typeof become === 'boolean' ? { become } : {}),
+    ...(typeof become_user === 'string' ? { become_user } : {}),
+  };
+}
 
 /** Clipboard text → nodes, or why it is not nodes. */
 export function parseClip(text: string): Clip | string {
@@ -160,6 +196,7 @@ export function parseClip(text: string): Clip | string {
     layout: filled.layout ?? {},
     decisions: filled.decisions ?? [],
     ...(isInputs(obj.inputs) ? { inputs: obj.inputs } : {}),
+    ...(isNode(data) ? {} : { settings: readSettings(obj.settings) }),
   };
 }
 

@@ -5,7 +5,9 @@
 import { fieldSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument } from '../flow/types';
 import { defaultInventory } from '../inventory/origins';
-import { parseAnsibleValue } from '../yaml/ansible';
+import { listTerms } from '../scenario/hostPattern';
+import { parseAnsibleExact } from '../yaml/ansible';
+import { exactJson, exactNumber, isKept, parseExact, shownNumbers } from './exactNumbers';
 import { inputSuggestion } from './prompt';
 import { hostsWord } from './words';
 
@@ -31,18 +33,25 @@ export interface LaunchField {
 }
 
 /** An input's value as text in a field (the reverse of `parseInput`). */
-export function inputText(value: unknown): string {
+export function inputText(value: unknown, type?: string): string {
   if (Array.isArray(value)) {
-    // Items that commas would cut or change are shown as the JSON list they are.
+    // Items that commas would cut or change are shown as the JSON list they are; so is a host
+    // whose name has a blank, which typed as text is refused.
     const plain = value.every(
-      (v) => typeof v === 'string' && v !== '' && v === v.trim() && !v.includes(','),
+      (v) =>
+        typeof v === 'string' &&
+        !isKept(v) &&
+        v !== '' &&
+        v === v.trim() &&
+        !v.includes(',') &&
+        !(type === 'host_list' && /\s/.test(v)),
     );
     return !value.length || (plain && !value[0].startsWith('['))
       ? value.join(', ')
-      : JSON.stringify(value);
+      : exactJson(value);
   }
-  if (value !== null && typeof value === 'object') return JSON.stringify(value);
-  return value === undefined ? '' : String(value);
+  if (value !== null && typeof value === 'object') return exactJson(value);
+  return value === undefined ? '' : String(shownNumbers(value));
 }
 
 const isText = (type: string | undefined): boolean =>
@@ -74,7 +83,7 @@ export function launchFields(
       type: field?.type,
       required: !!field?.required || field?.type === 'host_list',
       secret,
-      text: inputText(value),
+      text: inputText(value, field?.type),
       ...(value === undefined || field?.type === 'host_list' || !keptAsText(field?.type, value)
         ? {}
         : { value }),
@@ -83,6 +92,41 @@ export function launchFields(
     });
   }
   return out.sort((a, b) => Number(b.required) - Number(a.required));
+}
+
+/** The names of a host list's text: between commas or on their own lines, or those of a JSON list. */
+export function hostNames(text: string): string[] {
+  const t = text.trim();
+  if (t.startsWith('[')) {
+    try {
+      const v: unknown = JSON.parse(t);
+      if (Array.isArray(v)) return v.map((n) => String(n).trim()).filter(Boolean);
+    } catch {
+      // Not a list yet: as typed so far.
+    }
+  }
+  return t
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** What an emptied field of this type gives the run; a number or a yes/no has no empty value. */
+function emptyValue(type: string | undefined): unknown {
+  if (isText(type)) return '';
+  return type === 'list' ? [] : type === 'dict' ? {} : undefined;
+}
+
+/** A map's text: JSON as it is, else YAML, which `{h1: a}` is too. A template is no map. */
+function dictOf(t: string): unknown {
+  if (t.startsWith('{')) {
+    try {
+      return parseExact(t);
+    } catch {
+      if (/^\{[{%#]/.test(t)) return undefined;
+    }
+  }
+  return parseAnsibleExact(t, exactNumber);
 }
 
 /**
@@ -110,19 +154,22 @@ export function parseInput(
               typeof n === 'string' ? n.trim() : typeof n === 'number' ? String(n) : '',
             )
           : [];
-        return Array.isArray(v) && names.every((n) => n && !/[\s,]/.test(n))
-          ? { value: names }
+        // A device named "core 01" is one name here: nothing cuts it.
+        return Array.isArray(v) && names.every((n) => n && !/[,\n]/.test(n))
+          ? { value: listTerms(names) }
           : { error: 'a JSON list of names, or names separated by commas' };
       }
-      return {
-        value: t
-          .split(/[,\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      };
+      const names = hostNames(t);
+      // "core 01" is one device or two names: read as two, it ran on the group core.
+      const two = names.find((n) => /\s/.test(n));
+      return two === undefined
+        ? { value: listTerms(names) }
+        : {
+            error: `names separated by commas (one name with a blank in it: ${JSON.stringify([two])})`,
+          };
     }
     case 'integer':
-      return /^-?[0-9]+$/.test(t) ? { value: Number(t) } : { error: 'a whole number' };
+      return /^-?[0-9]+$/.test(t) ? { value: exactNumber(t) } : { error: 'a whole number' };
     case 'boolean':
       if (/^(true|yes|1)$/i.test(t)) return { value: true };
       if (/^(false|no|0)$/i.test(t)) return { value: false };
@@ -130,7 +177,7 @@ export function parseInput(
     case 'list': {
       if (t.startsWith('[')) {
         try {
-          const v = JSON.parse(t);
+          const v = parseExact(t);
           return Array.isArray(v) ? { value: v } : { error: 'a list' };
         } catch {
           return { error: 'a JSON list, or items separated by commas' };
@@ -146,7 +193,7 @@ export function parseInput(
     case 'dict': {
       if (!t) return { value: {} };
       try {
-        const v = t.startsWith('{') ? JSON.parse(t) : parseAnsibleValue(t);
+        const v = dictOf(t);
         return v && typeof v === 'object' && !Array.isArray(v)
           ? { value: v }
           : { error: 'key: value pairs, as YAML or JSON' };
@@ -167,15 +214,27 @@ export function parsedPreview(type: string | undefined, text: string): string {
   if (Array.isArray(r.value))
     return r.value.length === 0
       ? 'An empty list'
-      : `${r.value.length} item${r.value.length === 1 ? '' : 's'}: ${r.value.map((v) => JSON.stringify(v)).join(', ')}`;
-  return JSON.stringify(r.value);
+      : `${r.value.length} item${r.value.length === 1 ? '' : 's'}: ${r.value.map((v) => exactJson(v)).join(', ')}`;
+  return exactJson(r.value);
 }
+
+/**
+ * Whether the spaces round a one-line text go as it is read: said at the field, since they can be
+ * meant (a banner). A text that started with such spaces, or has several lines, keeps them.
+ */
+export const losesSpaces = (field: { type?: string; text: string }, text: string): boolean =>
+  (field.type === undefined || field.type === 'string' || field.type === 'any') &&
+  !!text.trim() &&
+  text !== text.trim() &&
+  text !== field.text &&
+  !(text + field.text).includes('\n') &&
+  field.text === field.text.trim();
 
 /** What a field's text stands for: its own value while it is as it was, else as its type reads. */
 function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput> {
   const { value } = f;
   if (value === undefined) return parseInput(f.type, text);
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && !isKept(value)) {
     if (text === value) return { value };
     // Its spaces and lines count, so those typed in their place do too.
     if (isText(f.type) && (value !== value.trim() || value.includes('\n'))) return { value: text };
@@ -185,9 +244,9 @@ function fieldValue(f: LaunchField, text: string): ReturnType<typeof parseInput>
   // An input of any kind: a number typed over a number is one, as is a list or a map.
   if (f.type === undefined || f.type === 'any') {
     try {
-      const v: unknown = JSON.parse(text);
-      if (v && value && typeof v === typeof value && Array.isArray(v) === Array.isArray(value))
-        return { value: v };
+      const v = parseExact(text);
+      const kind = (x: unknown) => (isKept(x) ? 'number' : Array.isArray(x) ? 'list' : typeof x);
+      if (v && value && kind(v) === kind(value)) return { value: v };
     } catch {
       // Text, then.
     }
@@ -205,6 +264,16 @@ export function readFields(
     const text = texts[f.name] ?? f.text;
     if (!text.trim()) {
       if (f.required) return { error: `${f.name} is required`, field: f.name };
+      // A default that is empty, and a start value someone emptied, are given as that: left out,
+      // the inventory's value of the same name ran in its place. A field that started empty and
+      // stayed so is not given.
+      const empty =
+        f.value !== undefined && !inputText(f.value).trim()
+          ? f.value
+          : f.text.trim() && !f.secret
+            ? emptyValue(f.type)
+            : undefined;
+      if (empty !== undefined) inputs[f.name] = empty;
       continue;
     }
     const r = fieldValue(f, text);
@@ -310,6 +379,8 @@ export interface TargetUse {
   pattern?: string;
   declared: string;
   nodes: string[];
+  /** Those steps are passed over when none of it is in the run (`target_optional`). */
+  optional?: true;
   count?: number;
   prod: string[];
 }
@@ -335,7 +406,9 @@ export function targetLines(uses: TargetUse[]): string[] {
       u.count === undefined
         ? 'resolved at run time'
         : u.count === 0
-          ? 'matches no host, so those nodes fail every arriving host'
+          ? u.optional
+            ? 'matches no host in the inventory, so those nodes are passed over (check the name)'
+            : 'matches no host, so those nodes fail every arriving host'
           : hostsWord(u.count);
     return `Also on inventory_target ${u.pattern ?? u.declared}: ${hosts} (${where})`;
   });

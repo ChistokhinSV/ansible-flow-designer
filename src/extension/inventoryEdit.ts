@@ -8,7 +8,9 @@ import {
   groupNameProblem,
   hostNameProblem,
   type InventoryOp,
+  namesOf,
   parseValue,
+  removalOf,
   removeVarInFile,
   setVarInFile,
   showValue,
@@ -19,6 +21,7 @@ import {
   type InventoryFiles,
   type ShownVar,
   targetVars,
+  unreadProblem,
   varPlace,
   varRenames,
 } from './inventoryFiles';
@@ -126,6 +129,7 @@ async function change(ctx: EditContext, op: InventoryOp, renames: [string, strin
     void vscode.window.showErrorMessage(result.error);
     return false;
   }
+  if (result.note) void vscode.window.showInformationMessage(result.note);
   return writeInventoryFiles(at, result.files, renames);
 }
 
@@ -182,7 +186,8 @@ async function setAddressOf(ctx: EditContext, host: string, address: string): Pr
   const files = await ctx.files();
   if (!files) return false;
   const target = { host };
-  const now = targetVars(files, target).find((v) => v.key === 'ansible_host');
+  // Of several, the last is the one a run uses.
+  const now = targetVars(files, target).findLast((v) => v.key === 'ansible_host');
   const file = now && !now.inline ? files.varFiles.find((f) => f.path === now.file) : undefined;
   if (now?.vaulted) {
     void vscode.window.showInformationMessage(
@@ -209,7 +214,7 @@ async function setAddressOf(ctx: EditContext, host: string, address: string): Pr
 async function setAddress(ctx: EditContext, item?: EditTarget) {
   const files = await ctx.files();
   if (!files || item?.kind !== 'host') return false;
-  const now = targetVars(files, { host: item.host }).find((v) => v.key === 'ansible_host');
+  const now = targetVars(files, { host: item.host }).findLast((v) => v.key === 'ansible_host');
   const address = await ask(
     `Address of ${item.host}`,
     'An IP address or a DNS name (ansible_host). Empty: the host name itself is used.',
@@ -284,12 +289,16 @@ async function rename(ctx: EditContext, item?: EditTarget) {
 async function remove(ctx: EditContext, item?: EditTarget) {
   if (!item) return false;
   if (item.kind === 'var') return removeVar(ctx, item);
+  const files = await ctx.files();
   if (item.kind === 'host') {
     const group = item.group && item.group !== 'all' ? item.group : undefined;
+    const last = group && files && removalOf(files.texts, { group, host: item.host }).gone.length;
     const yes = group ? `Remove from ${group}` : 'Remove from the Inventory';
     const picked = await vscode.window.showWarningMessage(
       group
-        ? `Remove ${item.host} from ${group}? Its lines in other groups and its variables files stay.`
+        ? last
+          ? `Remove ${item.host} from ${group}? It is in no other group, so it leaves the inventory. Its variables files stay.`
+          : `Remove ${item.host} from ${group}? It stays in its other groups, with the variables written on it. Its variables files stay.`
         : `Remove ${item.host} from every group of the inventory? Its variables files stay.`,
       { modal: true },
       yes,
@@ -303,8 +312,15 @@ async function remove(ctx: EditContext, item?: EditTarget) {
     );
     return false;
   }
+  const { children, gone } = files
+    ? removalOf(files.texts, { group: name })
+    : { children: [], gone: [] };
   const picked = await vscode.window.showWarningMessage(
-    `Delete the group ${name}? Its hosts are removed from it (they stay in their other groups), with the variables written for it in the inventory. Its variables files stay.`,
+    `Delete the group ${name}? Its hosts are removed from it (they stay in their other groups), with the variables written for it in the inventory.${
+      children.length ? ` The groups in it stay, one level up: ${namesOf(children)}.` : ''
+    }${
+      gone.length ? ` In no other group, so they leave the inventory: ${namesOf(gone)}.` : ''
+    } Its variables files stay.`,
     { modal: true },
     'Delete Group',
   );
@@ -400,11 +416,26 @@ async function setVar(
   target: { host?: string; group?: string },
   key: string,
   value: unknown,
-  place: { inline: true } | { file: string; text?: string },
+  /** `in`: the inventory file whose value is changed, when several write the variable. */
+  place: { inline: true; in?: string } | { file: string; text?: string },
 ) {
   const at = ctx.folder();
   if (!at) return false;
-  if ('inline' in place) return change(ctx, { op: 'set_var', ...target, key, value });
+  if ('inline' in place)
+    return change(ctx, {
+      op: 'set_var',
+      ...target,
+      key,
+      value,
+      ...(place.in ? { file: place.in } : {}),
+    });
+  // A file that was not read (too large, one of too many) is not written over with this variable.
+  const files = await ctx.files();
+  const unread = files && unreadProblem(files, target);
+  if (unread) {
+    void vscode.window.showErrorMessage(unread);
+    return false;
+  }
   const text = setVarInFile(place.text, key, value);
   if (typeof text !== 'string') {
     void vscode.window.showErrorMessage(text.error);
@@ -450,7 +481,7 @@ async function editVar(ctx: EditContext, item?: EditTarget) {
     target,
     v.key,
     parseValue(typed, v.value),
-    v.inline || !file ? { inline: true } : { file: file.path, text: file.text },
+    file ? { file: file.path, text: file.text } : { inline: true, in: v.file },
   );
 }
 
@@ -460,7 +491,7 @@ async function removeVar(ctx: EditContext, item: Extract<EditTarget, { kind: 'va
   if (!at || !files) return false;
   const v = item.variable;
   const target = targetOf(item);
-  if (v.inline) return change(ctx, { op: 'remove_var', ...target, key: v.key });
+  if (v.inline) return change(ctx, { op: 'remove_var', ...target, key: v.key, file: v.file });
   const file = files.varFiles.find((f) => f.path === v.file);
   if (!file) return false;
   const text = removeVarInFile(file.text, v.key);

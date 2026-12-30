@@ -49,6 +49,45 @@ export function refDesign(node: Pick<FlowNode, 'subflow' | 'inputs' | 'outputs'>
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+type Shared = Parameters<typeof refDesign>[0];
+
+/** A subflow without what the place that uses it gives it: where each input comes from. */
+function withoutSources<T extends Shared>(node: T): T {
+  if (!Object.values(node.inputs ?? {}).some((f) => f?.from !== undefined)) return node;
+  const inputs = Object.fromEntries(
+    Object.entries(node.inputs ?? {}).map(([name, field]) => {
+      const { from: _from, ...rest } = field;
+      return [name, rest];
+    }),
+  );
+  return { ...node, inputs };
+}
+
+/** Steps as a copy is made: a run here that passed them changed their status, not the copy. */
+function untested<T extends Shared>(node: T): T {
+  const steps = (body: SubflowBody): SubflowBody => ({
+    ...body,
+    ...(body.nodes
+      ? {
+          nodes: body.nodes.filter(Boolean).map(({ tested: _t, ...n }) => ({
+            ...n,
+            ...(n.status === 'tested' ? { status: 'implemented' as const } : {}),
+            ...(n.subflow ? { subflow: steps(n.subflow) } : {}),
+          })),
+        }
+      : {}),
+  });
+  return node.subflow ? { ...node, subflow: steps(node.subflow) } : node;
+}
+
+/** The fingerprint a shared copy is stamped with: its steps and contract, not its inputs' sources. */
+export const sharedDesign = (node: Shared): string => refDesign(withoutSources(node));
+
+/** Whether a copy still is what `design` was taken from (older designers hashed the sources too). */
+export function isAsShared(node: Shared, design: string): boolean {
+  return [node, untested(node)].some((n) => refDesign(n) === design || sharedDesign(n) === design);
+}
+
 /** Every subflow of a flow by key path (`a`, `a/b`), the pick list of shared subflows. */
 export function subflowsOf(doc: FlowDocument): { path: string; node: FlowNode }[] {
   const out: { path: string; node: FlowNode }[] = [];
@@ -79,17 +118,17 @@ export function sharedAround(doc: FlowDocument, level: string): FlowNode | undef
 /**
  * A fresh copy of a subflow's inner level and contract: every inner node, wire and annotation gets
  * a new ID, wires, the boundary and inner layouts follow, tested evidence and decisions stay behind
- * (the copy has not run here).
+ * (the copy has not run here). `mint` is given the source's ID of the thing it names.
  */
 export function copySubflow(
   source: FlowNode,
-  mint: () => Ulid,
+  mint: (old?: string) => Ulid,
 ): Pick<FlowNode, 'subflow' | 'inputs' | 'outputs' | 'intent' | 'settings' | 'ports' | 'purpose'> {
   const ids = new Map<string, Ulid>();
   const idOf = (old: string) => {
     let id = ids.get(old);
     if (!id) {
-      id = mint();
+      id = mint(old);
       ids.set(old, id);
     }
     return id;
@@ -99,7 +138,7 @@ export function copySubflow(
     const nodes = (b.nodes ?? []).filter(Boolean).map(node);
     const edges = (b.edges ?? []).filter(Boolean).map(
       (e): Edge => ({
-        id: mint(),
+        id: mint(e.id),
         from: { node: idOf(e.from.node), port: e.from.port },
         to: { node: idOf(e.to.node), port: e.to.port },
       }),
@@ -109,7 +148,7 @@ export function copySubflow(
     // AFD-64: the level's annotations come along, tied ones to the copies of their nodes.
     const annotations = (b.annotations ?? []).filter(Boolean).map((a) => ({
       ...structuredClone(a),
-      id: mint(),
+      id: mint(a.id),
       ...(a.on ? { on: idOf(a.on) } : {}),
     }));
     if (annotations.length) out.annotations = annotations;
@@ -152,5 +191,5 @@ export function refFor(
   copy: Parameters<typeof refDesign>[0],
   commit?: string,
 ): SubflowRef {
-  return { from, version, design: refDesign(copy), ...(commit ? { commit } : {}) };
+  return { from, version, design: sharedDesign(copy), ...(commit ? { commit } : {}) };
 }

@@ -335,7 +335,8 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       id === selection.edge,
     [hoverEdge, selection.edge, selection.node],
   );
-  const { screenToFlowPosition, setViewport, fitView, getViewport, setCenter } = useReactFlow();
+  const { screenToFlowPosition, setViewport, fitView, getViewport, setCenter, getInternalNode } =
+    useReactFlow();
   const centerOn = useUi((s) => s.centerOn);
   const model = useModel();
   const pickAt = useUi((s) => (s.pick ? s.pickAt : null));
@@ -1126,20 +1127,44 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   const wrapper = useRef<HTMLDivElement>(null);
   // AFD-343: a note above the canvas closed (an import's or a sample's): the pane grows upwards,
   // and the steps stay where they were on screen instead of jumping up or being fitted again.
-  const paneAt = useRef<{ top: number; width: number; height: number } | null>(null);
+  // The same as a failure's bar goes between its reason alone and the whole of it, both ways.
+  const paneAt = useRef<{
+    top: number;
+    width: number;
+    height: number;
+    bar?: DOMStringMap;
+  } | null>(null);
   useLayoutEffect(() => {
     const top = wrapper.current?.getBoundingClientRect().top;
     if (top === undefined || paneWidth <= 0 || paneHeight <= 0) return;
     const before = paneAt.current;
-    paneAt.current = { top, width: paneWidth, height: paneHeight };
-    if (!before || before.width !== paneWidth) return;
+    const shownBar = document.querySelector<HTMLElement>('[data-failure-bar]');
+    const bar = shownBar ? { ...shownBar.dataset } : undefined;
+    paneAt.current = { top, width: paneWidth, height: paneHeight, bar };
+    if (!before) return;
     const up = before.top - top;
-    if (up <= 0 || Math.abs(paneHeight - before.height - up) > 1) return;
+    const barResized =
+      !!bar &&
+      bar.failureBar === before.bar?.failureBar &&
+      bar.failureSize !== before.bar?.failureSize;
+    if (before.width !== paneWidth && !barResized) return;
+    if (up === 0 || (up < 0 && !barResized)) return;
+    if (Math.abs(paneHeight - before.height - up) > 1) return;
     const vp = getViewport();
-    void setViewport({ ...vp, y: vp.y + up });
-    if (fitted.current === `${before.width}x${before.height}`)
+    let y = vp.y + up;
+    // The step just clicked is not left under the bar that comes back for it.
+    const picked = up < 0 ? getInternalNode(useUi.getState().selection.node ?? '') : undefined;
+    if (picked) {
+      const at = picked.internals.positionAbsolute.y * vp.zoom;
+      if (at + vp.y >= 0) y = Math.max(y, 8 - at);
+    }
+    // The steps stay where they are on screen, so the selected one needs no other move for this.
+    if (barResized && before.width === paneWidth)
+      paneSize.current = { width: paneWidth, height: paneHeight };
+    void setViewport({ ...vp, y });
+    if (before.width === paneWidth && fitted.current === `${before.width}x${before.height}`)
       fitted.current = `${paneWidth}x${paneHeight}`;
-  }, [paneWidth, paneHeight, getViewport, setViewport]);
+  }, [paneWidth, paneHeight, getViewport, setViewport, getInternalNode]);
   // AFS-148: the steps the view was fitted to. Another flow in their place (a sample opened, a
   // template started from) is fitted again, as a flow just opened.
   const fittedSteps = useRef<ReadonlySet<string>>(new Set());
@@ -1380,11 +1405,18 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     void setCenter(v.position.x + v.width / 2, v.position.y + v.height / 2, { zoom });
   }, [pickAt, view.nodes, paneWidth, paneHeight, getViewport, setCenter]);
 
+  // The one whose title or text is being typed stays drawn out of view (React Flow does not cull a
+  // node marked as dragged): culled, it took the typing with it, and the next keys were the canvas's.
+  const typing = useUi((s) => s.renaming ?? s.editingAnnotation);
+  const kept = useMemo(
+    () => (typing ? nodes.map((n) => (n.id === typing ? { ...n, dragging: true } : n)) : nodes),
+    [nodes, typing],
+  );
   const wheelZooms = useWheelZoom(wrapper);
   const canvas = (
     <ReactFlow<CanvasNode>
       ref={wrapper}
-      nodes={nodes}
+      nodes={kept}
       edges={allEdges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
@@ -1655,7 +1687,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
           <ControlButton
             onClick={() => askMini(!miniAsked)}
             aria-label={miniAsked ? 'Hide Mini Map' : 'Show Mini Map'}
-            title={miniAsked ? 'Hide Mini Map' : 'Show Mini Map: it would cover steps here'}
+            title={miniAsked ? 'Hide Mini Map' : 'Show Mini Map: it would cover something here'}
           >
             <span className="codicon codicon-map" aria-hidden="true" />
           </ControlButton>
@@ -1663,7 +1695,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       </Controls>
       {partly && (corner || miniAsked) ? (
         <MiniMap
-          position={corner ?? 'bottom-left'}
+          position={corner ?? (checklist ? 'top-right' : 'bottom-left')}
           pannable
           zoomable
           ariaLabel="Mini map of the level"

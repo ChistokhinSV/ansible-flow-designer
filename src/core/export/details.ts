@@ -85,9 +85,12 @@ export function nodeDetails(node: FlowNode, ctx: NodeContext): Detail[] {
     'timeout',
     'serial',
     'max_fail_percentage',
+    'max_fail_per_batch',
     'become',
     'credential',
     'inventory_target',
+    'target_optional',
+    'target_mode',
     'execution_environment',
   ] as const)
     add(name, s[name]);

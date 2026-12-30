@@ -4,8 +4,9 @@ import { stripAnsi } from './ansi';
 
 /** `[ERROR]: ...` (ansible-core 2.19 on) and `ERROR! ...` (before). */
 const ERROR_LINE = /^(?:\[ERROR\]:|ERROR!)\s*(.+)$/;
-/** Lines that are no reason: warnings, and the banners of plays and tasks. */
-const NOISE = /^(?:\[(?:WARNING|DEPRECATION WARNING)\]|(?:PLAY|TASK|RUNNING HANDLER)\b|[*=\s]*$)/;
+/** Lines that are no reason: warnings, the links a run goes without (runFlow), and the banners of plays and tasks. */
+const NOISE =
+  /^(?:\[(?:WARNING|DEPRECATION WARNING)\]|(?:PLAY|TASK|RUNNING HANDLER|Links that lead out)\b|[*=\s]*$)/;
 const MAX = 300;
 
 /**

@@ -1,0 +1,541 @@
+[
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "# drain first\necho drained >> /tmp/f\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "set -e\necho a\necho b\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "TAG=blue sh -c 'echo \"tag is $TAG\"'"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo a=1 >> /tmp/f && echo done"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "if [ -f /etc/passwd ]; then\n    echo yes\nelse\n    echo no\nfi\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "for i in 1 2 3; do\n  echo \"i=$i\"\ndone\nX=5\necho \"x=$X   spaced\"\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "chdir": "/opt",
+      "creates": "/tmp/x",
+      "_raw_params": "./check.sh --all"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "chdir": "/tmp",
+      "_raw_params": "ls -la"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "creates": "/tmp/a file",
+      "_raw_params": "touch \"/tmp/a file\""
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "removes": "/tmp/x",
+      "_raw_params": "rm -f /tmp/x"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "stdin": "hello world",
+      "_raw_params": "cat"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "stdin": "line one\nline two",
+      "stdin_add_newline": "no",
+      "_raw_params": "cat"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "executable": "/bin/bash",
+      "_raw_params": "echo $0"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "strip_empty_ends": "false",
+      "_raw_params": "echo hi"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo one two   three\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "creates": "/tmp/none",
+      "_raw_params": "echo folded"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "cat <<'EOT' > /tmp/out\na = 1\n  b=2\n\n[section]\nc=\"3\"\nEOT\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo one  two  three\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "creates": "/tmp/none",
+      "_raw_params": "echo first\necho second\necho third\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "awk -F= '{print $1}' /etc/os-release"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "grep a=b /tmp/f"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "grep -c \"a=b c\" /tmp/f"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "=x echo"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "[ a == a ] && echo same"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "printf 'a\\tb\\n'"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo \"\\x41=1\" \\u0042=2"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "stdin": "ABC\u0007\u000b\\n",
+      "_raw_params": "echo x"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "stdin": "tail\"quote",
+      "_raw_params": "echo x"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "stdin": "it is \"ok\"",
+      "_raw_params": "echo x"
+    }
+  },
+  {
+    "error": "AnsibleParserError"
+  },
+  {
+    "module": "shell",
+    "args": {
+      "chdir": "{{ dir | default('/tmp') }}",
+      "_raw_params": "echo {{ msg | default('a b=c') }}"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo {{ a }}={{ b }}"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "chdir": "/tmp{% endif %}",
+      "_raw_params": "{% if x is defined %}echo x=1{% else %}echo y"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo a {# a comment creates=/x #} b"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "{{ whole }}"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "creates": "/tmp/none",
+      "_raw_params": "echo  two   spaces    more "
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "  echo leading"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo\ttabbed\tchdir=/tmp"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "chdir": "/two",
+      "_raw_params": "echo a"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo CREATES=/x Creates=/y"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "chdir": "/tmp",
+      "creates": "/tmp/none",
+      "_raw_params": "echo hi"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "chdir": "/tmp",
+      "_raw_params": "echo hi"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "argv": [
+        "ls",
+        "-l"
+      ],
+      "chdir": "/tmp"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "cmd": "# as a map\necho a=1\n",
+      "chdir": "/tmp"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "chdir": "/tmp",
+      "_raw_params": "echo hi there"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo 'a  b'   k=v"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "echo one\necho two=2\n  echo three\n"
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "executable": "/bin/bash",
+      "chdir": "/tmp",
+      "_raw_params": "echo in module k=v"
+    }
+  },
+  {
+    "module": "copy",
+    "args": {
+      "src": "a",
+      "dest": "b"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "argv": [
+        "ls"
+      ],
+      "chdir": "/tmp"
+    }
+  },
+  {
+    "module": "command",
+    "args": {
+      "creates": "/tmp/none",
+      "_raw_params": "echo \"local one\""
+    }
+  },
+  {
+    "module": "shell",
+    "args": {
+      "_raw_params": "X=1; echo $X"
+    }
+  },
+  {
+    "module": "debug",
+    "args": {
+      "msg": "hi"
+    }
+  },
+  {
+    "module": "copy",
+    "args": {
+      "src": "a",
+      "dest": "b c",
+      "mode": "0644"
+    }
+  },
+  {
+    "module": "ping",
+    "args": {}
+  },
+  {
+    "module": "raw",
+    "args": {
+      "executable": "/bin/sh",
+      "_raw_params": "show version k=v"
+    }
+  },
+  {
+    "module": "raw",
+    "args": {
+      "_raw_params": "# comment\nuptime\n"
+    }
+  },
+  {
+    "module": "script",
+    "args": {
+      "creates": "/tmp/none",
+      "_raw_params": "files/run.sh --opt=1 'two words'"
+    }
+  },
+  {
+    "module": "script",
+    "args": {
+      "chdir": "/tmp",
+      "_raw_params": "\"files/my run.sh\" a=1"
+    }
+  },
+  {
+    "module": "win_shell",
+    "args": {
+      "chdir": "C:\temp",
+      "_raw_params": "Get-Item C:\\temp; $x=1"
+    }
+  },
+  {
+    "module": "win_command",
+    "args": {
+      "creates": "C:\none",
+      "_raw_params": "whoami /all"
+    }
+  },
+  {
+    "module": "ansible.builtin.shell",
+    "args": {
+      "_raw_params": "# fqcn\nA=1; echo $A\n"
+    }
+  },
+  {
+    "module": "ansible.legacy.command",
+    "args": {
+      "chdir": "/tmp",
+      "_raw_params": "echo a=1"
+    }
+  },
+  {
+    "module": "ansible.windows.win_shell",
+    "args": {
+      "creates": "C:\\x",
+      "_raw_params": "echo a=1"
+    }
+  },
+  {
+    "module": "copy",
+    "args": {
+      "src": "a.j2",
+      "dest": "/tmp/x y",
+      "content": "done\n"
+    }
+  },
+  {
+    "module": "copy",
+    "args": {
+      "src": "a",
+      "dest": "b c",
+      "mode": "0600"
+    }
+  },
+  {
+    "module": "debug",
+    "args": {
+      "msg": "{{ x | default('b c') }}"
+    }
+  },
+  {
+    "module": "debug",
+    "args": {
+      "msg": "it''s = fine"
+    }
+  },
+  {
+    "module": "debug",
+    "args": {
+      "msg": "a\\=b"
+    }
+  },
+  {
+    "module": "debug",
+    "args": {
+      "msg": "a \"b\" c"
+    }
+  },
+  {
+    "module": "lineinfile",
+    "args": {
+      "path": "/etc/x",
+      "line": "a = b",
+      "regexp": "^a\\s*="
+    }
+  },
+  {
+    "module": "lineinfile",
+    "args": {
+      "path": "/etc/x",
+      "regexp": "^\\s*#?a=",
+      "line": "a=1"
+    }
+  },
+  {
+    "module": "set_fact",
+    "args": {
+      "a": "1",
+      "b": "x y",
+      "c": "{{ d }}"
+    }
+  },
+  {
+    "module": "include_vars",
+    "args": {
+      "_raw_params": "vars/my file.yml"
+    }
+  },
+  {
+    "module": "include_vars",
+    "args": {
+      "file": "a.yml",
+      "name": "stuff"
+    }
+  },
+  {
+    "module": "include_vars",
+    "args": {
+      "name": "stuff",
+      "_raw_params": "a.yml"
+    }
+  },
+  {
+    "module": "file",
+    "args": {
+      "_raw_params": "{{ file_args }}"
+    }
+  },
+  {
+    "module": "service",
+    "args": {
+      "enabled": true,
+      "state": "restarted",
+      "name": "web"
+    }
+  },
+  {
+    "module": "group_by",
+    "args": {
+      "key": "os_{{ ansible_os_family }}"
+    }
+  },
+  {
+    "error": "AnsibleParserError"
+  },
+  {
+    "error": "AnsibleParserError"
+  },
+  {
+    "error": "AnsibleParserError"
+  },
+  {
+    "error": "AnsibleParserError"
+  }
+]

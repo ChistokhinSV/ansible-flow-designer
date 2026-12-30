@@ -9,8 +9,10 @@ import * as vscode from 'vscode';
 import { parseFlow } from '../../core/flow/document';
 import type { FlowDocument } from '../../core/flow/types';
 import { type ServerChange, serverChangeOf } from '../../core/view/serverChange';
+import { needGitTrust } from '../../node/gitTrusted';
 import { RunnerError } from '../../node/runner/client';
-import { fastForward, upstreamOf } from '../../node/runner/projectGit';
+import { fastForward, PullConflict, upstreamOf } from '../../node/runner/projectGit';
+import { needFinished } from '../../node/runner/unfinished';
 import { logChannel } from '../log';
 import { gitAuthFor, offerGitSetup } from './connect';
 import { projectOf, runnerClient, runnerConfigured } from './runnerRun';
@@ -26,7 +28,8 @@ export interface WatchedFlow {
   compareWith(ref: string): Promise<void>;
 }
 
-function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
+async function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
+  needGitTrust();
   return new Promise((done, fail) =>
     execFile('git', args, { cwd, timeout, windowsHide: true }, (error, stdout, stderr) =>
       error ? fail(new Error((stderr || error.message).trim())) : done(stdout.trim()),
@@ -180,6 +183,7 @@ export class ServerWatch implements vscode.Disposable {
       return;
     }
     try {
+      await needFinished(place.root);
       if (await git(place.root, ['status', '--porcelain', '--', place.file])) {
         void vscode.window.showWarningMessage(
           'This flow has changes that are not committed: commit or stash them, then Update.',
@@ -197,7 +201,8 @@ export class ServerWatch implements vscode.Disposable {
       if (compare && before) await flow.compareWith(before);
     } catch (e) {
       const why = (e as Error).message;
-      if (/fast-forward|diverg/i.test(why))
+      if (e instanceof PullConflict) void vscode.window.showErrorMessage(why);
+      else if (/fast-forward|diverg/i.test(why))
         void vscode.window.showErrorMessage(
           'Your branch and the server’s have both moved: pull and merge them (Set Up Flow Merging merges flows by their steps).',
         );

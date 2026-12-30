@@ -87,6 +87,45 @@ describe('hostOutcomes', () => {
     changed: { [ID.apply]: ['sw-edge-01'], [ID.rollback]: ['sw-edge-04'] },
   });
 
+  it('a step whose own target has no host in the run says so for the hosts it sent on (AFD-560)', () => {
+    const at = { node: ID.apply, host: 'sw-edge-01', action: 'ansible.builtin.debug' };
+    const msg = 'inventory_target core has no host left in this run';
+    const events = [
+      { event: 'play', name: '[apply] Apply config: route', node: ID.apply },
+      {
+        ...at,
+        event: 'result',
+        status: 'ok',
+        task: '[apply] target matched no host',
+        out: { msg },
+      },
+      {
+        ...at,
+        event: 'result',
+        status: 'ok',
+        task: '[apply] route',
+        group: 'flow_apply_failed_hosts',
+      },
+      { event: 'play', name: '[edge-change] Outcome' },
+      {
+        event: 'result',
+        host: 'sw-edge-01',
+        status: 'failed',
+        task: '[failed] Failed',
+        msg: 'end',
+      },
+    ];
+    const routes: Record<string, Route> = {
+      flow_apply_failed_hosts: { node: ID.apply, port: 'failed_hosts' },
+    };
+    const s = summarizeRun(events.map((e) => JSON.stringify(e)).join('\n'), routes);
+    expect(hostOutcomes(doc, s)[0]).toMatchObject({
+      ok: false,
+      step: { key: 'apply' },
+      error: msg,
+    });
+  });
+
   it('a word per host, where it went wrong, the first error masked', () => {
     const out = hostOutcomes(doc, summary, { secrets: ['s3cr3t'], hosts: ['sw-edge-03'] });
     const step = { id: ID.apply, key: 'apply', title: 'Apply config' };
@@ -375,7 +414,7 @@ describe('where hosts ended and what a rollback left known', () => {
     expect(recoveryText(host(run(), 'fw-01'))).toBeUndefined();
   });
 
-  it('the check failed: recovery failed, counted once as rolled back though it ends failed', () => {
+  it('the check failed: recovery failed, and counted as that, not as rolled back (AFD-559)', () => {
     const s = run(
       {
         outcome: { 'fw-03': 'Failed at [verify] Verify (outcome: failed)' },
@@ -392,9 +431,30 @@ describe('where hosts ended and what a rollback left known', () => {
       recovery: 'failed',
       end: { key: 'broken', failed: true },
     });
-    expect(outcomeCountsText(outcomeCounts(flow, of(s)))).toBe(
-      '5 hosts: 2 upgraded · 2 skipped · 1 rolled back',
+    const failed = '5 hosts: 2 upgraded · 2 skipped · 1 recovery failed';
+    expect(outcomeCountsText(outcomeCounts(flow, of(s)))).toBe(failed);
+    // The rollback itself failed.
+    const broke = run(
+      {
+        nodes: {
+          [N.precheck]: { ok_hosts: ['fw-01', 'fw-02', 'fw-03'], unchanged: ['fw-04', 'fw-05'] },
+          [N.upgrade]: { ok_hosts: ['fw-01', 'fw-02'], failed_hosts: ['fw-03'] },
+          [N.rollback]: { failed_hosts: ['fw-03'] },
+        },
+        outcome: { 'fw-03': 'Failed at [rollback] Rollback (outcome: failed)' },
+        problems: {
+          [N.upgrade]: { 'fw-03': problem('Image rejected') },
+          [N.rollback]: { 'fw-03': problem('No backup') },
+        },
+      },
+      {},
     );
+    expect(outcomeCounts(flow, of(broke)).at(-1)).toEqual({
+      key: 'recovery failed',
+      label: 'recovery failed',
+      hosts: ['fw-03'],
+    });
+    expect(outcomeCountsText(outcomeCounts(flow, of(broke)))).toBe(failed);
   });
 
   it('the check was skipped for the host, or ran before the rollback: not verified', () => {
@@ -551,6 +611,66 @@ describe('AFD-493: parallel branches that reach different ends', () => {
       expect(host).toMatchObject({ outcome: 'failed', ok: false, end: { key: 'failed' } });
       expect(host?.ends?.map((x) => x.key)).toEqual(['failed', 'done']);
     }
+  });
+
+  describe('the hosts of a step on a target of its own (AFS-571, AFD-559)', () => {
+    // An imported playbook: certificates on every device, for the controller the run was started on.
+    const d = {
+      ...doc,
+      nodes: [
+        { id: 'start', key: 'start', type: 'start', title: 'Start' },
+        {
+          id: 'install',
+          key: 'install',
+          type: 'task',
+          title: 'Install',
+          settings: { inventory_target: 'all' },
+          impl: { kind: 'module', ref: 'ansible.builtin.copy', params: { dest: '/etc/app/cert' } },
+        },
+        { id: 'done', key: 'done', type: 'end', title: 'Done', outcome: 'success' },
+        { id: 'failed', key: 'failed', type: 'end', title: 'Failed', outcome: 'failed' },
+      ],
+      edges: [
+        wire('start', 'ok_hosts', 'install'),
+        wire('install', 'ok_hosts', 'done'),
+        wire('install', 'failed_hosts', 'failed'),
+      ],
+    } as unknown as FlowDocument;
+    const work = (hosts: string[]) => ({
+      told: true as const,
+      ends: true as const,
+      steps: { install: [{ hosts, first: 1, last: 1, did: true as const, trace: true as const }] },
+    });
+    const said = (s: RunSummary) => outcomeCountsText(outcomeCounts(d, hostOutcomes(d, s)));
+
+    it('they count at the good end of the run, not as unknown', () => {
+      const s = base({
+        hosts: ['localhost', ...all],
+        nodes: { install: { ok_hosts: ['localhost'] } },
+        changed: { install: all },
+        work: work(all),
+      });
+      expect(said(s)).toBe('4 hosts: 4 Done');
+      // One that did nothing in it is not known to be through.
+      expect(said({ ...s, work: work(['sw-01', 'sw-02']) })).toBe('4 hosts: 3 Done · 1 unknown');
+      expect(said({ ...s, unreachable: ['sw-03'] })).toBe('4 hosts: 3 Done · 1 unreachable');
+      // The run came to no good end: nothing to count them at.
+      const bad = { ...s, nodes: { install: { failed_hosts: ['localhost'] } } };
+      expect(said(bad)).not.toContain('Done');
+    });
+
+    it('a target nobody is named of has no empty list in the error', () => {
+      const s = base({
+        hosts: ['sw-01'],
+        nodes: { install: { failed_hosts: ['sw-01'] } },
+        outcome: { 'sw-01': 'Failed at Install' },
+        targetFailed: { install: [] },
+      });
+      expect(hostOutcomes(d, s)[0]?.error).toBe('It failed there');
+      expect(hostOutcomes(d, { ...s, targetFailed: { install: ['localhost'] } })[0]?.error).toBe(
+        'It failed on localhost',
+      );
+    });
   });
 
   it('a failure that led to no end is counted as failed, not at the other branch’s end', () => {

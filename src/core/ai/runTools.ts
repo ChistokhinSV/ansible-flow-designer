@@ -11,6 +11,7 @@
 import { scriptOutputSource } from '../engine/binding';
 import { pausableNode } from '../flow/canvasMenu';
 import { disabledBy } from '../flow/disabled';
+import { bareExpr } from '../flow/jinja';
 import type { FlowModel } from '../flow/model';
 import { fieldSecret, flowInputSecret } from '../flow/secretInput';
 import type { ContractField, FlowDocument, Ulid } from '../flow/types';
@@ -21,10 +22,13 @@ import {
   failuresOf,
   maskedText,
   pausesAt,
+  RETRY_AS_STARTED,
   reasonLine,
   retryWarning,
 } from '../run/debug';
+import { exactJson, isKept } from '../run/exactNumbers';
 import { runsForReal } from '../run/impact';
+import { missingWords } from '../run/inventoryCheck';
 import { type LaunchFacts, parseInput } from '../run/launch';
 import {
   hostOutcomes,
@@ -47,7 +51,7 @@ import {
   stopsIn,
   type VarScope,
 } from '../run/step';
-import { hostsWord } from '../run/words';
+import { hostsWord, LOST } from '../run/words';
 import { keyPath, RefError, resolveNode } from './refs';
 
 import type { RunPreview, RunToolName, RunToolResult } from './runToolNames';
@@ -324,12 +328,13 @@ const COMMANDS: readonly StepCommand[] = ['step', 'continue', 'pause', 'stop', '
 
 export function readStep(
   input: Input,
-): { run?: string; command: StepCommand; waitS: number } | { error: string } {
+): { run?: string; command: StepCommand; pause?: string; waitS: number } | { error: string } {
   if (!COMMANDS.includes(input.command as StepCommand))
     return { error: `command is one of ${COMMANDS.join(', ')}` };
   const waitS = waitOf(input);
   if (typeof waitS === 'string') return { error: waitS };
-  return { ...runOf(input), command: input.command as StepCommand, waitS };
+  const pause = typeof input.pause === 'string' && input.pause ? { pause: input.pause } : {};
+  return { ...runOf(input), command: input.command as StepCommand, ...pause, waitS };
 }
 
 export function readStatus(input: Input): { run?: string; outputTail: number } | { error: string } {
@@ -387,12 +392,12 @@ export function readInspect(
     args.count = Math.min((input.count as number | undefined) ?? 100, RUN_LIMITS.varsRows);
   if (has(input, 'expr')) {
     if (typeof input.expr !== 'string') return { error: 'expr is a Jinja expression' };
-    args.expr = input.expr.replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, '');
+    args.expr = bareExpr(input.expr);
   }
   if (has(input, 'exprs')) {
     if (!Array.isArray(input.exprs) || input.exprs.some((e) => typeof e !== 'string'))
       return { error: 'exprs is a list of Jinja expressions' };
-    args.exprs = (input.exprs as string[]).map((e) => e.replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, ''));
+    args.exprs = (input.exprs as string[]).map(bareExpr);
   }
   if ((op === 'scopes' || op === 'vars' || op === 'facts' || op === 'eval') && !args.host)
     return { error: `${op} needs host: one of the hosts waiting at the pause` };
@@ -435,7 +440,13 @@ export function agentInputs(
         const r = parseInput(field.type, v);
         if ('error' in r) problems.push(`${name}: expected ${r.error}`);
         else inputs[name] = r.value;
-      } else inputs[name] = v;
+      } else if (field?.type === 'host_list' && Array.isArray(v)) {
+        const r = parseInput('host_list', JSON.stringify(v));
+        if ('error' in r) problems.push(`${name}: expected ${r.error}`);
+        else inputs[name] = r.value;
+      } else if (typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v))
+        problems.push(`${name}: a number this long is not exact as JSON: give it as text`);
+      else inputs[name] = v;
       continue;
     }
     if (field?.default !== undefined) {
@@ -751,7 +762,7 @@ export function checkText(p: RunPreflight, s: AgentRunSettings, vaultReadable: b
   lines.push(`Environment: ${p.environment ?? `none (${p.environmentError ?? 'not set'})`}`);
   if (p.inventory) lines.push(`Inventory: ${p.inventory}`);
   const shown = Object.entries(p.inputs).map(
-    ([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`,
+    ([k, v]) => `${k}=${typeof v === 'string' && !isKept(v) ? v : exactJson(v)}`,
   );
   lines.push(`Inputs: ${shown.length ? shown.join(', ') : 'none'}`);
   if (f) {
@@ -842,7 +853,7 @@ export function pauseLines(
     lines.push(
       pause.retryRefused
         ? `Retry is not offered here: ${pause.retryRefused}`
-        : `Retry: ${retryWarning(pause, title)}`,
+        : `Retry: ${retryWarning(pause, title)} ${RETRY_AS_STARTED}`,
     );
   }
   if (pause.matched?.length) lines.push(`Matched: ${names(pause.matched)}`);
@@ -869,21 +880,25 @@ export function statusText(view: RunView, ctx: StatusContext, nowMs = Date.now()
         ? view.rc === 0
           ? 'ended (rc 0)'
           : `ended (rc ${view.rc ?? '?'})`
-        : // AFD-405: a stop asked for (by the agent, a person or a limit) is not an error.
-          view.errorCode === 'cancelled' || ctx.stoppedBecause || ctx.stopAsked
-          ? 'stopped'
-          : 'ended with an error';
+        : view.errorCode === 'lost'
+          ? LOST
+          : // AFD-405: a stop asked for (by the agent, a person or a limit) is not an error.
+            view.errorCode === 'cancelled' || ctx.stoppedBecause || ctx.stopAsked
+            ? 'stopped'
+            : 'ended with an error';
   const lines = [
     `Run ${ctx.run}: ${state} · ${ctx.path} · check mode${ctx.debug ? ', debug' : ''}${view.environment ? ` · ${view.environment}` : ''}`,
   ];
   if (view.partial?.line) lines.push(`Part of the flow: ${view.partial.line}`);
   if (ctx.stoppedBecause) lines.push(ctx.stoppedBecause);
   else if (view.error) lines.push(view.error);
+  if (view.beside) lines.push(view.beside);
+  if (view.skippedTargets?.length) lines.push(missingWords(view.skippedTargets));
   if (view.state === 'running' && view.step?.running && !paused && !stopping)
     lines.push(`Running ${stepPath(model, view.step.running.node)}…`);
   if (paused) {
     const points: PointSpec[] = [...(view.step?.settings ?? []), ...(view.step?.points ?? [])];
-    lines.push('', ...pauseLines(paused, model, points, nowMs));
+    lines.push('', ...pauseLines(paused, model, points, nowMs), `Pause: ${paused.id}`);
   }
   const refused = view.step?.refused;
   if (refused) lines.push(`Refused: ${refused.command}: ${refused.why}`);

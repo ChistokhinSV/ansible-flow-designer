@@ -43,3 +43,10 @@ decision, 2026-11-01: pinned by flow version).
 Found while capturing the wave 5 report: a subflow copied from a format 1 flow (the `os-upgrade` example) brought format 1 content into the format 2 target, such as the `undo` port (`legacy-port`). The copy's level takes no edits, and Update copied the same content again, so the warning could not be cleared from the target.
 - `sharedSource` (`src/node/sharedRefs.ts`) reads a format 1 source through the same migration as Upgrade Flow Format (`planCommand(text, {kind: 'upgradeFormat'})`) in memory, cached by modification time with the file. The file is not written. The copy and the version check use the upgraded document; the version is the source's own.
 - A format 1 source that cannot be upgraded (for example a newer format, or missing IDs) is a `shared-source` error that says to run Upgrade Flow Format on it.
+
+## Amendment: what Update leaves alone (2026-12-28)
+
+Update replaced the node's settings, purpose, intent and inputs with the source's, so a copy lost its Inventory target and the sources of its inputs, and its steps ran on other hosts.
+- The source owns what the subflow does: inner level, outputs, ports, and each input's name, type and default. The place that uses it owns title, key, wires, status, `disabled`, `settings`, `purpose`, `intent`, the verify marks and each input's `from`. A default changed here stays.
+- What cannot stay, or differs from the source, is in the command's `say`; a host shows it.
+- `design` no longer covers the inputs' `from`: giving a copy its inputs is use, not an edit. Fingerprints made before still match.

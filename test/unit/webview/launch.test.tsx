@@ -61,7 +61,46 @@ function open(p: LaunchPlan = plan) {
   return screen.getByRole('dialog');
 }
 
+/** The host answers the question the dialog asks a moment after the last change. */
+async function answered(facts: Partial<LaunchFacts> = {}) {
+  await act(() => new Promise((r) => setTimeout(r, 450)));
+  act(() => useUi.getState().setLaunchFacts('t-1', { ...(plan.facts as LaunchFacts), ...facts }));
+}
+
 describe('launch dialog', () => {
+  it('a real run waits until the hosts it names are those of the fields (AFD-558)', async () => {
+    const dialog = open({
+      ...plan,
+      vault: false,
+      fields: [{ ...(plan.fields[0] as LaunchPlan['fields'][0]), text: 'lab' }],
+    });
+    const run = () => within(dialog).getByRole('button', { name: 'Run for Real' });
+    const typed = (value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(/devices/), { target: { value } });
+    const off = () => (run() as HTMLButtonElement).disabled;
+    expect(dialog.textContent).toContain('for real on 4 hosts');
+    typed('core');
+    // The old question is gone at once, and nothing starts by a click or by Enter.
+    expect(dialog.textContent).not.toContain('for real on');
+    expect(dialog.textContent).toContain('Reading the hosts');
+    expect(off()).toBe(true);
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+    expect(sent('launchRun')).toHaveLength(0);
+    // Changed again while the first question is out: its answer is not of these fields.
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    typed('core, lab');
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    expect(sent('launchCheck')).toHaveLength(1);
+    act(() => useUi.getState().setLaunchFacts('t-1', { ...(plan.facts as LaunchFacts), count: 2 }));
+    expect(off()).toBe(true);
+    expect(dialog.textContent).not.toContain('for real on');
+    await answered({ count: 6 });
+    expect(sent('launchCheck').at(-1)).toMatchObject({ inputs: { devices: ['core', 'lab'] } });
+    expect(dialog.textContent).toContain('for real on 6 hosts');
+    fireEvent.click(run());
+    expect(sent('launchRun')[0]).toMatchObject({ inputs: { devices: ['core', 'lab'] } });
+  });
+
   it('a text of several lines has a box of several lines and runs byte for byte (AFD-512)', () => {
     const cert = '-----BEGIN-----\nabc\n-----END-----\n';
     const text = { type: 'string', required: false, secret: false } as const;
@@ -99,6 +138,7 @@ describe('launch dialog', () => {
       token: 't-1',
       inputs: { devices: ['lab'], ntp_servers: ['10.20.0.10', '10.20.0.11'] },
     });
+    act(() => useUi.getState().setLaunchFacts('t-1', plan.facts));
     expect(JSON.stringify(sent('launchCheck'))).not.toContain('enable_secret');
     // A real run's confirmation, in the dialog.
     expect(within(dialog).getByText('Run "NTP rollout" for real on 4 hosts?')).toBeTruthy();
@@ -107,7 +147,7 @@ describe('launch dialog', () => {
     ).toBeTruthy();
   });
 
-  it('Run sends the inputs, the secret and the vault password once; the store never holds them', () => {
+  it('Run sends the inputs, the secret and the vault password once; the store never holds them', async () => {
     const dialog = open();
     const type = (label: RegExp, value: string) =>
       fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
@@ -116,6 +156,7 @@ describe('launch dialog', () => {
     expect(within(dialog).getByText('devices is required')).toBeTruthy();
     expect(sent('launchRun')).toHaveLength(0);
     type(/devices/, 'lab');
+    await answered();
     type(/ntp_servers/, '10.20.0.10');
     type(/enable_secret/, 'S3cr3t!');
     type(/Vault password/, 'v4ult');

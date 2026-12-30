@@ -980,7 +980,11 @@
           "properties": {
             "max_fail_percentage": {
               "type": "number",
-              "description": "Fail the whole node when more than this share of hosts fail."
+              "description": "Fail the whole node when more than this share of hosts fail: every host takes its failure route, or the run stops there when that leads to no step."
+            },
+            "max_fail_per_batch": {
+              "type": "boolean",
+              "description": "With serial and max_fail_percentage: the share is of the hosts of each batch, counted for that batch alone, as in a playbook. Without it the failed hosts of all batches so far are held against all hosts of the step. Imported plays with serial have it."
             },
             "serial": {
               "type": [
@@ -1042,6 +1046,15 @@
             "inventory_target": {
               "type": "string",
               "description": "Run the node's work on this host pattern instead of the arriving hosts (they leave together afterwards)."
+            },
+            "target_optional": {
+              "type": "boolean",
+              "description": "With inventory_target: when none of its hosts is in the run (a limit leaves them out, or the inventory has none), the node is passed over and the arriving hosts leave by ok_hosts, as Ansible passes over a play without hosts. Without it they take failed_hosts. Imported plays have it."
+            },
+            "target_mode": {
+              "type": "string",
+              "enum": ["play", "job", "together"],
+              "description": "Subflows with inventory_target: its hosts go through the steps inside themselves, each its own way through decisions, failures and ends; without it each step works on the target once and the arriving hosts go on together. play: afterwards the arriving hosts go on, but those that failed inside, as after a play of a playbook. job: when one of its hosts failed, all arriving hosts take failed_hosts, as after an AWX job. Imported plays and AWX jobs with a limit have it. together: the same as without it, and says that this is meant (the check target-leaves-together is then silent)."
             },
             "tags": {
               "type": "array",

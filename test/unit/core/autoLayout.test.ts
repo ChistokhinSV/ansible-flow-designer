@@ -9,12 +9,13 @@ import { parse } from 'yaml';
 import { flowLayoutProblems } from '../../../src/core/export/layoutCheck';
 import { annotationSize, NODE_WIDTH, nodeSize } from '../../../src/core/flow/geometry';
 import { createIdFactory } from '../../../src/core/flow/ids';
-import { buildModel, ROOT } from '../../../src/core/flow/model';
+import { buildModel, type Level, ROOT } from '../../../src/core/flow/model';
 import { newFlowText } from '../../../src/core/flow/template';
 import type { FlowDocument, Layout, Position } from '../../../src/core/flow/types';
 import {
   autoPositions,
   layoutLevel,
+  lighterLevel,
   shownLayout,
   shownPositions,
 } from '../../../src/node/autoLayout';
@@ -263,4 +264,55 @@ describe('AFD-380: room for the names of right side ports', () => {
     expect(b.y).toBeLessThan(a.y + nodeSize(validate.type).height);
     expect(b.x - (a.x + nodeSize(validate.type).width)).toBeGreaterThanOrEqual(96);
   });
+});
+
+describe('a big level', () => {
+  const id = (n: number) => `01${String(n).padStart(24, '0')}`;
+  /** Steps in a row, each failure wire going to one end. */
+  const row = (steps: number): Level => {
+    const ks = Array.from({ length: steps }, (_, i) => id(100 + i));
+    const wire = (n: number, from: string, port: string, to: string) => ({
+      id: id(n),
+      from: { node: from, port },
+      to: { node: to, port: 'in' },
+    });
+    return {
+      id: 'root',
+      nodesPath: ['nodes'],
+      edgesPath: ['edges'],
+      annotationsPath: ['annotations'],
+      annotations: [],
+      nodes: [
+        { id: id(1), key: 'start', type: 'start', title: 'Start' },
+        { id: id(2), key: 'done', type: 'end', title: 'Done' },
+        { id: id(3), key: 'bad', type: 'end', title: 'Failed' },
+        ...ks.map((k, i) => ({ id: k, key: `s${i}`, type: 'task', title: `Step ${i}` })),
+      ] as Level['nodes'],
+      edges: [
+        wire(10_000, id(1), 'ok_hosts', ks[0] as string),
+        ...ks.flatMap((k, i) => [
+          wire(20_000 + i, k, 'ok_hosts', ks[i + 1] ?? id(2)),
+          wire(30_000 + i, k, 'failed_hosts', id(3)),
+        ]),
+      ],
+    };
+  };
+
+  it('is laid out in about a second, top to bottom, the same each time', async () => {
+    const small = row(30);
+    expect(lighterLevel(small)).toBe(small);
+    const level = row(230);
+    const lighter = lighterLevel(level);
+    const reached = new Set(lighter.edges.map((e) => e.to.node));
+    for (const n of level.nodes) if (n.type !== 'start') expect(reached.has(n.id)).toBe(true);
+    expect(lighterLevel(lighter)).toBe(lighter);
+    const started = Date.now();
+    const at = await layoutLevel(level);
+    // 15 to 20 s with every wire.
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const y = (n: number) => at[id(n)]?.y ?? Number.NaN;
+    for (let i = 101; i < 330; i++) expect(y(i)).toBeGreaterThan(y(i - 1));
+    expect(y(3)).toBeGreaterThan(y(329));
+    expect(await layoutLevel(level)).toEqual(at);
+  }, 30_000);
 });

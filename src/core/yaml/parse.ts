@@ -8,13 +8,12 @@ import {
   isSeq,
   type Node,
   type Pair,
-  parseDocument,
   type Scalar,
   visit,
   type YAMLMap,
   type YAMLSeq,
 } from 'yaml';
-import { afterMark, isMergeKey, pairsOf, readFile, readFlowValues, uniqueKeys } from './ansible';
+import { afterMark, isMergeKey, pairsOf, parseUnique, readFile, readFlowValues } from './ansible';
 import type { Style } from './render';
 
 export type Path = readonly (string | number)[];
@@ -40,15 +39,25 @@ export interface YamlFile {
 export type Reads = 'flow' | 'ansible' | 'tasks';
 
 export function parseYaml(text: string, reads: Reads = 'flow'): YamlFile {
-  const doc = parseDocument(afterMark(text), {
-    keepSourceTokens: true,
-    prettyErrors: false,
-    uniqueKeys: reads === 'tasks' ? false : uniqueKeys,
-  });
+  const options = { keepSourceTokens: true, prettyErrors: false };
+  const doc = parseUnique(afterMark(text), options, reads === 'tasks');
   if (reads === 'flow') readFlowValues(doc, text);
   else readFile(doc, text);
-  const errors = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));
+  const found = doc.errors.map((e) => ({ message: e.message, offset: e.pos[0] }));
+  // What YAML says of git's markers names a scalar, not the merge that left them.
+  const conflict = found.length ? conflictIn(text, reads) : undefined;
+  const errors = conflict ? [conflict] : found;
   return { text, doc, style: detectStyle(text, doc), errors, reads };
+}
+
+function conflictIn(text: string, reads: Reads): YamlError | undefined {
+  const marks = /^<{7}(?: .*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7}(?: |\r?$)/m.exec(text);
+  if (!marks) return undefined;
+  const line = text.slice(0, marks.index).split('\n').length;
+  return {
+    message: `A git merge left both versions in this file (line ${line}, from "<<<<<<<" to ">>>>>>>"). In each such part keep one version and remove the marker lines${reads === 'flow' ? '. In VS Code, "Set Up Flow Merging in Repository" makes git merge flows step by step instead' : ''}`,
+    offset: marks.index,
+  };
 }
 
 export function lineStart(text: string, offset: number): number {

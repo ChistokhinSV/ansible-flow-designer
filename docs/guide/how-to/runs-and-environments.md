@@ -78,18 +78,36 @@ host is a setting of its own. By hand:
 - **What runs is what you have now.** Before a run, and before the probe answers (lenses, the
   module catalog, the launch dialog's host counts), the repository is copied to the host: the
   files Git tracks and the untracked ones no `.gitignore` names, as they are on disk, so
-  uncommitted work runs. After the first copy only changed files travel, and files you deleted
-  are deleted there. `.git` is not copied. A run of part of a flow copies its `.afd-run` folder
-  too.
+  uncommitted work runs. The files of submodules and of repositories inside the folder come too,
+  and links, with what they lead to. `.git` is not copied. A run of part of a flow copies its
+  `.afd-run-…` folder too.
+- **Something the run needs that cannot be copied stops it before it starts,** by name: a file that
+  cannot be read, or a link that leads out of the folder where Ansible would read it (inventory,
+  `group_vars`, `host_vars`, roles, collections, library and plugin folders, `files`, `templates`,
+  `tasks`, `ansible.cfg`, a path the flow or `ansible.cfg` names). Put the files into the folder; or,
+  when the run does not need the link, name it in `.gitignore` and, if Git has it, take it out with
+  `git rm --cached <link>`. Any other link that leads out is left out, and the first line of the
+  run's output names it. A path that only a playbook or a script of yours names is not looked at.
+  A run in a container on this machine looks at the links too: it has the folder mounted, and what
+  is outside of it is another file there, or none.
+- **The host is asked each time whether its copy is still the one that was sent.** Then only the
+  changes travel. A copy that was put back from a snapshot, changed or deleted there is made new.
+- **A run keeps the files it started with.** Each run reads a copy of its own there
+  (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
+  nothing under it. The copy is used again by the next run. A file a playbook writes into the
+  repository folder on the host stays in that copy; keep such files outside of it, or fetch them.
 - **Ansible on the host:** either its own (`pipx install ansible-core`, 2.19 or later, on the PATH
   of a login shell, with the collections your flows use), or an execution environment image with
   the host's Docker or Podman. An image runs as it does on your machine: the copy mounted
   read-only at `/work`.
-- **The folder on the host** (`afd.environment.sshDir`) holds the copy (`repo/`), the helper
-  (`probe/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied (`files/`).
-  It is made readable by the account alone. On an account several people share, two people with
-  the same folder overwrite each other's copy: give each person, or each purpose (testing,
-  production), a folder of its own.
+- **The folder on the host** (`afd.environment.sshDir`) holds the copies (`repo-…/`), the helper
+  (`probe-…/`), the runs (`runs/`), the catalog's dumps (`cache/`) and files you copied
+  (`files/`). It is made readable by the account alone. Each folder of each person and installation
+  has a copy of its own there (`~/.afd/installation-id` on this machine says whose), so two folders with the same name
+  (production and staging, say), or two people on one account, never run each other's files. The files in `files/` are shared by all who
+  use the folder. Versions before 2.0 kept one copy in `repo/` and `probe/`: these are not used
+  any more. Delete them once nobody uses the older version there; the copies of folders you no
+  longer work with, and those of an installation that is gone, can go too.
 - **Secrets:** a vault password and secret inputs go to the host on the connection's input, never
   as command arguments, into files only the account reads, removed when the run ends. Other
   inputs are written to the run's folder there and removed with it.
@@ -98,11 +116,22 @@ host is a setting of its own. By hand:
   machine there, readable by the account alone, to a path you choose (it proposes the `files/`
   folder); name that path where it is used, for example `vault_password_file` in `ansible.cfg`.
   Typing the vault password at each run, as with every other environment, needs no file.
-- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host.
+- **While it runs** the canvas shows the run as it goes, and **Stop Run** ends it on the host. Stop
+  also holds while a run is still being prepared (the inventory is read, the copy is made): it does
+  not start then.
+- **When the connection breaks,** the run on the host may go on. The extension connects again and
+  follows it to its end. When the host does not answer for a minute, the run ends here as
+  **connection lost, may still go on**: neither done nor passed, with what was seen of it last. Look on
+  the host in the folder the message names (`runs/<run>/`): the file `exit` appears when the run has
+  ended (`0`: all went well), `events.jsonl` holds its steps. Such a folder is removed a week after
+  its run ended. The next run of the same folder says first when an earlier one still goes on there.
+  Stop says the same when it cannot reach the host.
 - **Limits:**
   - This machine needs OpenSSH's `ssh` and `tar` on its PATH: Windows 10 (1803) or later has
     both; older Windows does not.
-  - The host needs `tar`, `base64` and a POSIX `sh`.
+  - The host is a Linux machine with GNU `tar` and `find` (Debian, Ubuntu, Red Hat and their like).
+  - A name that is not UTF-8 stops the run, by name. In a folder that is no Git repository,
+    `node_modules` is left out.
   - Files copied from Windows have no executable bit of their own: the ones Git marks executable
     are made executable there, the rest are not. Line endings travel as they are on disk.
   - Paths outside the repository (an inventory elsewhere on this machine) are not copied.
@@ -118,14 +147,22 @@ host is a setting of its own. By hand:
   it is for. In the flow panel, each input has its description and a **Default** (read by its
   type: text, a whole number, true or false, a list with commas). A new input starts as required;
   giving it a default makes it optional, since the default then fills it;
-- host lists take hosts or groups, comma-separated; the inventory's groups are buttons under the
+- host lists take hosts or groups, comma-separated. A device whose name has a blank in it is
+  written as a JSON list, `["core 01"]`, and runs as that one device: `core 01` as plain text is
+  refused, since it could be one device or two names. The inventory's groups are buttons under the
   field, each with its number of hosts ("lab · 4") and their names in the tooltip; past a dozen
   groups, **N more** shows the rest. Lists take items separated by commas (`10.20.0.10, 10.20.0.11`) or a JSON list, and the
   dialog says what the field reads as ("2 items: …"). Dicts take `key: value` lines or JSON;
+- a field that starts with a value and is emptied gives the run an empty value (an empty text, list
+  or dict), not the inventory's value of that name. A field that starts empty and stays empty is not
+  given; an emptied number or true/false takes the input's default;
 - the hosts the targets match in the inventory, counted again as you change them, even before
   the other inputs are filled in;
 - **Run as Skeleton**, which generates the code and runs `ansible-playbook --check` in your
   environment. Escape or Cancel closes the dialog.
+
+A playbook step whose playbook has a `vars_prompt` without a default needs a flow input of that name:
+nobody can answer the prompt in a run, so without a value the run does not start and says which one.
 
 From the Command Palette (**Ansible Flow: Run as Skeleton**), or with no designer open, the run
 asks for each input in an input box instead. When some step changes hosts in a check run too, or it
@@ -144,7 +181,7 @@ there: a bound step that reads one of them runs as its TODO stub instead, and th
 which steps those were. This is why a part of a flow cannot be run for real. The same question about steps that change
 hosts in a check run comes first.
 
-The run uses a trimmed copy of the flow, generated into a folder `.afd-run` beside `generated/`
+The run uses a trimmed copy of the flow, generated into a folder `.afd-run-<run>` beside `generated/`
 for the time of the run and removed after it; the flow's own generated code is not touched. The
 folder ignores itself in Git.
 
@@ -207,7 +244,15 @@ The view and the inventory's files stay together:
 - **Sources**, at the top, lists the files the inventory is read from and what each is: YAML or INI
   (static: the hosts are written there), or dynamic (an inventory plugin's configuration, a script:
   the hosts come from elsewhere, so they have no line to open). A folder inventory shows the files
-  Ansible reads from it; as Ansible does, it skips `.ini` and `.cfg` files there.
+  Ansible reads from it, `.ini` files too; as Ansible does, it skips `.cfg` files, notes and
+  backups there (`inventory_ignore_extensions` in `ansible.cfg` changes which).
+- **Names** are those Ansible gives: `sw-01:2222` and `"sw-01"` in a file are the host `sw-01`, and
+  the port shows as its `ansible_port`. A rename keeps the port. A name YAML reads as a number, a
+  date or yes and no (`10:`) is listed as a problem: Ansible refuses the file until it stands in
+  quotes (`"10":`).
+- **A name written twice** in one place of a YAML file (a host, a group, a variable): Ansible uses only
+  the last, and so does the view, with a note at its line. Such a file is not edited from the view
+  until one of them is gone.
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
   the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
@@ -241,7 +286,11 @@ saved, and the view reads it again.
   also when you type `120` over it: to make it a number, change it in the file. Over a yes or no,
   `no` is false. A host of a range also shows the variables
   written on the range's line (`leaf-[01:03] site=lab-a`); those are changed as text, or set in
-  `host_vars/` for that host.
+  `host_vars/` for that host. A variable written in several places shows once for the inventory
+  files, as the value Ansible reads last, and once for each variables file; the last one listed is
+  what a run uses. **Edit Value…** and **Delete…** change the file of the row you picked.
+- **A variables file Ansible does not read**, such as `group_vars/core.yml` beside a folder
+  `group_vars/core/`, is named at the top of the view; its variables are not listed.
 - **Where a new variable goes:** into `host_vars/` or `group_vars/` when the repository has that
   folder, into the inventory file otherwise; when the host or group already has variables in both,
   you are asked. An INI line holds simple values only: a list or a mapping goes to a variables file.
@@ -276,7 +325,8 @@ words, what the run touches:
 - how many hosts match the targets, and hosts missing from the inventory;
 - groups whose names look like production.
 
-**Run for Real** in the dialog runs with no further question. Just before it starts, the run
+**Run for Real** in the dialog waits until the hosts of what you typed are read, then runs with no
+further question. Just before it starts, the run
 counts the hosts again: when the inventory answers differently from what the dialog showed, nothing
 runs, and the dialog opens again with the new facts. From the Command Palette the same facts come
 as a confirmation.
@@ -331,7 +381,9 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 
 - While a run goes, the Run button is **Stop** (or **Ansible Flow: Stop Run**, Shift+F5): it ends
   the run, which shows as stopped, not failed. Every Ansible process of the run ends with it, the
-  workers running a task included; one that does not end within a few seconds is killed. The
+  workers running a task included, and no command of a running shell step starts after it; one that
+  does not end within a few seconds is killed. What a step runs on that machine as another user
+  (`become`) cannot be ended without that user's rights: the message then says that it may go on. The
   step it was running reads "stopped while running", and its **Run** tab lists the hosts that were
   in it as "stopped here (the run was stopped)". Stopped at a failure pause, the hosts held there
   read "stopped at the pause". Ansible's temporary files of the run on the
@@ -345,9 +397,11 @@ for a lab only, set `host_key_checking = False` in the lab repository's `ansible
 - To pause before each step and go on one step at a time, see
   [Run step by step](step-by-step.md).
 - The top bar shows hosts, failures and the exit code; **Show terminal** brings the output back.
+- A host that failed in a loop says which items failed and why, the first three of them
+  ("fw-02: peer fw-02 is down (1 of 3 items failed)").
 - When the run has ended, the Run panel's **Where hosts ended** counts each host once by the end
   it reached ("5 hosts: 2 upgraded · 2 skipped · 1 rolled back") and says, for each host a
-  rollback ran for, whether its recovery was verified. See
+  rollback ran for, whether its recovery was verified; a failed one counts as "recovery failed". See
   [Say what the hosts came to](ports-and-failure-patterns.md#say-what-the-hosts-came-to-and-check-a-rollback).
   When [an end stopped the run](ports-and-failure-patterns.md#stop-the-run-for-every-host), it
   names that end and says how many hosts were still going. A host whose parallel branches reached
