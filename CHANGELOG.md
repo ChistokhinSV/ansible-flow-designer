@@ -308,6 +308,8 @@ cannot run flows on one. The server's guide has a page
 - **SSH host:** a run on an account whose shell prints a line at login (a greeting in `.bashrc`) ended only by Stop when a host failed or the connection broke. What a login shell prints no longer matters: not for how a run ended, nor for its events, the debugger's answers, the copy of the files, the module catalog and the check of the host.
 - **SSH host:** a folder somebody moved or renamed in the copy on the host was not noticed, and runs went on without it and said "passed". Such a copy is made new now, like one with a changed or deleted file.
 - **Merging flows:** where one side had upgraded the flow's format, the merge asked about the format only and lost every other change of the side not picked. The other side is now upgraded in the merge, and both sides' changes are merged step by step.
+- **Runs:** after `ansible.cfg` changed (another branch, an edit), the run dialogs could name the hosts of the old one while the run changed those of the new one, and the run got the old paths of roles, plugins and collections. Hosts, paths and lenses now always follow the `ansible.cfg` a run started at that moment reads, in every environment.
+- **Access lens:** a file added to or removed from `group_vars/` or `host_vars/` is seen without reloading the window.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

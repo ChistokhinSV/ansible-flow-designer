@@ -255,7 +255,8 @@ The view and the inventory's files stay together:
   the last, and so does the view, with a note at its line. Such a file is not edited from the view
   until one of them is gone.
 - **Saving** an inventory file, a file under `group_vars/` or `host_vars/`, or `ansible.cfg` reads
-  the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed.
+  the view again. **Refresh Inventory** does it by hand, for a dynamic source that changed. The run
+  dialogs read `ansible.cfg` as it is when they open, also after a switch to another branch.
 - **New Inventory…** (the view's `…` menu, or the link shown when there are no hosts) creates a YAML
   inventory with no hosts yet, makes it this workspace's inventory and opens it.
 
