@@ -91,7 +91,8 @@ host is a setting of its own. By hand:
   A run in a container on this machine looks at the links too: it has the folder mounted, and what
   is outside of it is another file there, or none.
 - **The host is asked each time whether its copy is still the one that was sent.** Then only the
-  changes travel. A copy that was put back from a snapshot, changed or deleted there is made new.
+  changes travel. A copy that was put back from a snapshot, or where a file or
+  a folder was changed, moved or deleted there, is made new. Files a run adds there do not count.
 - **A run keeps the files it started with.** Each run reads a copy of its own there
   (`repo-…-run1/`, `-run2/` for one beside it), so a lens, **Generate** or another run changes
   nothing under it. The copy is used again by the next run. A file a playbook writes into the
