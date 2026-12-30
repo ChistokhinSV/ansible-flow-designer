@@ -1376,6 +1376,28 @@ function recordDecision(
   addDecision(tx, decisionItem(st.doc, area, what, node, reason, by));
 }
 
+/**
+ * AFD-540: a reader inside a subflow finds the innermost step of a key. One with the new key on the
+ * reader's level, or between it and the renamed step (on `level`), would be read instead.
+ */
+function refuseNearer(
+  model: FlowModel,
+  reader: FlowNode,
+  readsAt: string,
+  level: string,
+  key: string,
+): void {
+  for (const at of levelChain(model, readsAt)) {
+    if (at === level) return;
+    if (!model.levels.get(at)?.nodes.some((n) => n?.key === key)) continue;
+    const where = model.nodes.get(at)?.node;
+    throw new CommandError(
+      'shadowing-key',
+      `"${reader.key}" reads this step and would read another "${key}" instead, the one in "${where?.title ?? where?.key}": rename that one first, or choose another key`,
+    );
+  }
+}
+
 function renameKey(tx: YamlTransaction, id: Ulid, newKey: string): void {
   const st = state(tx);
   const { node, path, level } = nodeAt(st, id);
@@ -1392,6 +1414,7 @@ function renameKey(tx: YamlTransaction, id: Ulid, newKey: string): void {
       for (const [name, field] of Object.entries(entry.node[side] ?? {})) {
         const from = field?.from;
         if (from === oldKey || from?.startsWith(`${oldKey}.`)) {
+          refuseNearer(st.model, entry.node, at, level, newKey);
           rewrites.push({
             path: [...entry.path, side, name, 'from'],
             value: newKey + from.slice(oldKey.length),

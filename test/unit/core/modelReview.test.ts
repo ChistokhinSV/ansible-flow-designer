@@ -264,3 +264,72 @@ describe('AFD-142: renames follow a subflow output lifted from an inner step', (
     expect(node(docOf(r.text), 'precheck').outputs?.baseline?.from).toBe('capture.snap');
   });
 });
+
+describe('AFD-540: a renamed step keeps its readers inside subflows', () => {
+  /** `backup` is read two levels down, in a subflow with a step `save` of its own at `where`. */
+  const flowText = (where: 'middle' | 'inner' | 'beside') => {
+    const save = (level: string, pad: string) =>
+      where === level
+        ? [
+            `${pad}- {key: save, type: task, title: Save the config, outputs: {file: {type: string}}}`,
+          ]
+        : [];
+    return completeIds(
+      [
+        'schema_version: 2',
+        'flow:',
+        '  key: edge',
+        '  name: Edge',
+        '  version: 1',
+        'nodes:',
+        '- {key: start, type: start, title: Start}',
+        '- {key: backup, type: task, title: Back up, outputs: {file: {type: string}}}',
+        '- key: change',
+        '  type: subflow',
+        '  title: Change',
+        '  outputs: {taken: {type: string, from: backup.file}}',
+        '  subflow:',
+        '    nodes:',
+        '    - {key: push, type: task, title: Push}',
+        ...save('middle', '    '),
+        '    - key: check',
+        '      type: subflow',
+        '      title: Check',
+        '      subflow:',
+        '        nodes:',
+        '        - {key: compare, type: task, title: Compare, inputs: {file: {type: string, from: backup.file}}}',
+        ...save('inner', '        '),
+        '- key: other',
+        '  type: subflow',
+        '  title: Other',
+        '  subflow:',
+        '    nodes:',
+        '    - {key: wait, type: task, title: Wait}',
+        ...save('beside', '    '),
+        '- {key: done, type: end, title: Done, outcome: success}',
+        'edges: []',
+        '',
+      ].join('\n'),
+      newId,
+    ).text;
+  };
+  const rename = (text: string, key: string) =>
+    run(text, { kind: 'updateNode', id: node(docOf(text), 'backup').id, patch: { key } });
+
+  it.each([
+    ['inner', /"compare".*another "save".*in "Check"/],
+    ['middle', /another "save".*in "Change"/],
+  ] as const)('refuses a key that a level towards a reader has (%s)', (where, why) => {
+    const text = flowText(where);
+    expect(() => rename(text, 'save')).toThrow(why);
+    expect(() => rename(text, 'save')).toThrow(/choose another key/);
+  });
+
+  it('a subflow nothing reads the step from may have the key; the readers follow', () => {
+    const after = docOf(rename(flowText('beside'), 'save').text);
+    expect(node(after, 'change/check/compare').inputs?.file?.from).toBe('save.file');
+    expect(node(after, 'change').outputs?.taken?.from).toBe('save.file');
+    const free = docOf(rename(flowText('inner'), 'keep').text);
+    expect(node(free, 'change/check/compare').inputs?.file?.from).toBe('keep.file');
+  });
+});
