@@ -61,18 +61,26 @@ designer shows the role's tasks in order, one step per task, and its handlers af
 - A task file the role includes once (`include_tasks: users.yml`) is a subflow of that file's tasks.
 - The role's defaults are the flow's inputs. A vaulted default shows as a required input, never its
   value.
-- `tags`, `become`, `timeout`, `retries`, `delay` and `until` are the step's settings.
+- `tags`, `become`, `become_user`, `timeout`, `retries`, `delay` and `until` are the step's settings.
+
+What a block or an include sets for the tasks inside it (`when`, `become`, `tags`, `vars` and others) is
+not on its subflow. The designer says which ones have such keys when the role opens, and Save never
+writes over them.
 
 Save writes the change into the role's own files, and only what changed: a task you did not touch
 stays as it is written, to the letter, also when it moves. Comments, quotes, values such as
 `mode: 0644`, key order, blank lines and keys the designer does not show stay. You can rename a task, change its
 module, parameters and keywords, add, delete and reorder tasks and handlers, and change, add or
-remove defaults. Blocks and includes keep their shape, but their tasks can be edited.
+remove defaults. Blocks and includes keep their shape, but they can be renamed and their tasks edited; a
+block also takes `tags`, `become` and `become_user`.
 
 A role holds tasks that run one after another, so Save refuses what it cannot hold and says why,
 and the files stay as they were: a decision, an approval or a new subflow, a step off the path from
-the start, or a failure wire to anything but the end (or a block's rescue). If the role's files were
-changed elsewhere since you opened it, close it and open it again.
+the start, or a failure wire to anything but the end (or a block's rescue). The same goes for every
+field you changed that a role has no place for: a step switched off, an undo, **Serial**, what a step
+does, a default taken away without deleting its input. Save names the step and the field; set it back
+and save again. If the role's files were changed elsewhere since you opened it, close it and open it
+again.
 
 Save also refuses a change it cannot write without touching something else, and names the task: a
 value marked `!vault` or `!unsafe` inside what you changed, a task that shares its YAML with another
