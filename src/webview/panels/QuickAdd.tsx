@@ -46,6 +46,9 @@ export const INSERTABLE: readonly NodeType[] = [
   'join',
 ];
 
+/** The list shows a few rows and scrolls: the arrows keep the highlighted one in it. */
+const keepInList = (row: HTMLElement | null) => row?.scrollIntoView?.({ block: 'nearest' });
+
 export function QuickAdd() {
   const open = useUi((s) => s.quickAdd !== null);
   return open ? <QuickAddDialog /> : null;
@@ -358,6 +361,7 @@ function QuickAddDialog() {
               {suggestions.map((s, i) => (
                 // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/useFocusableInteractive: the combobox owns the keys and the focus (aria-activedescendant)
                 <div
+                  ref={i === at ? keepInList : undefined}
                   key={`${s.kind}:${s.kind === 'type' ? s.type : s.ref}`}
                   id={`${listId}-${i}`}
                   role="option"

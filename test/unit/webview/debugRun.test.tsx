@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { canvasMenu } from '../../../src/core/flow/canvasMenu';
 import { buildModel, ROOT } from '../../../src/core/flow/model';
@@ -607,5 +607,151 @@ describe('ADR-0040: Debug in the launch dialog', () => {
     fireEvent.click(document.querySelector('[data-launch-step]') as HTMLInputElement);
     fireEvent.click(run);
     expect(sent('launchRun')[0]).toMatchObject({ step: true, debug: true });
+  });
+});
+
+describe('a failure said in the Run panel too', () => {
+  // jsdom has no IntersectionObserver: this one says what a test tells it.
+  let watching: { tell: (seen: (el: Element) => boolean) => void }[] = [];
+  class Observer {
+    private readonly parts: Element[] = [];
+    constructor(
+      private readonly told: (entries: IntersectionObserverEntry[]) => void,
+      readonly options: IntersectionObserverInit,
+    ) {
+      watching.push(this);
+    }
+    observe(el: Element) {
+      this.parts.push(el);
+    }
+    disconnect() {
+      watching = watching.filter((o) => o !== this);
+    }
+    tell(seen: (el: Element) => boolean) {
+      this.told(
+        this.parts.map((target) => {
+          const on = seen(target);
+          return { target, isIntersecting: on, intersectionRatio: on ? 1 : 0 };
+        }) as unknown as IntersectionObserverEntry[],
+      );
+    }
+  }
+  const observe = () => vi.stubGlobal('IntersectionObserver', Observer);
+  const see = (seen: (el: Element) => boolean) =>
+    act(() => {
+      for (const o of watching) o.tell(seen);
+    });
+  const view = (panel = true) => (
+    <>
+      <FailureBar />
+      <aside className="afd-right">{panel ? <RunPanel /> : null}</aside>
+    </>
+  );
+  const bar = () => document.querySelector('[data-failure-bar]') as HTMLElement;
+  const isWhole = () => {
+    expect(bar().dataset.failureSize).toBe('full');
+    expect(bar().querySelector('[data-step-command="retry"]')).toBeTruthy();
+    expect(bar().querySelector('[data-retry-note]')).toBeTruthy();
+    expect(bar().querySelector('[data-failed-hosts]')).toBeTruthy();
+  };
+  const isReason = () => {
+    expect(bar().dataset.failureSize).toBe('reason');
+    expect(bar().textContent).toBe(
+      `Paused after ${first.title}: 1 of 3 hosts failed (attempt 1) · stops by itself in 60 min`,
+    );
+    expect(bar().querySelector('button')).toBeNull();
+  };
+  const isButtons = (el: Element) => el.matches('.afd-step-buttons');
+  beforeEach(() => {
+    watching = [];
+    useUi.setState({ hostToolbar: false, pauseInPanel: null });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('the bar says the reason alone while the hosts, the warning and the buttons are in view', () => {
+    observe();
+    act(() => useUi.getState().setRun(failed()));
+    const { rerender } = render(view());
+    isWhole();
+    see(() => true);
+    isReason();
+    expect(bar().getAttribute('aria-live')).toBeNull();
+    // Any one of them scrolled away brings all of it back, and it is not read out again.
+    for (const away of ['[data-failed-hosts]', '[data-retry-note]', '.afd-step-buttons']) {
+      see((el) => !el.matches(away));
+      isWhole();
+      expect(bar().getAttribute('role')).toBe('status');
+      expect(bar().getAttribute('aria-live')).toBe('off');
+      see(() => true);
+      isReason();
+    }
+    // The panel folded, or showing something else.
+    rerender(view(false));
+    isWhole();
+    expect(watching).toEqual([]);
+  });
+
+  it('a refused retry is never without its reason beside it', () => {
+    observe();
+    act(() =>
+      useUi
+        .getState()
+        .setRun(failed({ ...failurePause, retryRefused: 'a rolling subflow runs as one play' })),
+    );
+    render(view());
+    see(() => true);
+    isReason();
+    see(isButtons);
+    isWhole();
+    expect(bar().querySelector('[data-retry-note]')?.textContent).toContain(
+      'Retry is not offered here: a rolling subflow runs as one play',
+    );
+  });
+
+  it('keeps its buttons while the focus is on one', () => {
+    observe();
+    act(() => useUi.getState().setRun(failed()));
+    render(view());
+    const stop = bar().querySelector('[data-step-command="stop"]') as HTMLElement;
+    act(() => stop.focus());
+    see(() => true);
+    isWhole();
+    expect(document.activeElement).toBe(stop);
+    act(() => (bar().querySelector('[data-step-command="retry"]') as HTMLElement).focus());
+    isWhole();
+    act(() =>
+      (
+        document.querySelector('.afd-step-section [data-step-command="retry"]') as HTMLElement
+      ).focus(),
+    );
+    isReason();
+  });
+
+  it('a new pause starts whole, and a reader without buttons keeps the hosts', () => {
+    observe();
+    act(() => useUi.getState().setRun(failed()));
+    render(view());
+    see(() => true);
+    act(() => useUi.getState().setRun(failed({ ...failurePause, id: 'k-4' })));
+    isWhole();
+    see(() => true);
+    isReason();
+    act(() => useUi.setState({ stepRuns: false }));
+    expect(bar().dataset.failureSize).toBe('full');
+    expect(bar().querySelector('[data-failed-hosts]')).toBeTruthy();
+  });
+
+  it("without an observer the bar stays whole; with the page's own toolbar there is none", () => {
+    act(() => useUi.getState().setRun(failed()));
+    render(view());
+    isWhole();
+    expect(useUi.getState().pauseInPanel).toBeNull();
+    cleanup();
+    observe();
+    act(() => useUi.setState({ hostToolbar: true }));
+    render(view());
+    expect(watching).toEqual([]);
+    expect(bar()).toBeNull();
+    act(() => useUi.setState({ hostToolbar: false }));
   });
 });

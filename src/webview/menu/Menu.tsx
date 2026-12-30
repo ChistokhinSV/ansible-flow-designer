@@ -63,6 +63,12 @@ function enabledItems(box: HTMLElement | null): HTMLElement[] {
   );
 }
 
+/** Where a submenu opens beside its item. */
+function beside(item: Element): { x: number; y: number; flipX: number } {
+  const r = item.getBoundingClientRect();
+  return { x: r.right - 2, y: r.top - 4, flipX: r.left + 2 };
+}
+
 export function Menu(props: MenuProps) {
   const { x, y, label, items, onClose, header, className, data, opener, flipX, onBack } = props;
   const box = useRef<HTMLDivElement>(null);
@@ -77,15 +83,48 @@ export function Menu(props: MenuProps) {
 
   // Keep the menu inside the window: open to the left or upwards when there is no room. A menu
   // taller than the window (a short webview under VS Code's panel, AFD-402) fits it and scrolls.
+  // Placed again when the window or the menu itself changes size, in the same way.
   useLayoutEffect(() => {
-    if (!box.current) return;
-    const { width, height } = box.current.getBoundingClientRect();
-    const maxHeight = Math.max(80, window.innerHeight - 2 * MARGIN);
-    const right = x + width + MARGIN > window.innerWidth;
-    const left = right ? (flipX ?? x - 16) - width : x;
-    const top = Math.min(y, window.innerHeight - Math.min(height, maxHeight) - MARGIN);
-    setPos({ left: Math.max(MARGIN, left), top: Math.max(MARGIN, top), maxHeight });
-  }, [x, y, flipX]);
+    const el = box.current;
+    if (!el) return;
+    // A dropdown stays with its button, which a narrower window moves.
+    const from = opener?.getBoundingClientRect();
+    const place = () => {
+      const now = opener?.isConnected ? opener.getBoundingClientRect() : undefined;
+      const moved = !!from && !!now && now.width > 0;
+      const ax = moved ? x + now.left - from.left : x;
+      const ay = moved ? y + now.top - from.top : y;
+      const { width, height: drawn } = el.getBoundingClientRect();
+      // The whole of it, also while it is capped and scrolls.
+      const height = Math.max(drawn, el.scrollHeight + el.offsetHeight - el.clientHeight);
+      const maxHeight = Math.max(80, window.innerHeight - 2 * MARGIN);
+      const edge = window.innerWidth - width - MARGIN;
+      const left = Math.max(MARGIN, ax > edge ? Math.min(edge, (flipX ?? ax - 16) - width) : ax);
+      const end = window.innerHeight - Math.min(height, maxHeight) - MARGIN;
+      const top = Math.max(MARGIN, Math.min(ay, end));
+      setPos((p) =>
+        p?.left === left && p.top === top && p.maxHeight === maxHeight
+          ? p
+          : { left, top, maxHeight },
+      );
+    };
+    place();
+    const sizes = new ResizeObserver(place);
+    sizes.observe(el);
+    window.addEventListener('resize', place);
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [x, y, flipX, opener]);
+
+  // A submenu goes with its item when this menu is placed elsewhere.
+  useLayoutEffect(() => {
+    const item = pos && sub && box.current?.querySelector(`:scope > [data-index="${sub.index}"]`);
+    if (!item) return;
+    const at = beside(item);
+    if (at.x !== sub.x || at.y !== sub.y) setSub({ index: sub.index, ...at });
+  }, [pos, sub]);
 
   // A hidden element cannot take focus: focus the first item once the menu is placed.
   const placed = pos !== null;
@@ -116,8 +155,7 @@ export function Menu(props: MenuProps) {
   }, [onClose, opener, onBack]);
 
   const openSub = (index: number, el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    setSub({ index, x: r.right - 2, y: r.top - 4, flipX: r.left + 2 });
+    setSub({ index, ...beside(el) });
   };
 
   const run = (entry: Extract<UiMenuEntry, { type: 'item' }>) => {

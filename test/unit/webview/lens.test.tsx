@@ -14,6 +14,7 @@ import type { FlowDocument } from '../../../src/core/flow/types';
 import { summaryRows } from '../../../src/core/lens';
 import type { InventoryFacts } from '../../../src/core/lens/types';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
+import { CanvasCaption } from '../../../src/webview/panels/CanvasCaption';
 import { AcceptDialog, LensBrowser, LensPanel } from '../../../src/webview/panels/LensPanel';
 import { TopBar } from '../../../src/webview/panels/TopBar';
 import { useUi } from '../../../src/webview/store';
@@ -298,5 +299,26 @@ describe('Lenses (M8)', () => {
     );
     expect(rows).toContain('hosts: edge_switches · 6');
     expect(rows).toContain('credential: netops-admin');
+  });
+});
+
+describe('what a lens shows', () => {
+  it('is said once: over the canvas, and in the panel only where the canvas does not say it', () => {
+    act(() => useUi.getState().setLens('timing'));
+    const said = () => document.body.textContent?.split('Batches, timeouts').length ?? 0;
+    render(
+      <>
+        <CanvasCaption />
+        <LensBrowser />
+      </>,
+    );
+    expect(document.querySelector('[data-caption-lens]')).toBeTruthy();
+    expect(document.querySelector('[data-lens-what]')).toBeNull();
+    expect(said()).toBe(2);
+    act(() => useUi.setState({ viewer: true }));
+    expect(document.querySelector('[data-caption-lens]')).toBeNull();
+    expect(document.querySelector('[data-lens-what]')).toBeTruthy();
+    expect(said()).toBe(2);
+    act(() => useUi.setState({ viewer: false }));
   });
 });

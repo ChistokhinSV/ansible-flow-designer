@@ -199,6 +199,10 @@ the same), each failed host with its task and message, and:
   "stopped after <step>", "failed <step>, then stopped" or, for a host that could not be reached,
   "was unreachable at <step>, then stopped".
 
+While the Run panel shows the failed hosts, the warning and the buttons, the bar says only the
+reason and the time left. When any of them goes out of view (you scroll or hide the panel, select a
+step or change the mode), the whole bar is back at once.
+
 In the Run panel a debug run reads **Local debug run (check mode)** and its status **paused,
 debugging**; the run in progress is the **Run shown** until it ends and joins the kept runs,
 listed there as a **debug run**. A

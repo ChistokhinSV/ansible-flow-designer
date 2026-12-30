@@ -14,6 +14,7 @@ import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
 import { pasteText } from '../../../src/webview/clipboard';
 import { installKeyboard } from '../../../src/webview/keyboard';
 import { CanvasContextMenu } from '../../../src/webview/menu/CanvasContextMenu';
+import { Menu } from '../../../src/webview/menu/Menu';
 import { PortMenu } from '../../../src/webview/panels/PortMenu';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
@@ -363,5 +364,85 @@ describe('canvas context menu', () => {
       'Run from Here (Skeleton)',
       'Run This Step (Skeleton)',
     ]);
+  });
+});
+
+describe('an open menu when the window changes size', () => {
+  const width = window.innerWidth;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.innerWidth = width;
+  });
+
+  it('is placed again with its submenu, keeps its item, and stops listening once closed', () => {
+    let watched = 0;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(el: Element) {
+          if (el.matches('.afd-menu')) watched++;
+        }
+        unobserve() {}
+        disconnect() {
+          watched--;
+        }
+      },
+    );
+    // 200 px wide menus; an item is where its menu is.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const left = Number.parseFloat(this.closest<HTMLElement>('.afd-menu')?.style.left || '0');
+      return { left, right: left + 200, width: 200, top: 50, bottom: 76, height: 26 } as DOMRect;
+    });
+    const on = vi.spyOn(window, 'addEventListener');
+    const off = vi.spyOn(window, 'removeEventListener');
+    const resizes = (spy: typeof on | typeof off) =>
+      spy.mock.calls.filter(([type]) => type === 'resize').length;
+    window.innerWidth = 1600;
+    const close = vi.fn();
+    const { unmount } = render(
+      <Menu
+        x={446}
+        y={50}
+        label="Step"
+        onClose={close}
+        items={[
+          { type: 'item', label: 'Details', onSelect: () => {} },
+          {
+            type: 'submenu',
+            label: 'Status',
+            items: [{ type: 'item', label: 'Draft', onSelect: () => {} }],
+          },
+        ]}
+      />,
+    );
+    const left = (label: string) =>
+      Number.parseFloat(
+        (document.querySelector(`.afd-menu[aria-label="${label}"]`) as HTMLElement).style.left,
+      );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Status' }));
+    expect([left('Step'), left('Status')]).toEqual([446, 644]);
+    const focused = document.activeElement;
+    expect(focused?.textContent).toBe('Draft');
+    for (const [to, menu, sub] of [
+      // To the left of the pointer, the submenu to the left of its item.
+      [570, 230, 32],
+      [390, 182, 8],
+      [1600, 446, 644],
+    ] as const) {
+      act(() => {
+        window.innerWidth = to;
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect([to, left('Step'), left('Status')]).toEqual([to, menu, sub]);
+    }
+    expect(document.activeElement).toBe(focused);
+    expect(close).not.toHaveBeenCalled();
+    expect(watched).toBe(2);
+    unmount();
+    expect(watched).toBe(0);
+    expect(resizes(off)).toBe(resizes(on));
   });
 });
