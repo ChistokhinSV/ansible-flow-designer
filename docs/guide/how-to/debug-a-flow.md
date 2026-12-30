@@ -120,7 +120,11 @@ Every pause holds all hosts, wherever it comes from.
   secret-looking name. A copy made by a filter (`b64encode`, `to_json`, `~`) is masked too.
 - **Debug Console** and **Watch** evaluate a Jinja expression for that host, as you would write it
   in a decision (`{{ }}` around it is fine; a pause condition is read the same way). A lookup, `query`, the `vault` and `unvault` filters
-  and names starting with `_` are refused: the console says "Refused: …" (for a lookup, "lookups are not allowed in Evaluate"). An expression that is not finished is an error, and a bracket or quote left open is named: "Error: A bracket (() is not closed". An expression stops after
+  and names starting with `_` are refused, and so is what reads the environment or the files of the
+  machine that runs Ansible, where credentials are: the filters `expandvars`, `expanduser`, `fileglob`
+  and `realpath` and the tests `file`, `directory`, `link`, `exists`, `same_file`, `mount` and
+  `vaulted_file`. A variable that uses one of these, or a lookup, is not evaluated either: the answer
+  says which one it was, and the run itself has the value as always. The console says "Refused: …" (for a lookup, "lookups are not allowed in Evaluate"). An expression that is not finished is an error, and a bracket or quote left open is named: "Error: A bracket (() is not closed". An expression stops after
   2 s. Evaluate only reads: it sets nothing and runs no task.
 - An expression that reads a masked value is masked whole, with that value's reason, whatever it
   does with it: `password | reverse | join`, `password[0:4]`, `password | length`,

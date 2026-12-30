@@ -67,6 +67,7 @@ const SECRETS = [
   'Ext-Fict-44dd',
   'Ext-Json-55ee',
   'Db-Plain-7Hx2',
+  'Env-Fict-88hh',
 ];
 const forms = (s: string) => [
   s,
@@ -170,6 +171,38 @@ const AGAIN = [
   'chain_25 | length',
 ];
 
+/** AFD-571: each reads the environment or the files of the controller, and what refuses it says. */
+const READS: [string, RegExp][] = [
+  ["'$LAB_API_KEY' | expandvars | reverse", /expandvars filter is not allowed in Evaluate/],
+  ["'$LAB_API_KEY' | ansible.builtin.expandvars | length", /expandvars filter is not allowed in E/],
+  ["['$LAB_API_KEY'] | map('expandvars') | map('reverse') | list", /expandvars filter is not al/],
+  ["['$LAB_API_KEY'] | map('ansible.legacy.expandvars') | list", /expandvars filter is not allow/],
+  ["['$LAB_API_KEY'] | map(name_of_filter) | map('reverse') | list", /expandvars .* debugging/],
+  ['lazy_env | reverse', /expandvars filter is not allowed while debugging/],
+  ["hostvars['h02'].lazy_env | length", /expandvars filter is not allowed while debugging/],
+  ["'~' | expanduser", /expanduser filter is not allowed in Evaluate/],
+  ['lazy_home', /expanduser filter is not allowed while debugging/],
+  ["'/etc/*' | fileglob", /fileglob filter is not allowed in Evaluate: it looks at the files/],
+  ["'/etc/mtab' | realpath", /realpath filter is not allowed in Evaluate/],
+  ["['x'] | map('unvault', 'y') | list", /unvault filter is not allowed in Evaluate/],
+  ["'/etc/passwd' is file", /file test is not allowed in Evaluate: it looks at the files/],
+  ["'/etc/passwd' is not ansible.builtin.exists", /exists test is not allowed in Evaluate/],
+  ["['/etc/passwd'] | select('file') | list", /file test is not allowed in Evaluate/],
+  ["[{'p': '/etc'}] | selectattr('p', 'directory') | list", /directory test is not allowed in/],
+  ["['/etc/passwd'] | reject(name_of_test) | list", /exists test is not allowed while debugging/],
+  ['lazy_file', /file test is not allowed while debugging/],
+  ["'LAB_API_KEY' | lab_env | reverse", /environment is not readable while .* reads LAB_API_KEY/],
+];
+/** The same words where nothing is read. */
+const READS_NOTHING: [string, unknown][] = [
+  ["'/etc/../etc/hosts' | normpath | basename", 'hosts'],
+  ["'/etc' is abs", true],
+  ["[{'file': 1}] | map(attribute='file') | first", 1],
+  ["[{'file': 1}] | selectattr('file', 'equalto', 1) | list | length", 1],
+  ["['$LAB_API_KEY'] | map('upper') | first", '$LAB_API_KEY'],
+  ["'NOT_THERE' | lab_env", 'unset'],
+];
+
 /** Requests at the mask playbook's second pause (before n-check), kept by name for the tests. */
 const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   scopes: ['scopes', { host: 'h01' }],
@@ -189,6 +222,9 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   evalLookup: ['eval', { host: 'h01', expr: "lookup('pipe', 'id')" }],
   evalQuery: ['eval', { host: 'h01', expr: "query('file', '/etc/passwd')" }],
   evalUnvault: ['eval', { host: 'h01', expr: "'x' | unvault" }],
+  reads: ['watch', { hosts: ['h01'], exprs: READS.map(([e]) => e) }],
+  readsNothing: ['watch', { hosts: ['h01'], exprs: READS_NOTHING.map(([e]) => e) }],
+  readsEval: ['eval', { host: 'h01', expr: 'lazy_env | reverse' }],
   evalLazy: ['eval', { host: 'h01', expr: 'lazy_pipe' }],
   evalSlow: ['eval', { host: 'h01', expr: 'range(10 ** 9) | sum', timeout: 1 }],
   evalBad: ['eval', { host: 'h01', expr: 'nope.missing' }],
@@ -282,7 +318,20 @@ const TPL_POINTS: PointSpec[] = [
   },
 ];
 
+// AFD-571: a condition that looks at files, and a log message that reads the environment.
+const READ_POINTS: PointSpec[] = [
+  { node: 'n-prep', condition: "'/etc/passwd' is file" },
+  { node: 'n-check', log: '{{ inventory_hostname }} {{ lazy_env | reverse }}' },
+];
+
 const SCENARIOS: Scenario[] = [
+  {
+    name: 'a condition and a log message that read the environment or files',
+    playbook: 'mask.yml',
+    vars: { ext_value: 'Ext-Fict-44dd', cred_password: 'Cred-Fict-11aa' },
+    start: startControl(false, READ_POINTS),
+    decide: cont(READ_POINTS),
+  },
   {
     name: 'templates of secrets in a condition and a log message',
     playbook: 'mask.yml',
@@ -504,6 +553,8 @@ function stage(dir: string): (GenerateResult | undefined)[] {
       AFD_SECRETS_FILE: '/work/debug/secrets.json',
       AFD_EXTERNAL_SECRETS_FILE: '/work/debug/external.json',
       AFD_VAULT_FILE: '/tmp/vp',
+      // A credential given in the environment (AFD-571).
+      LAB_API_KEY: 'Env-Fict-88hh',
       ...(s.plain ? {} : { AFD_DEBUG: '1' }),
     })
       .map(([k, v]) => `${k}=${v} `)
@@ -815,6 +866,26 @@ describe.each(IMAGES)('debugger engine on %s', (image) => {
     expect(rows).toHaveLength(6);
     expect(rows.every((r) => r.type === 'masked')).toBe(true);
     expect(leaks(JSON.stringify([...answers.values()]))).toEqual([]);
+  });
+
+  it('reads neither the environment nor files of the controller, however it is asked (AFD-571)', () => {
+    const said = a('reads')?.results ?? [];
+    expect(said).toHaveLength(READS.length);
+    for (const [i, [expr, words]] of READS.entries()) {
+      expect({ expr, value: said[i]?.value }).toEqual({ expr, value: undefined });
+      expect(said[i]?.error, expr).toMatch(words);
+    }
+    // In plain words, without what Ansible puts around them.
+    expect(a('readsEval')?.error).toMatch(/^The expandvars filter is not allowed while debugging/);
+    expect((a('readsNothing')?.results ?? []).map((r) => r.value ?? r.error)).toEqual(
+      READS_NOTHING.map(([, value]) => value),
+    );
+    const o = get('a condition and a log message that read the environment or files');
+    // The run's own templating reads both as ever: mask.yml asserts it.
+    expect(o).toMatchObject({ rc: 0, pauses: [] });
+    const logs = o.events.filter((e) => e.event === 'log').map((e) => String(e.error ?? ''));
+    expect(logs.join('\n')).toMatch(/file test is not allowed in a condition/);
+    expect(logs.join('\n')).toMatch(/expandvars filter is not allowed while debugging/);
   });
 
   it('judges every question from a clean start: a template asked about again stays masked', () => {

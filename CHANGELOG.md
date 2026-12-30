@@ -304,6 +304,7 @@ cannot run flows on one. The server's guide has a page
 - A host or group that moves takes its comments along, or a message says which stayed.
 - A flow template, a note or another file beside the inventory no longer stops a run as an inventory that cannot be read.
 - A run that could not be started says why.
+- **Security:** Evaluate, Watch, conditions of pause points and log messages of a debug run no longer read the environment or the files of the machine that runs Ansible. `'$NAME' | expandvars` with another filter behind it could show a credential of the run in plain text. The filters `expandvars`, `expanduser`, `fileglob` and `realpath` and the tests `file`, `directory`, `link`, `exists`, `same_file`, `mount` and `vaulted_file` are refused with the reason, also in a variable that uses one, and so is any other filter that reads a variable of the environment. The run itself uses them as before.
 
 ## 1.3.1 — Unreachable hosts named so, refused launches not listed as runs, New Flow in its folder
 

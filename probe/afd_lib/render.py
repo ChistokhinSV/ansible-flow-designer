@@ -1,9 +1,10 @@
 # Safe render at a pause (ADR-0040 §5, AFD-370): evaluate, watch, pause point conditions and log
-# messages. Before rendering, the Jinja AST is checked: lookup, query and q calls and the vault and
-# unvault filters are refused. The render runs in a forked child: lookups blocked while it runs
-# (also those a lazy variable runs, which disable_lookups misses), a memory cap, and a time limit
-# the parent enforces by killing the child. No SIGALRM: an in-process alarm corrupted the template
-# context on 2.19 and did not stop a loop on 2.21. Nothing the child changes reaches the run.
+# messages. Before rendering, the Jinja AST is checked: lookup, query and q calls are refused, and
+# so are the filters and tests that read the controller's environment, files or vaults. The render
+# runs in a forked child: the same ones blocked while it runs (also those a lazy variable runs, or
+# whose name is only known then), secrets of the environment not readable, a memory cap, and a time
+# limit the parent enforces by killing the child. No SIGALRM: an in-process alarm corrupted the
+# template context on 2.19 and did not stop a loop on 2.21. Nothing the child changes reaches the run.
 from __future__ import annotations
 
 import json
@@ -33,7 +34,45 @@ LOOKUP_ALLOW = {
 }  # fmt: skip
 LOOKUP_CALLS = {"lookup", "query", "q"}
 STRINGS = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", re.S)
-FILTER_DENY = {"vault", "unvault"}
+# AFD-571: filters and tests of ansible-core that read more than what they are given. A credential
+# of the run is in the environment, and any copy of it but the plain one leaves unmasked. All the
+# others work on their input alone: abs, normpath, basename and path_join on the text of a path;
+# relpath knows the working directory, which is the run's own playbook folder.
+_ENV = "it reads the environment of the machine that runs Ansible"
+_FILES = "it looks at the files of the machine that runs Ansible"
+_VAULT = "it works with vault passwords"
+DENY = {
+    "filter": {
+        "expandvars": _ENV,
+        # HOME, or the home folder of any account there.
+        "expanduser": _ENV,
+        "fileglob": _FILES,
+        # Follows the links on the disk.
+        "realpath": _FILES,
+        "vault": _VAULT,
+        "unvault": _VAULT,
+    },
+    "test": dict.fromkeys(
+        (
+            "file", "is_file", "directory", "is_dir", "link", "is_link", "exists", "link_exists",
+            "same_file", "is_same_file", "mount", "is_mount", "vaulted_file",
+        ),
+        _FILES,
+    ),
+}  # fmt: skip
+# Filters that run another one whose name they are given: its kind, and which argument it is.
+BY_NAME = {
+    "map": ("filter", 0),
+    "select": ("test", 0),
+    "reject": ("test", 0),
+    "selectattr": ("test", 1),
+    "rejectattr": ("test", 1),
+}
+# What a filter may still read of the environment: no credential is given under these names.
+ENV_ALLOW = {
+    "HOME", "PATH", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TMP", "TEMP", "TERM", "USER", "LOGNAME",
+    "SHELL", "PWD",
+}  # fmt: skip
 
 
 class Blocked(Exception):
@@ -42,6 +81,14 @@ class Blocked(Exception):
 
 def _short(name: object) -> str:
     return str(name).rsplit(".", 1)[-1]
+
+
+def denied(kind: str, name: object, where: str) -> str | None:
+    """Why a filter or test is refused, in words. A collection's own one of the same last name
+    (`acme.net.exists`) is another plugin and may run."""
+    plain = re.sub(r"^ansible\.(?:builtin|legacy)\.", "", str(name))
+    why = DENY[kind].get(plain) or (_VAULT if _short(name) in ("vault", "unvault") else None)
+    return f"The {plain} {kind} is not allowed {where}: {why}" if why else None
 
 
 def precheck(expr: str, environment, where: str = "Evaluate") -> str | None:
@@ -134,9 +181,16 @@ def check_template(
             return f"{name.name}: {lookups}"
     for _tag in ast.find_all((nodes.Include, nodes.Import, nodes.FromImport, nodes.Extends)):
         return f"include, import and extends are not allowed in {where}: they read files"
-    for f in ast.find_all(nodes.Filter):
-        if _short(f.name) in FILTER_DENY:
-            return f"The {f.name} filter is not allowed in {where}"
+    for f in ast.find_all((nodes.Filter, nodes.Test)):
+        kind = "filter" if isinstance(f, nodes.Filter) else "test"
+        used = [(kind, f.name)]
+        by = BY_NAME.get(_short(f.name)) if kind == "filter" else None
+        if by and len(f.args) > by[1] and isinstance(f.args[by[1]], nodes.Const):
+            used.append((by[0], f.args[by[1]].value))
+        for what in used:
+            why = denied(*what, f"in {where}")
+            if why:
+                return why
     for attr in ast.find_all(nodes.Getattr):
         if str(attr.attr).startswith("_"):
             return f"Attributes starting with _ are not allowed in {where}"
@@ -176,6 +230,39 @@ def block_lookups() -> None:
             return getattr(real, attr)
 
     jp.lookup_loader = _Guard()
+
+
+def block_reads() -> None:
+    """AFD-571: every filter and test of DENY raises, however it was named and whoever runs it (a
+    lazy variable too), and so does reading a variable of the environment that may be a secret: a
+    collection's filter can do that under any name. In the child only, as block_lookups."""
+    import ansible._internal._templating._jinja_plugins as jp
+
+    real = jp.JinjaPluginIntercept._invoke_plugin  # noqa: SLF001
+
+    def guarded(instance, *a, **kw):
+        why = denied(instance.plugin_type, instance.ansible_name, "while debugging")
+        if why:
+            raise Blocked(f"{why} (a variable or a name given as text runs it)")
+        return real(instance, *a, **kw)
+
+    jp.JinjaPluginIntercept._invoke_plugin = staticmethod(guarded)  # noqa: SLF001
+
+    environ = type(os.environ)
+
+    class _Environ(environ):
+        def __getitem__(self, key):
+            value = environ.__getitem__(self, key)
+            name = os.fsdecode(key)
+            if name in ENV_ALLOW or name.startswith("LC_"):
+                return value
+            raise Blocked(
+                f"the environment is not readable while debugging (a filter reads {name})"
+            )
+
+    # The class of the one object every module holds, whatever name it imported it under.
+    os.environ.__class__ = _Environ
+    os.environb.__class__ = _Environ
 
 
 def trusted(text: str) -> object:
@@ -245,6 +332,14 @@ def _vm_bytes() -> int:
 
 
 def error_text(ex: BaseException) -> str:
+    # What was refused, in our words alone: Ansible wraps them in its own, one or more times.
+    inner: BaseException | None = ex
+    for _ in range(20):
+        if inner is None:
+            break
+        if isinstance(inner, Blocked):
+            return str(inner)
+        inner = inner.__cause__ or inner.__context__
     text = str(ex).strip().splitlines()
     first = text[0] if text else ""
     if isinstance(ex, MemoryError):
@@ -267,6 +362,7 @@ def in_child(fn: Callable[[], object], timeout: float = TIME_LIMIT) -> dict:
                 limit = base + MEMORY_EXTRA
                 resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
             block_lookups()
+            block_reads()
             data = json.dumps({"value": fn()}, default=str).encode()
         except BaseException as ex:  # noqa: BLE001
             try:

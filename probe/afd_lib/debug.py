@@ -32,7 +32,8 @@ def unavailable() -> str | None:
 
         if not hasattr(jp, "lookup_loader"):
             raise ImportError
-    except ImportError:
+        jp.JinjaPluginIntercept._invoke_plugin  # noqa: B018, SLF001
+    except (ImportError, AttributeError):
         return (
             "This ansible-core cannot block lookups while debugging; the run goes on step by step"
         )
