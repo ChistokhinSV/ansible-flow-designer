@@ -7,7 +7,16 @@ import { modelOf } from '../../core/flow/model';
 import { lensCaption } from '../../core/lens/caption';
 import { send } from '../bus';
 import { CODE_READS, MODES, RUN_READS } from '../modes';
-import { useUi } from '../store';
+import { type UiState, useUi } from '../store';
+
+/**
+ * AFD-270: a viewer has one mode and no lens, so nothing to explain.
+ * AFD-320: a past version (History) shows the Changes lens, which says what it compares.
+ */
+const explains = (s: UiState): boolean => !!s.snapshot?.doc && !(s.viewer && !s.past);
+
+/** The lens explained over the canvas now, so its panel does not say the same beside it. */
+export const useLensCaptioned = () => useUi((s) => explains(s) && !!s.lens);
 
 export function CanvasCaption() {
   const mode = useUi((s) => s.mode);
@@ -17,10 +26,8 @@ export function CanvasCaption() {
   const level = useUi((s) => s.level);
   const targets = useUi((s) => s.lensFacts.inventory?.targets);
   const compare = useUi((s) => s.lensFacts.compare);
-  // AFD-270: a viewer has one mode and no lens, so nothing to explain.
-  // AFD-320: a past version (History) shows the Changes lens, which says what it compares.
-  const viewer = useUi((s) => s.viewer && !s.past);
-  if (!doc || viewer || (mode === 'design' && !lens)) return null;
+  const shown = useUi(explains);
+  if (!doc || !shown || (mode === 'design' && !lens)) return null;
   const m = MODES.find((x) => x.id === mode);
   const nodes = (modelOf(doc).levels.get(level)?.nodes ?? []).map((n) => ({
     id: n.id,

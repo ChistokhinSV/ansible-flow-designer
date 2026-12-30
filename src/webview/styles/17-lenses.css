@@ -292,6 +292,8 @@
 .afd-lens-item-detail {
   grid-column: 1 / -1;
   font-size: var(--afd-fs-11);
+  /* A path is one long word: it wraps instead of running out of the panel. */
+  overflow-wrap: anywhere;
 }
 
 .afd-lens-item.tone-warn .afd-lens-item-label {
