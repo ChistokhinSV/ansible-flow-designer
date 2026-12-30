@@ -553,6 +553,10 @@ function stage(dir: string): (GenerateResult | undefined)[] {
       AFD_SECRETS_FILE: '/work/debug/secrets.json',
       AFD_EXTERNAL_SECRETS_FILE: '/work/debug/external.json',
       AFD_VAULT_FILE: '/tmp/vp',
+      // As in a run (core/run/command.ts): this vars plugin reads the environment.
+      ANSIBLE_VARS_PLUGINS: '/afd/vars_plugins',
+      ANSIBLE_VARS_ENABLED: 'host_group_vars,afd_repo_vars',
+      AFD_REPO_ROOT: '/work/debug',
       // A credential given in the environment (AFD-571).
       LAB_API_KEY: 'Env-Fict-88hh',
       ...(s.plain ? {} : { AFD_DEBUG: '1' }),

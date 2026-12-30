@@ -111,8 +111,10 @@ second layer.
 - **The render:**
   - it runs in a forked child, with a memory cap and lookups blocked while it runs (this also
     catches lazy variables whose value is a lookup, which `disable_lookups` misses);
-  - the refused filters and tests raise there too, whoever runs them, and so does reading any
-    variable of `os.environ` that may be a secret: a collection's filter can do that under any name;
+  - the refused filters and tests raise there too, whoever runs them, and so does any filter or test
+    that reads a variable of `os.environ` that may be a secret: a collection's can do that under any
+    name. Loading a host's variables is let through, since vars plugins are set up by the environment
+    (`AFD_REPO_ROOT` for ours);
   - the parent kills the child at the time limit (2 s by default);
   - the result is masked as in §4.
 - **No `SIGALRM`.** An in-process alarm corrupted the template context on 2.19 and did not stop a

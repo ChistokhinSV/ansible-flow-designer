@@ -234,9 +234,25 @@ def block_lookups() -> None:
 
 def block_reads() -> None:
     """AFD-571: every filter and test of DENY raises, however it was named and whoever runs it (a
-    lazy variable too), and so does reading a variable of the environment that may be a secret: a
-    collection's filter can do that under any name. In the child only, as block_lookups."""
+    lazy variable too), and so does a filter or test that reads a variable of the environment that may
+    be a secret: a collection's can do that under any name. Only while one runs, and not while it has
+    a host's variables loaded: vars plugins (ours, the repository's) are set up by the environment.
+    In the child only, as block_lookups."""
     import ansible._internal._templating._jinja_plugins as jp
+    from ansible.vars.manager import VariableManager
+
+    # Whether a filter or test runs, innermost last.
+    inside = [False]
+
+    def within(state: bool, call: Callable[..., object], *a, **kw):
+        inside.append(state)
+        try:
+            return call(*a, **kw)
+        finally:
+            inside.pop()
+
+    load = VariableManager.get_vars
+    VariableManager.get_vars = lambda *a, **kw: within(False, load, *a, **kw)
 
     real = jp.JinjaPluginIntercept._invoke_plugin  # noqa: SLF001
 
@@ -244,7 +260,7 @@ def block_reads() -> None:
         why = denied(instance.plugin_type, instance.ansible_name, "while debugging")
         if why:
             raise Blocked(f"{why} (a variable or a name given as text runs it)")
-        return real(instance, *a, **kw)
+        return within(True, real, instance, *a, **kw)
 
     jp.JinjaPluginIntercept._invoke_plugin = staticmethod(guarded)  # noqa: SLF001
 
@@ -254,7 +270,7 @@ def block_reads() -> None:
         def __getitem__(self, key):
             value = environ.__getitem__(self, key)
             name = os.fsdecode(key)
-            if name in ENV_ALLOW or name.startswith("LC_"):
+            if not inside[-1] or name in ENV_ALLOW or name.startswith("LC_"):
                 return value
             raise Blocked(
                 f"the environment is not readable while debugging (a filter reads {name})"
