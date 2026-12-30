@@ -4,7 +4,15 @@
 
 import type { FlowCommand } from '../flow/commands';
 import { fromRegister, registerName, registersResult } from '../flow/dataNames';
-import { enclosing, liftOf, resolveFrom, upstreamNodes } from '../flow/dataRefs';
+import {
+  enclosing,
+  externalVars,
+  isFed,
+  lacksSource,
+  liftOf,
+  resolveFrom,
+  upstreamNodes,
+} from '../flow/dataRefs';
 import { setFactNames } from '../flow/facts';
 import { refsIn } from '../flow/jinja';
 import type { FlowModel } from '../flow/model';
@@ -342,6 +350,7 @@ export function checklist(
         : { state: 'ok', text: 'Required parameters set' },
     );
   }
+  const external = externalVars(model);
   for (const name of refsIn(impl.params ?? {})) {
     if (MAGIC_VARS.test(name)) continue;
     const input = staged.inputs?.[name];
@@ -365,7 +374,22 @@ export function checklist(
         state: 'ok',
         text: `${name} comes from ${source ? `"${source.title}"` : from}`,
       });
-    } else items.push({ state: 'warn', text: `${name} is an input without a source (from:)` });
+    } else if (lacksSource(name, input, external))
+      items.push({
+        state: 'warn',
+        text: `${name} is an input without a source (from:) or a default`,
+      });
+    else
+      items.push({
+        state: 'ok',
+        text: isFed(input)
+          ? `${name} has a default`
+          : external.has(name)
+            ? `${name} is set outside the flow`
+            : input.optional
+              ? `${name} is optional: the step runs without it too`
+              : `${name} is the hosts of the run`,
+      });
   }
   if (impl.kind === 'module' && plugin) {
     const check = plugin.attributes?.check_mode?.support;

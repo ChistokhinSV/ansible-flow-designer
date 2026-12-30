@@ -8,12 +8,15 @@ import { parseFlow } from '../../core/flow/document';
 import { createIdFactory } from '../../core/flow/ids';
 import { flowText } from '../../core/flow/text';
 import { roleFiles, roleFolder } from '../../core/import/expandRole';
-import { flowToRole, type RoleFile, type RoleMap, roleAsFlow } from '../../core/role/roleFlow';
+import type { RoleFile, RoleMap } from '../../core/role/roleFlow';
 import { CMD } from '../commands/ids';
 import { VIEW_TYPE } from '../host';
 import { workspaceSource } from '../import/common';
 
 export const ROLE_SCHEME = 'afd-role';
+
+// Bundled apart (dist/role-flow.js) and loaded with the first role: extension.js loads in every window.
+const roleFlow = () => import('../../core/role/roleFlow');
 
 interface Open {
   folder: vscode.WorkspaceFolder;
@@ -66,6 +69,7 @@ export class RoleDocuments implements vscode.FileSystemProvider {
     const o = await this.load(uri);
     const parsed = parseFlow(new TextDecoder().decode(content));
     if (!parsed.doc) throw vscode.FileSystemError.NoPermissions('The flow does not parse');
+    const { flowToRole } = await roleFlow();
     const now = await this.read(o.folder, o.dir);
     // Changed outside since it was read (or the flow is of an older read): the steps no longer
     // point at their tasks.
@@ -121,7 +125,7 @@ export class RoleDocuments implements vscode.FileSystemProvider {
     const files = await this.read(folder, dir);
     if (had && sameFiles(files, had.files)) return had;
     const role = posix.basename(dir);
-    const read = roleAsFlow(role, files, createIdFactory());
+    const read = (await roleFlow()).roleAsFlow(role, files, createIdFactory());
     if ('error' in read) throw vscode.FileSystemError.Unavailable(read.error);
     for (const note of read.notes) void vscode.window.showInformationMessage(note);
     const o: Open = {

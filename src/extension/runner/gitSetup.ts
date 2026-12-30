@@ -13,7 +13,7 @@ import {
   untrustedCertificate,
 } from '../../node/runner/gitTrust';
 import { nestedRepoOf } from '../../node/runner/nestedRepos';
-import { repositoryOf, upstreamOf } from '../../node/runner/projectGit';
+import { repositoryOf, sameOrigin, upstreamOf } from '../../node/runner/projectGit';
 import { CANCELLED, isCancelled } from '../errors';
 import { config, tokenKey } from './connect';
 
@@ -46,7 +46,7 @@ export async function gitRefusesServer(
   if (new URL(url).protocol !== 'https:') return undefined;
   const token = await secrets.get(tokenKey(url));
   const up = await upstreamOf(folder).catch(() => undefined);
-  if (!token || !up || new URL(up.url).host !== new URL(url).host) return undefined;
+  if (!token || !up || !sameOrigin(up.url, url)) return undefined;
   try {
     await gitReaches(folder, up.url, token);
     return false;
@@ -112,8 +112,7 @@ export async function setUpGitIn(
   }
   // What was set works: git reaches the server's repository without skipping the check.
   const up = await upstreamOf(folder).catch(() => undefined);
-  if (token && up && new URL(up.url).host === new URL(url).host)
-    await gitReaches(folder, up.url, token);
+  if (token && up && sameOrigin(up.url, url)) await gitReaches(folder, up.url, token);
   void vscode.window.showInformationMessage(
     `Git in ${basename(folder)} trusts ${new URL(url).host}${signIn}.`,
   );

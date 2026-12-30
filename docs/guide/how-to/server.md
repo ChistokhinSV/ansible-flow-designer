@@ -68,8 +68,12 @@ playbook and its scenarios only), **Duplicate Flow…** (a copy beside it with i
 
 When the remote is the connected server's git address, git gets the connection's token and its
 certificate setting for that call only: nothing is written to the repository, and a lab server
-with a self-signed certificate works without changing git's settings. Another remote uses git's own
-sign-in. **Update** and **Show changes** on the canvas pull the same way.
+with a self-signed certificate works without changing git's settings. The server's address means its
+scheme, host and port: a remote on another port, or `http://` for a server you connected to with
+`https://`, is another remote. So is another push address of the same remote (`git remote set-url
+--push`, or `insteadOf` in git's settings): Commit & Push goes there without the token, and a server
+that sends git on to another address is not followed. Another remote uses git's own sign-in.
+**Update** and **Show changes** on the canvas pull the same way.
 
 ### Git outside the designer: Set Up Git for the Server
 

@@ -50,6 +50,31 @@ export function liftOf(
   return same.length > 1 ? { ambiguous: same.map((n) => n.key) } : undefined;
 }
 
+/** Variables the flow says are set outside it at run time (flow.external_vars, AFD-185). */
+export function externalVars(model: FlowModel): Set<string> {
+  const ext = model.doc.flow?.external_vars;
+  return new Set(ext && typeof ext === 'object' ? Object.keys(ext) : []);
+}
+
+/**
+ * AFD-471: the flow itself gives the input a value: a source, or a default. `false`, `0` and `''`
+ * are values; `default:` with nothing after it is none.
+ */
+export const isFed = (field: ContractField | undefined): boolean =>
+  // A flow written by hand can hold anything in `from`: its own finding says so.
+  !!String(field?.from ?? '').trim() || (field?.default ?? undefined) !== undefined;
+
+/**
+ * AFD-471: a step's input that should have a source and has none: the flow check and the Checks of
+ * Binding both ask here. An optional input may be missing, a host list is the targets', and a name
+ * set outside the flow is read from the host's own variables (AFD-336).
+ */
+export const lacksSource = (
+  name: string,
+  field: ContractField,
+  external: ReadonlySet<string>,
+): boolean => !isFed(field) && !field.optional && field.type !== 'host_list' && !external.has(name);
+
 function names(contract: Record<string, unknown> | undefined): string {
   const all = Object.keys(contract ?? {});
   return all.length ? ` (it has ${all.join(', ')})` : ' (it has none)';

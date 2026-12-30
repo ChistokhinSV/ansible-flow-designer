@@ -10,7 +10,7 @@ import { copiedFlowText } from '../../core/flow/template';
 import { GitNotTrusted } from '../../node/gitTrusted';
 import { repositoryRoot } from '../../node/history/gitLog';
 import { nestedRepos } from '../../node/runner/nestedRepos';
-import { commitAndPush, pullBranch, upstreamOf } from '../../node/runner/projectGit';
+import { commitAndPush, pullBranch, pushUrls, upstreamOf } from '../../node/runner/projectGit';
 import { needFinished } from '../../node/runner/unfinished';
 import { generatedDir } from '../codegen';
 import { isCancelled } from '../errors';
@@ -139,7 +139,8 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
         validateInput: (v) => (v.trim() ? undefined : 'A message'),
       });
       if (!message) return;
-      const auth = await authFor(repo.scope, up.url, secrets);
+      // AFD-529: a push may go elsewhere than a pull comes from.
+      const auth = await authFor(repo.scope, await pushUrls(repo.root, up.remote), secrets);
       const done = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
@@ -171,7 +172,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
       await vscode.workspace.saveAll(false);
       await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
-      const auth = await authFor(repo.scope, up.url, secrets);
+      const auth = await authFor(repo.scope, [up.url], secrets);
       const from = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,

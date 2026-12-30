@@ -17,16 +17,17 @@ import { slugify, uniqueKey } from '../flow/ids';
 import { RESERVED_KEYWORDS } from '../flow/keywords';
 import type {
   Contract,
-  ContractType,
   Edge,
   FlowDocument,
   FlowNode,
   ImplBinding,
   SubflowBody,
 } from '../flow/types';
+import { walkNodes } from '../flow/walk';
 import { isTaskKey, moduleArgs } from '../import/source';
 import { applyEdits, parseYaml, YamlEditError, type YamlFile } from '../yaml';
 import { nodeOf, pairsOf, plainOf } from '../yaml/ansible';
+import { defaultInput, flowMisfits, type Placed, stepMisfits } from './roleFits';
 import {
   Composer,
   type Lists,
@@ -133,14 +134,6 @@ const hasVault = (given: unknown): boolean => {
   return false;
 };
 
-function typeOf(v: unknown): ContractType {
-  if (typeof v === 'boolean') return 'boolean';
-  if (typeof v === 'number' && Number.isInteger(v)) return 'integer';
-  if (Array.isArray(v)) return 'list';
-  if (isPlain(v)) return 'dict';
-  return 'string';
-}
-
 /** The file of a role the list names, from the files given (`.yml` or `.yaml`). */
 const pick = (files: readonly RoleFile[], names: readonly string[]) =>
   names.map((n) => files.find((f) => f.path === n)).find(Boolean);
@@ -177,6 +170,8 @@ class Reader {
   private readonly expanded = new Set<string>();
   /** Task keys left in the YAML, unseen on the canvas. */
   readonly hidden = new Set<string>();
+  /** The same of blocks and includes, by their titles: they hold for every task inside. */
+  readonly around: string[] = [];
   /** Handler name (and listen topic) to its step key. */
   readonly handlerKeys = new Map<string, string>();
 
@@ -217,6 +212,7 @@ class Reader {
       const title = typeof name === 'string' && name ? name : 'Block';
       const block = this.subflow(title, { kind: 'block' }, file, [...at, 'block']);
       this.map.steps[block.id] = { file, at };
+      this.unseen(title, task, []);
       const out = [block];
       for (const kind of ['rescue', 'always'] as const)
         if (task.has(kind)) {
@@ -236,12 +232,27 @@ class Reader {
       const title = typeof name === 'string' && name ? name : include;
       const sub = this.subflow(title, { kind: 'include', file: include }, include, []);
       this.map.steps[sub.id] = { file, at };
+      const value = nodeOf(keyValue(task, module));
+      const params = isMap(value) ? pairsOf(value).map((p) => plainKey(p.key)) : [];
+      this.unseen(
+        title,
+        task,
+        params.filter((k) => k !== 'file'),
+        module,
+      );
       return [sub];
     }
     const step = this.task(task, module, name);
     this.map.steps[step.id] = { file, at };
     if (keyValue(task, 'action') || keyValue(task, 'local_action')) this.map.actions.push(step.id);
     return [step];
+  }
+
+  /** AFD-544: what a block or an include sets for its tasks and its subflow does not show. */
+  private unseen(title: string, task: YAMLMap, more: string[], module?: string): void {
+    const keys = pairsOf(task).map((p) => plainKey(p.key));
+    const all = [...more, ...keys.filter((k) => k !== module && !OWN_KEYS.has(k))];
+    if (all.length) this.around.push(`"${title}" has ${all.join(', ')}`);
   }
 
   private task(task: YAMLMap, module: string, name: unknown): FlowNode {
@@ -260,6 +271,11 @@ class Reader {
     for (const p of pairsOf(task)) {
       const k = plainKey(p.key);
       if (k === module || OWN_KEYS.has(k) || (k === 'args' && !action)) continue;
+      // A vaulted value is not shown: the key stays in the YAML, unseen.
+      if (yamlValue(p.value) === undefined) {
+        this.hidden.add(k);
+        continue;
+      }
       if ((SETTING_KEYS as readonly string[]).includes(k)) {
         settings[k] = toSetting(k as SettingKey, yamlValue(p.value));
         continue;
@@ -425,6 +441,12 @@ export function roleAsFlow(
     reader.notes.push(
       `Some tasks use ${[...reader.hidden].sort().join(', ')}: kept in the YAML as they are, not shown here.`,
     );
+  if (reader.around.length) {
+    const more = reader.around.length - 5;
+    reader.notes.push(
+      `Some blocks and includes set more for their tasks than is shown here: ${reader.around.slice(0, 5).join('; ')}${more > 0 ? `; and ${more} more` : ''}. It is kept in the YAML as it is.`,
+    );
+  }
   const top = [...steps, ...handlers];
   const body = chained(top, newId, reader.map.parts);
   const start: FlowNode = { id: newId(), key: START, type: 'start', title: 'Start' };
@@ -450,10 +472,7 @@ export function roleAsFlow(
     for (const p of pairsOf(vars)) {
       const name = plainKey(p.key);
       if (hasVault(p.value)) inputs[name] = { type: 'string', required: true };
-      else {
-        const value = yamlValue(p.value);
-        inputs[name] = { type: typeOf(value), ...(value !== null ? { default: value } : {}) };
-      }
+      else inputs[name] = defaultInput(yamlValue(p.value));
     }
   else if (files.some((f) => f.path.startsWith('defaults/main/')))
     reader.notes.push(
@@ -549,16 +568,24 @@ function orderOf(level: Level, parts: Record<string, RolePart>): FlowNode[] | st
 }
 
 /** What in the edited flow a role cannot hold. */
-function refusals(edited: FlowDocument, map: RoleMap): string[] {
+function refusals(edited: FlowDocument, map: RoleMap, files: readonly RoleFile[]): string[] {
   const out: string[] = [];
-  const base = new Map<string, FlowNode>();
-  for (const l of levelsOf(map.base)) for (const n of l.nodes) base.set(n.id, n);
+  const base = new Map<string, Placed>();
+  for (const l of levelsOf(map.base))
+    for (const n of l.nodes) base.set(n.id, { node: n, level: l.id });
+  const misfits = (node: FlowNode, level: string) => {
+    const say = stepMisfits(edited, map, base.get(node.id), { node, level });
+    if (say) out.push(say);
+  };
   for (const level of levelsOf(edited)) {
     // A step a role cannot hold is said once, not again as the path or the wires around it.
     const foreign = new Set<string>();
     for (const n of level.nodes) {
       if (n.type === 'start' || n.type === 'end') {
         if (level.id !== TOP) out.push(`"${n.title}": a role has no ${n.type} inside a block`);
+        else if (!base.has(n.id))
+          out.push(`"${n.title}" is a new ${n.type}: a role ends after its last task`);
+        else misfits(n, level.id);
         continue;
       }
       if (n.type === 'subflow') {
@@ -566,6 +593,7 @@ function refusals(edited: FlowDocument, map: RoleMap): string[] {
           out.push(
             `"${n.title}" is a new subflow: a role holds blocks and includes, which are made in its YAML`,
           );
+        else misfits(n, level.id);
         continue;
       }
       if (n.type !== 'task') {
@@ -579,7 +607,8 @@ function refusals(edited: FlowDocument, map: RoleMap): string[] {
         out.push(
           `"${n.title}" is a handler inside a block or an included file: handlers are on the top level`,
         );
-      const was = base.get(n.id);
+      misfits(n, level.id);
+      const was = base.get(n.id)?.node;
       const actionTask =
         map.actions.includes(n.id) &&
         (!same(was?.impl?.ref, n.impl?.ref) || !same(was?.impl?.params, n.impl?.params));
@@ -593,6 +622,11 @@ function refusals(edited: FlowDocument, map: RoleMap): string[] {
     // A failure goes to the Failed end (or the level's failed exit), or to the block's own rescue.
     const ids = new Set(level.nodes.map((n) => n.id));
     for (const e of level.edges) {
+      const end = level.nodes.find((n) => n.id === e.to.node);
+      if (e.from.port === 'ok_hosts' && end?.type === 'end' && end.outcome === 'failed')
+        out.push(
+          `The ok_hosts wire of "${level.nodes.find((n) => n.id === e.from.node)?.title}" leads to "${end.title}": in a role, only a failing task fails a host`,
+        );
       if (e.from.port === 'ok_hosts' || !ids.has(e.to.node) || foreign.has(e.from.node)) continue;
       const to = level.nodes.find((n) => n.id === e.to.node);
       const part = to ? map.parts[to.id] : undefined;
@@ -605,11 +639,32 @@ function refusals(edited: FlowDocument, map: RoleMap): string[] {
       );
     }
   }
-  for (const a of edited.annotations ?? [])
-    if (!(map.base.annotations ?? []).some((b) => b.id === a.id)) {
-      out.push('Notes and sections cannot be kept in a role: delete them before saving');
-      break;
-    }
+  const bodies = [...walkNodes(edited.nodes)].flatMap((n) => n.subflow ?? []);
+  if ([edited, ...bodies].some((b) => b.annotations?.length))
+    out.push('Notes and sections cannot be kept in a role: delete them before saving');
+  // A way out of a block as another port: failed hosts that go on, or good ones that fail.
+  for (const n of walkNodes(edited.nodes))
+    for (const [port, exits] of Object.entries(n.subflow?.boundary?.outputs ?? {}))
+      for (const x of exits) {
+        const from = n.subflow?.nodes?.find((s) => s.id === x.node);
+        if ((x.port === 'ok_hosts') !== (port === 'ok_hosts'))
+          out.push(
+            `${x.port} of "${from?.title ?? x.node}" leaves "${n.title}" as ${port}: in a role, a failing host stops and the others go on`,
+          );
+        else if (x.reason)
+          out.push(
+            `${x.port} of "${from?.title ?? x.node}" has changes a role has no place for: reason`,
+          );
+      }
+  out.push(...flowMisfits(edited, map));
+  if (
+    !pick(files, DEFAULT_FILES) &&
+    files.some((f) => f.path.startsWith('defaults/main/')) &&
+    Object.keys(edited.flow.inputs ?? {}).length
+  )
+    out.push(
+      "The role's defaults are in a defaults/main/ folder: an input cannot be added here. Add it in the YAML",
+    );
   return [...new Set(out)];
 }
 
@@ -619,7 +674,7 @@ export function flowToRole(
   map: RoleMap,
   files: readonly RoleFile[],
 ): RoleSave {
-  const refused = refusals(edited, map);
+  const refused = refusals(edited, map, files);
   if (refused.length) return { files: [], refused };
   const original = new Map(files.map((f) => [f.path, f.text]));
   /** Runs a part of the save; what the YAML does not let it do is said with where it was. */

@@ -2,7 +2,7 @@
 // makes the folder a copy of the project (init, fetch, check out its branch from the server's git
 // address); sending the folder makes it the history of a new hosted project (push). The token goes
 // to git in its environment (GIT_CONFIG_*), never on the command line or into .git/config, and is
-// taken out of whatever git says.
+// taken out of whatever git says. It is for the server's own address only (AFD-529).
 import { execFile } from 'node:child_process';
 import { readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,6 +12,11 @@ import { needFinished, unmerged } from './unfinished';
 
 export interface GitAuth {
   token: string;
+  /**
+   * AFD-529: the server's address: the token goes to its scheme, host and port only. Absent: those
+   * of the remote's fetch address.
+   */
+  server?: string;
   /** False for a lab server with a self-signed certificate (afd.runner.verifyTls). */
   verifyTls: boolean;
 }
@@ -26,6 +31,39 @@ export class ProjectGitError extends Error {
 /** AFD-561: the new commits came, the changes not committed did not fit on top of them. */
 export class PullConflict extends ProjectGitError {}
 
+/** `https://host:port`, or undefined for what is no http(s) address. */
+function originOf(url: string): string | undefined {
+  try {
+    const { protocol, origin } = new URL(url);
+    return /^https?:$/.test(protocol) ? origin : undefined;
+  } catch {
+    // `git@host:path`, or a folder.
+    return undefined;
+  }
+}
+
+/** AFD-529: both are addresses of one server: the scheme, the host and the port are the same. */
+export function sameOrigin(a: string, b: string): boolean {
+  const origin = originOf(a);
+  return origin !== undefined && origin === originOf(b);
+}
+
+/**
+ * AFD-529: git's settings for one call, named for the server's address, so git itself keeps the
+ * token from any other place it goes to: a second push address, or one `url.<base>.insteadOf`
+ * makes. A redirect is not followed: git sends its headers on to where a redirect led.
+ */
+function serverSettings(auth: GitAuth): [key: string, value: string][] {
+  const origin = originOf(auth.server ?? '');
+  if (!origin) throw new ProjectGitError('The address of the server is not an http(s) address');
+  const at = `http.${origin}/`;
+  return [
+    [`${at}.extraHeader`, `Authorization: Bearer ${auth.token}`],
+    [`${at}.followRedirects`, 'false'],
+    ...(auth.verifyTls ? [] : [[`${at}.sslVerify`, 'false'] as [string, string]]),
+  ];
+}
+
 export function git(
   cwd: string,
   args: string[],
@@ -36,12 +74,14 @@ export function git(
 ): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   if (auth) {
-    env.GIT_CONFIG_COUNT = '1';
-    env.GIT_CONFIG_KEY_0 = 'http.extraHeader';
-    env.GIT_CONFIG_VALUE_0 = `Authorization: Bearer ${auth.token}`;
-    if (!auth.verifyTls) env.GIT_SSL_NO_VERIFY = '1';
+    const settings = serverSettings(auth);
+    env.GIT_CONFIG_COUNT = String(settings.length);
+    settings.forEach(([key, value], i) => {
+      env[`GIT_CONFIG_KEY_${i}`] = key;
+      env[`GIT_CONFIG_VALUE_${i}`] = value;
+    });
     // AFD-323: a check asks git with its own settings, whatever the environment says.
-    else delete env.GIT_SSL_NO_VERIFY;
+    if (auth.verifyTls) delete env.GIT_SSL_NO_VERIFY;
   }
   return new Promise((done, fail) => {
     needGitTrust();
@@ -52,7 +92,12 @@ export function git(
       (error, stdout, stderr) => {
         if (!error) return done(raw ? stdout : stdout.trim());
         let said = `${stderr || error.message}`.trim();
-        if (auth) said = said.split(auth.token).join('***');
+        if (auth) {
+          said = said.split(auth.token).join('***');
+          if (/returned error: 30[1-8]\b/.test(said))
+            said +=
+              " (the server sends git on to another address, and the token does not go there: correct the remote's address)";
+        }
         fail(new ProjectGitError(said.split('\n').slice(-3).join(' ')));
       },
     );
@@ -97,7 +142,7 @@ export async function getProjectFlows(
   try {
     await git(folder, ['remote', 'add', 'origin', remote]);
     try {
-      await git(folder, ['fetch', '-q', 'origin', branch], auth);
+      await git(folder, ['fetch', '-q', 'origin', branch], { server: remote, ...auth });
     } catch (e) {
       throw new ProjectGitError(
         /couldn't find remote ref|not found/i.test((e as Error).message)
@@ -154,7 +199,13 @@ export async function sendFolder(
   }
   if (!remotes.includes(remoteName)) await git(folder, ['remote', 'add', remoteName, remote]);
   else await git(folder, ['remote', 'set-url', remoteName, remote]);
-  await git(folder, ['push', '-q', remoteName, `HEAD:refs/heads/${branch}`], auth);
+  const to = { server: remote, ...auth };
+  // AFD-529: the history would go to another place than the project just made for it.
+  if (!(await pushUrls(folder, remoteName)).some((u) => sameOrigin(u, to.server)))
+    throw new ProjectGitError(
+      `git pushes it to another address than the server's (a push address of the remote ${remoteName}, or url.<base>.insteadOf or pushInsteadOf in git's settings): take that setting away, then push`,
+    );
+  await git(folder, ['push', '-q', remoteName, `HEAD:refs/heads/${branch}`], to);
   return { remoteName, committed };
 }
 
@@ -233,6 +284,17 @@ export async function upstreamOf(folder: string): Promise<Upstream> {
 }
 
 /**
+ * AFD-529: the addresses a push to the remote goes to, as git resolves them: its push addresses
+ * (there may be several), with `url.<base>.insteadOf` and `pushInsteadOf` applied.
+ */
+export async function pushUrls(folder: string, remote: string): Promise<string[]> {
+  return (await git(folder, ['remote', 'get-url', '--push', '--all', remote]))
+    .split('\n')
+    .map((u) => u.trim())
+    .filter(Boolean);
+}
+
+/**
  * AFD-304: commits what changed (all of the folder's changes, or only these paths) with the
  * message, then pushes the branch. `auth` for the connected server's address; another remote uses
  * git's own sign-in. Answers whether there was anything to commit, and where it went.
@@ -272,7 +334,7 @@ export async function commitAndPush(
   await git(
     folder,
     ['push', '-q', ...(up.tracked ? [] : ['-u']), up.remote, `HEAD:refs/heads/${up.branch}`],
-    options.auth,
+    options.auth && { server: up.url, ...options.auth },
   ).catch((e: Error) => {
     throw new ProjectGitError(
       /rejected|non-fast-forward|fetch first/i.test(e.message)
@@ -308,15 +370,17 @@ export async function pullBranch(folder: string, auth?: GitAuth): Promise<string
   const up = await upstreamOf(folder);
   const from = `${up.remote}/${up.branch}`;
   await pullKeeping(folder, from, () =>
-    git(folder, ['pull', '-q', '--rebase', '--autostash', up.remote, up.branch], auth).catch(
-      (e: Error) => {
-        throw new ProjectGitError(
-          /conflict/i.test(e.message)
-            ? `Pulling stopped at a conflict: open the flow and choose in its Merge note, or resolve it in Source Control; then git rebase --continue (${e.message})`
-            : e.message,
-        );
-      },
-    ),
+    git(
+      folder,
+      ['pull', '-q', '--rebase', '--autostash', up.remote, up.branch],
+      auth && { server: up.url, ...auth },
+    ).catch((e: Error) => {
+      throw new ProjectGitError(
+        /conflict/i.test(e.message)
+          ? `Pulling stopped at a conflict: open the flow and choose in its Merge note, or resolve it in Source Control; then git rebase --continue (${e.message})`
+          : e.message,
+      );
+    }),
   );
   return from;
 }
@@ -331,7 +395,11 @@ export async function fastForward(folder: string, auth?: GitAuth): Promise<strin
   const from = `${up.remote}/${up.branch}`;
   // Git's own merge.autoStash puts changes aside here too.
   await pullKeeping(folder, from, () =>
-    git(folder, ['pull', '-q', '--ff-only', up.remote, up.branch], auth),
+    git(
+      folder,
+      ['pull', '-q', '--ff-only', up.remote, up.branch],
+      auth && { server: up.url, ...auth },
+    ),
   );
   return from;
 }

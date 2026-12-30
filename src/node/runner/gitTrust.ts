@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { connect } from 'node:tls';
-import { type GitAuth, git, ProjectGitError } from './projectGit';
+import { git, ProjectGitError } from './projectGit';
 
 export interface ServerCertificate {
   pem: string;
@@ -82,7 +82,11 @@ export async function trustForGit(
 
 /** True when git reaches the server's repository with its own settings (no certificate skip). */
 export async function gitReaches(folder: string, remoteUrl: string, token: string): Promise<void> {
-  await git(folder, ['ls-remote', '--heads', remoteUrl], { token, verifyTls: true } as GitAuth);
+  await git(folder, ['ls-remote', '--heads', remoteUrl], {
+    token,
+    server: remoteUrl,
+    verifyTls: true,
+  });
 }
 
 /** True when git has a credential helper to keep a password with. */

@@ -34,11 +34,12 @@ import { SCRIPT_OPTIONS, SCRIPT_PARAM_NAMES, scriptPathProblem } from '../../cor
 import {
   DEVICES_INPUT,
   fieldInput,
-  SCRIPT_RUNS_TEXT,
   type ScriptField,
   scriptFields,
   scriptRuns,
+  scriptRunsText,
   withFieldArgument,
+  worksInBatches,
 } from '../../core/flow/scriptFields';
 import type { Contract, ContractField, FlowNode, ImplBinding } from '../../core/flow/types';
 import { sameValue, textOfValue, valueOfText } from '../../core/flow/valueText';
@@ -796,12 +797,14 @@ function RoleDoc({
  */
 function ScriptTakes({
   impl,
+  batches,
   inputs,
   script,
   onAdd,
   onAddDevices,
 }: {
   impl: ImplBinding;
+  batches: boolean;
   inputs: Contract;
   script?: Loaded<ScriptInfo | null>;
   onAdd(fields: ScriptField[]): void;
@@ -813,7 +816,7 @@ function ScriptTakes({
   const missing = fields.filter((f) => !(f.name in inputs));
   return (
     <div className="afd-script-takes" data-script-takes>
-      <p data-script-runs={runs}>{SCRIPT_RUNS_TEXT[runs]}</p>
+      <p data-script-runs={runs}>{scriptRunsText(impl, batches)}</p>
       {runs === 'controller' ? (
         <p className="muted">
           To run it once for all of them, turn on Run once under Targeting in the Behavior tab.
@@ -1108,6 +1111,7 @@ function Configure({
       {draft.kind === 'script' && impl ? (
         <ScriptTakes
           impl={impl}
+          batches={worksInBatches(model, staged)}
           inputs={staged.inputs ?? {}}
           script={script}
           onAdd={addFields}

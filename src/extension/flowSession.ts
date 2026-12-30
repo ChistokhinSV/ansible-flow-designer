@@ -92,6 +92,7 @@ import { runnerConfigured } from './runner/runnerRun';
 import type { ServerLibrary } from './runner/serverLibrary';
 import type { ServerWatch, WatchedFlow } from './runner/serverWatch';
 import { LensController, type OutsideBase } from './session/lensController';
+import { planOnCurrent, TYPED_MEANWHILE } from './session/planOnCurrent';
 import { RequestTracker } from './session/requests';
 import { SyncController } from './session/syncController';
 import type { ShownFlows } from './shownFlows';
@@ -1625,6 +1626,49 @@ export class FlowSession implements vscode.Disposable {
 
   private commands: Promise<unknown> = Promise.resolve();
 
+  /** What a command changes in the document as it is now, or its outcome when that is nothing. */
+  private async plan(
+    command: FlowCommand,
+    /** The caller has edits of its own (`extra`), so one without edits here is applied too. */
+    always: boolean,
+    watch?: CommandWatch,
+  ): Promise<
+    | { text: string; outcome: CommandOutcome }
+    | {
+        text: string;
+        result: ReturnType<typeof planCommand>;
+        follow?: Awaited<ReturnType<typeof followScenarios>>;
+      }
+  > {
+    watch?.phase('reading the flow (snapshot)');
+    const snapshot = await this.snapshot();
+    const text = this.document.getText();
+    const no = (error: string) => ({ text, outcome: { ok: false, error } });
+    if (snapshot.stale)
+      return no('The document has YAML errors; fix them in the text editor first');
+    if (snapshot.idGaps)
+      return no('This flow was written by hand: Complete IDs first (the banner, or the quick fix)');
+    const built = this.built?.version === this.document.version ? this.built : undefined;
+    let result: ReturnType<typeof planCommand>;
+    try {
+      result = planCommand(text, command, { newId: this.deps.newId }, built?.parsed.file);
+    } catch (e) {
+      if (e instanceof CommandError || e instanceof YamlEditError) return no(e.message);
+      throw e;
+    }
+    if (result.edits.length === 0 && !always)
+      return { text, outcome: { ok: true, created: result.created, pasted: result.pasted } };
+    // AFD-115: renamed or moved steps are renamed in the scenarios file too, in the same edit.
+    watch?.phase('the scenarios file');
+    const follow = await followScenarios(
+      this.uri,
+      // Typed while the snapshot was made: the flow this plan was made from, not the one before.
+      built ? built.snapshot.doc : parseFlow(text).doc,
+      flowFromFile(result.file).doc,
+    ).catch(() => undefined);
+    return { text, result, ...(follow ? { follow } : {}) };
+  }
+
   private async runOneCommand(
     input: FlowCommand,
     extra?: (edit: vscode.WorkspaceEdit) => void,
@@ -1645,40 +1689,17 @@ export class FlowSession implements vscode.Disposable {
       named.kind === 'markTested' && !named.at
         ? { ...named, at: new Date().toISOString().slice(0, 10) }
         : named;
-    watch?.phase('reading the flow (snapshot)');
-    const snapshot = await this.snapshot();
-    if (snapshot.stale)
-      return {
-        ok: false,
-        error: 'The document has YAML errors; fix them in the text editor first',
-      };
-    if (snapshot.idGaps)
-      return {
-        ok: false,
-        error: 'This flow was written by hand: Complete IDs first (the banner, or the quick fix)',
-      };
-    const text = this.document.getText();
-    const cached =
-      this.built?.version === this.document.version ? this.built.parsed.file : undefined;
-    let result: ReturnType<typeof planCommand>;
-    try {
-      result = planCommand(text, command, { newId: this.deps.newId }, cached);
-    } catch (e) {
-      if (e instanceof CommandError || e instanceof YamlEditError)
-        return { ok: false, error: e.message };
-      throw e;
-    }
+    const planned = await planOnCurrent(
+      () => this.document.getText(),
+      () => this.plan(command, !!extra, watch),
+    );
+    if (!planned) return { ok: false, error: TYPED_MEANWHILE };
+    if ('outcome' in planned) return planned.outcome;
+    // Nothing is waited for from here to applyEdit: the places are of this text.
+    const { text, result, follow } = planned;
     const made = { created: result.created, pasted: result.pasted };
-    if (result.edits.length === 0 && !extra) return { ok: true, ...made };
     const edit = new vscode.WorkspaceEdit();
     extra?.(edit);
-    // AFD-115: renamed or moved steps are renamed in the scenarios file too, in the same edit.
-    watch?.phase('the scenarios file');
-    const follow = await followScenarios(
-      this.uri,
-      snapshot.doc,
-      flowFromFile(result.file).doc,
-    ).catch(() => undefined);
     follow?.apply(edit);
     // AFD-377: the version bump goes in the same edit, so one Undo takes back both and a save
     // after it adds no step of its own (which lost Redo).

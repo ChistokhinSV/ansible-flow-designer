@@ -3,6 +3,7 @@
 // added, moved or deleted is put together from the original lines of its tasks. A task nobody
 // touched keeps every byte: its quotes, its comments and values such as `mode: 0644`.
 import { isMap, isScalar, isSeq, type Node, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
+import { durationSeconds } from '../flow/duration';
 import { canonical } from '../flow/semantic';
 import type { FlowNode } from '../flow/types';
 import { moduleArgs, splitArgs } from '../import/source';
@@ -22,13 +23,27 @@ import {
   YamlTransaction,
   type YamlValue,
 } from '../yaml';
+import { nodeOf, pairsOf } from '../yaml/ansible';
 import { isMergedIn } from '../yaml/parse';
 import { FlowList, Literal, renderBlock } from '../yaml/render';
 import type { ListSpot } from './roleFlow';
 
 /** Task keys the flow keeps in a step's settings. */
-export const SETTING_KEYS = ['tags', 'become', 'timeout', 'retries', 'delay', 'until'] as const;
+export const SETTING_KEYS = [
+  'tags',
+  'become',
+  'become_user',
+  'timeout',
+  'retries',
+  'delay',
+  'until',
+] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
+/**
+ * The ones written on a block, for all its tasks. An include gets none: Ansible holds its tags for
+ * the include alone, and takes no become there.
+ */
+export const BLOCK_SETTINGS: readonly SettingKey[] = ['tags', 'become', 'become_user'];
 
 /** A task key's value as the step's setting (Ansible's whole seconds as a duration). */
 export function toSetting(key: SettingKey, value: unknown): unknown {
@@ -39,10 +54,7 @@ export function toSetting(key: SettingKey, value: unknown): unknown {
 
 /** A setting as the task key is written. */
 export function fromSetting(key: SettingKey, value: unknown): unknown {
-  if (key === 'timeout' && typeof value === 'string') {
-    const s = /^(\d+)s$/.exec(value.trim());
-    if (s) return Number(s[1]);
-  }
+  if (key === 'timeout' && typeof value === 'string') return durationSeconds(value) ?? value;
   return value;
 }
 
@@ -206,12 +218,14 @@ export function patchTask(
   }
   const impl = now.impl;
   const old = was.impl;
-  if (impl?.kind === 'module' && !p.has(key('action')) && !p.has(key('local_action'))) {
-    if (old?.ref && old.ref !== impl.ref) {
+  if (impl?.kind === 'module') {
+    // A task written with `action:` keeps its module and parameters (a change there is refused).
+    const action = p.has(key('action')) || p.has(key('local_action'));
+    if (!action && old?.ref && old.ref !== impl.ref) {
       if (p.has(key(old.ref))) p.rename(at, old.ref, impl.ref);
       else p.set(key(impl.ref), {});
     }
-    if (!same(old?.params, impl.params))
+    if (!action && !same(old?.params, impl.params))
       patchParams(p, at, impl.ref, old?.params ?? {}, impl.params ?? {}, old?.ref ?? impl.ref);
     if (old?.register !== impl.register) {
       if (impl.register) p.set(key('register'), impl.register);
@@ -230,8 +244,13 @@ export function patchTask(
   for (const k of SETTING_KEYS) {
     if (same(was0[k], now0[k])) continue;
     const v = now0[k];
-    if (v === undefined || (Array.isArray(v) && !v.length)) p.drop(key(k));
-    else if (isSeq(p.node(key(k)))) p.value(key(k), was0[k], v);
+    // Nothing the flow does not show is written over (AFD-544).
+    if (!(k in was0) && pairsOf(task).some((x) => String(nodeOf(x.key)) === k))
+      throw new RoleWriteError(`it has ${k} in the YAML, which the flow does not show`);
+    if (v === undefined || (Array.isArray(v) && !v.length)) {
+      // Moved to the keywords of the binding, it was written above.
+      if (!(k in (impl?.keywords ?? {}))) p.drop(key(k));
+    } else if (isSeq(p.node(key(k)))) p.value(key(k), was0[k], v);
     else p.set(key(k), Array.isArray(v) ? new FlowList(v) : fromSetting(k, v));
   }
   const names = (path: Path, a: string[], b: string[]) => {

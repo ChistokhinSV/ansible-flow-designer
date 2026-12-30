@@ -193,7 +193,7 @@ export class ServerWatch implements vscode.Disposable {
       const before = await git(place.root, ['log', '-1', '--format=%H', 'HEAD', '--', place.file]);
       // AFD-305: the server's token and certificate setting, as Pull in the Flows pane.
       const up = await upstreamOf(place.root);
-      await fastForward(place.root, await gitAuthFor(flow.uri, up.url, this.secrets));
+      await fastForward(place.root, await gitAuthFor(flow.uri, [up.url], this.secrets));
       this.dismissed.delete(flow);
       this.shown.delete(flow);
       flow.setServerChange(null);
