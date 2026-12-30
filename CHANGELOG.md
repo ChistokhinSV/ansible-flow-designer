@@ -45,7 +45,8 @@ All notable changes to Ansible Flow Designer.
 
 ### Changed
 
-- The canvas and its side panel keep even distances: buttons, fields and their hints stand apart by the same steps in every panel, dialog and note, the button that puts an input into a field stands inside the field, icons stand on the line of their words, and a panel's side actions no longer look like its main one.
+- The canvas and its side panel keep even distances: buttons, fields and their hints stand apart by the same steps in every panel, dialog and note, the button that puts an input into a field stands inside the field, icons stand on the line of their words, and a panel's side actions no longer look like its main one. What a lens shows is said over the canvas, not again in its panel, and each module Quick Add offers has its description whole under its name.
+- While the Run panel shows a failed step's hosts, the warning and the buttons, the bar over the canvas says only why the run paused and the time left. The whole bar is back as soon as any of them is out of view.
 - A check run says "It reports what would change, where a step supports it": not every module can tell in a check.
 - AI assistants send at most 100 edits in one `flow_edit` call. A longer list is refused with what to do, instead of taking very long.
 - A host whose name cannot be looked up may be any other device: its effect reads unknown when another host is changed after the check.
@@ -83,7 +84,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
-- In a narrow window the toolbar's run buttons and a failure's buttons go to the next line instead of under each other, the first-flow checklist leaves the zoom buttons free and the card of an empty flow is not cut at the sides.
+- In a narrow window the toolbar's run buttons and a failure's buttons go to the next line instead of under each other, the first-flow checklist leaves the zoom buttons free and the card of an empty flow is not cut at the sides. In a narrow side panel a failure's four buttons stand two and two, a scenario's links stay together, the tabs of a step fit, and long file paths in a lens wrap. An open menu stays inside a window that gets smaller.
 - A merge note shows both values whole, on as many lines as they take, and a long end title no longer runs out of its shape.
 - In a web page whose theme gives no colour for a button under the mouse, rows, mode buttons and merge answers no longer turn to dark words on dark blue.
 - An included task file runs with the `become` of its play, block or `apply` when the import or a paste keeps it as one step. It ran without it, and nothing said so. Import or paste it again for this.

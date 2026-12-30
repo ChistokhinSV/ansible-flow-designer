@@ -163,6 +163,17 @@
   padding: 6px 8px;
 }
 
+/* A narrow panel has room for all its tabs when they stand closer; past that they scroll. */
+@container afd-right (max-width: 300px) {
+  .afd-props-tabs {
+    padding: 0 4px;
+  }
+
+  .afd-props-tabs button {
+    padding: 6px 4px;
+  }
+}
+
 .afd-props-tabs button.active {
   color: var(--afd-fg);
   border-bottom-color: var(--afd-focus);

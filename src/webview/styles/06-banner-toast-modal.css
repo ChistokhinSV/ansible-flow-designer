@@ -358,10 +358,11 @@ fieldset.afd-launch-groups {
 }
 
 .afd-qa-list > div {
+  /* The name, and under it what sets the module apart from the others of that name, whole. */
   display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 2px 8px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
   cursor: pointer;
 }
 
@@ -378,19 +379,10 @@ fieldset.afd-launch-groups {
 }
 
 .afd-qa-what {
-  flex: none;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .afd-qa-why {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--afd-fs-11);
 }
 
