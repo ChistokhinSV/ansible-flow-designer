@@ -1,4 +1,4 @@
-// R6T3-10: the Inventory view said "not trusted" after the workspace was trusted, until Refresh.
+// AFD-563: the Inventory view said "not trusted" after the workspace was trusted, until Refresh.
 import { expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({

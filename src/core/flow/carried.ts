@@ -276,9 +276,9 @@ function textsOf(expr: string): string[] | undefined {
 }
 
 /**
- * The groups group_by makes and the groups and hosts add_host adds, by name: R3T1-3. Where part of a
+ * The groups group_by makes and the groups and hosts add_host adds, by name: AFD-560. Where part of a
  * name is known only in a run (`os_{{ … }}`), what stands round it tells the name; so do the texts a
- * whole template chooses between (R4T1-4). Nothing of these tells none (`open`).
+ * whole template chooses between (AFD-560). Nothing of these tells none (`open`).
  */
 function groupsMade(n: FlowNode): { is: (name: string) => boolean; open: boolean } | undefined {
   const module = /(?:^|\.)(group_by|add_host)$/.exec(n.impl?.ref ?? '')?.[1];

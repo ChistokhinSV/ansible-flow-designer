@@ -72,7 +72,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('AWX approvals in Run mode', () => {
-  it('names the hosts that did not get to the approval, when the host says (R3T6-4)', () => {
+  it('names the hosts that did not get to the approval, when the host says (AFS-571)', () => {
     const { awx: _awx, ...view } = run('waiting');
     act(() => {
       useUi.getState().setRun({
@@ -149,7 +149,7 @@ describe('approvals a host decides', () => {
     fireEvent.click(yes);
   };
 
-  it('R1T7-2: a double tap decides nothing; the question names the run', async () => {
+  it('AFS-575: a double tap decides nothing; the question names the run', async () => {
     act(() =>
       useUi.getState().setRun({
         ...served({ [id('gate')]: { status: 'waiting', mayDecide: true } }),

@@ -224,7 +224,7 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
   okHostname: ['eval', { host: 'h01', expr: 'inventory_hostname | upper' }],
   okPlainFilter: ['eval', { host: 'h02', expr: 'site_tier | reverse | join' }],
   refusedUnderscore: ['eval', { host: 'h01', expr: '_x | default(1)' }],
-  // R3T1-1: as a decision and a `when:` read them.
+  // AFD-560: as a decision and a `when:` read them.
   readsAsWhen: [
     'watch',
     {
@@ -236,12 +236,12 @@ const maskRequests: Record<string, [InspectOp, InspectArgs]> = {
       ],
     },
   ],
-  // R4T7-1: the probe has the generator's rules for backslashes.
+  // AFD-560: the probe has the generator's rules for backslashes.
   backslashes: ['watch', { hosts: ['h01'], exprs: BACKSLASHES.map(([c]) => withTexts(c)) }],
   evalUnclosed: ['eval', { host: 'h01', expr: 'foo(' }],
   evalUnquoted: ['eval', { host: 'h01', expr: "'abc | upper" }],
   leakWatch: ['watch', { exprs: ['vault_secret | reverse | join', 'db_password | length'] }],
-  // R2T7-1: the same question again, and others that read the same templates.
+  // AFD-557: the same question again, and others that read the same templates.
   again: ['watch', { hosts: ['h01', 'h02'], exprs: AGAIN }],
   againError: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
   againErrorTwice: ['eval', { host: 'h01', expr: 'tpl_vault | extract({})' }],
@@ -273,7 +273,7 @@ const HITS: PointSpec[] = [
   { node: idOf(EDGE, 'validate'), hits: 10, log: '{{ inventory_hostname }} {{ missing_var.x }}' },
 ];
 
-// R2T7-1: templates that read a secret, in a condition and more than once in a log message.
+// AFD-557: templates that read a secret, in a condition and more than once in a log message.
 const TPL_POINTS: PointSpec[] = [
   { node: 'n-prep', condition: "tpl_vault_far[0] == 'F' or tpl_vault[0] == 'F'" },
   {

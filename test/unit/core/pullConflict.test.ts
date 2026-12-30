@@ -1,4 +1,4 @@
-// CR-D4: git ends a pull well (exit 0) when the changes not committed do not fit the new commits:
+// AFD-561: git ends a pull well (exit 0) when the changes not committed do not fit the new commits:
 // Pull and Update must say so, and Commit & Push must not send the conflict marks.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

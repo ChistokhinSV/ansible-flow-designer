@@ -68,7 +68,7 @@ async function answered(facts: Partial<LaunchFacts> = {}) {
 }
 
 describe('launch dialog', () => {
-  it('a real run waits until the hosts it names are those of the fields (R2T6-2)', async () => {
+  it('a real run waits until the hosts it names are those of the fields (AFD-558)', async () => {
     const dialog = open({
       ...plan,
       vault: false,

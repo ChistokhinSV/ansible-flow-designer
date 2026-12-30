@@ -1,4 +1,4 @@
-// R1T6-4: group_by fills a routing group in the order the forks answered, and a play runs its hosts
+// AFD-560: group_by fills a routing group in the order the forks answered, and a play runs its hosts
 // in the order of its pattern, so a run_once task or a rolling batch began with another host by
 // chance. A flow with such a step keeps the order its hosts were given in.
 import { describe, expect, it } from 'vitest';
@@ -68,7 +68,7 @@ const START =
 const ORDERED = ['afd_order', 'flow_check_ok_hosts', '&flow_check_ok_hosts'];
 const change = (all: Play[]) => all.find((p) => p.name?.startsWith('[change]'));
 
-describe('the order of the hosts (R1T6-4)', () => {
+describe('the order of the hosts (AFD-560)', () => {
   it.each([
     ['a run_once task', { impl: command({ keywords: { run_once: true } }) }],
     ['a rolling step', { settings: { serial: 1 } }],

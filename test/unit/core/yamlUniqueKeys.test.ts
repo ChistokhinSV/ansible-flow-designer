@@ -1,4 +1,4 @@
-// CR-S10: keys written twice are found in one pass; what is said of them is the library's own.
+// AFS-569: keys written twice are found in one pass; what is said of them is the library's own.
 import { describe, expect, it } from 'vitest';
 import { type Document, isScalar, parseDocument } from 'yaml';
 import { isMergeKey, parseAnsible, parseUnique } from '../../../src/core/yaml/ansible';
@@ -14,7 +14,7 @@ const byLibrary = (text: string, options: object = {}) =>
   });
 const said = (doc: Document) => doc.errors.map((e) => [e.code, e.message, e.pos]);
 
-describe('keys written twice (CR-S10)', () => {
+describe('keys written twice (AFS-569)', () => {
   it.each([
     'a: 1\nb: 2\na: 3\n',
     '1: x\n"1": y\n',

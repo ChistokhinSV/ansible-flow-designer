@@ -271,8 +271,8 @@ describe.each(IMAGES)('a playbook whose texts must stay as they are on %s', (ima
   });
 });
 
-// Round 2 of 2.0: patterns whose flow did something else without a word (R2T5-6, -10, -12), and
-// texts that reach a step through a Jinja expression (R2T5-13), each next to ansible-playbook.
+// Round 2 of 2.0: patterns whose flow did something else without a word (AFD-562), and
+// texts that reach a step through a Jinja expression (AFD-560), each next to ansible-playbook.
 const TEXTS: Record<string, string> = {
   path: 'C:\\temp\\new',
   folder: 'C:\\temp\\',

@@ -24,7 +24,7 @@ export interface LaunchFields {
 }
 
 /**
- * R6T8-1: what a template asks for at launch, by AWX's own words (`ask_limit_on_launch` is
+ * AFD-562: what a template asks for at launch, by AWX's own words (`ask_limit_on_launch` is
  * `limit`). It takes only that from the node and the workflow it is in, in place of its own. A
  * name that is missing is one the source does not say.
  */
@@ -44,7 +44,7 @@ export interface JobTemplateInfo extends LaunchFields {
   /** AFD-396: the execution environment's image, when the source says it. */
   executionEnvironmentImage?: string;
   credentials: { name: string; kind?: string }[];
-  /** CR-D18: of a workflow's job template, its own variables; a node's go over them. */
+  /** AFD-562: of a workflow's job template, its own variables; a node's go over them. */
   extraVars?: Record<string, unknown>;
   survey?: SurveyQuestion[];
 }

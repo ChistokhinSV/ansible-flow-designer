@@ -145,7 +145,7 @@ describe('a value read by its bare name after an approval', () => {
     expect(said(flow(facts, gate, show('host', '{{ ansible_host }}')))).toEqual([]);
   });
 
-  it('groups made on the way are gone too, however they are named (R3T1-3)', () => {
+  it('groups made on the way are gone too, however they are named (AFD-560)', () => {
     const by = task('split', 'group_by', {}, { key: "os_{{ ansible_facts['os_family'] }}" });
     const add = task('add', 'add_host', {}, { name: 'fw-09', groups: 'fresh, more' });
     const when = (text: string) =>
@@ -172,7 +172,7 @@ describe('a value read by its bare name after an approval', () => {
     expect(said(flow(by, gate, any, on('os_alpine')))).toEqual([]);
   });
 
-  it('groups a template chooses, a host pattern and a delegate are named (R4T1-4)', () => {
+  it('groups a template chooses, a host pattern and a delegate are named (AFD-560)', () => {
     const use = (more: object, params = {}) =>
       task('use', 'debug', { impl: { keywords: more } as never }, params);
     const lost = (name: string) => [['groups', 'use', name, 'warning']];
@@ -215,7 +215,7 @@ describe('a value read by its bare name after an approval', () => {
   });
 });
 
-describe('the same reads in the files a step runs (R4T7-4)', () => {
+describe('the same reads in the files a step runs (AFD-560)', () => {
   const READS =
     "{{ groups['plat_ios'] | default([]) }} {{ ansible_facts['distribution'] }} {{ seen }}\n";
   const ALL = [
@@ -322,7 +322,7 @@ describe('the same reads in the files a step runs (R4T7-4)', () => {
     expect(await lost({ 'files/x.j2': READS }, other, template)).toEqual([]);
   });
 
-  it('a template of a network module, and one that a template takes in, are read (R5T3-3)', async () => {
+  it('a template of a network module, and one that a template takes in, are read (AFD-560)', async () => {
     const x = { 'files/x.j2': READS };
     for (const ref of ['cisco.ios.ios_config', 'cisco.nxos.nxos_config', 'arista.eos.eos_config']) {
       const push = (src: string) => ({
@@ -356,13 +356,13 @@ describe('the same reads in the files a step runs (R4T7-4)', () => {
       expect(await taken(text), text).toEqual([]);
   });
 
-  it('what is between raw tags is text (R5T3-3)', async () => {
+  it('what is between raw tags is text (AFD-560)', async () => {
     const raw = `{% raw %}${READS}{%- endraw -%}\n`;
     expect(await lost({ 'files/x.j2': raw }, template)).toEqual([]);
     expect(await lost({ 'files/x.j2': `${raw}{{ seen }}` }, template)).toEqual([ALL[2]]);
   });
 
-  it('a variable of the inventory is read where it is used (R5T3-3)', async () => {
+  it('a variable of the inventory is read where it is used (AFD-560)', async () => {
     const vars = (text: string) => ({ 'group_vars/all.yml': text });
     const line = vars(`line: "${READS.trim()}"\n`);
     const use = show('use', '{{ line }}');
@@ -398,7 +398,7 @@ describe('the same reads in the files a step runs (R4T7-4)', () => {
   });
 });
 
-it('flow_validate reads the files too (R4T7-4)', async () => {
+it('flow_validate reads the files too (AFD-560)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'afd-lost-'));
   try {
     const doc = flow(

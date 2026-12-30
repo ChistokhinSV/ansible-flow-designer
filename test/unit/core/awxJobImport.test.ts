@@ -81,7 +81,7 @@ const node = (doc: FlowDocument, key: string): FlowNode => {
   throw new Error(`no node ${key}`);
 };
 
-describe('the hosts of a job go their own way (R4T5-2)', () => {
+describe('the hosts of a job go their own way (AFD-562)', () => {
   const play = (name: string, hosts: string) =>
     `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n    - name: ${name} work\n      command: work\n`;
   const book = async () => {
@@ -138,7 +138,7 @@ describe('the hosts of a job go their own way (R4T5-2)', () => {
     expect(wide.notes.join()).toContain('AWX limits those too');
   });
 
-  it('R6T8-1: the limit of a workflow is on them only when the job takes it', async () => {
+  it('AFD-562: the limit of a workflow is on them only when the job takes it', async () => {
     for (const [ask, hosts] of [
       [true, 'db:&web'],
       [false, 'db'],
@@ -288,7 +288,7 @@ describe('workflow job nodes with a playbook in the repository', () => {
       playbooks: await playbooks(PRECHECKS),
     });
     const { findings, ok, text } = check(r.doc);
-    // R2T7-2: the jobs that stay whole playbooks lead nowhere when they fail (a warning).
+    // AFD-560: the jobs that stay whole playbooks lead nowhere when they fail (a warning).
     const errors = findings.filter((f) => f.severity === 'error');
     expect(errors).toEqual([]);
     expect(ok).toBe(true);
@@ -368,7 +368,7 @@ describe('AFD-27: the sanitized export an AI assistant reads', () => {
   });
 });
 
-describe('what AWX runs of a job, and with what (CR-D18)', () => {
+describe('what AWX runs of a job, and with what (AFD-562)', () => {
   const template = (name: string, more: object = {}) => ({
     name,
     playbook: PRECHECKS,
@@ -486,7 +486,7 @@ describe('what AWX runs of a job, and with what (CR-D18)', () => {
   });
 
   // AWX 24.6.1, WorkflowJobNode.get_job_kwargs and _accept_or_ignore_job_kwargs.
-  describe('R6T8-1: a template takes only what it asks for at launch', () => {
+  describe('AFD-562: a template takes only what it asks for at launch', () => {
     const asks = (on: boolean) =>
       Object.fromEntries(
         ['limit', 'tags', 'skip_tags', 'job_type', 'inventory', 'variables', 'scm_branch'].map(

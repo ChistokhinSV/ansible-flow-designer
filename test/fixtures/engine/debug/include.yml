@@ -1,5 +1,5 @@
 ---
-# A role step as the generator writes it (R1T8-2, R1T8-4): localhost keeps the play going and
+# A role step as the generator writes it (AFD-560): localhost keeps the play going and
 # leaves it first; the rescue takes on a failed include and lets the host go on.
 - name: "[prep] Prepare data"
   hosts: [devices, localhost]

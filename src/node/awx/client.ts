@@ -24,7 +24,7 @@ export class AwxError extends Error {
     readonly status?: number,
     /** The socket error code when AWX could not be reached (ECONNRESET, …). */
     readonly code?: string,
-    /** CR-D3: the request may have reached AWX, and its answer did not come: what it did is open. */
+    /** AFD-564: the request may have reached AWX, and its answer did not come: what it did is open. */
     readonly lost = false,
   ) {
     super(message);
@@ -349,7 +349,7 @@ export class AwxClient {
     return this.start(path, extraVars, 'workflow_job');
   }
 
-  /** A launch: the number of what AWX started; an answer without one says nothing (CR-D3). */
+  /** A launch: the number of what AWX started; an answer without one says nothing (AFD-564). */
   private async start(
     path: string,
     extraVars: Record<string, unknown>,

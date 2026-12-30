@@ -201,7 +201,7 @@ export class FlowSession implements vscode.Disposable {
   private ownText?: string;
   private outsideEdit = false;
   /**
-   * R4T7-11: the text as last opened, saved or read again from disk. Going back to it (Revert File)
+   * AFD-558: the text as last opened, saved or read again from disk. Going back to it (Revert File)
    * drops the person's own unsaved edits: nothing outside. After a revert that brings what somebody
    * wrote on disk meanwhile, `reloadedFrom` is what that is compared with, not the unsaved flow.
    */
@@ -381,7 +381,7 @@ export class FlowSession implements vscode.Disposable {
           folder?.uri.fsPath,
           vscode.Uri.joinPath(this.uri, '..').fsPath,
         ),
-        // R2T7-6: another flow here that writes the same generated files.
+        // AFD-558: another flow here that writes the same generated files.
         ...(this.uri.scheme === 'file'
           ? sameKeyFindings(this.uri.fsPath, parsed.doc.flow?.key)
           : []),
@@ -870,7 +870,7 @@ export class FlowSession implements vscode.Disposable {
     // AFD-320: a past version (History) reads only; the designer hides the rest, this refuses it.
     const past = pastOf(this.document.uri);
     if (past && !pastAllows(m.type)) throw new Error(VIEWER_REFUSAL);
-    // R2T7-5: messages are handled side by side: a button pressed right after an edit or a merge
+    // AFD-561: messages are handled side by side: a button pressed right after an edit or a merge
     // choice acted on the file without it.
     if (ACTS_ON_FILE.has(m.type)) await this.commands;
     switch (m.type) {
@@ -1961,7 +1961,7 @@ export class FlowSession implements vscode.Disposable {
     return this.merge ? this.viewOf(this.merge) : undefined;
   }
 
-  /** After the commands and choices before it (R2T7-5: Finish staged a file without the choice). */
+  /** After the commands and choices before it (AFD-561: Finish staged a file without the choice). */
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const next = this.commands.then(work);
     this.commands = next.catch(() => undefined);
@@ -1996,7 +1996,7 @@ export class FlowSession implements vscode.Disposable {
   }
 
   /**
-   * R4T7-2: the choice changes what belongs to its conflict, in one edit (one undo step). Where that
+   * AFD-561: the choice changes what belongs to its conflict, in one edit (one undo step). Where that
    * is something written by hand since the merge, the person says whether it goes.
    */
   private async chooseNow(w: WaitingMerge, id: string, side: MergeSide): Promise<void> {

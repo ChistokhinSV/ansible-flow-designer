@@ -1,4 +1,4 @@
-// CR-C5: the copy a run reads on the SSH host. The probe brings the folder's own copy up to date
+// AFD-564: the copy a run reads on the SSH host. The probe brings the folder's own copy up to date
 // before every call, so while a run goes a lens, Generate or a second run would change its files or
 // delete the ones generated for it. So each run has a copy to itself (`repo-<hash>-run1`, `-run2`
 // for one beside it), taken before it is synced and given back when the run has ended.
@@ -122,7 +122,7 @@ export async function copyForRun(
         );
         if (r.used || r.busy) {
           taken = true;
-          // Only a run is one: a copying that was cut leaves its shell there too (R7D-3).
+          // Only a run is one: a copying that was cut leaves its shell there too (AFD-564).
           if (r.used) beside = true;
           break;
         }

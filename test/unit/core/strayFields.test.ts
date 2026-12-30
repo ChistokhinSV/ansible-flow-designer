@@ -46,7 +46,7 @@ describe('fields of settings nothing reads', () => {
     expect(message).toContain('Use settings.max_fail_percentage: 0');
   });
 
-  it('R3T7-2: a keyword the step does its work without is a warning', () => {
+  it('AFS-572: a keyword the step does its work without is a warning', () => {
     const severity = (s: Record<string, unknown>) => strayIn('task', s)[0]?.[0];
     expect(severity({ changed_when: false })).toBe('warning');
     expect(severity({ ignore_errors: true })).toBe('warning');
@@ -60,7 +60,7 @@ describe('fields of settings nothing reads', () => {
     );
   });
 
-  it('a limit of a step does nothing on a subflow, and that is said (R4T2-4)', () => {
+  it('a limit of a step does nothing on a subflow, and that is said (AFD-560)', () => {
     for (const settings of [
       { max_fail_percentage: 0 },
       { rolling: 1, max_fail_percentage: 0 },
@@ -91,7 +91,7 @@ describe('fields of settings nothing reads', () => {
   });
 });
 
-// R2T7-3: `when` beside `params` was dropped by the tools and ignored in the file: the step a
+// AFD-557: `when` beside `params` was dropped by the tools and ignored in the file: the step a
 // person or an assistant had guarded ran on every host.
 describe('fields of a binding or a contract nothing reads', () => {
   const taskWith = (patch: Record<string, unknown>) => {
@@ -131,7 +131,7 @@ describe('fields of a binding or a contract nothing reads', () => {
     ['args', 'impl.params'],
     ['tasks_from', 'impl.params.tasks_from'],
   ])('%s beside params is said with its place', (key, place, severity = 'error') => {
-    // R3T7-2: an error only where the step would run otherwise than written, unseen.
+    // AFS-572: an error only where the step would run otherwise than written, unseen.
     const [found] = taskWith({ impl: { ...ping, [key]: 'x' } });
     expect(found?.slice(0, 2)).toEqual([severity, `impl.${key}`]);
     expect(found?.[2]).toContain(place);

@@ -1,4 +1,4 @@
-// R1T6-9: what the steps of a subflow took from it goes with them when it is dissolved: the values
+// AFD-558: what the steps of a subflow took from it goes with them when it is dissolved: the values
 // of its inputs, its Inventory target and privilege, its switch. What cannot go with them is said.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -36,7 +36,7 @@ const vars = (text: string) => {
   return inputVars(model, entry?.level as string, entry?.node as FlowNode);
 };
 
-describe('Dissolve Subflow keeps what its steps had from it (R1T6-9)', () => {
+describe('Dissolve Subflow keeps what its steps had from it (AFD-558)', () => {
   it('the value of an input reaches the step it was read by', () => {
     const g = grouped(
       {

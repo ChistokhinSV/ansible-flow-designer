@@ -1,4 +1,4 @@
-// Round 2 of 2.0 (R2T5-5, -6, -10, -12, -16): what a playbook says and a flow cannot hold is named,
+// Round 2 of 2.0 (AFD-562): what a playbook says and a flow cannot hold is named,
 // and what it can hold is kept: a canary, a handler, a restart or a file loop never goes in silence.
 import { describe, expect, it } from 'vitest';
 import { createIdFactory } from '../../../src/core/flow/ids';

@@ -28,7 +28,7 @@ export function inventorySaid(events: string): InventorySaid {
   return out;
 }
 
-/** R3T7-2: the way out for a file that is no inventory and lies in an inventory folder. */
+/** AFS-572: the way out for a file that is no inventory and lies in an inventory folder. */
 const WAY_OUT =
   'If it lists no hosts, move it out of the inventory folder, or give it an ending Ansible skips, such as .bak';
 

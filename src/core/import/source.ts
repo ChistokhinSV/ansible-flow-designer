@@ -58,7 +58,7 @@ export interface TaskForm {
   ignoreUnreachable?: boolean;
   /** Keywords with no place in a flow. */
   dropped: string[];
-  /** It, its block or its include has a key Ansible refuses: it is switched off (R3T5-5). */
+  /** It, its block or its include has a key Ansible refuses: it is switched off (AFD-562). */
   strange?: true;
   /** Local files the task reads (template src, ...): where Ansible finds them, or missing. */
   files: LocalFile[];
@@ -331,7 +331,7 @@ interface Scope {
   notify?: string[];
   /** Keywords that have no place, inherited. */
   dropped: string[];
-  /** Something above has a key Ansible refuses (R3T5-5). */
+  /** Something above has a key Ansible refuses (AFD-562). */
   strange?: true;
 }
 
@@ -1108,7 +1108,7 @@ class Reader {
     return out;
   }
 
-  /** R3T5-5: Ansible does not run a file with such a key; to go on without it is a guess. */
+  /** AFD-562: Ansible does not run a file with such a key; to go on without it is a guess. */
   private refused(keys: string[], where: string, so: string): void {
     const one = keys.length === 1;
     const old = keys.some((k) => /^(sudo|su)(_user)?$/.test(k)) ? ' (sudo and su are become)' : '';
@@ -1837,7 +1837,7 @@ class Reader {
     for (const h of ['handlers/main.yml', 'handlers/main.yaml'])
       if (await exists(this.io, join(dir, h))) await walk(join(dir, h), 0);
     let split: RoleStep[] | undefined;
-    // CR-D20: a role runs its dependencies each time it is run, so in one step per file they would
+    // AFD-562: a role runs its dependencies each time it is run, so in one step per file they would
     // run again before every file.
     if (main && main.length >= 2 && !depends) {
       split = [];

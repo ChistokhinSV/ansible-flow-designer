@@ -239,7 +239,7 @@ describe('AFD-271: runFlow without VS Code', () => {
     });
   });
 
-  it('CR-D2: a stop while the run is prepared keeps the process from starting', async () => {
+  it('AFD-564: a stop while the run is prepared keeps the process from starting', async () => {
     const asked = new AbortController();
     let executed = 0;
     // Stopped before runFlow, and at its last moment: when the run is shown as running.
@@ -483,7 +483,7 @@ describe('a run whose inventory lacks hosts', () => {
     );
   });
 
-  it('R3T7-6: says that nothing ran, and names the vault password when one was given', async () => {
+  it('AFD-558: says that nothing ran, and names the vault password when one was given', async () => {
     const start = `${JSON.stringify({ event: 'run', ts: 1 })}\n`;
     const none = async (more: Partial<RunFlowRequest>, rc = 4) =>
       runFlow(request(more), { report: () => undefined, execute: writesEvents(start, rc).execute });

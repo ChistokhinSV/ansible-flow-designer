@@ -723,7 +723,7 @@ export const OP_SPECS: OpSpec[] = [
 ];
 
 /**
- * R2T7-3: every object with listed fields takes only those: one more was dropped without a word,
+ * AFD-557: every object with listed fields takes only those: one more was dropped without a word,
  * and a step an assistant had guarded with `impl.when` ran on every host.
  */
 function closed(s: unknown): unknown {

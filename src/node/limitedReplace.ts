@@ -1,4 +1,4 @@
-// R2T7-7: a regular expression that backtracks without end, (a+)+$, stops the program it runs in:
+// AFD-557: a regular expression that backtracks without end, (a+)+$, stops the program it runs in:
 // the tool server answered nothing until it was restarted. V8 ends a script at its time limit, also
 // inside an expression, so a tool's replacements run in one.
 import { createContext, runInContext } from 'node:vm';

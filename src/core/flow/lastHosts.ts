@@ -1,4 +1,4 @@
-// R1T8-4: Ansible ends the whole run when a play loses every host it has (all failed inside an
+// AFD-560: Ansible ends the whole run when a play loses every host it has (all failed inside an
 // imported playbook, or all unreachable in the middle of a role). Hosts waiting for a later step on
 // another branch, a rollback above all, then never get there. The generator keeps such a run going
 // where Ansible allows it; the validator names the steps where it does not. Both ask here.
@@ -77,7 +77,7 @@ function goesOn(model: FlowModel, id: Ulid): boolean {
 /**
  * Why the run ends when this step loses all its hosts although others wait, or undefined: a
  * playbook's plays are its own, and batches (`serial`, a rolling subflow) end with the first one
- * lost, also for the hosts of the batches before and after it (R4T1-5).
+ * lost, also for the hosts of the batches before and after it (AFD-560).
  */
 export function endsTheRun(model: FlowModel, node: FlowNode): 'playbook' | 'batches' | undefined {
   if (!node.impl?.ref || node.subflow?.nodes?.length) return undefined;

@@ -182,7 +182,7 @@ def trusted(text: str) -> object:
     return TrustedAsTemplate().tag(text) if TAGS else text
 
 
-# R4T7-1: how a decision reads the backslashes of its texts. The rules are those of the generator
+# AFD-560: how a decision reads the backslashes of its texts. The rules are those of the generator
 # (src/core/flow/backslashes.ts, which says why); test/engine/debug.test.ts runs both on one table.
 _TEXT = re.compile(r"""'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*\"""", re.S)
 _PATTERN = re.compile(

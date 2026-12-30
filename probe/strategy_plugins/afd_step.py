@@ -542,7 +542,7 @@ class StrategyModule(LinearStrategy):
                 }
                 if hard and not rescued:
                     item["hard"] = True
-                # R4T7-6: of a loop, the event says which item failed and why.
+                # AFD-559: of a loop, the event says which item failed and why.
                 failed = hf.get("afd_failed_result")
                 looped = isinstance(failed, dict) and isinstance(failed.get("results"), list)
                 if not item["task"] or not item["msg"] or looped:

@@ -1,4 +1,4 @@
-// R4T7-1: how a decision reads the backslashes in its texts. Up to 1.3 the generated code kept every
+// AFD-560: how a decision reads the backslashes in its texts. Up to 1.3 the generated code kept every
 // one (`'\b'` was a backslash and a b, so a regex worked as typed); since 2.0 a decision reads as a
 // `when:` does, where `'\n'` is a line break. A decision whose answer that would turn round, by an
 // escape nobody means, keeps the earlier reading, and Problems says what to write. The debugger
@@ -25,7 +25,7 @@ interface Read {
 
 /**
  * What stands before the text of a regex: a test, a filter, or the name of either for `select` and
- * `map` (R5T1-5).
+ * `map` (AFD-560).
  */
 const PATTERN =
   /(?:\bis\s+(?:not\s+)?(?:ansible\.builtin\.)?(?:search|match|regex)|\bregex_(?:search|findall|replace))\s*\(?\s*(?:pattern\s*=\s*)?$|['"](?:ansible\.builtin\.)?(?:search|match|regex(?:_(?:search|findall|replace))?)['"]\s*,\s*$/;
@@ -69,7 +69,7 @@ function regexOnly(written: string, after: string, regex: boolean): boolean {
 }
 
 /**
- * R5T1-5: regexes with `\\` that say something nobody means, where up to 1.3 it was a backslash:
+ * AFD-560: regexes with `\\` that say something nobody means, where up to 1.3 it was a backslash:
  * `LAB\\nadia`; `CORP\\backup` and `CORP\\.*` (an edge of a word inside a word, and any number of
  * dots); `[A-Z]:\\t`; `\\\\srv01`. A `\\s`, `\\d` or `\\w` there may well be meant.
  */

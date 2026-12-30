@@ -396,7 +396,7 @@ export function hostEnds(doc: FlowDocument, s: RunSummary): Record<string, strin
       for (const h of hosts) out[h] ??= `${paths.get(id) ?? entry.node.key}.${port}`;
     }
   }
-  // R2T7-2: a host that failed inside a playbook step stopped there, whatever its wire says.
+  // AFD-560: a host that failed inside a playbook step stopped there, whatever its wire says.
   for (const f of s.failures) {
     const at = f.node ? model.nodes.get(f.node)?.node : undefined;
     if (at && runsPlaybook(at)) out[f.host] ??= `${paths.get(at.id) ?? at.key}.failed_hosts`;

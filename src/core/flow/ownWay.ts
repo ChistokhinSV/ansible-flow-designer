@@ -1,4 +1,4 @@
-// R4T5-2: a play of a playbook on hosts of its own. A step with an Inventory target works on it once,
+// AFD-562: a play of a playbook on hosts of its own. A step with an Inventory target works on it once,
 // and the hosts that arrived wait and leave together. A whole play is not like that: each of its
 // hosts goes its own way through decisions, a rescue or an end, and one that failed earlier in the
 // playbook is not in it any more. `settings.target_mode` on a subflow says that its target's hosts go

@@ -1,4 +1,4 @@
-// Numbers as Ansible has them (R3T1-2). Python tells 17.0 from 17 and has whole numbers of any
+// Numbers as Ansible has them (AFD-560). Python tells 17.0 from 17 and has whole numbers of any
 // length; JavaScript has neither, so a value read here and handed back to Ansible was another one.
 // A number JavaScript would change is kept as its own text behind a mark: a plain text, which goes
 // through JSON, a database and a copy like any other, and is written as the number again at the end.

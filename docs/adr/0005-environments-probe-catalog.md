@@ -91,12 +91,12 @@ host's PATH and in an image there are both supported; real runs from the first v
   a list of paths to delete, deleted first, and a tar archive written by the extension itself (names
   with a dash, a tab or a line break need no quoting, and nothing depends on this machine's tar).
   A copy made whole is unpacked beside the old one, so a probe that reads it finds files.
-- **Whose copy (2.0, CR-C5):** the copies are `repo-<hash>` and `probe-<hash>`, a hash of the
+- **Whose copy (2.0, AFD-564):** the copies are `repo-<hash>` and `probe-<hash>`, a hash of the
   person, the machine, a random id of the installation (cloned machines share the rest) and the
   folder's path here. With one `repo` two folders of one name, or two
   people on one account, ran each other's files, since what was sent is remembered per folder
   here. `sshDir` and its default did not change, so `files/` and paths to it still work.
-- **What a run reads (2.0, CR-C5):** the probe syncs before every call, so a run in the same copy
+- **What a run reads (2.0, AFD-564):** the probe syncs before every call, so a run in the same copy
   lost its generated folder and saw later edits. A run takes `<copy>-run<n>`, the first one free:
   made on the host from the probe's copy, kept by one process (a note with its pid in the temporary
   folder), and passed over while the host still has an ansible-playbook in it.

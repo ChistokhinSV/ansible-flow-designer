@@ -52,7 +52,7 @@ describe('scenario files (AFD-58)', () => {
     );
   });
 
-  it('a field nothing reads is named, and stops nothing (R5T3-4)', () => {
+  it('a field nothing reads is named, and stops nothing (AFD-558)', () => {
     const file = parseScenarios(`flow: routing-levels
 steps: 3
 scenarios:

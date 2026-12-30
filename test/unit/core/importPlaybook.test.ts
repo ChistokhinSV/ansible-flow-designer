@@ -57,7 +57,7 @@ function node(doc: FlowDocument, key: string): FlowNode {
   throw new Error(`no node ${key}`);
 }
 
-it('a pause that becomes an approval names what the steps after it no longer have (R3T1-3)', async () => {
+it('a pause that becomes an approval names what the steps after it no longer have (AFD-560)', async () => {
   const text = (pause: string) => `
 - hosts: all
   gather_facts: true
@@ -259,7 +259,7 @@ describe('mappings', () => {
     );
   });
 
-  it('a share of failed hosts is of each batch, as Ansible counts it (R5T5-2)', async () => {
+  it('a share of failed hosts is of each batch, as Ansible counts it (AFD-562)', async () => {
     const book = (keywords: string) =>
       load(
         memory({
@@ -279,7 +279,7 @@ describe('mappings', () => {
     expect(plain.notes.join()).not.toContain('share of each batch');
   });
 
-  it('a pause in an any_errors_fatal play gets no limit, so no Problem (R5T1-7)', async () => {
+  it('a pause in an any_errors_fatal play gets no limit, so no Problem (AFD-562)', async () => {
     const { doc } = await load(
       memory({
         'p.yml':
@@ -301,7 +301,7 @@ describe('mappings', () => {
     expect(said()[0]?.message).toContain('on an approval it does nothing');
   });
 
-  it('a later step that reads every host of the play is named: here failed hosts are left out (R5T1-8)', async () => {
+  it('a later step that reads every host of the play is named: here failed hosts are left out (AFD-562)', async () => {
     const step = (name: string, text: string) =>
       `    - {name: ${name}, shell: "echo {{ ${text} | join('-') }}"}\n`;
     const { notes } = await load(
@@ -315,7 +315,7 @@ describe('mappings', () => {
     ]);
   });
 
-  it('any_errors_fatal sends every host into the rescue, a share of failed hosts does not (R3T5-1)', async () => {
+  it('any_errors_fatal sends every host into the rescue, a share of failed hosts does not (AFD-562)', async () => {
     const window = (keyword: string) => `
 - name: Change window
   hosts: all
@@ -342,7 +342,7 @@ describe('mappings', () => {
     expect(share.notes.join()).toContain('Ansible does not count a failure that is rescued');
   });
 
-  it('a later play on other hosts may have none in the run, and the notes name its hosts (R3T5-2, R3T5-3)', async () => {
+  it('a later play on other hosts may have none in the run, and the notes name its hosts (AFD-562)', async () => {
     const play = (name: string, hosts: string) => `
 - name: ${name}
   hosts: ${hosts}
@@ -365,7 +365,7 @@ describe('mappings', () => {
     expect(r.notes.join()).toContain('Database (db)');
   });
 
-  it('each host of a later play on hosts of its own goes its own way (R4T5-2)', async () => {
+  it('each host of a later play on hosts of its own goes its own way (AFD-562)', async () => {
     const task = (name: string) => `    - name: ${name}\n      command: work\n`;
     const play = (name: string, hosts: string, tasks: string) =>
       `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n${tasks}`;
@@ -409,7 +409,7 @@ ${task('upgrade')}${task('verify')}${task('close')}`,
     expect(outcomes.filter((h) => h.outcome === 'failed').map((h) => h.name)).toEqual(['h1']);
   });
 
-  it('a key written twice is named: only the last counts (R4T5-4)', async () => {
+  it('a key written twice is named: only the last counts (AFD-562)', async () => {
     const r = await load(
       memory({
         'p.yml': `- hosts: web
@@ -444,7 +444,7 @@ ${task('upgrade')}${task('verify')}${task('close')}`,
     expect(node(r.doc, 'copy').impl?.params?.dest).toBe('/tmp/b');
   });
 
-  it('a key Ansible refuses is named, and what it would guard is switched off (R3T5-5)', async () => {
+  it('a key Ansible refuses is named, and what it would guard is switched off (AFD-562)', async () => {
     const r = await load(
       memory({
         'p.yml': `
@@ -509,7 +509,7 @@ ${task('upgrade')}${task('verify')}${task('close')}`,
     expect(notes).toEqual([expect.stringContaining('not at the end of the play: web. Check')]);
   });
 
-  it('every key Ansible has for a play and a block is known (R3T5-5)', async () => {
+  it('every key Ansible has for a play and a block is known (AFD-562)', async () => {
     const base = `name: n
   connection: local
   port: 22
@@ -760,7 +760,7 @@ describe('AFD-494: a play tagged never', () => {
   });
 });
 
-describe('hosts added on the way (R4T5-2)', () => {
+describe('hosts added on the way (AFD-562)', () => {
   it('a later play on the hosts of the first is said to miss them, one on its own hosts is not', async () => {
     const play = (name: string, hosts: string, task: string) =>
       `- name: ${name}\n  hosts: ${hosts}\n  gather_facts: false\n  tasks:\n    - ${task}\n`;

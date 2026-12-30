@@ -73,7 +73,7 @@ describe('moves after undo and redo (AFS-203)', () => {
     }
   });
 
-  it('grouping steps twice is undone twice, and redone as it was (R1T6-8)', () => {
+  it('grouping steps twice is undone twice, and redone as it was (AFD-558)', () => {
     const newId = createIdFactory();
     const group = (text: string, keys: string[]) => {
       const nodes = doc(text).nodes.filter((n) => keys.includes(n.key));
@@ -106,7 +106,7 @@ describe('moves after undo and redo (AFS-203)', () => {
     expect(doc(step(u1, r1, t2))).toEqual(doc(t2));
   });
 
-  it('undo with another change since keeps the positions of steps inside subflows (R1T6-8)', () => {
+  it('undo with another change since keeps the positions of steps inside subflows (AFD-558)', () => {
     const t0 = sample('edge-baseline');
     const steps = doc(t0).nodes.filter((n) => n.type === 'task');
     const inside = steps[0]?.id as string;

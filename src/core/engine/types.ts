@@ -149,11 +149,11 @@ export type PlanStep =
       maxFail?: {
         limit: number;
         handled?: true;
-        /** The batches of the play; `perBatch`: the limit is a share of each (R5T5-2). */
+        /** The batches of the play; `perBatch`: the limit is a share of each (AFD-562). */
         serial?: string | number;
         perBatch?: true;
       };
-      /** R2T7-2: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
+      /** AFD-560: a playbook step: a host it fails is out of the run, and only ok_hosts goes on. */
       playbook?: true;
       once?: RunOnce;
     })
@@ -172,14 +172,14 @@ export type PlanStep =
       needs: { took?: string[]; any: string[] }[];
     })
   | (StepBase & {
-      /** R3T5-2: the hosts go on by `ports` when none of the pattern's hosts is in the run. */
+      /** AFD-562: the hosts go on by `ports` when none of the pattern's hosts is in the run. */
       kind: 'gate';
       pattern: string;
       /** The group of the hosts that go in. */
       inside: string;
     })
   | (StepBase & {
-      /** R4T5-2: a subflow's own hosts go in; by `empty` the hosts that arrive when it has none. */
+      /** AFD-562: a subflow's own hosts go in; by `empty` the hosts that arrive when it has none. */
       kind: 'enter';
       pattern: string;
       optional: boolean;

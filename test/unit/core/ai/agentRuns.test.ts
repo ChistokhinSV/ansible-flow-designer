@@ -265,7 +265,7 @@ describe('AFD-398: the run registry', () => {
     expect(run.sent).toEqual(['step', 'retry', 'continue']);
   });
 
-  it('R1T7-1: a command answers the pause the agent was told of, not a later one', async () => {
+  it('AFD-559: a command answers the pause the agent was told of, not a later one', async () => {
     await runs.call('flow_run_launch', { debug: true, stop_on_entry: true, wait_s: 2 });
     const run = backend.runs[0] as FakeRun;
     expect((await runs.call('flow_run_status', {})).text).toContain('Pause: k-1');

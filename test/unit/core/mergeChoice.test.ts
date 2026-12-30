@@ -1,4 +1,4 @@
-// R4T7-2: Mine or Theirs changes what belongs to its conflict, and nothing a person wrote since.
+// AFD-561: Mine or Theirs changes what belongs to its conflict, and nothing a person wrote since.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { type FlowCommand, planCommand } from '../../../src/core/flow/commands';
@@ -50,7 +50,7 @@ const theirs = retitle(
   'Roll back theirs',
 ).replace('  title: Validate theirs\n', '  title: Validate theirs # as the runbook says\n');
 
-describe('a choice in a merge keeps what was written since (R4T7-2)', () => {
+describe('a choice in a merge keeps what was written since (AFD-561)', () => {
   it('a step renamed, one added, a wire, a place and a comment by hand all stay', () => {
     const m = merging(ours, theirs);
     let text = m.pick('Validate mine', 'theirs', m.text).text;

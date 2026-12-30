@@ -100,7 +100,7 @@ describe('files a step reads from the repository', () => {
       expect(at(path)).toBe(path);
   });
 
-  // R6T1-1: found from generated/ by Ansible 2.19 and 2.21; from the root it is another file.
+  // AFD-560: found from generated/ by Ansible 2.19 and 2.21; from the root it is another file.
   it('a path that climbs is left as written where the generated code always had it so', () => {
     for (const [module, param] of [
       ['template', 'src'],
@@ -270,7 +270,7 @@ edges: []
     ]);
   });
 
-  it('R6T1-1: says when a path that climbs leads nowhere', () => {
+  it('AFD-560: says when a path that climbs leads nowhere', () => {
     const top = mkdtempSync(join(tmpdir(), 'afd-climb-'));
     try {
       const at = join(top, 'repo');

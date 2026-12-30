@@ -214,7 +214,7 @@ describe('expanding a role', () => {
     expect(web.subflow?.nodes).toHaveLength(4);
   });
 
-  it('Update Expanded Role keeps what this flow gave the inputs since (R1T6-3)', async () => {
+  it('Update Expanded Role keeps what this flow gave the inputs since (AFD-558)', async () => {
     const first = await expanded(flow('web'), 'web');
     const web = nodeOf(first.doc, 'web');
     const inputs = { ...web.inputs, web_port: { ...web.inputs?.web_port, from: 'flow.devices' } };

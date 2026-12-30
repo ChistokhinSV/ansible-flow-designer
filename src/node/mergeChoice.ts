@@ -1,4 +1,4 @@
-// R4T7-2: Mine or Theirs for one conflict of a waiting merge, put into the flow as it is now. The
+// AFD-561: Mine or Theirs for one conflict of a waiting merge, put into the flow as it is now. The
 // choice is itself a three-way merge: from the merge with the other side there, to the merge with
 // this side there, onto the present text. So it changes only what belongs to that conflict, and
 // whatever a person wrote since (steps, wires, values, comments) stays, saved or not. Where the

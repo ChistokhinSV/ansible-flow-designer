@@ -578,7 +578,7 @@ export async function launchOnServer(
   deps: RunnerDeps,
   options: ServerLaunch = {},
 ): Promise<RunView> {
-  // CR-D2: Stop holds while the launch is prepared too.
+  // AFD-564: Stop holds while the launch is prepared too.
   const preparing = runPreparing(document.uri);
   const signals = [preparing.signal, options.debug?.stopSignal].filter((s) => s !== undefined);
   try {
@@ -864,7 +864,7 @@ async function prepareAndLaunch(
       ),
     );
   } catch (e) {
-    // CR-D3: a launch nobody answered may run: the audit log says so.
+    // AFD-564: a launch nobody answered may run: the audit log says so.
     if ((e as RunnerError).code === UNKNOWN_START)
       await appendAudit(deps.storage, {
         event: 'launch',
@@ -879,7 +879,7 @@ async function prepareAndLaunch(
     return fail((e as Error).message, undefined, mode);
   }
   const url = client.runUrl(run.id);
-  // CR-D2: stopped while the server started it: it is stopped there, and followed to its end.
+  // AFD-564: stopped while the server started it: it is stopped there, and followed to its end.
   if (signal.aborted)
     await client.cancel(run.id).catch((e: Error) => {
       void vscode.window.showErrorMessage(`The run on the server was not stopped: ${e.message}`);
@@ -960,7 +960,7 @@ async function prepareAndLaunch(
     runner: { run: run.id, state: run.state },
     hosts: last.summary?.hosts.length ?? 0,
   });
-  // The same as the panel says: a dev run ran the local work (R3T7-6).
+  // The same as the panel says: a dev run ran the local work (AFD-558).
   if (drift && !dev && run.state !== 'cancelled') void vscode.window.showWarningMessage(drift);
   return last;
 }

@@ -252,7 +252,7 @@ export interface OpsContext {
   /** AFD-293: the repository's files (the role expand_role reads); absent where there are none. */
   source?: () => Promise<SourceIO | undefined>;
   /**
-   * R2T7-7: replacements of one op within a time limit; undefined once it is over. A regular
+   * AFD-557: replacements of one op within a time limit; undefined once it is over. A regular
    * expression can run without end, which only the host can stop.
    */
   replacer?: () => (text: string, find: RegExp, replace: string) => string | undefined;

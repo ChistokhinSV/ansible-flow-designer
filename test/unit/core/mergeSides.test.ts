@@ -1,7 +1,7 @@
-// R6T3-1: whose the two sides of a waiting merge are, in real git, however the merge started. In a
+// AFD-561: whose the two sides of a waiting merge are, in real git, however the merge started. In a
 // rebase and for changes put back from a stash git's "ours" is the other person's: the note called
 // it Mine, and one's own work was gone after Finish merge.
-// R6T3-2: what git still waits for is neither committed nor pushed.
+// AFD-561: what git still waits for is neither committed nor pushed.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -241,7 +241,7 @@ const STARTS: Start[] = [
   ],
 ];
 
-describe('Mine is what the person here wrote (R6T3-1)', () => {
+describe('Mine is what the person here wrote (AFD-561)', () => {
   it.each(STARTS)('%s', async (_name, start) => {
     const dana = await start();
     const { w, view } = await note(dana);
@@ -275,7 +275,7 @@ describe('Mine is what the person here wrote (R6T3-1)', () => {
   });
 });
 
-describe('sides git cannot tell apart go by their commits, and nothing is chosen (R6T3-1)', () => {
+describe('sides git cannot tell apart go by their commits, and nothing is chosen (AFD-561)', () => {
   const unsure = async (c: Clone, ours: RegExp, theirs: RegExp) => {
     const { w, view } = await note(c);
     expect(view.mine).toBeUndefined();
@@ -346,7 +346,7 @@ describe('the terminal', () => {
   });
 });
 
-describe('Commit & Push while git waits for a person (R6T3-2)', () => {
+describe('Commit & Push while git waits for a person (AFD-561)', () => {
   const heads = (c: Clone) =>
     `${c.git('rev-parse', 'HEAD')} ${c.git('ls-remote', 'origin', 'main')}`;
   const refused = async (c: Clone, why: RegExp[]) => {

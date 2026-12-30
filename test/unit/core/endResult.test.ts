@@ -66,7 +66,7 @@ describe('a step that verifies the recovery', () => {
     expect(node(text, TASK.id).verifies_recovery).toBe(true);
     expect(subLine(node(text, TASK.id))).toContain('verifies recovery');
     expect(describeFlow(buildModel(doc(text)), [], 'r1')).toContain('verifies the recovery');
-    // R4T7-7: a step before the rollback, or inside it, verifies no recovery, and the note says which.
+    // AFD-560: a step before the rollback, or inside it, verifies no recovery, and the note says which.
     const said = (d: FlowDocument) =>
       validateFlow(d).findings.find((f) => f.code === 'rollback-not-verified')?.message;
     expect(said(doc(text))).toContain('does not come after it');

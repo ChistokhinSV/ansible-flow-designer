@@ -1,4 +1,4 @@
-// R7D-1: which links that lead out of the folder matter to a run. Without what they lead to,
+// AFD-564: which links that lead out of the folder matter to a run. Without what they lead to,
 // Ansible would read less and say nothing (group_vars), or fail oddly (a role), so these refuse the
 // run. Any other one (docs/hosts, latest -> ../sibling) is left out and named in the run's output.
 import { readFileSync } from 'node:fs';

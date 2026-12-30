@@ -62,7 +62,7 @@ function worksOnce(model: FlowModel, id: Ulid): 'inventory_target' | 'run_once' 
 }
 
 /**
- * R2T1-6: steps that work once for all their hosts, and are on both sides of an approval: the run
+ * AFD-560: steps that work once for all their hosts, and are on both sides of an approval: the run
  * is two runs there, and each does the work for the hosts that come to it. Holding everybody back
  * until the decision would stop hosts the approval is not about, so it is said instead.
  */

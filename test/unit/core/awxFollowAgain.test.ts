@@ -290,7 +290,7 @@ describe('AWX runs followed again after a reload (AFD-399)', () => {
     expect(cancelled).toEqual(['workflow 179', 'job 42']);
   });
 
-  it('CR-D1: a run of another AWX is not read or cancelled on the one set now', async () => {
+  it('AFD-564: a run of another AWX is not read or cancelled on the one set now', async () => {
     const doc = flow('awx-e2e');
     const run = kept(doc, {
       jobId: 31,

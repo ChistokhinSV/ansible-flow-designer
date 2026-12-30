@@ -92,7 +92,7 @@ export function repoFileFindings(doc: FlowDocument, root?: string, flow?: string
     const folder = 'folder' in file ? file.folder : undefined;
     const known = folder ?? file.path;
     const full = normalize(join(root, known));
-    // R6T1-1: `../../../configs/r1.cfg`, meant from generated/: the same file from the root.
+    // AFD-560: `../../../configs/r1.cfg`, meant from generated/: the same file from the root.
     const climbed = known.replace(/^(\.\.\/)+/, '');
     if (known !== climbed && impl.kind === 'module') {
       const asWritten = 'asWritten' in file && !!file.asWritten;

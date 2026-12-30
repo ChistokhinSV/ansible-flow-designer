@@ -83,7 +83,7 @@ function guardRefs(file: YamlFile, loc: Located, target: Node | null): OpResult 
   return undefined;
 }
 
-/** R2T5-14: names the step and the line, for the person who has to change it in the text. */
+/** AFD-558: names the step and the line, for the person who has to change it in the text. */
 function refusal(file: YamlFile, on: readonly (Node | null | undefined)[]): OpResult {
   let at: Node | undefined;
   let step = '';
@@ -114,7 +114,7 @@ function refusal(file: YamlFile, on: readonly (Node | null | undefined)[]): OpRe
 }
 
 /**
- * R2T5-7: where the lines of a node end. YAML gives a comment after it to the node, with all lines
+ * AFD-558: where the lines of a node end. YAML gives a comment after it to the node, with all lines
  * up to the next one and that one's indentation. The comments in line with it, from column `col`
  * on, are its own; one further left belongs to what comes next.
  */
@@ -264,7 +264,7 @@ function addFlowItem(
 }
 
 /**
- * CR-D19: where the empty value of a key ends. The library counts the spaces before a comment to
+ * AFD-563: where the empty value of a key ends. The library counts the spaces before a comment to
  * it: over them, the new value took the `#` in.
  */
 function emptyEnd(text: string, at: number): number {
@@ -638,7 +638,7 @@ export function appendItems(file: YamlFile, seqPath: Path, values: readonly Yaml
   return ok(edits);
 }
 
-/** R2T5-8: an item with the lines it is written in, for another list; its value where there are none. */
+/** AFD-558: an item with the lines it is written in, for another list; its value where there are none. */
 export function itemSource(
   file: YamlFile,
   seqPath: Path,

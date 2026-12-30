@@ -111,7 +111,7 @@ export interface RunOptions {
     points?: PointSpec[];
     failures?: FailureFilters;
     pauseTimeoutS: number;
-    /** CR-D2: aborts when the agent stops the run, also before it started. */
+    /** AFD-564: aborts when the agent stops the run, also before it started. */
     signal?: AbortSignal;
     /** What the audit log says of the agent (source, client, debug). */
     audit: Record<string, unknown>;
@@ -169,7 +169,7 @@ export async function runFlow(
   deps: RunDeps,
   options: RunOptions,
 ): Promise<RunView> {
-  // CR-D2: Stop holds from here on, not only once the process goes.
+  // AFD-564: Stop holds from here on, not only once the process goes.
   const preparing = runPreparing(document.uri);
   const signals = [preparing.signal, options.debug?.stopSignal, options.agent?.signal];
   const signal = AbortSignal.any(signals.filter((s) => s !== undefined));

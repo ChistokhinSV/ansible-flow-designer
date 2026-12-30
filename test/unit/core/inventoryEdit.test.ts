@@ -144,7 +144,7 @@ describe('an INI inventory', () => {
     ['[lab]\nh1\n# access layer, do not reorder\n[access]\nh2\n', true],
     ['[access]\nh2\n\n[lab]\nh1\n#h9 is broken\n\n# access layer, do not reorder\n', true],
     ['[access]\nh2\n\n[lab]\n# the lab only\nh1\n# access layer, do not reorder\n', false],
-  ])('R3T7-6: removing a group keeps what the next one says above it (%#)', (source, kept) => {
+  ])('AFD-558: removing a group keeps what the next one says above it (%#)', (source, kept) => {
     const file = { ...ini(), text: source };
     const out = text(edit(file, { op: 'remove_group', group: 'lab' }));
     expect(out.includes('# access layer, do not reorder')).toBe(kept);

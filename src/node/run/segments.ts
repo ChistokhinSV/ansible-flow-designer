@@ -51,7 +51,7 @@ export function segmentOutcome(segment: SegmentFile, events: string): SegmentOut
   for (const line of events.split('\n')) {
     if (!line.includes('"stats"')) continue;
     try {
-      // R3T1-2: 17.0 and an ID of 18 digits must reach the next part as they are.
+      // AFD-560: 17.0 and an ID of 18 digits must reach the next part as they are.
       const e = parseExact(line) as { event?: string; custom?: Record<string, unknown> };
       if (e.event === 'stats' && e.custom) carried = e.custom;
     } catch {}

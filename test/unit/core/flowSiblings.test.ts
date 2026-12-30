@@ -1,4 +1,4 @@
-// R2T7-6: two flows of one folder with one key wrote over each other's generated/<key>.yml, and
+// AFD-558: two flows of one folder with one key wrote over each other's generated/<key>.yml, and
 // nothing said so.
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

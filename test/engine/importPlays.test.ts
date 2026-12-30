@@ -1,4 +1,4 @@
-// Imported playbooks whose hosts part ways (R3T5-1, R3T5-2): a change window with a rescue, plays on
+// Imported playbooks whose hosts part ways (AFD-562): a change window with a rescue, plays on
 // hosts of their own. ansible-playbook and the imported flow run side by side in each image and must
 // do the same work on the same hosts. Opt-in (Docker): `just test-engine`.
 import { execFileSync } from 'node:child_process';

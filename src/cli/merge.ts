@@ -48,7 +48,7 @@ if (ancestor) {
 
 /**
  * Whether git can be merging two common versions here without saying so: a clone set up before
- * R5T3-1, in a merge of branches with more than one. What is written then is no flow.
+ * AFD-561, in a merge of branches with more than one. What is written then is no flow.
  */
 const canBeAncestor = (): boolean => {
   const git = (...a: string[]) => {
@@ -81,7 +81,7 @@ const merged = ((): DriverMerge => {
       };
     return out;
   } catch (e) {
-    // R2T7-4: a fault here must not leave our version alone, as if there were nothing to merge.
+    // AFD-561: a fault here must not leave our version alone, as if there were nothing to merge.
     return { kind: 'not-flows', why: (e as Error).message };
   }
 })();

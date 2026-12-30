@@ -1,4 +1,4 @@
-// Round 2 of 2.0 (R2T5-7, R2T5-8, R2T5-14): comments beside the text an edit moves or removes, and
+// Round 2 of 2.0 (AFD-558): comments beside the text an edit moves or removes, and
 // what a person reads when an anchor stops the edit.
 import { describe, expect, it } from 'vitest';
 import { type FlowCommand, planCommand } from '../../../src/core/flow/commands';

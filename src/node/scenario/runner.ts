@@ -106,7 +106,7 @@ async function exec(
   signal?: AbortSignal,
   execute: NonNullable<ScenarioRunOptions['execute']> = startProcess,
 ): Promise<number | null> {
-  // CR-D2: cancelled while its files were copied to a host: nothing starts.
+  // AFD-564: cancelled while its files were copied to a host: nothing starts.
   if (signal?.aborted) return null;
   const started = execute(spec, spec.env, log);
   // Killing the client leaves a container or a WSL process running; spec.stop ends those.

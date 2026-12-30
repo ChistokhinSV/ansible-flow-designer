@@ -123,7 +123,7 @@ export function portMenu(model: FlowModel, ref: PortRef): PortMenu | undefined {
   }
 
   if (isFailPort(ref.port)) {
-    // R2T7-2: a playbook step's failed hosts stop in it, so a wire here would lead nobody on.
+    // AFD-560: a playbook step's failed hosts stop in it, so a wire here would lead nobody on.
     if (!runsPlaybook(node) || portCarries(model)(node, ref.port)) {
       items.push(...failSuggestions(model, node, ref.port, level));
       items.push({ kind: 'pick', label: 'Connect to Another Node…', mode: 'to' });

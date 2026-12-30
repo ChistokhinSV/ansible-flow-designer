@@ -64,7 +64,7 @@ export interface ImplBinding {
 
 export interface NodeSettings {
   max_fail_percentage?: number;
-  /** R5T5-2: with serial, that share is of each batch, as in a playbook; else of all the hosts. */
+  /** AFD-562: with serial, that share is of each batch, as in a playbook; else of all the hosts. */
   max_fail_per_batch?: boolean;
   serial?: string | number;
   /**
@@ -88,7 +88,7 @@ export interface NodeSettings {
   inventory_target?: string;
   /** Pass over the step or subflow when none of its inventory_target is in the run. */
   target_optional?: boolean;
-  /** Subflows (R4T5-2): the hosts of inventory_target go through it themselves (flow/ownWay). */
+  /** Subflows (AFD-562): the hosts of inventory_target go through it themselves (flow/ownWay). */
   target_mode?: 'play' | 'job' | 'together';
   tags?: string[];
 }

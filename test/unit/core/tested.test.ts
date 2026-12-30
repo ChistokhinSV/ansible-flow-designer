@@ -164,7 +164,7 @@ describe('tested proposals', () => {
     expect(testedCandidates(changed, passed)).toEqual([id('pre-checks')]);
   });
 
-  it('a step no host ran is not proposed, though its play has a time (R5T3-2)', () => {
+  it('a step no host ran is not proposed, though its play has a time (AFD-559)', () => {
     const at = { start: 100, end: 100 };
     const summary = {
       ...passed.summary,

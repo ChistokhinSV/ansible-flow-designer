@@ -96,7 +96,7 @@ const SURVEY_TYPE: Record<string, ContractType> = {
   float: 'any',
 };
 
-/** What the workflow a node is in gives it: that workflow's own, or what it took (CR-D18, R6T8-1). */
+/** What the workflow a node is in gives it: that workflow's own, or what it took (AFD-562). */
 interface Above extends Omit<LaunchFields, 'limit'> {
   /** Names the flow's inputs hold: the outer workflow's variables win over those of its jobs. */
   inputs: string[];
@@ -168,7 +168,7 @@ class Importer {
       },
       level,
     );
-    // R2T7-2: AWX runs these after a failed job; Ansible takes the failed hosts out of the run.
+    // AFD-560: AWX runs these after a failed job; Ansible takes the failed hosts out of the run.
     for (const { node, port, behind } of deadPlaybookPorts(buildModel(doc)))
       if (behind)
         this.notes.push(
@@ -189,7 +189,7 @@ class Importer {
     this.said.set(what, [...(this.said.get(what) ?? []), step]);
   }
 
-  /** R4T5-2: a template's limit holds for every play, also for those on hosts of their own. */
+  /** AFD-562: a template's limit holds for every play, also for those on hosts of their own. */
   private limitPlays(nodes: FlowNode[], limit: string): void {
     const job = this.opts.kind === 'awx_job_template';
     const own: FlowNode[] = [];
@@ -657,7 +657,7 @@ class Importer {
   }
 
   /**
-   * CR-D18: a job AWX runs as a check, or in part, is switched off here: a step runs the whole
+   * AFD-562: a job AWX runs as a check, or in part, is switched off here: a step runs the whole
    * playbook for real. Its content stays, for the person who decides what becomes of it.
    */
   private switchedOff(make: () => FlowNode, off: string[], label: string): FlowNode {
@@ -769,7 +769,7 @@ class Importer {
     this.implemented += sub.counts.implemented;
     this.drafts += sub.counts.drafts;
     const { timeout: _t, become: _b, ...settings } = this.settings(n) ?? {};
-    // R4T5-2: the hosts of a limit go through its steps each their own way, as in the job.
+    // AFD-562: the hosts of a limit go through its steps each their own way, as in the job.
     if (settings.inventory_target) settings.target_mode = 'job';
     return {
       id: at.id,

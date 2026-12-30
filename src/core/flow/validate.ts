@@ -202,7 +202,7 @@ export function validateFlow(
       message: quiet
         ? `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go; the step ignores errors (ignore_errors or failed_when: false), so only an undefined variable or a module that cannot run fails its hosts`
         : runsPlaybook(entry?.node) && !carries(entry?.node as FlowNode, open.port)
-          ? // R2T7-2: wiring it would change nothing.
+          ? // AFD-560: wiring it would change nothing.
             `Open fail port: ${label(entry?.node)} · ${open.port} of a playbook step: a host that fails inside the playbook stops there and fails the run, and no wire can send it on. Accept… to keep it, or bind a role or modules to handle the failure`
           : `Open fail port: ${label(entry?.node)} · ${open.port} has nowhere to go, so its hosts fail the run. Wire a failure pattern to it, or Accept… to keep it open`,
       path: entry?.path ?? [],
@@ -275,7 +275,7 @@ export function validateFlow(
   return { model, findings: kept };
 }
 
-/** R2T7-2: a playbook step's hosts leave by ok_hosts only, so what other wires lead to never runs. */
+/** AFD-560: a playbook step's hosts leave by ok_hosts only, so what other wires lead to never runs. */
 function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, port, behind } of deadPlaybookPorts(model)) {
     const why =
@@ -286,7 +286,7 @@ function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
           : 'a host that fails inside it stops there, and only hosts that finish go on, by ok_hosts';
     add({
       code: 'playbook-port-unroutable',
-      // R3T7-2: no error. The rest of such a flow does its work, and a host that fails here fails the
+      // AFS-572: no error. The rest of such a flow does its work, and a host that fails here fails the
       // run: refusing it stopped nightly jobs that had always run.
       severity: 'warning',
       message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire${port === 'unchanged' || port === 'timeout' ? '' : ': the run stops there for that host, and fails'}` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
@@ -301,7 +301,7 @@ function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
  * AFD-489: an "all" join no host can pass (the steps behind it never run, and the run would still
  * read as a success), and one where hosts can wait for good though nothing failed.
  */
-/** R1T8-4: where Ansible itself ends the run although other hosts still have work to do. */
+/** AFD-560: where Ansible itself ends the run although other hosts still have work to do. */
 function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, path } of model.nodes.values()) {
     const why = endsTheRun(model, node);
@@ -361,7 +361,7 @@ function checkNumbers(doc: FlowDocument, add: (f: Finding) => void): void {
   }
 }
 
-/** R4T7-1: texts whose backslashes a decision, a `when:` and a reader of the flow take differently. */
+/** AFD-560: texts whose backslashes a decision, a `when:` and a reader of the flow take differently. */
 function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, path } of model.nodes.values()) {
     if (node.type === 'decision' && typeof node.condition === 'string') {
@@ -418,7 +418,7 @@ function checkBackslashes(model: FlowModel, add: (f: Finding) => void): void {
   }
 }
 
-/** R5T1-5: a regex that gives an error on every host, which up to 1.3 a decision could read. */
+/** AFD-560: a regex that gives an error on every host, which up to 1.3 a decision could read. */
 const noRegex = (written: string) =>
   `has the regex ${written}, which Ansible cannot read: \\\\ in quotes is one backslash, and in a regex that changes the character after it. Every host that is asked fails. For a plain backslash in a regex write four: '\\\\\\\\'`;
 
@@ -482,7 +482,7 @@ function checkSecretsCarried(model: FlowModel, add: (f: Finding) => void): void 
 }
 
 /**
- * R3T5-1: past max_fail_percentage a run stops at the step only where its failure leads nowhere.
+ * AFD-562: past max_fail_percentage a run stops at the step only where its failure leads nowhere.
  * Where it is handled every host takes that way, so by a way that comes back the change goes on for
  * hosts the limit was to stop. An any_errors_fatal of a playbook does the same there.
  */
@@ -506,7 +506,7 @@ function checkFailLimit(model: FlowModel, add: (f: Finding) => void): void {
   }
 }
 
-/** R4T1-2: a limit where nothing counts the failures, so it never stops anything. */
+/** AFD-560: a limit where nothing counts the failures, so it never stops anything. */
 function checkLimitCounts(
   node: FlowNode,
   beside: readonly FlowNode[],
@@ -520,7 +520,7 @@ function checkLimitCounts(
   // On a target of its own the step's result counts, for a playbook too.
   const playbook = node.impl?.kind === 'playbook' && !settings.inventory_target?.trim();
   if (node.type === 'task' && !playbook) return;
-  // R5T1-7: an earlier import gave every step of an any_errors_fatal play this limit.
+  // AFD-562: an earlier import gave every step of an any_errors_fatal play this limit.
   const imported = (n: FlowNode) => n?.origin?.task && n.settings?.max_fail_percentage === 0;
   if (node.type === 'approval' && settings.max_fail_percentage === 0 && beside.some(imported))
     return;
@@ -540,7 +540,7 @@ function checkLimitCounts(
 const FAIL_PORTS = new Set(['failed_hosts', 'timeout', 'unreachable']);
 
 /**
- * R4T5-2: what in a subflow asks for a way per host, while its Inventory target's hosts all go one.
+ * AFD-562: what in a subflow asks for a way per host, while its Inventory target's hosts all go one.
  * An import before `target_mode` made every play on hosts of its own like that, and nothing said so.
  */
 function perHost(model: FlowModel, sub: FlowNode, target: string): string | undefined {
@@ -603,7 +603,7 @@ function checkJoins(model: FlowModel, add: (f: Finding) => void): void {
     const from = wires.map((e) => `${label(model.nodes.get(e.from.node)?.node)} · ${e.from.port}`);
     add({
       code: kind === 'never' ? 'join-never-passes' : 'join-holds-hosts',
-      // R3T7-2: a recovery nobody reaches is said; hosts all went well for, held unseen, is refused.
+      // AFS-572: a recovery nobody reaches is said; hosts all went well for, held unseen, is refused.
       severity: kind === 'never' && !onlyFailed ? 'error' : 'warning',
       message:
         kind === 'never'
@@ -1085,7 +1085,7 @@ const BINDINGS: [part: 'impl' | 'undo' | 'subflow', fields: readonly string[]][]
   ['subflow', ['nodes', 'edges', 'annotations', 'layout', 'boundary']],
 ];
 
-/** R2T7-3: fields of a binding nothing reads: a guard lost this way changes what runs, and where. */
+/** AFD-557: fields of a binding nothing reads: a guard lost this way changes what runs, and where. */
 function checkBindingFields(node: FlowNode, path: Path, add: (f: Finding) => void): void {
   for (const [part, fields] of BINDINGS) {
     const binding = node[part] as unknown;
@@ -1114,7 +1114,7 @@ function checkBindingFields(node: FlowNode, path: Path, add: (f: Finding) => voi
   }
 }
 
-/** R2T7-3: the same for inputs and outputs, where an unknown field only does nothing. */
+/** AFD-557: the same for inputs and outputs, where an unknown field only does nothing. */
 function checkContractFields(
   owner: string,
   of: { inputs?: Contract; outputs?: Contract } | undefined,
@@ -1157,7 +1157,7 @@ function checkSettings(node: FlowNode, path: Path, add: (f: Finding) => void): v
   const { settings } = node;
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
   for (const key of Object.keys(settings)) {
-    // R4T2-4: a subflow is no step of its own: a limit written on it held nothing back, unsaid.
+    // AFD-560: a subflow is no step of its own: a limit written on it held nothing back, unsaid.
     if (key === 'serial' && settings.rolling === undefined && node.subflow?.nodes?.length)
       add({
         code: 'setting-ignored',
@@ -1560,7 +1560,7 @@ function checkConditions(
         path: [...path, 'settings', 'until'],
         node: node.id,
       });
-    // R4T1-7: `failed_when: false` also covers the last try, where Until still does not hold.
+    // AFD-560: `failed_when: false` also covers the last try, where Until still does not hold.
     if (/^\s*(false|no|off)\s*$/i.test(String(node.impl?.keywords?.failed_when)))
       add({
         code: 'until-never-fails',
@@ -2356,7 +2356,7 @@ function checkRecoveryVerified(model: FlowModel, add: (f: Finding) => void): voi
     if (isRollback(node)) rollbacks.push({ node, path });
   }
   const [first] = rollbacks;
-  // R4T7-7: a check inside the rollback, or before it, runs while the rollback is not over.
+  // AFD-560: a check inside the rollback, or before it, runs while the rollback is not over.
   const within = (id: Ulid, outer: Ulid): boolean => {
     for (let at: Ulid | undefined = id; at && at !== ROOT; at = model.nodes.get(at)?.level)
       if (at === outer) return true;

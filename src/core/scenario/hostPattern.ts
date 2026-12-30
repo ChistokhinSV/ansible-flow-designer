@@ -42,7 +42,7 @@ function term(name: string, inv: Inventory): Set<string> | undefined {
 }
 
 /**
- * A pattern's terms as Ansible splits them (R1T8-1): at commas when it has one, and only then at
+ * A pattern's terms as Ansible splits them (AFD-560): at commas when it has one, and only then at
  * colons, which an IPv6 address holds itself. `h1,web:db` is `h1` and one term no group is called.
  */
 export function patternTerms(pattern: string): string[] {

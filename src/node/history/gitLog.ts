@@ -93,7 +93,7 @@ export async function readLog(root: string, query: LogQuery = {}): Promise<Commi
     '-z',
     '-M',
     '--name-status',
-    // CR-D5: log.showSignature would start the repository's gpg.program, and put its words in here.
+    // AFD-561: log.showSignature would start the repository's gpg.program, and put its words in here.
     '--no-show-signature',
     `--format=${LOG_FORMAT}`,
     `--max-count=${query.max ?? 100}`,

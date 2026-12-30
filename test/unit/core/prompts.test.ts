@@ -1,4 +1,4 @@
-// R1T2-9: a playbook's vars_prompt nobody can answer gave its variable no value, and a device got
+// AFD-560: a playbook's vars_prompt nobody can answer gave its variable no value, and a device got
 // the word "None".
 import { describe, expect, it } from 'vitest';
 import { parseFlow } from '../../../src/core/flow/document';

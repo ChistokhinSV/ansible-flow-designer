@@ -160,7 +160,7 @@ describe('the scenario simulator (AFD-114)', () => {
     );
   });
 
-  it('takes the batches of serial one after another up to the limit (R5T5-2)', () => {
+  it('takes the batches of serial one after another up to the limit (AFD-562)', () => {
     const hosts = ['h01', 'h02', 'h03', 'h04', 'h05'];
     const run = (settings: object, failed: string[]) => {
       const doc = structuredClone(LEVELS);
@@ -183,7 +183,7 @@ describe('the scenario simulator (AFD-114)', () => {
     expect(run({ serial: '{{ size }}' }, []).needs.map((n) => n.code)).toEqual(['serial-max-fail']);
   });
 
-  it('a scenario run in Ansible keeps the order of the hosts where batches have a limit (R5T5-2)', () => {
+  it('a scenario run in Ansible keeps the order of the hosts where batches have a limit (AFD-562)', () => {
     const order = (settings: object) => {
       const doc = structuredClone(LEVELS);
       const gate = doc.nodes.find((n) => n.key === 'gate');
@@ -195,7 +195,7 @@ describe('the scenario simulator (AFD-114)', () => {
     expect(order({ serial: 2 })).toBe(false);
   });
 
-  it('past max_fail_percentage every host takes a failure way that is handled (R3T5-1)', () => {
+  it('past max_fail_percentage every host takes a failure way that is handled (AFD-562)', () => {
     const doc = structuredClone(LEVELS);
     const node = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
     doc.edges?.push({

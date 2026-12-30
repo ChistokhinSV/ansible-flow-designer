@@ -1,4 +1,4 @@
-// R6T3-1: whose the two sides of a waiting merge are. Git's "ours" is what it merges into: in a
+// AFD-561: whose the two sides of a waiting merge are. Git's "ours" is what it merges into: in a
 // rebase, and when changes come back from a stash, that is the other person's work and "theirs" is
 // one's own. So the commits that changed the file on each side are asked for their authors. "Mine"
 // is said only where one side is this person's alone and the other has nothing of theirs; else

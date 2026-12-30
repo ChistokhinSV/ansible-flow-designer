@@ -403,7 +403,7 @@ describe('AFD-369: the debug adapter', () => {
     // Retry (a custom request: DAP has none), then the run goes on: continued.
     expect((await t.req('retry')).success).toBe(true);
     expect(t.driver.sent).toEqual(['retry']);
-    // R1T7-1: the pause VS Code was told of.
+    // AFD-559: the pause VS Code was told of.
     expect(t.driver.named).toEqual([t.driver.pause?.id]);
     expect(t.driver.named[0]).toBeTruthy();
     t.driver.pause = undefined;
@@ -592,7 +592,7 @@ describe('AFD-369: the debug adapter', () => {
     expect(t.events('terminated')).toHaveLength(1);
   });
 
-  it('CR-D2: Stop while the run is prepared holds: it does not start after it', async () => {
+  it('AFD-564: Stop while the run is prepared holds: it does not start after it', async () => {
     const t = setup();
     // As VS Code's host: it prepares the run (the inventory, a copy to a host), then starts it.
     let ready: () => void = () => undefined;

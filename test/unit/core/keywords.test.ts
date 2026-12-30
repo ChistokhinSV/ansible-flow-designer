@@ -194,7 +194,7 @@ describe('impl.keywords edits and display', () => {
       ctx,
     ).text;
     expect(nodeOf(cleared, 'validate').impl?.keywords).toBeUndefined();
-    // R3T7-6: null says "take it off": as a value, check_mode: null runs for real in a check.
+    // AFD-558: null says "take it off": as a value, check_mode: null runs for real in a check.
     const off = planCommand(
       set,
       { kind: 'updateNode', id, patch: { keywords: { check_mode: null, when: 'b' } } },

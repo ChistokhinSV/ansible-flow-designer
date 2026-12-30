@@ -1,4 +1,4 @@
-// CR-D2: Stop reaches a run from the moment it is asked for.
+// AFD-564: Stop reaches a run from the moment it is asked for.
 import { describe, expect, it } from 'vitest';
 import { GoingRuns } from '../../../src/node/run/goingRuns';
 

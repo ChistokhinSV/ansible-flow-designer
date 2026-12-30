@@ -27,7 +27,7 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
     return;
   }
   const script = vscode.Uri.joinPath(extensionUri, 'dist', 'afd-merge.js').fsPath;
-  // R2T7-4: a driver git cannot run loses the other side's changes; nothing is set up then.
+  // AFD-561: a driver git cannot run loses the other side's changes; nothing is set up then.
   const problem = await mergeDriverProblem(script);
   if (problem) {
     const renewed = await renewMergeDriver(folder.uri.fsPath);
@@ -49,7 +49,7 @@ export async function setupFlowMerging(extensionUri: vscode.Uri, uri?: vscode.Ur
 /**
  * At the start, for a folder opened later, and once the workspace is trusted (git is not run before):
  * clones set up with the older driver line get the one that never drops a side, and a driver file
- * of an earlier version is renewed, or asked about where the repository has it (R4T7-3).
+ * of an earlier version is renewed, or asked about where the repository has it (AFD-561).
  */
 export function renewFlowMerging(context: vscode.ExtensionContext): vscode.Disposable[] {
   const script = vscode.Uri.joinPath(context.extensionUri, 'dist', 'afd-merge.js').fsPath;

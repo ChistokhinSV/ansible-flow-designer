@@ -248,7 +248,7 @@ describe('what validation says', () => {
   });
 });
 
-describe('a disabled step that shares data by YAML anchors (R2T1-4)', () => {
+describe('a disabled step that shares data by YAML anchors (AFD-560)', () => {
   // As people write it by hand: read with the flow's own parser, which keeps what is shared.
   const read = (text: string) => flowData(text) as FlowDocument;
   const step = (n: number, key: string, more: string) => `

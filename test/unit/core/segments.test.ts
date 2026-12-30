@@ -240,7 +240,7 @@ describe('step outputs across an approval (AFD-420)', () => {
     };
     expect(stats.aggregate).toBe(true);
     expect(stats.data.afd_carried).toContain('inventory_hostname');
-    // A null is carried as null; only a value the host never got is left out (R2T1-7).
+    // A null is carried as null; only a value the host never got is left out (AFD-560).
     expect(stats.data.afd_carried).toContain(
       "{'afd_check__window': afd_check__window} if afd_check__window is defined else {}",
     );
@@ -270,7 +270,7 @@ describe('step outputs across an approval (AFD-420)', () => {
     expect(whole).toContain('window: "{{ afd_check__window }}"');
   });
 
-  it('what JSON would change is carried as YAML beside it, for a later reader (R4T1-1)', () => {
+  it('what JSON would change is carried as YAML beside it, for a later reader (AFD-560)', () => {
     const [plain, exact] =
       file('start').find((p) => p.name?.endsWith('carry step outputs'))?.tasks ?? [];
     // A run whose other part is of an earlier version finds the values where they were.
@@ -336,7 +336,7 @@ describe('an approval beside another branch', () => {
         };
       }),
     }) as unknown as FlowDocument;
-  it('says of a step that works once that it does so on both sides (R2T1-6)', () => {
+  it('says of a step that works once that it does so on both sides (AFD-560)', () => {
     const sides = (ticket: object, wires: string[] = []) => {
       const doc = flow(
         [

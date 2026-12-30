@@ -274,7 +274,7 @@ function inName(key: string, host: string, words: readonly string[], file: strin
 }
 
 /**
- * R3T7-6: the comments after a group's last line that are the next group's (or the file's): those
+ * AFD-558: the comments after a group's last line that are the next group's (or the file's): those
  * after a blank line, and with none those right above the next title. By line.
  */
 function nextComments(lines: IniLine[], group: string): Set<number> {
@@ -292,7 +292,7 @@ function nextComments(lines: IniLine[], group: string): Set<number> {
   return out;
 }
 
-/** Whether a file names a group: in a section of its own, or as a child of another (R6T1-7). */
+/** Whether a file names a group: in a section of its own, or as a child of another (AFD-563). */
 const iniNames = (lines: IniLine[], group: string): boolean =>
   lines.some(
     (l) => (l.header && l.group === group) || (l.section === 'children' && l.name === group),
@@ -943,7 +943,7 @@ function yamlEdit(
 // ---------------------------------------------------------------- both
 
 /**
- * R3T6-1: why a file that writes a key twice is not changed here. Ansible uses the last; taken out
+ * AFS-569: why a file that writes a key twice is not changed here. Ansible uses the last; taken out
  * or renamed, the one before it would come to life with its old values.
  */
 function writtenTwice(path: string, text: string): string | undefined {
@@ -1102,7 +1102,7 @@ const setBack = (host: string, v: VarEntry) => ({
 });
 
 /**
- * CR-D10: a host that leaves one group has the variables it had, its address among them. A value
+ * AFD-563: a host that leaves one group has the variables it had, its address among them. A value
  * that counted only on a line taken out is written on a line the host still has; one that cannot be
  * kept refuses the change.
  */
@@ -1218,7 +1218,7 @@ function groupsIn(files: readonly InventoryFile[], group: string) {
   return { tree, inside };
 }
 
-/** The refusal of a group put inside itself, by the links of all the files together (R6T1-6). */
+/** The refusal of a group put inside itself, by the links of all the files together (AFD-563). */
 const loop = (files: readonly InventoryFile[], group: string, into: string) =>
   groupsIn(files, group).inside.has(into)
     ? fail(`${into} is ${group} or inside it: a group cannot hold itself`)
@@ -1307,7 +1307,7 @@ function putComment(f: InventoryFile, c: Comment, host: string, group: string): 
 }
 type KeyNode = { value?: unknown; range?: [number, number, number] } | null;
 
-/** R6T1-8: the comments on a host that moved to another group, which went with its old lines. */
+/** AFD-563: the comments on a host that moved to another group, which went with its old lines. */
 function moveComments(
   before: readonly InventoryFile[],
   done: InventoryEdit,
@@ -1369,7 +1369,7 @@ function inlineLine(f: InventoryFile, host: string, group: string): number {
 }
 
 /**
- * CR-D9: the groups inside a deleted group go up to its parents, with their hosts, and the hosts
+ * AFD-563: the groups inside a deleted group go up to its parents, with their hosts, and the hosts
  * that stay in the inventory keep their variables.
  */
 function removeGroup(
@@ -1551,7 +1551,7 @@ export function editInventory(files: readonly InventoryFile[], op: InventoryOp):
         return fail(`${op.to} is written in another file than ${op.group}: move it in the files`);
       const { tree, inside } = groupsIn(files, op.group);
       const done = sameGroupVars(files, apply(targets, op), inside, `moving ${op.group}`);
-      // R6T1-5: read in another order, another of a host's values could count.
+      // AFD-563: read in another order, another of a host's values could count.
       const hosts = new Set([...inside].flatMap((n) => [...(tree.get(n)?.hosts ?? [])]));
       return keepVars(files, done, hosts, `${op.group} moves`);
     }

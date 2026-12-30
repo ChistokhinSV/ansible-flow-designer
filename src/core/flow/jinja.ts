@@ -22,7 +22,7 @@ function stringEnd(text: string, at: number): number {
 }
 
 /**
- * Where the expression from `at` on is closed by `close`, as Jinja reads it (R3T1-4): not inside a
+ * Where the expression from `at` on is closed by `close`, as Jinja reads it (AFD-560): not inside a
  * string or a bracket. A text Jinja would refuse ends at the first `close`; -1 when there is none.
  */
 function closing(text: string, at: number, close: string): number {
@@ -311,7 +311,7 @@ export function unwrapped(text: string): string | undefined {
 /**
  * An expression as the debugger takes it, bare, from one typed with or without braces. Inside
  * `{{ }}` Ansible keeps the backslashes of a string as they are written; in a bare expression, as
- * in a `when:`, they escape (R3T1-1).
+ * in a `when:`, they escape (AFD-560).
  */
 export const bareExpr = (text: string): string =>
   unwrapped(text.trim())?.replaceAll('\\', '\\\\') ?? text.trim();
@@ -380,7 +380,7 @@ export function conditionMayBeText(condition: string): boolean {
 }
 
 /**
- * R4T1-3: the same of the expression as a whole: a comparison or a test inside brackets, or before
+ * AFD-560: the same of the expression as a whole: a comparison or a test inside brackets, or before
  * a filter (`(n == 'h3') | ternary('no', 'yes')`), says nothing of what comes out at the end.
  */
 function endsAsText(text: string): boolean {

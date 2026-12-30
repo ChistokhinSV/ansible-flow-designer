@@ -1,4 +1,4 @@
-// R6T3-2: what git still waits for in a repository. A flow merged by its steps has no conflict
+// AFD-561: what git still waits for in a repository. A flow merged by its steps has no conflict
 // marks, so `git add` would take it as settled with a value nobody chose, and the other one can be
 // in a stash alone. Commands that stage, commit, push or pull ask here first.
 import { existsSync, readFileSync } from 'node:fs';

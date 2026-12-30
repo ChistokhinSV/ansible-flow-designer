@@ -458,7 +458,7 @@ def test_a_failed_item_says_where_it_worked_and_a_sleep_that_it_only_waits(run):
 
 
 def test_a_loop_says_which_item_failed_and_why(run):
-    # R4T7-6
+    # AFD-559
     cb, host, _task, out = run
 
     def said(*results: dict, **more) -> str:
@@ -739,7 +739,7 @@ def test_a_secret_with_a_slash_is_hidden_as_jinja_writes_it_in_a_url():
 
 
 def test_values_that_json_would_change_go_whole_or_are_named(tmp_path, monkeypatch):
-    # R4T1-1: their YAML (`afd_exact`) goes along, but never one with a secret in it.
+    # AFD-560: their YAML (`afd_exact`) goes along, but never one with a secret in it.
     key = "Zq7/fict-Community9"
     cb, out = _named(tmp_path, monkeypatch, {"key": key}, ["fw-01"])
     day = datetime.date(2026, 12, 28)

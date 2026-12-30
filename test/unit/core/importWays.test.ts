@@ -1,5 +1,5 @@
-// Imports whose hosts take different ways: a pause that goes on by itself (CR-D21), blocks in a rescue
-// (R5T1-3), an end of the play only some hosts come to (R5T1-6).
+// Imports whose hosts take different ways: a pause that goes on by itself (AFD-562), blocks in a rescue
+// (AFD-562), an end of the play only some hosts come to (AFD-562).
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { createIdFactory } from '../../../src/core/flow/ids';
@@ -50,7 +50,7 @@ function run(doc: FlowDocument, force: Record<string, Record<string, string[]>>)
     [...new Set(Object.values(summary?.nodes[node(doc, key).id] ?? {}).flat())].sort();
 }
 
-describe('a pause with a prompt (CR-D21)', () => {
+describe('a pause with a prompt (AFD-562)', () => {
   const pause = (args: string, more = '') =>
     load({
       'p.yml': play('all', `    - name: Wait\n      pause:\n        prompt: Mind\n${args}${more}`),
@@ -75,7 +75,7 @@ describe('a pause with a prompt (CR-D21)', () => {
   });
 });
 
-describe('a block in a rescue (R5T1-3)', () => {
+describe('a block in a rescue (AFD-562)', () => {
   const window = (inner: string, always = true) =>
     play(
       'all',
@@ -124,7 +124,7 @@ ${always ? '      always:\n        - name: Unlock\n          command: work\n' : 
   });
 });
 
-describe('an end of the play only some hosts come to (R5T1-6)', () => {
+describe('an end of the play only some hosts come to (AFD-562)', () => {
   const files = (meta: string) => ({
     'p.yml': `${play('all', task('first'))}${play(
       'web',

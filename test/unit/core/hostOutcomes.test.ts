@@ -87,7 +87,7 @@ describe('hostOutcomes', () => {
     changed: { [ID.apply]: ['sw-edge-01'], [ID.rollback]: ['sw-edge-04'] },
   });
 
-  it('a step whose own target has no host in the run says so for the hosts it sent on (R2T2-1)', () => {
+  it('a step whose own target has no host in the run says so for the hosts it sent on (AFD-560)', () => {
     const at = { node: ID.apply, host: 'sw-edge-01', action: 'ansible.builtin.debug' };
     const msg = 'inventory_target core has no host left in this run';
     const events = [
@@ -414,7 +414,7 @@ describe('where hosts ended and what a rollback left known', () => {
     expect(recoveryText(host(run(), 'fw-01'))).toBeUndefined();
   });
 
-  it('the check failed: recovery failed, and counted as that, not as rolled back (R4T7-5)', () => {
+  it('the check failed: recovery failed, and counted as that, not as rolled back (AFD-559)', () => {
     const s = run(
       {
         outcome: { 'fw-03': 'Failed at [verify] Verify (outcome: failed)' },
@@ -613,7 +613,7 @@ describe('AFD-493: parallel branches that reach different ends', () => {
     }
   });
 
-  describe('the hosts of a step on a target of its own (R5T5-4, R5T5-5)', () => {
+  describe('the hosts of a step on a target of its own (AFS-571, AFD-559)', () => {
     // An imported playbook: certificates on every device, for the controller the run was started on.
     const d = {
       ...doc,

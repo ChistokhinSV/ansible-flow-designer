@@ -1,4 +1,4 @@
-// CR-C5: two folders with one name, or two people on one account, share the folder on an SSH host.
+// AFD-564: two folders with one name, or two people on one account, share the folder on an SSH host.
 // The host is a folder here, where this machine's sh runs the scripts for the host.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

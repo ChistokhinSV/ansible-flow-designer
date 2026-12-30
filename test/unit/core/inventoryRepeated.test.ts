@@ -1,4 +1,4 @@
-// R3T6-1, R3T6-9, R3T6-10: what Ansible refuses in an inventory and what it reads on after. Every
+// AFS-569: what Ansible refuses in an inventory and what it reads on after. Every
 // answer here is ansible-inventory's of 2.19, 2.20 and 2.21.
 import { describe, expect, it } from 'vitest';
 import { inventoryTool } from '../../../src/core/ai/inventory';

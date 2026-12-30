@@ -120,7 +120,7 @@ const bothWays = (one: string, two: string) =>
     merge: (choices?: Record<string, MergeSide>) => mergeFlows(doc(BASE), doc(o), doc(t), choices),
   }));
 
-describe('wires over the border of a subflow the other side made (R4T5-1)', () => {
+describe('wires over the border of a subflow the other side made (AFD-561)', () => {
   it.each([
     ['before', ['b', 'c'], 'a', 'start a new b c d done'],
     ['between', ['b', 'c'], 'b', 'start a b new c d done'],
@@ -357,7 +357,7 @@ describe('wires over the border of a subflow the other side made (R4T5-1)', () =
   });
 });
 
-describe('notes when a subflow is dissolved (R4T5-3)', () => {
+describe('notes when a subflow is dissolved (AFD-561)', () => {
   it("a note from the subflow and a colleague's new note keep a key each", () => {
     const note = (level: string, text: string) => (): FlowCommand => ({
       kind: 'addAnnotation',

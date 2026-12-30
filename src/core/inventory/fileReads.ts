@@ -1,4 +1,4 @@
-// R4T7-4: what the files a step runs (a template, a role, a playbook, a task file) read by name:
+// AFD-560: what the files a step runs (a template, a role, a playbook, a task file) read by name:
 // groups, gathered facts and variables. A run that waited at an approval goes on without them
 // (flow/lostInFiles). Read with the variable index, through the same file interface, so the
 // extension, the MCP tools and the server ask for the same files. Only names and the file they are

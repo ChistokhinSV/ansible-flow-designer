@@ -1,4 +1,4 @@
-// CR-C5: nothing changes or removes what a going run reads on an SSH host: the probe syncs the
+// AFD-564: nothing changes or removes what a going run reads on an SSH host: the probe syncs the
 // folder before every call, Generate changes playbooks, a second run starts, a run's own window
 // is closed. The host is a folder here (its $HOME) and this machine's sh runs the real scripts.
 import { execFileSync, spawn } from 'node:child_process';
@@ -165,7 +165,7 @@ describe('what a going run reads on an SSH host', () => {
     expect(b.script).not.toContain(`${shared}/callbacks`);
   });
 
-  // R7D-3: the shell of a copying whose connection was cut waits there, for as long as sshd lets it.
+  // AFD-564: the shell of a copying whose connection was cut waits there, for as long as sshd lets it.
   it.skipIf(process.platform !== 'linux')(
     'only a run counts as one beside it, not a copying that was cut',
     async () => {

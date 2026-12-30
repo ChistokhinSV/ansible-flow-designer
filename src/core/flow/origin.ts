@@ -1094,7 +1094,7 @@ function directReads(node: FlowNode): Set<string> {
 }
 
 /**
- * R3T6-7: what the flow runs whose own text is not looked at here and that sees every input (an
+ * AFD-558: what the flow runs whose own text is not looked at here and that sees every input (an
  * extra var): roles, task files, playbooks and templates. An input no step names may be read there.
  */
 export function mayReadInputs(nodes: Iterable<FlowNode>): string[] {

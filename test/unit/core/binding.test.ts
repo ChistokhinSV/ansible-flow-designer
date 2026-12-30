@@ -489,7 +489,7 @@ describe('a default that holds a template (AFD-428)', () => {
     // Inside a list or a map too; plain values as before.
     expect(defaultExpr(['{{ gw }}', 'eth0', 2])).toBe("[(gw), 'eth0', 2]");
     expect(defaultExpr({ image: '{{ img }}', keep: true })).toBe("{'image': (img), 'keep': true}");
-    // R3T1-4: the whitespace marks are no part of the expression; a string may hold braces.
+    // AFD-560: the whitespace marks are no part of the expression; a string may hold braces.
     expect(defaultExpr('{{- base_vlan }}')).toBe('(base_vlan)');
     expect(defaultExpr('{{- site -}}')).toBe('(site)');
     expect(defaultExpr('{{ -x }}')).toBe('(-x)');
@@ -497,7 +497,7 @@ describe('a default that holds a template (AFD-428)', () => {
     expect(defaultExpr("{{ d['}}'] }}")).toBe("(d['}}'])");
     expect(defaultExpr("{{ {'a': {'b': 1}} }}")).toBe("({'a': {'b': 1}})");
     expect(defaultExpr("it's")).toBe(`"it's"`);
-    // R2T5-13: Ansible keeps backslashes inside {{ }} as written, so none escapes anything.
+    // AFD-560: Ansible keeps backslashes inside {{ }} as written, so none escapes anything.
     expect(defaultExpr('C:\\temp\\new')).toBe("'C:\\temp\\new'");
     expect(defaultExpr('C:\\')).toBe("('C:' ~ '%c' % 92)");
     expect(defaultExpr(`it's "so"`)).toBe(`('it' ~ "'s " ~ '"so"')`);

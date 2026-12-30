@@ -112,7 +112,7 @@ describe('script step code', () => {
     expect(each.find((t) => t.name === '[collect] Collect facts')?.ignore_errors).toBeUndefined();
   });
 
-  // R5T1-1: `stdin:` alone failed the task when the script ended without reading it.
+  // AFD-560: `stdin:` alone failed the task when the script ended without reading it.
   const FEED = `sh -c 'AFD_INPUT=$(cat); export AFD_INPUT; printf "%s\\n" "\${AFD_INPUT-}" 2>/dev/null | "$@"' sh`;
 
   it('on the controller: command, delegated to localhost, inputs on stdin and in AFD_INPUT', () => {
@@ -181,7 +181,7 @@ describe('script step code', () => {
     });
   });
 
-  it('R6T1-2: an environment written as a template or a list reaches the script', () => {
+  it('AFD-560: an environment written as a template or a list reaches the script', () => {
     const environment = (where: string, own: string) =>
       stepTasks(
         flowWith(
@@ -313,7 +313,7 @@ describe('script step code', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'a script that ends without reading its input is not cut off, however long that is (R5T1-1)',
+    'a script that ends without reading its input is not cut off, however long that is (AFD-560)',
     () => {
       const step = stepOf(
         flowWith('{kind: script, ref: x.sh, params: {run_on: controller, interpreter: sh -c}}'),

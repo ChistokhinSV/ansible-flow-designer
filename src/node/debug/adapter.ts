@@ -84,7 +84,7 @@ export interface DebugRunHooks {
   failures: FailureFilters;
   started(driver: StepDriver): void;
   report(run: RunView): void;
-  /** CR-D2: aborts when the session is stopped; a run not started yet must not start then. */
+  /** AFD-564: aborts when the session is stopped; a run not started yet must not start then. */
   stopSignal?: AbortSignal;
 }
 

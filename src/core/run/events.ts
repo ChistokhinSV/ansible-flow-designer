@@ -114,7 +114,7 @@ export interface RunSummary {
    * there leave by its fail port together; these are the ones it went wrong on.
    */
   targetFailed?: Record<Ulid, string[]>;
-  /** Steps whose own target had no host in the run, with what the run said of it (R2T2-1). */
+  /** Steps whose own target had no host in the run, with what the run said of it (AFD-560). */
   targetEmpty?: Record<Ulid, string>;
   /**
    * Steps and subflows passed over because none of their own target was in the run
@@ -283,7 +283,7 @@ const bothMarks = (a: Mark | undefined, b: Mark | undefined): Mark | undefined =
       }
     : (a ?? b);
 /**
- * CR-D11: the marks of many hosts as one, for each host without its own. Taken pair by pair, a
+ * AFD-559: the marks of many hosts as one, for each host without its own. Taken pair by pair, a
  * thousand hosts nobody can tell apart took seconds, twice a second.
  */
 function marksWithout(list: readonly (readonly [host: string, mark: Mark])[]) {
@@ -906,7 +906,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
     }
     if (e.event !== 'result' || !e.host) return;
     // A meta task is for the play: its one skipped result names whichever host is first, also the
-    // localhost that only keeps a role step's play going (R1T8-4).
+    // localhost that only keeps a role step's play going (AFD-560).
     if (e.status === 'skipped' && /(^|\.)meta$/.test(e.action ?? '')) return;
     clock(e.ts);
     alive(e.host);
@@ -1083,7 +1083,7 @@ export function createSummarizer(routes: Record<string, Route>): Summarizer {
           .filter(([, h]) => h.size)
           .map(([k, h]) => [k, [...h].sort()]),
       );
-    // R1T8-4: the flow has an outcome play and the run ended without it: a play lost every host as
+    // AFD-560: the flow has an outcome play and the run ended without it: a play lost every host as
     // unreachable, whatever the other hosts still had before them. A segment that carries its hosts
     // to the next one leaves that play to the last.
     const cutOff =

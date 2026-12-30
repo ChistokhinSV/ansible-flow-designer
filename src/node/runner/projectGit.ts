@@ -23,7 +23,7 @@ export class ProjectGitError extends Error {
   }
 }
 
-/** CR-D4: the new commits came, the changes not committed did not fit on top of them. */
+/** AFD-561: the new commits came, the changes not committed did not fit on top of them. */
 export class PullConflict extends ProjectGitError {}
 
 export function git(
@@ -284,7 +284,7 @@ export async function commitAndPush(
 }
 
 /**
- * CR-D4: a pull puts the changes not committed aside and back on top. When they do not fit any
+ * AFD-561: a pull puts the changes not committed aside and back on top. When they do not fit any
  * more git only warns and ends well (exit 0): conflict marks are in the files, and the changes
  * are kept in the stash. A new stash entry is how that shows, whatever language git speaks.
  */

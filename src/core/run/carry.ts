@@ -144,7 +144,7 @@ export function vetCarried(
 }
 
 /**
- * R4T1-1: data of a set_stats step is kept as JSON, whose keys are all text. An output is carried as
+ * AFD-560: data of a set_stats step is kept as JSON, whose keys are all text. An output is carried as
  * it is; a value only set_stats has is not, so a step that reads it would find other keys.
  */
 const otherKeys = (reader: string, name: string) =>

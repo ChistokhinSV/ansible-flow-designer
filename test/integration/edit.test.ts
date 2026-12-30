@@ -223,7 +223,7 @@ describe('AFD-85: edits made outside the designer', () => {
     }
   });
 
-  it("Revert File drops the person's own edits: nothing changed outside (R4T7-11)", async () => {
+  it("Revert File drops the person's own edits: nothing changed outside (AFD-558)", async () => {
     const { readFileSync, writeFileSync } = await import('node:fs');
     const original = readFileSync(EDGE.fsPath, 'utf8');
     const api = await testApi();

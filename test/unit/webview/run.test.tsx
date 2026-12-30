@@ -428,7 +428,7 @@ describe('Run mode', () => {
     expect(screen.getByText('Run as Skeleton')).toBeTruthy();
   });
 
-  it('R3T7-6: a run that ended before its first step says so, with the reason', () => {
+  it('AFD-558: a run that ended before its first step says so, with the reason', () => {
     const error = 'Nothing ran: Ansible stopped before the first step (exit 4)';
     act(() =>
       useUi.getState().setRun({
@@ -606,7 +606,7 @@ describe('a live local run (AFD-81)', () => {
     summary: { ...summary, failures: [], outcome: {}, running: id('exclude') },
   };
 
-  it('a step none of whose own hosts is in the run is passed over, with why (R3T5-2)', () => {
+  it('a step none of whose own hosts is in the run is passed over, with why (AFD-562)', () => {
     const why = 'Passed over: the hosts of db are left out of this run';
     act(() =>
       useUi.getState().setRun({

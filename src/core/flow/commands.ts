@@ -1793,7 +1793,7 @@ function dropDangling(tx: YamlTransaction, refs: DanglingRef[], notes: string[])
   if (refs.length === 0) return;
   const st = state(tx);
   const ops: Op[] = [];
-  // CR-D12: the list goes with the last of them; left empty, the flow is not valid.
+  // AFD-558: the list goes with the last of them; left empty, the flow is not valid.
   const emptied = new Set<Ulid>();
   for (const r of refs) {
     const entry = st.model.nodes.get(r.node);
@@ -1911,7 +1911,7 @@ function setPortEnabled(
   else tx.apply((f) => removeItem(f, [...path, 'ports'], index));
 }
 
-/** R3T7-6: a keyword set to null is one taken off, not one with the value null. */
+/** AFD-558: a keyword set to null is one taken off, not one with the value null. */
 function keptKeywords(
   keywords: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | undefined {
@@ -2741,7 +2741,7 @@ function extractSubflow(
   for (const x of enclosing)
     claim(exitPort(x.ref.port), `leave:${x.leaves}`, `${title(x.ref.node)}.${x.ref.port}`);
 
-  // CR-D6: hosts of a fail port nothing takes leave by the subflow's port of that name, and would
+  // AFD-558: hosts of a fail port nothing takes leave by the subflow's port of that name, and would
   // follow the wire of another step's there. That wire gets an exit of its own; they end as before.
   const usedHere = levelTaken(level.edges, parent);
   const renamed = new Map<string, string>();
@@ -3291,7 +3291,7 @@ function dissolveSubflow(
 /**
  * A checked copy of a shared subflow's source. Its inner IDs follow from the copy's own ID and the
  * source's: two people who update one copy apart get the same steps, and a step that is in both
- * versions stays the same step (R3T5-6: random ones made a merge keep both sides' steps).
+ * versions stays the same step (AFD-561: random ones made a merge keep both sides' steps).
  */
 function readCopy(st: State, ctx: CommandContext, copyId: Ulid, source: FlowNode, commit?: string) {
   if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit))

@@ -372,7 +372,7 @@ export class FlowIndex implements vscode.Disposable {
     return sharedIds(flows);
   }
 
-  /** R2T7-6: flows of one folder with one key, which write each other's generated files. */
+  /** AFD-558: flows of one folder with one key, which write each other's generated files. */
   clashes(): { uri: vscode.Uri; key: string; others: vscode.Uri[] }[] {
     const by = new Map<string, { uri: vscode.Uri; key: string }[]>();
     for (const [at, k] of this.known) {

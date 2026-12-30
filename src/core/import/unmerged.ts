@@ -1,4 +1,4 @@
-// CR-D22: what a re-import does not merge: the hosts of the plays, conditions, blocks and the order of
+// AFD-562: what a re-import does not merge: the hosts of the plays, conditions, blocks and the order of
 // the steps. Said wherever the flow and a fresh import of its source differ in them, whoever changed
 // it: the file has no place that tells (an older designer refuses a field it does not know).
 import { type FlowModel, type Level, modelOf, ROOT } from '../flow/model';
@@ -43,7 +43,7 @@ function matched(mine: FlowModel, theirs: FlowModel): Map<Ulid, FlowNode> {
 }
 
 /**
- * R6T1-3: the values a step gets, which the merge leaves alone: a play variable that is not the same
+ * AFD-562: the values a step gets, which the merge leaves alone: a play variable that is not the same
  * in every play is given to each step that reads it. Steps that differ in the same way share a line.
  */
 function values(

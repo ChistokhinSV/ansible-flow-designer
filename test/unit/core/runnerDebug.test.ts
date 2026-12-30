@@ -118,7 +118,7 @@ describe('AFD-446: the driver of a debug run on the server', () => {
     step = { every: false, points: [], pauses: 1, paused: { ...paused, id } as RunStep['paused'] };
   };
 
-  it('R1T7-1: names the pause it answers where the server takes it, and answers no other', async () => {
+  it('AFD-559: names the pause it answers where the server takes it, and answers no other', async () => {
     waits('k-1');
     // A server before that refuses a field it does not know: the pause is compared here only.
     expect(await driver().send('continue', 'k-1')).toBeUndefined();

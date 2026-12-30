@@ -190,7 +190,7 @@ describe('a host moved or taken out of one group', () => {
 });
 
 describe('a group moved', () => {
-  it('R6T1-5: keeps the address a host has in a run when the reading order changes', () => {
+  it('AFD-563: keeps the address a host has in a run when the reading order changes', () => {
     const two = yaml(`all:
   children:
     site_a:
@@ -208,7 +208,7 @@ describe('a group moved', () => {
     expect(vars(now, 'fw-01')).toEqual({ ansible_host: '192.0.2.99' });
   });
 
-  it('R6T1-6: not into itself, by the links of all the files', () => {
+  it('AFD-563: not into itself, by the links of all the files', () => {
     const files = [
       yaml('all:\n  children:\n    firewalls:\n      children:\n        site_a:\n', '10-a.yml'),
       ini('[switches]\nsw-edge-01\n\n[site_a]\nap-7\n\n[switches:children]\nfirewalls\n', '20-b'),
@@ -234,7 +234,7 @@ it('a vault-encrypted value is not written over: its tag would stay, and the fil
   ).toContain('vlan: 5');
 });
 
-describe('R6T1-7: a group that another file only names as a child', () => {
+describe('AFD-563: a group that another file only names as a child', () => {
   const files = [
     yaml('all:\n  children:\n    firewalls:\n      hosts:\n        fw-01:\n', '10-a.yml'),
     ini('[prod:children]\nfirewalls\n', '20-b'),
@@ -253,7 +253,7 @@ describe('R6T1-7: a group that another file only names as a child', () => {
   });
 });
 
-describe('R6T1-8: the comments on a host moved to another group', () => {
+describe('AFD-563: the comments on a host moved to another group', () => {
   const move: InventoryOp = { op: 'move_host', host: 'fw-01', from: 'site_a', to: 'site_b' };
 
   it('YAML: above it, behind a value and between its variables', () => {

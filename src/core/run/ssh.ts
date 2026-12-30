@@ -35,9 +35,9 @@ export interface SshTarget {
   host: string;
   /** The folder on the host this workspace uses: absolute, or starting with `$HOME/`. */
   dir: string;
-  /** CR-C5: who copies there: the person and the machine, `dana@laptop`. Only its hash is sent. */
+  /** AFD-564: who copies there: the person and the machine, `dana@laptop`. Only its hash is sent. */
   who?: string;
-  /** CR-C5: a run's own copy, beside the folder's (`run1`); none: the copy the probe reads. */
+  /** AFD-564: a run's own copy, beside the folder's (`run1`); none: the copy the probe reads. */
   copy?: string;
   /** With an image there: what runs it. */
   container?: { engine: string };
@@ -308,7 +308,7 @@ export function fetchDirCommand(target: SshTarget, dir: string) {
 }
 
 export function removeCommand(target: SshTarget, path: string, run = false) {
-  // R7D-2: not under a run that goes on. It reads its inputs there and says there how it ends.
+  // AFD-564: not under a run that goes on. It reads its inputs there and says there how it ends.
   const goes = run
     ? `grep -qaE -- ${shQuote(ofRun(path))} /proc/[0-9]*/cmdline 2>/dev/null || `
     : '';

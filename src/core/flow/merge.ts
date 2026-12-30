@@ -76,12 +76,12 @@ export interface FlowMerge {
    * in words. Never save such a merge without a person: their hosts would stop there.
    */
   unplaced: string[];
-  /** Steps that were tested on a side, and are not as they are now, by title (CR-D7). */
+  /** Steps that were tested on a side, and are not as they are now, by title (AFD-561). */
   retest?: string[];
 }
 
 /**
- * CR-D7: tested says that this very step ran. A step tested on one side and changed on the other
+ * AFD-561: tested says that this very step ran. A step tested on one side and changed on the other
  * is a third one, which nobody ran: implemented again. A subflow is as far as its steps.
  */
 function testedAsMerged(doc: FlowDocument, sides: FlowDocument[]): string[] {

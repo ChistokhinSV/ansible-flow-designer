@@ -1,4 +1,4 @@
-// R4T7-12: notes after a paste or an import were one line that VS Code cut in the middle.
+// AFD-562: notes after a paste or an import were one line that VS Code cut in the middle.
 import { expect, it, vi } from 'vitest';
 
 const seen = vi.hoisted(() => ({ said: [] as unknown[][], log: [] as string[], shown: 0 }));

@@ -184,7 +184,7 @@ def inventory(
     pattern = ",".join(given) + ("," if len(given) == 1 and whole(given[0]) else "")
     hosts = inv.get_hosts(pattern) if given else []
     idle = [n for n in given if not inv.get_hosts(n + "," if whole(n) else n)]
-    # R4T2-1: a group without hosts is in the inventory: a run on it leaves nothing out.
+    # AFS-569: a group without hosts is in the inventory: a run on it leaves nothing out.
     empty = [n for n in idle if _of_groups(n, inv.groups, whole(n))]
     unknown = [n for n in idle if n not in empty]
     groups: dict[str, int] = {}

@@ -1,4 +1,4 @@
-// R2T7-4: the merge driver's line in real git. Where Node.js cannot run the script, git took the
+// AFD-561: the merge driver's line in real git. Where Node.js cannot run the script, git took the
 // failure as "not merged" and kept our version alone: the other branch's changes were gone.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -141,7 +141,7 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
     git(dir, ['config', 'merge.ansible-flow.driver', OLD_MERGE_DRIVER]);
     expect(await renewMergeDriver(dir)).toBe(true);
     expect(line()).toBe(MERGE_DRIVER);
-    // R5T3-1: a clone that had this line already lacks how common versions are merged.
+    // AFD-561: a clone that had this line already lacks how common versions are merged.
     const more = () =>
       ['ansible-flow.recursive', 'ansible-flow-ancestor.driver'].map((k) =>
         git(dir, ['config', `merge.${k}`]).stdout.trim(),
@@ -183,7 +183,7 @@ describe('the driver line in git', { timeout: 60_000 }, () => {
   });
 });
 
-describe('branches that were merged both ways (R5T3-1)', { timeout: 120_000 }, () => {
+describe('branches that were merged both ways (AFD-561)', { timeout: 120_000 }, () => {
   const file = 'edge.flow.yaml';
   const titled = (text: string, from: string, to: string) => {
     const out = text.replace(`  title: ${from}\n`, `  title: ${to}\n`);
@@ -361,7 +361,7 @@ describe('the repository and the merge that waits', { timeout: 60_000 }, () => {
   });
 });
 
-describe('the driver file of an earlier version (R4T7-3)', { timeout: 60_000 }, () => {
+describe('the driver file of an earlier version (AFD-561)', { timeout: 60_000 }, () => {
   // What every driver before this one says when it is called without a flow.
   const OLD = 'console.error("Usage: afd-merge.js <base> <ours> <theirs> [<path>]");\n';
   const own = () => readFileSync(script, 'utf8');

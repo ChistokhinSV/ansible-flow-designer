@@ -1,4 +1,4 @@
-// R3T5-4: a merge keeps the comments and formatting of both sides. What finds no place is listed;
+// AFD-561: a merge keeps the comments and formatting of both sides. What finds no place is listed;
 // a text only one side touched is taken byte for byte.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -31,7 +31,7 @@ const above = (flow: string, text: string, comment: string) =>
     (_, indent, rest) => `${indent}${comment}\n${indent}${rest}`,
   );
 
-describe('comments in a merge (R3T5-4)', () => {
+describe('comments in a merge (AFD-561)', () => {
   const mine = patch(BASE, 'validate', { title: 'Validate it' });
 
   it('comments the other side added, alone or with a value, are kept', () => {

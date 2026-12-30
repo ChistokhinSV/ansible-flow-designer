@@ -1,4 +1,4 @@
-// R3T5-6: one copy of a shared subflow, updated by two people apart. The same version merges to one
+// AFD-561: one copy of a shared subflow, updated by two people apart. The same version merges to one
 // copy with nothing to answer; two versions are one conflict, and either answer is a whole copy.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -107,7 +107,7 @@ const merge = (ours: string, theirs: string, side?: 'ours' | 'theirs', base = BA
 const steps = (text: string) => nodeOf(text, 'mark').subflow?.nodes?.map((n) => n.key);
 const schema = createSchemaValidator();
 
-describe('a shared copy updated on both sides (R3T5-6)', { timeout: 60_000 }, () => {
+describe('a shared copy updated on both sides (AFD-561)', { timeout: 60_000 }, () => {
   it('Update gives the same copy the same steps, and a step in both versions stays itself', () => {
     const [mine, other] = [update(BASE, 2), update(BASE, 2)];
     expect(nodeOf(mine, 'mark')).toEqual(nodeOf(other, 'mark'));

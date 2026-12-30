@@ -51,7 +51,7 @@ export interface VarIndex {
   groups: Record<string, { parents: string[]; hosts: string[]; priority?: number }>;
   /** Every host the static files name, sorted. */
   hosts: string[];
-  /** R4T7-4: what the files the flow's steps run read by name, by role name or file. */
+  /** AFD-560: what the files the flow's steps run read by name, by role name or file. */
   reads?: Record<string, FileReads>;
   /** Some source is dynamic (a plugin or a script): its hosts and variables are known at run time. */
   dynamic?: true;

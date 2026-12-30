@@ -24,7 +24,7 @@ export function portLeadsTo(model: FlowModel, id: Ulid, port: string): FlowNode[
   return exits.flatMap((out) => portLeadsTo(model, parent.id, out));
 }
 
-/** R5T5-2: its share is of each batch, as Ansible counts it, and not of all hosts of the step. */
+/** AFD-562: its share is of each batch, as Ansible counts it, and not of all hosts of the step. */
 export const limitPerBatch = (node: FlowNode): boolean =>
   node.settings?.max_fail_per_batch === true && node.settings.serial !== undefined;
 
@@ -39,7 +39,7 @@ export function limitIsHandled(model: FlowModel, node: FlowNode): boolean {
 
 /**
  * The first step that the failed_hosts of a step leads to and that its ok_hosts leads to while all
- * goes well: a rollback that a later step's failure takes too is no way back (R4T1-6).
+ * goes well: a rollback that a later step's failure takes too is no way back (AFD-558).
  */
 export function comesBack(model: FlowModel, id: Ulid): FlowNode | undefined {
   const after = (port: string, well: boolean) => {

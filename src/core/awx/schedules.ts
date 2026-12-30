@@ -35,7 +35,7 @@ export interface ScheduleSource {
   own?: ScheduleOwn;
 }
 
-/** The launch settings a schedule gives its runs, beside its variables and its limit (R6T1-4). */
+/** The launch settings a schedule gives its runs, beside its variables and its limit (AFS-569). */
 export interface ScheduleOwn {
   jobType?: 'run' | 'check';
   tags?: string;

@@ -1,4 +1,4 @@
-// The runs a stop reaches (AFD-39), by flow. CR-D2: a run is here from the moment it is asked for,
+// The runs a stop reaches (AFD-39), by flow. AFD-564: a run is here from the moment it is asked for,
 // not only once its process goes: the inventory is read, questions are asked and an SSH host gets
 // its copy before that, and a Stop in between must hold.
 

@@ -10,7 +10,7 @@ export function logChannel(): vscode.LogOutputChannel {
 }
 
 /**
- * R4T7-12: notes to read one by one, after `text`: a notification and a pick list cut a long line,
+ * AFD-562: notes to read one by one, after `text`: a notification and a pick list cut a long line,
  * so Show notes puts each on a line of its own in the log, which wraps. One short note is said at
  * once.
  */

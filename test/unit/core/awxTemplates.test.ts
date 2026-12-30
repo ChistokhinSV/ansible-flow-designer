@@ -206,7 +206,7 @@ describe('schedules and launch settings: the API and an export file alike', () =
     expect(schedulesFromExport(exported, 'Edge upgrade', 'job')).toEqual([]);
   });
 
-  it('R6T1-4: what a schedule sets for its runs in place of the template', () => {
+  it('AFS-569: what a schedule sets for its runs in place of the template', () => {
     const own = (set: object) => {
       const file = structuredClone(exported) as unknown as { schedules: object[] };
       file.schedules = [

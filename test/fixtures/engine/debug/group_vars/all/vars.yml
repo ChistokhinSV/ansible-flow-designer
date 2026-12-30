@@ -10,7 +10,7 @@ snmp_community: Snmp-Comm-5Rt4
 # A host variable whose rendering runs a command on the controller: never run by the debugger.
 lazy_pipe: "{{ lookup('pipe', 'touch /tmp/afd-side-effect-lazy && echo ran') }}"
 templated_ref: "{{ ntp_servers | first }}"
-# R2T7-1: templates that read a secret, each asked about more than once at one pause.
+# AFD-557: templates that read a secret, each asked about more than once at one pause.
 tpl_vault: "{{ vault_secret }}"
 tpl_vault_far: "{{ tpl_vault }}"
 tpl_name: "{{ db_password }}"

@@ -1,4 +1,4 @@
-// CR-D3: a request that starts something and gets no answer may have started it all the same. Only
+// AFD-564: a request that starts something and gets no answer may have started it all the same. Only
 // one that never left this machine (no connection) surely did nothing.
 import type { ClientRequest } from 'node:http';
 

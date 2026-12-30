@@ -68,7 +68,7 @@ export type Merged =
     };
 
 /**
- * CR-D8: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
+ * AFD-561: a name read that is gone is a warning while a flow is drawn. New in a merge, it is a
  * rename on one side and a reader on the other: hosts would fail there.
  */
 const LOST_NAMES = new Set(['from-unresolved', 'binding-unknown-var']);
@@ -179,7 +179,7 @@ export function otherSides(
   });
 }
 
-/** R2T7-5: the same, by their names: Finish merge does not take such a flow. */
+/** AFD-561: the same, by their names: Finish merge does not take such a flow. */
 export const notAsChosen = (state: MergeState, text: string): string[] =>
   otherSides(state, text).map((c) => c.label);
 
@@ -189,11 +189,11 @@ export const MERGE_ATTRIBUTES = ['*.flow.yaml merge=ansible-flow', '*.flow.yml m
 /** The driver line up to 2.0.0-rc.10; clones that have it get MERGE_DRIVER (renewMergeDriver). */
 export const OLD_MERGE_DRIVER = 'node .afd/afd-merge.js %O %A %B %P';
 /**
- * R2T7-4: git takes any failure of a driver as "not merged" and keeps our file, without the other
+ * AFD-561: git takes any failure of a driver as "not merged" and keeps our file, without the other
  * side's changes and without markers. So the line itself (sh, on Windows too) merges the text as
  * git would where Node.js cannot run the script. Without arguments the script only says how to call
  * it and exits with 2: nothing else does (no Node.js, no script in this branch, too old a Node.js).
- * The marks say HEAD and incoming: git's "ours" is the other person's side in a rebase (R6T3-1).
+ * The marks say HEAD and incoming: git's "ours" is the other person's side in a rebase (AFD-561).
  */
 export const MERGE_DRIVER = [
   'node .afd/afd-merge.js 2>/dev/null;',
@@ -202,7 +202,7 @@ export const MERGE_DRIVER = [
   'git merge-file -L HEAD -L base -L incoming %A %O %B; fi',
 ].join(' ');
 /**
- * R5T3-1: how git merges the common versions of two branches that were merged both ways (it calls
+ * AFD-561: how git merges the common versions of two branches that were merged both ways (it calls
  * the driver named here for them). A driver file of an earlier version does not know `--ancestor`,
  * writes nothing and fails: git's text merge, whose markers make the real merge a conflict.
  */
@@ -238,7 +238,7 @@ export async function mergeDriverProblem(script: string): Promise<string | undef
 
 /**
  * A clone set up before gets the settings it lacks: the line that falls back to a text merge
- * (R2T7-4), and how common versions are merged (R5T3-1). Settings somebody wrote stay.
+ * (AFD-561), and how common versions are merged (AFD-561). Settings somebody wrote stay.
  */
 export async function renewMergeDriver(cwd: string): Promise<boolean> {
   const get = async (key: string) =>
@@ -258,7 +258,7 @@ export async function renewMergeDriver(cwd: string): Promise<boolean> {
 /** Where the driver is, from the top of the repository: git starts it there. */
 export const DRIVER_FILE = '.afd/afd-merge.js';
 /**
- * R4T7-3: which driver a file is, printed by it and read from its text. Raise the number when the
+ * AFD-561: which driver a file is, printed by it and read from its text. Raise the number when the
  * same three versions of a flow can merge otherwise than before: repositories with an earlier
  * driver are then told. One literal, so that it is in the built file as it stands here.
  */

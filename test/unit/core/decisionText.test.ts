@@ -38,7 +38,7 @@ describe('a decision whose condition can give a text', () => {
       'version == wanted and maintenance',
       "'yes' if x == 1 else 'no'",
       "names.get('a == b')",
-      // R4T1-3: a filter behind a comparison makes a text of its answer.
+      // AFD-560: a filter behind a comparison makes a text of its answer.
       "(n == 'h3') | ternary('no', 'yes')",
       "x is defined | ternary('no', 'yes')",
       "ready and (a == b) | ternary('no', 'yes')",
@@ -79,7 +79,7 @@ describe('a decision whose condition can give a text', () => {
 /** The keys the generated tasks route by. */
 const keys = (text: string) => [...text.matchAll(/key: (.*)/g)].map((m) => m[1] ?? '');
 
-describe('a decision reads its condition as a when: does (R3T1-1)', () => {
+describe('a decision reads its condition as a when: does (AFD-560)', () => {
   it('with a backslash it is written where Ansible does not double it', () => {
     const text = code(String.raw`shown.split('\n') | length > 2`);
     const key = keys(text).find((k) => k.includes('shown'));
@@ -99,7 +99,7 @@ describe('a decision reads its condition as a when: does (R3T1-1)', () => {
       ).toBe(true);
   });
 
-  it('braces in a string are text, others are named (R3T1-6)', () => {
+  it('braces in a string are text, others are named (AFD-560)', () => {
     for (const [c] of CONDITIONS) expect(conditionHasBraces(c), c).toBe(false);
     for (const c of ['{{ x }} == 1', '{{ x }} and {{ y }}', "x == '{{' ~ {{ y }}", '{% if x %}'])
       expect(conditionHasBraces(c), c).toBe(true);
@@ -116,7 +116,7 @@ describe('a decision reads its condition as a when: does (R3T1-1)', () => {
   });
 });
 
-describe('a backslash a decision and a when: take differently (R4T7-1)', () => {
+describe('a backslash a decision and a when: take differently (AFD-560)', () => {
   const r = String.raw;
   const problems = (condition: string) => {
     const doc = parse(readExample('os-upgrade.flow.yaml')) as FlowDocument;
@@ -163,7 +163,7 @@ describe('a backslash a decision and a when: take differently (R4T7-1)', () => {
     expect(problems(r`x is search('\bIOS\b')`)[0]?.message).toContain(r`Write '\\bIOS\\b'`);
   });
 
-  it('a regex that Ansible refuses is named, also in a when: (R5T1-5)', () => {
+  it('a regex that Ansible refuses is named, also in a when: (AFD-560)', () => {
     const refused = (c: string) =>
       problems(c).flatMap((f) => (f.message.includes('cannot read') ? [f.code] : []));
     for (const c of [

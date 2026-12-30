@@ -20,7 +20,7 @@ export interface CodegenOutcome {
   removed: vscode.Uri[];
   result?: GenerateResult;
   dir?: vscode.Uri;
-  /** R2T7-6: files were written that another flow here writes too, in words. */
+  /** AFD-558: files were written that another flow here writes too, in words. */
   clash?: string;
 }
 

@@ -184,7 +184,7 @@ export function repeatedKeys(text: string): { name: string; lines: number[] }[] 
   }
 }
 
-/** R3T6-1: what the inventory says of them: Ansible goes on, with the last. */
+/** AFS-569: what the inventory says of them: Ansible goes on, with the last. */
 export function repeatedProblems(file: string, text: string): InventoryProblem[] {
   return repeatedKeys(text).map(({ name, lines }) => {
     const before = lines.slice(0, -1).map((l) => l + 1);
@@ -362,7 +362,7 @@ export function iniHostWords(line: string): string[] | undefined {
 const BRACKET_HOST =
   /^\[(?:[^\]\s]+\]:\d+(?:\s|$)|[^\]:]+:[^\]:]+(?::\d+)?\]|[0-9a-f:.]*:[0-9a-f:.]*\](?::\d+)?(?:\s|$))/i;
 
-/** How the line was likely meant (R3T6-9). */
+/** How the line was likely meant (AFS-569). */
 function wordHint(words: readonly string[], at: number): string {
   const word = words[at] as string;
   if (word.startsWith(';')) return 'after a host only # starts a comment';
@@ -426,7 +426,7 @@ export function iniProblems(file: string, text: string): InventoryProblem[] {
 }
 
 /**
- * R3T6-10: groups an INI file only names, in `[group:vars]` or under `:children`: Ansible refuses the
+ * AFS-569: groups an INI file only names, in `[group:vars]` or under `:children`: Ansible refuses the
  * file at its end when no section and no source read before it (`known`) has them.
  */
 export function iniUndefinedGroups(

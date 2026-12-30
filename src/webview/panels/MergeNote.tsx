@@ -1,6 +1,6 @@
 // AFD-283: a merge git left to the designer. Each conflict is a place both sides changed: mine or
 // theirs is chosen here, and the file follows at once. Which side is whose is told by the host;
-// where git cannot tell, both go by their commits and nothing is chosen yet (R6T3-1). Finish takes the file as
+// where git cannot tell, both go by their commits and nothing is chosen yet (AFD-561). Finish takes the file as
 // merged (git add). A step with a conflict is shown on the canvas from its line.
 import type { MergeSide } from '../../core/flow/merge';
 import { sideName } from '../../core/flow/mergeWords';

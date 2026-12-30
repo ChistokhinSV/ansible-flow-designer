@@ -1,4 +1,4 @@
-// R2T7-2: a playbook step sends hosts on by ok_hosts only. A recovery wired to its failed_hosts
+// AFD-560: a playbook step sends hosts on by ok_hosts only. A recovery wired to its failed_hosts
 // never ran, while validation, the simulator and the Ansible check of scenarios all said it would.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -57,7 +57,7 @@ const idOf = (doc: FlowDocument, key: string) =>
   [...buildModel(doc).nodes.values()].find((n) => n.node.key === key)?.node.id as string;
 
 describe('the ports of a playbook step', () => {
-  it('R3T7-2: a recovery behind failed_hosts, unreachable, timeout or always is a warning', () => {
+  it('AFS-572: a recovery behind failed_hosts, unreachable, timeout or always is a warning', () => {
     const doc = flow(`${change()}\n${recover}`, WIRED);
     expect(found(doc)).toEqual(['warning failed_hosts']);
     const finding = validateFlow(doc).findings.find((f) => f.code === 'playbook-port-unroutable');

@@ -1,7 +1,7 @@
-// R4T7-4: the reads a run loses at an approval (carried.ts), found in the files a step runs: its
+// AFD-560: the reads a run loses at an approval (carried.ts), found in the files a step runs: its
 // template, role, playbook or task file. The variable index has what they read (inventory/fileReads),
 // so every host that has an index finds them. The same through a variable of the inventory whose value
-// is an expression (R5T3-3): it is read where it is used, so after the approval. A file that could not be read tells nothing.
+// is an expression (AFD-560): it is read where it is used, so after the approval. A file that could not be read tells nothing.
 import { type FileReads, stepTemplates } from '../inventory/fileReads';
 import { defsOf, RANK, stepFile, type VarIndex } from '../inventory/varIndex';
 import { factIn, groupsIn, jinjaOf, type LostRead, readsLostAtApproval } from './carried';

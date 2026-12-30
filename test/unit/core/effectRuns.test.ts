@@ -209,7 +209,7 @@ describe('what a run proves of each host', () => {
     expect(said(old)).toEqual(cut.hosts.map(() => `stopped before ${more.title}`));
   });
 
-  describe('a run stopped in a step with a limit, after its recovery was checked (R5T5-1)', () => {
+  describe('a run stopped in a step with a limit, after its recovery was checked (AFD-559)', () => {
     const ids = ['start', 'change', 'restore', 'back', 'reflash', 'tell', 'done'];
     const id = (key: string) => `01JW00000000000000000000${10 + ids.indexOf(key)}`;
     const shell = (cmd: string) => ({

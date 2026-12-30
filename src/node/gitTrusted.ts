@@ -1,4 +1,4 @@
-// CR-D5: a repository's own config can name programs that git starts (gpg.program, core.fsmonitor,
+// AFD-561: a repository's own config can name programs that git starts (gpg.program, core.fsmonitor,
 // core.sshCommand, …). So the extension runs no git in a workspace that is not trusted yet: every
 // git helper it can reach before that asks here. The MCP server and the tests have no such state.
 

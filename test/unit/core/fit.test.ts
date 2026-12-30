@@ -84,7 +84,7 @@ describe('minimap corner (AFD-72)', () => {
     expect(minimapCorner([{ x: 200, y: 520, width: 120, height: 60 }], pane)).toBe('bottom-left');
     // The first-flow checklist holds the bottom left (AFD-73).
     expect(minimapCorner([], pane, true)).toBe('top-left');
-    // R3T7-6: in a low pane (200 % zoom) the checklist reaches up there: a button shows the map.
+    // AFD-558: in a low pane (200 % zoom) the checklist reaches up there: a button shows the map.
     expect(minimapCorner([], { width: 400, height: 285 }, true)).toBeNull();
     expect(minimapCorner([], { width: 400, height: 285 })).toBe('bottom-left');
   });

@@ -212,12 +212,12 @@ export function readMergeKeys(doc: Document, text: string): void {
   });
 }
 
-/** The values of a flow file that Ansible reads as 17.0 and JavaScript as 17 (R3T1-2). */
+/** The values of a flow file that Ansible reads as 17.0 and JavaScript as 17 (AFD-560). */
 const changed = new WeakMap<Document, Set<unknown>>();
 
 /**
  * Where those stand in the file, and how they are written there. `key`: a key that Ansible reads as
- * no text (`443:`, `yes:`) and that is one here (R4T1-1).
+ * no text (`443:`, `yes:`) and that is one here (AFD-560).
  */
 export function changedNumbers(
   doc: Document,
@@ -318,7 +318,7 @@ const uniqueKeys = (a: unknown, b: unknown): boolean =>
   (isScalar(a) && isScalar(b) && a.value === b.value && !isMergeKey(a) && !isMergeKey(b));
 
 /**
- * `parseDocument` that refuses a key written twice, unless `repeated` keys are let in. CR-S10: the
+ * `parseDocument` that refuses a key written twice, unless `repeated` keys are let in. AFS-569: the
  * library compares each key with every other (12 million times for 5,000 hosts), so one pass looks
  * for such a key, and only when there is one the library is asked for its words.
  */
@@ -353,7 +353,7 @@ export interface RepeatedKey {
 }
 
 /**
- * R3T6-1: reads a mapping that writes a key twice as Ansible does: the last value counts, at the
+ * AFS-569: reads a mapping that writes a key twice as Ansible does: the last value counts, at the
  * place of the first. For a document parsed without `uniqueKeys`; called before the merge keys.
  */
 export function readRepeatedKeys(doc: Document): RepeatedKey[] {

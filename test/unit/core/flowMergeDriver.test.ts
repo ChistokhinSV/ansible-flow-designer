@@ -64,7 +64,7 @@ describe('the merge driver (AFD-283)', () => {
       return m;
     });
 
-  it('a step tested on one side and changed on the other is implemented again (CR-D7)', () => {
+  it('a step tested on one side and changed on the other is implemented again (AFD-561)', () => {
     const id = step(BASE, 'push-baseline')?.id as string;
     const tested = plan(BASE, { kind: 'markTested', id, reason: 'Ran in the lab' });
     expect(step(tested, 'push-baseline')?.status).toBe('tested');
@@ -88,7 +88,7 @@ describe('the merge driver (AFD-283)', () => {
       }
   });
 
-  it('a renamed value one side reads and the other renamed is left for a person (CR-D8)', () => {
+  it('a renamed value one side reads and the other renamed is left for a person (AFD-561)', () => {
     const push = step(BASE, 'push-baseline')?.id as string;
     const done = step(BASE, 'rollback')?.id as string;
     const renamed = plan(BASE, {
@@ -118,7 +118,7 @@ describe('the merge driver (AFD-283)', () => {
       expect(m.broken).toEqual([]);
   });
 
-  // R2T7-5: Finish pressed right after Theirs staged ours, and said the merge was done.
+  // AFD-561: Finish pressed right after Theirs staged ours, and said the merge was done.
   it('knows when the file does not have the side that was chosen', () => {
     const [ours, theirs] = [
       retitle(BASE, 'Validate', 'Validate it'),

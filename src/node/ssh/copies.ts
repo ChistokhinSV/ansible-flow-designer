@@ -34,7 +34,7 @@ function installation(): string {
   return id;
 }
 
-/** CR-C5: whose copies the ones on an SSH host are: this person's on this machine. */
+/** AFD-564: whose copies the ones on an SSH host are: this person's on this machine. */
 export function copiesOf(): string {
   let who = '';
   try {

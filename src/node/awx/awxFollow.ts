@@ -107,12 +107,12 @@ function awxOf(url: string): string {
   }
 }
 
-/** CR-D1: whether the run is of this AWX. A job number means another job on another AWX. */
+/** AFD-564: whether the run is of this AWX. A job number means another job on another AWX. */
 export function isOfAwx(run: RunView, base: string): boolean {
   return !!run.awx?.url && awxOf(run.awx.url) === awxOf(base);
 }
 
-/** CR-D1: why a run of another AWX is left alone. */
+/** AFD-564: why a run of another AWX is left alone. */
 export function otherAwxWords(run: RunView, base: string): string {
   const at = awxOf(run.awx?.url ?? '') || 'another AWX';
   return `AWX ${kindOf(run)} #${run.awx?.jobId} was launched on ${at}, and afd.awx.url is ${awxOf(base)} now, so it is not followed or cancelled from here. It may still be running: open it in AWX, or set the address back and reopen the flow.`;

@@ -68,7 +68,7 @@ describe('inventory_target in Option A', () => {
     );
   });
 
-  it('counts the target hosts this run includes, not those a limit leaves out (R2T2-1)', () => {
+  it('counts the target hosts this run includes, not those a limit leaves out (AFD-560)', () => {
     const [, work, route] = of(find(doc, 'drain'));
     const tasks = work?.tasks ?? [];
     const fact = tasks.find((t) => t['ansible.builtin.set_fact']);
@@ -160,7 +160,7 @@ describe('inventory_target in Option A', () => {
   });
 });
 
-describe('a target that may be empty is passed over (R3T5-2)', () => {
+describe('a target that may be empty is passed over (AFD-562)', () => {
   const doc = base();
   for (const key of ['announce', 'maint'])
     Object.assign(find(doc, key).settings ?? {}, { target_optional: true });
@@ -226,7 +226,7 @@ describe('a target that may be empty is passed over (R3T5-2)', () => {
   });
 });
 
-describe('a subflow whose target’s hosts go their own way (R4T5-2)', () => {
+describe('a subflow whose target’s hosts go their own way (AFD-562)', () => {
   const doc = base();
   Object.assign(find(doc, 'maint').settings ?? {}, { target_mode: 'play' });
   const { of, out } = plays(doc);
@@ -278,7 +278,7 @@ describe('target helpers', () => {
   });
 });
 
-describe('a pattern as Ansible splits it (R1T2-1)', () => {
+describe('a pattern as Ansible splits it (AFD-564)', () => {
   it('commas alone, else blanks and colons, and never inside brackets or an address', () => {
     expect(patternWords('core 01')).toEqual(['core', '01']);
     expect(patternWords('core 01,')).toEqual(['core 01']);
@@ -291,7 +291,7 @@ describe('a pattern as Ansible splits it (R1T2-1)', () => {
   });
 });
 
-describe('hosts of a target that all go one way are said (R4T5-2)', () => {
+describe('hosts of a target that all go one way are said (AFD-562)', () => {
   const said = (d: FlowDocument) =>
     validateFlow(d)
       .findings.filter((f) => f.code === 'target-leaves-together')

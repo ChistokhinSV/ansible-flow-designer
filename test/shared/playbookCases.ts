@@ -64,7 +64,7 @@ const notOn = (host: string, more = '') =>
   `- {name: Check, ansible.builtin.shell: "test {{ inventory_hostname }} != ${host}"${more}}`;
 const onlyH1 = "seen.stdout == 'v-h1'";
 
-/** R4T5-2: a play on the web hosts between two on all, whose hosts part ways in it. */
+/** AFD-562: a play on the web hosts between two on all, whose hosts part ways in it. */
 const between = (tasks: string[], keywords: string[] = [], on = 'web') =>
   play('First', 'all', [does('a')]) +
   play('Web', on, tasks, keywords) +
@@ -100,19 +100,19 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     flow: { h1: back, h2: back, h3: back, h4: back },
   },
   ...[doesBut('a', 'h2'), IN_ROLE].map((task, i) => ({
-    name: `max_fail_percentage in batches: a batch over it stops the ones behind${i ? ', in a role' : ''} (R5T5-2)`,
+    name: `max_fail_percentage in batches: a batch over it stops the ones behind${i ? ', in a role' : ''} (AFD-562)`,
     playbook: play('Roll out', 'all', [task], ['serial: 2', 'max_fail_percentage: 49']),
     ...(i ? { files: { 'roles/up/tasks/main.yml': `${doesBut('a', 'h2')}\n` } } : {}),
     logs: { h1: ['a'], h2: ['a'] },
   })),
   {
-    name: 'max_fail_percentage in batches: the second of four, in a role (R5T5-2)',
+    name: 'max_fail_percentage in batches: the second of four, in a role (AFD-562)',
     playbook: play('Roll out', 'all', [IN_ROLE], ['serial: 1', 'max_fail_percentage: 49']),
     files: { 'roles/up/tasks/main.yml': `${doesBut('a', 'h2')}\n` },
     logs: { h1: ['a'], h2: ['a'] },
   },
   {
-    name: 'max_fail_percentage in batches: each batch counts for itself (R5T5-2)',
+    name: 'max_fail_percentage in batches: each batch counts for itself (AFD-562)',
     playbook: play(
       'Roll out',
       'all',
@@ -122,7 +122,7 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
     logs: { h1: ['a'], h2: ['a', 'z'], h3: ['a', 'z'], h4: ['a', 'z'] },
   },
   {
-    name: 'max_fail_percentage in batches: the last batch is over it (R5T5-2)',
+    name: 'max_fail_percentage in batches: the last batch is over it (AFD-562)',
     playbook: play(
       'Roll out',
       'all',
@@ -183,7 +183,7 @@ export const PLAYBOOK_CASES: PlaybookCase[] = [
   },
   ...[[], [', tags: [install]']].map(
     ([tags = '']): PlaybookCase => ({
-      name: `own hosts: a role that ends a host itself does not fail it${tags && ', with a tag'} (R5T1-4)`,
+      name: `own hosts: a role that ends a host itself does not fail it${tags && ', with a tag'} (AFD-560)`,
       playbook: between([
         `- {name: Upgrade, ansible.builtin.include_role: {name: upgrade}${tags}}`,
         does('up'),

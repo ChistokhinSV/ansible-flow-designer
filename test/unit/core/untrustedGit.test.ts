@@ -1,4 +1,4 @@
-// CR-D5: a repository's own git config can name programs. Reading its history must not start one,
+// AFD-561: a repository's own git config can name programs. Reading its history must not start one,
 // and before the workspace is trusted no git runs in it at all.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
-describe('CR-D5: git in a repository that names programs in its config', () => {
+describe('AFD-561: git in a repository that names programs in its config', () => {
   it('the test repository does start its program with a plain git log', () => {
     run(['log', '-1']);
     expect(existsSync(marker)).toBe(true);

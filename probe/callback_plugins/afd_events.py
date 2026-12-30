@@ -484,7 +484,7 @@ def _text_keys(value: object) -> object:
 
 
 def _unlike_json(value: object) -> bool:
-    """Whether JSON gives another value back: keys that are no text, dates, bytes (R4T1-1)."""
+    """Whether JSON gives another value back: keys that are no text, dates, bytes (AFD-560)."""
     if isinstance(value, Mapping):
         return any(not isinstance(k, str) or _unlike_json(v) for k, v in value.items())
     if isinstance(value, (list, tuple)):
@@ -984,7 +984,7 @@ class CallbackModule(CallbackBase):
         self._said: set[object] = set()
         self._joined: dict[bool, dict[str, str]] = {True: {}, False: {}}
         self._items: dict[tuple[str, object], list[tuple[dict[str, object], dict[str, bool]]]] = {}
-        # R4T7-6: the same, with what failed: core 2.21 does not say that in the loop's results.
+        # AFD-559: the same, with what failed: core 2.21 does not say that in the loop's results.
         self._loops: dict[tuple[str, object], list[Mapping]] = {}
         self._hosts_started: set[tuple[str, str]] = set()
         # AFD-484: the steps a play without a step of its own belongs to, by its tags (a playbook
@@ -1577,7 +1577,7 @@ class CallbackModule(CallbackBase):
         return message
 
     def _items_failed(self, task, items: list) -> str:
-        """R4T7-6: which items of a loop failed, and why; Ansible says "One or more items failed".
+        """AFD-559: which items of a loop failed, and why; Ansible says "One or more items failed".
         An item under no_log is counted, and neither its name nor its message is said."""
         failed = [i for i in items if isinstance(i, Mapping) and i.get("failed")]
         said = []

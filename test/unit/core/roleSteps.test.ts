@@ -1,6 +1,6 @@
 // Round 1 of the truth tests (T8): what the generated code does where Ansible loses hosts. Host
-// patterns behind a comma (R1T8-1), a failed include (R1T8-2), a step that loses all its hosts
-// (R1T8-4), a failing handler (R1T8-5), end_host in a role (R1T8-11), group names (R1T8-12).
+// patterns behind a comma (AFD-560), a failed include (AFD-560), a step that loses all its hosts
+// (AFD-560), a failing handler (AFD-560), end_host in a role (AFD-560), group names (AFD-560).
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { playNode, playNodes } from '../../../src/core/awx/events';
@@ -84,7 +84,7 @@ const changed = (step: Partial<FlowNode> | typeof role) =>
     'rollback.failed_hosts>failed',
   ]);
 
-describe('host patterns (R1T8-1)', () => {
+describe('host patterns (AFD-560)', () => {
   const START =
     "{{ devices if devices is string else devices | join(',') ~ (',' if devices | length == 1 and (devices[0] | string in groups['all'] or ' ' in devices[0] | string | trim) else '') }}";
   const steps = (o: Partial<FlowNode>) =>
@@ -134,11 +134,11 @@ describe('role and task file steps', () => {
   ])('%s: its handlers run and its failures are taken back inside the step', (_, impl) => {
     const play = build(changed(impl)).play('[verify] verify');
     const [block] = play.tasks.filter((t) => t.block);
-    // R1T8-5: before the host takes ok_hosts, inside the block whose rescue routes a failure.
+    // AFD-560: before the host takes ok_hosts, inside the block whose rescue routes a failure.
     const order = names(block?.block);
     expect(order[1]).toBe('[verify] run the handlers it notified');
     expect(order[2]).toMatch(/^\[verify\] route ok_hosts/);
-    // R1T8-2: after the failure is kept, and only while every host out of the play failed here.
+    // AFD-560: after the failure is kept, and only while every host out of the play failed here.
     const last = block?.rescue?.at(-1);
     expect(last?.['ansible.builtin.meta']).toBe('clear_host_errors');
     expect(last?.when).toContain("reject('equalto', 'verify') | list | length == 0");
@@ -153,7 +153,7 @@ describe('role and task file steps', () => {
     expect(out[0]?.text).not.toMatch(/clear_host_errors|flush_handlers|localhost|_ended/);
   });
 
-  it('localhost keeps the play from losing every host while others wait (R1T8-4)', () => {
+  it('localhost keeps the play from losing every host while others wait (AFD-560)', () => {
     const play = build(changed(role)).play('[verify] verify');
     expect(play.hosts).toEqual(['flow_change_ok_hosts', 'localhost']);
     expect(play.tasks[0]).toMatchObject({
@@ -213,7 +213,7 @@ describe('role and task file steps', () => {
     expect(held('[upgrade] upgrade: hosts its code ended')).toEqual(held('[upgrade] upgrade'));
   });
 
-  it('hosts at an approval that leads to the step wait too (R2T1-2)', () => {
+  it('hosts at an approval that leads to the step wait too (AFD-560)', () => {
     const gated = (wire: string) =>
       flow({ precheck: module, approve: { type: 'approval' }, change: role }, [
         'start.ok_hosts>precheck',
@@ -234,7 +234,7 @@ describe('role and task file steps', () => {
       expect(p.hosts).not.toContain('localhost');
   });
 
-  it('a host its role ended is known in a subflow another branch has left (R2T1-3)', () => {
+  it('a host its role ended is known in a subflow another branch has left (AFD-560)', () => {
     const inner = (first: string) => {
       const doc = flow(
         {
@@ -295,7 +295,7 @@ describe('role and task file steps', () => {
     ).not.toContain('_took');
   });
 
-  it('a task file never says "unchanged": its hosts go on, and Problems says so (R2T1-5)', () => {
+  it('a task file never says "unchanged": its hosts go on, and Problems says so (AFD-560)', () => {
     const says = { ports: ['unchanged'], notify: ['restart'] };
     const steps = (impl: unknown) =>
       flow(
@@ -325,7 +325,7 @@ describe('role and task file steps', () => {
     expect(said(module)).toEqual([]);
   });
 
-  it('Problems names the steps where Ansible still ends the run (R1T8-4)', () => {
+  it('Problems names the steps where Ansible still ends the run (AFD-560)', () => {
     const ends = (doc: FlowDocument) =>
       validateFlow(doc).findings.filter((f) => f.code === 'step-can-end-run');
     expect(ends(changed(playbook as never))).toHaveLength(1);
@@ -334,7 +334,7 @@ describe('role and task file steps', () => {
     ).toHaveLength(1);
     expect(ends(changed(role))).toEqual([]);
     expect(ends(flow({ verify: playbook as never }, ['start.ok_hosts>verify']))).toEqual([]);
-    // R4T1-5: the batches before and after wait too, with no other branch in the flow.
+    // AFD-560: the batches before and after wait too, with no other branch in the flow.
     const batches = { impl: role, settings: { serial: 1 } } as Partial<FlowNode>;
     const line = ['start.ok_hosts>change', 'change.ok_hosts>verify', 'verify.ok_hosts>done'];
     const [f] = ends(flow({ change: batches, verify: module }, line));
@@ -345,7 +345,7 @@ describe('role and task file steps', () => {
     ).toEqual([]);
   });
 
-  it('a host the role ends itself fails by name, unless no step follows (R1T8-11)', () => {
+  it('a host the role ends itself fails by name, unless no step follows (AFD-560)', () => {
     const doc = flow({ change: role, verify: module }, [
       'start.ok_hosts>change',
       'change.ok_hosts>verify',
@@ -363,7 +363,7 @@ describe('role and task file steps', () => {
     );
     expect(routes.flow_change_ended).toMatchObject({ port: 'ended' });
     expect(names(play('[edge] Outcome').tasks)).toContain('[change] ended by its own code');
-    // R2T1-9: a tagged step may have been skipped by its tag; the message does not only blame it.
+    // AFD-560: a tagged step may have been skipped by its tag; the message does not only blame it.
     const said = (d: FlowDocument) => JSON.stringify(build(d).play('[edge] Outcome').tasks);
     expect(said(doc)).not.toContain('--skip-tags');
     (doc.nodes.find((n) => n.key === 'change') as FlowNode).settings = { tags: ['chg'] };
@@ -374,7 +374,7 @@ describe('role and task file steps', () => {
     });
   });
 
-  it('in a play on hosts of its own it has left that play, and has not failed (R5T1-4)', () => {
+  it('in a play on hosts of its own it has left that play, and has not failed (AFD-560)', () => {
     const inside = (tags?: string[], target_mode = 'play') => {
       const doc = flow({ web: { type: 'subflow' } }, ['start.ok_hosts>web', 'web.ok_hosts>done']);
       const sub = doc.nodes.find((n) => n.key === 'web') as FlowNode;
@@ -419,7 +419,7 @@ describe('role and task file steps', () => {
   });
 });
 
-describe('a limit on failures whose failure is handled (R3T5-1)', () => {
+describe('a limit on failures whose failure is handled (AFD-562)', () => {
   const limited = (settings: object, more: object = {}, wires?: string[]) =>
     flow(
       { change: { impl: module, settings, ...more } as never, rollback: module },
@@ -472,7 +472,7 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(names(decide?.rescue)).toContain('[change] route always');
   });
 
-  it('max_fail_per_batch holds the failed hosts of a batch against that batch (R5T5-2)', () => {
+  it('max_fail_per_batch holds the failed hosts of a batch against that batch (AFD-562)', () => {
     const settings = { max_fail_percentage: 49, serial: 2, max_fail_per_batch: true };
     const batch = "hostvars, 'afd_batch') | list | last";
     const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
@@ -506,7 +506,7 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(build(limited(one)).plays).toEqual(build(limited(plain)).plays);
   });
 
-  it('a device lost inside a role counts, though it is in no group of the step (R4T1-2)', () => {
+  it('a device lost inside a role counts, though it is in no group of the step (AFD-560)', () => {
     const lost = "((groups['flow_change_started'] | default([])) | difference(ansible_play_hosts))";
     const { play, routes } = build(limited({ max_fail_percentage: 0 }, { impl: role }));
     expect(play('[change] change').tasks[0]).toMatchObject({
@@ -529,14 +529,14 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     );
   });
 
-  it('a device lost inside a role stops the run where its failure leads to no step (R4T1-2)', () => {
+  it('a device lost inside a role stops the run where its failure leads to no step (AFD-560)', () => {
     const ends = ['start.ok_hosts>change', 'change.ok_hosts>done', 'change.failed_hosts>failed'];
     const { plays } = build(limited({ max_fail_percentage: 0 }, { impl: role }, ends));
     const stops = plays.filter((p) => JSON.stringify(p.tasks).includes(stop));
     expect(JSON.stringify(stops)).toContain('flow_change_over_limit');
   });
 
-  it('Problems names a limit on a step where nothing counts the failures (R4T1-2)', () => {
+  it('Problems names a limit on a step where nothing counts the failures (AFD-560)', () => {
     const codes = (doc: FlowDocument) =>
       validateFlow(doc).findings.filter((f) => f.code === 'fail-limit-not-counted');
     const settings = { max_fail_percentage: 0 };
@@ -592,7 +592,7 @@ describe('a limit on failures whose failure is handled (R3T5-1)', () => {
     expect(f).toMatchObject({ severity: 'warning' });
     expect(f?.message).toContain('rollback');
     expect(said(limited({ max_fail_percentage: 20 }))).toEqual([]);
-    // R4T1-6: the rollback a later step's failure takes too is no way back, and ends failed.
+    // AFD-558: the rollback a later step's failure takes too is no way back, and ends failed.
     const both = { change: { impl: module, settings: { max_fail_percentage: 25 } } as never };
     const wires = [
       'start.ok_hosts>change',
@@ -651,7 +651,7 @@ describe('what a run says of such hosts', () => {
     expect(h1?.ok).toBe(false);
   });
 
-  it('hosts a rolling play never came to, because a role ended it, are stopped (R2T1-8)', () => {
+  it('hosts a rolling play never came to, because a role ended it, are stopped (AFD-559)', () => {
     const roll = (impl: typeof role | typeof module) => {
       const inner = { id: id(30), key: 'upgrade', type: 'task', title: 'upgrade', impl };
       const d = flow({ roll: { type: 'subflow', settings: { rolling: 1 } }, verify: module }, [
@@ -727,7 +727,7 @@ describe('what a run says of such hosts', () => {
   });
 });
 
-describe('group names (R1T8-12)', () => {
+describe('group names (AFD-560)', () => {
   const keys = (a: string, b: string) => {
     const doc = flow(
       {

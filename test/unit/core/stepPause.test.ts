@@ -23,7 +23,7 @@ const at = (id: string, over: Partial<StepPause> = {}): StepPause => ({
   ...over,
 });
 
-describe('R1T7-1: the pause a command was given for', () => {
+describe('AFD-559: the pause a command was given for', () => {
   it('Step, Continue and Retry go only there; Stop and Pause always; none named: the current one', () => {
     for (const command of ['step', 'continue', 'retry'] as const) {
       expect(pauseRefusal(command, 'k-1', at('k-1'))).toBeUndefined();

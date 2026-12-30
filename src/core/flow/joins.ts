@@ -554,7 +554,7 @@ const onTarget = (model: FlowModel): Set<Ulid> =>
       .map((e) => e.node.id),
   );
 
-/** R2T7-2: a step whose binding is a playbook (Ansible imports it whole). */
+/** AFD-560: a step whose binding is a playbook (Ansible imports it whole). */
 export const runsPlaybook = (node: FlowNode | undefined): boolean =>
   node?.impl?.kind === 'playbook' && !!node.impl.ref && !node.subflow?.nodes?.length;
 
@@ -563,7 +563,7 @@ export function portCarries(model: FlowModel): (node: FlowNode, port: string) =>
   return routable(onTarget(model));
 }
 
-/** R2T7-2: a port of a playbook step that never carries a host, with what waits behind it. */
+/** AFD-560: a port of a playbook step that never carries a host, with what waits behind it. */
 export interface DeadPort {
   node: FlowNode;
   port: string;

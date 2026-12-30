@@ -57,7 +57,7 @@ export interface ReimportPlan {
   gone: { node: Ulid; key: string }[];
   /** Steps the source did not change. */
   same: number;
-  /** CR-D22: where the flow and the source differ in what is not merged, in words. */
+  /** AFD-562: where the flow and the source differ in what is not merged, in words. */
   unmerged: string[];
 }
 

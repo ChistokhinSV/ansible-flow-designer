@@ -13,7 +13,7 @@ export function runStarted(flow: vscode.Uri, stop: () => Promise<void>): vscode.
   return { dispose: going.add(flow.toString(), stop) };
 }
 
-/** CR-D2: a run being prepared: `signal` aborts when Stop comes before it started. */
+/** AFD-564: a run being prepared: `signal` aborts when Stop comes before it started. */
 export const runPreparing = (flow: vscode.Uri) => going.prepare(flow.toString());
 
 /**

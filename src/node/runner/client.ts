@@ -29,7 +29,7 @@ export class RunnerError extends Error {
     readonly code?: string,
     /** A launch's problems, by field. */
     readonly problems?: { field?: string; message: string }[],
-    /** CR-D3: the request may have reached the server, and its answer did not come. */
+    /** AFD-564: the request may have reached the server, and its answer did not come. */
     readonly lost = false,
   ) {
     super(message);
@@ -251,7 +251,7 @@ const API = `/api/${RUNNER_API}`;
 /** How long what `/api/meta` said is trusted before it is read again. */
 const META_TTL_MS = 60_000;
 
-/** CR-D3: the error code of a launch nobody answered: the run may have started. */
+/** AFD-564: the error code of a launch nobody answered: the run may have started. */
 export const UNKNOWN_START = 'unknown_start';
 
 /** The error code of a server that does not speak this client's API. */
@@ -692,7 +692,7 @@ export class RunnerClient {
       'Idempotency-Key': key,
     });
   /**
-   * CR-D3: a launch whose answer may be lost: it is sent again with the same key, which the server
+   * AFD-564: a launch whose answer may be lost: it is sent again with the same key, which the server
    * answers with the run it made then, so there is never a second one. When no answer comes at
    * all the error says that nobody knows (`UNKNOWN_START`), not that nothing started.
    */

@@ -82,7 +82,7 @@ describe('shared subflows (AFD-60)', () => {
     expect(validateFlow(doc(unlinked)).findings.map((f) => f.code)).not.toContain('shared-edited');
   });
 
-  describe("Update keeps what is this flow's own (R1T6-3)", () => {
+  describe("Update keeps what is this flow's own (AFD-558)", () => {
     const source = structuredClone(upgradeOs);
     source.inputs = {
       image: { type: 'string', required: true },

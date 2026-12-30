@@ -134,7 +134,7 @@ def test_inventory_tree_lists_groups_hosts_and_children(probe):
 
 
 def test_inventory_reads_a_devices_list_name_by_name(probe):
-    """R1T2-1: a device "core 01" is one name, never group core and 01."""
+    """AFD-564: a device "core 01" is one name, never group core and 01."""
     inv = "probe/tests/fixtures/blank/inventory.yml"
 
     def ask(targets, **more):
@@ -149,7 +149,7 @@ def test_inventory_reads_a_devices_list_name_by_name(probe):
 
 
 def test_inventory_has_a_group_without_hosts(probe):
-    """R4T2-1: such a group is no unknown name, nor is a pattern of such groups."""
+    """AFS-569: such a group is no unknown name, nor is a pattern of such groups."""
     inv = "probe/tests/fixtures/blank/inventory.yml"
     targets = ["core 01", "spare", "parent", "spa*", "core:!core", "ghost", "x*"]
     result = probe.call("inventory", inventory=inv, targets=targets, names=True)["result"]

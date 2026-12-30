@@ -1,4 +1,4 @@
-// R3T5-4: the comments and formatting of both sides of a flow merge. The merged flow is written over
+// AFD-561: the comments and formatting of both sides of a flow merge. The merged flow is written over
 // each of the three texts (mergeText.ts): the three then say the same flow and differ only in how
 // it is written, so a merge of their lines merges comments, blank lines, quoting and order. Where
 // both sides wrote on the same lines, ours's lines stay and theirs's comments are put with them.

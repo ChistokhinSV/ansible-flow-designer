@@ -184,7 +184,7 @@ describe('Run panel and top bar', () => {
       'continue',
       'stop',
     ]);
-    // R1T7-1: with the pause on the canvas.
+    // AFD-559: with the pause on the canvas.
     const id = paused.step?.paused?.id;
     expect(id).toBeTruthy();
     expect(sent('stepRun')[0]).toEqual({ type: 'stepRun', command: 'step', pause: id });

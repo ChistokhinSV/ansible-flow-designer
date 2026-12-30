@@ -47,7 +47,7 @@ function hasSteps(text: string): boolean {
 }
 
 export function activate(context: vscode.ExtensionContext): AfdTestApi | undefined {
-  // CR-D5: before anything can ask git: a repository's config names programs git starts.
+  // AFD-561: before anything can ask git: a repository's config names programs git starts.
   gitWaitsForTrust(() => vscode.workspace.isTrusted);
   const host = new Host(context);
   // AFD-73: first-flow progress for the walkthrough and the designer's checklist.
@@ -57,7 +57,7 @@ export function activate(context: vscode.ExtensionContext): AfdTestApi | undefin
     host.storage.fsPath,
     vscode.workspace.getConfiguration('afd').get<number>('runs.keep', KEEP_RUNS),
   ).catch(() => undefined);
-  // R2T7-4: a clone's older merge setting kept only our version where Node.js is missing. R4T7-3:
+  // AFD-561: a clone's older merge setting kept only our version where Node.js is missing. AFD-561:
   // and an older driver file drops what this one keeps.
   if (!host.testMode) context.subscriptions.push(...renewFlowMerging(context));
 

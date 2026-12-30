@@ -248,7 +248,7 @@ describe('what the text cannot say', () => {
     expect(notes.join(' ')).toContain('Kept as written: b.yml (run-b).');
   });
 
-  it('a key written twice is named (R4T5-4)', async () => {
+  it('a key written twice is named (AFD-562)', async () => {
     const { notes } = await paste('- name: Say\n  shell: echo one\n  shell: echo two\n');
     expect(notes).toEqual([
       'the pasted text: shell is written more than once in the same place. Only the last one counts, as in Ansible; what the others say is left out.',
@@ -292,7 +292,7 @@ describe('plays', () => {
       cisco.ios.ios_config: {save_when: always}
 `;
 
-  it('a decision gets the play vars its condition reads, and those they read (R3T5-7)', async () => {
+  it('a decision gets the play vars its condition reads, and those they read (AFD-562)', async () => {
     const { nodes } = await paste(`- hosts: edge_switches
   gather_facts: false
   vars: {train: "17.9", target_version: "{{ train }}.4"}

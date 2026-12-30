@@ -194,7 +194,7 @@ describe('a host Ansible left out of the outcome play', () => {
   });
 });
 
-describe('hosts nobody can tell apart (CR-D11)', () => {
+describe('hosts nobody can tell apart (AFD-559)', () => {
   const run = (count: number, steps: number) => {
     const s = createSummarizer({});
     const push = (e: object) => s.push(JSON.stringify(e));

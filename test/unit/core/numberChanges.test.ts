@@ -1,4 +1,4 @@
-// R3T1-2: a number the flow file writes as 17.0 is 17 in a run, and the maker is told.
+// AFD-560: a number the flow file writes as 17.0 is 17 in a run, and the maker is told.
 import { describe, expect, it } from 'vitest';
 import { parseFlow } from '../../../src/core/flow/document';
 import type { FlowDocument } from '../../../src/core/flow/types';
@@ -46,7 +46,7 @@ describe('numbers written with a point', () => {
   });
 });
 
-describe('keys written as numbers (R4T1-1)', () => {
+describe('keys written as numbers (AFD-560)', () => {
   const keys = (doc: FlowDocument) =>
     validateFlow(doc).findings.filter((f) => f.code === 'key-becomes-text');
   it('are said once for a map that Jinja reads, since a run has them as texts', () => {

@@ -30,7 +30,7 @@ export class FlowList {
 }
 
 /**
- * R2T5-8: an item of a list as its file writes it, for a list it moves to: comments, quotes and the
+ * AFD-558: an item of a list as its file writes it, for a list it moves to: comments, quotes and the
  * order of its keys go with it. In a flow collection, which has no lines, it is its value.
  */
 export class Source {

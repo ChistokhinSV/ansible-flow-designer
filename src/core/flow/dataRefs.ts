@@ -69,7 +69,7 @@ export function readerLevel(
   return side === 'outputs' && model.levels.has(node.id) ? node.id : level;
 }
 
-/** R3T7-6: `n.stdout` where `n` is a register: the form that reads it. */
+/** AFD-558: `n.stdout` where `n` is a register: the form that reads it. */
 function registerHint(
   model: FlowModel,
   node: FlowNode,

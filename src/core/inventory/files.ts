@@ -250,7 +250,7 @@ export async function readInventory(fs: InventoryFs, setting: string): Promise<I
   const unread = varPaths.flatMap((p) => p.unread ?? []);
   for (const f of varFiles)
     if (!isVaultFile(f.text)) problems.push(...repeatedProblems(f.path, f.text));
-  // R3T6-1: ansible.cfg may ask for an error in place of the warning.
+  // AFS-569: ansible.cfg may ask for an error in place of the warning.
   if (cfgValue(cfg, 'defaults', 'duplicate_dict_key') === 'error')
     problems.forEach((p, i) => {
       if (!p.repeated) return;

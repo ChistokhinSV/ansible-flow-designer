@@ -49,7 +49,7 @@ export const REPO_ROOT_VAR = 'afd_repo_root';
  *
  * `asWritten`: a path that climbs (`../../../configs/{{ x }}.cfg`) and has a template, or is a network
  * module's. Generated code always had it as the step has it, so Ansible finds it from generated/;
- * from the root it would be another file (R6T1-1). A template's or a copy's fixed `../` path always
+ * from the root it would be another file (AFD-560). A template's or a copy's fixed `../` path always
  * was from the root.
  */
 export function localFileOf(

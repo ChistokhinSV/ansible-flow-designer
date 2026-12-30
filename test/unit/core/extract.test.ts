@@ -278,7 +278,7 @@ describe('Run in batches (AFD-445): a rolling subflow from a selection', () => {
   });
 });
 
-// CR-D6: hosts that failed Check, which has nothing on its failure, ran Restore after an extract.
+// AFD-558: hosts that failed Check, which has nothing on its failure, ran Restore after an extract.
 describe('a fail port nothing takes, beside one that is wired', () => {
   const n = (i: number) => `01K00000000000000000000N0${i}`;
   const step = (i: number, key: string, more = '') =>

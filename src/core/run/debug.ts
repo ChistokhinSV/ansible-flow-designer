@@ -153,7 +153,7 @@ export function retryWarning(pause: StepPause, title: string): string {
   return `Retry runs ${title} again on ${hosts.length ? list(hosts) : 'the failed hosts'}. Changes on hosts are not undone.`;
 }
 
-/** R4T7-8: what Retry runs when the flow was corrected meanwhile. Said beside `retryWarning` by the hosts. */
+/** AFD-559: what Retry runs when the flow was corrected meanwhile. Said beside `retryWarning` by the hosts. */
 export const RETRY_AS_STARTED =
   'It runs the step as it was when the run started: for a corrected flow, stop and start a new run.';
 

@@ -463,7 +463,7 @@ export class FsFlowIO implements FlowIO {
       plan.kept.length ? `kept ${plan.kept.join(', ')} (edited by hand)` : '',
     ].filter(Boolean);
     if (!parts.length) return [];
-    // R2T7-6: another flow's code may have stood there.
+    // AFD-558: another flow's code may have stood there.
     const key = plan.result?.files[0]?.name.replace(/\.yml$/, '') ?? '';
     const { sameKeyBeside, sameKeyText } = await import('./runBackend');
     const others = plan.write.length ? sameKeyBeside(file, key) : [];

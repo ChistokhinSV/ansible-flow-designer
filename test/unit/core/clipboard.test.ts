@@ -206,7 +206,7 @@ describe('paste', () => {
     expect(after.layout?.[pasted[0]?.id as string]).toEqual({ x: 900, y: 40 });
   });
 
-  it('a step keeps what it had from the subflow around it (R1T6-9)', () => {
+  it('a step keeps what it had from the subflow around it (AFD-558)', () => {
     const doc = parse(EDGE_V2) as FlowDocument;
     const step = doc.nodes.find((n) => n.type === 'task') as FlowNode;
     const newId = createIdFactory();

@@ -180,7 +180,7 @@ An agent converted eight playbooks and found three ways the generated code ran w
 - **`include_tasks` bindings:** ansible-core refuses keywords outside its include list on `include_tasks`. Such a step keeps `when`, `loop`, `loop_control`, `vars`, `ignore_errors`, `no_log`, `run_once` and `debugger` on the include, and puts the node's tag, its timeout and the other keywords under `apply`. It has no `ignore_unreachable`, retries or until.
 - **Input defaults:** a node input's `default` now reaches the code: `x: "{{ <source> | default(<value>) }}"`, or the value itself when the input has no `from`. Before, it only silenced the checker.
 
-## Amendment: a limit on failures that is handled (R3T5-1, 2026-12-28)
+## Amendment: a limit on failures that is handled (AFD-562, 2026-12-28)
 
 `max_fail_percentage` ended the run at the step, so a rollback wired to it never ran, also for an
 imported `any_errors_fatal` around a block with a rescue, where Ansible rolls every host back.
@@ -196,7 +196,7 @@ imported `any_errors_fatal` around a block with a rescue, where Ansible rolls ev
   the failure way, since earlier steps may have changed its hosts. Ansible starts later batches.
 - **Not covered:** hosts lost as unreachable inside a role are not counted, as before.
 
-## Amendment: a target that may be empty (R3T5-2, 2026-12-28)
+## Amendment: a target that may be empty (AFD-562, 2026-12-28)
 
 An imported play became a subflow on an `inventory_target`, so a play whose hosts a limit leaves out,
 or whose group is not in the inventory, failed the hosts that came from the play before. Ansible
@@ -213,7 +213,7 @@ passes over such a play. A step somebody designed on a target keeps failing: its
 - **Said:** the launch check names a target that matches nothing, and the run summary lists
   `passedOver` with the reason. A step passed over is never proposed as tested.
 
-## Amendment: a target whose hosts go their own way (R4T5-2, 2026-12-29)
+## Amendment: a target whose hosts go their own way (AFD-562, 2026-12-29)
 
 An imported play on hosts of its own took one way for all of them: the values, decisions, rescue and
 failures of one host were everybody's, so a device the playbook spares was changed. A play is not

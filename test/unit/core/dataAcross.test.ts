@@ -64,7 +64,7 @@ describe('data across subflows', () => {
     });
   });
 
-  it('R3T7-6: a register named in a from is answered with the form that reads it', () => {
+  it('AFD-558: a register named in a from is answered with the form that reads it', () => {
     const doc = docOf(fixture());
     const { node, level } = entry(doc, 'rollback/restore');
     node.impl = { kind: 'module', ref: 'ansible.builtin.command', register: 'n' };
@@ -510,7 +510,7 @@ describe('inputs nothing feeds (AFD-106)', () => {
 });
 
 describe('delete leaves no dangling reference (AFD-193)', () => {
-  it('all outputs of a subflow at once: the list goes too (CR-D12)', () => {
+  it('all outputs of a subflow at once: the list goes too (AFD-558)', () => {
     let text = fixture();
     const id = (path: string) => entry(docOf(text), path).node.id;
     const [backup, store] = [id('backup'), id('backup/store')];

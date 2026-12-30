@@ -101,7 +101,7 @@ export const isVaultFile = (text: string) => text.trimStart().startsWith('$ANSIB
  * dropped), `!unsafe` is a text whose braces are written as text, merge keys apply, every mapping remembers its line, and
  * unquoted values are what YAML 1.1 makes of them (AFD-496: `0600` is 384, `no` is false).
  * `inexact`: what plain data cannot hold as Ansible does, in words with its line. `repeated`: keys
- * written more than once in one mapping, with the line of the last: that one counts (R4T5-4).
+ * written more than once in one mapping, with the line of the last: that one counts (AFD-562).
  */
 export function parseAnsible(text: string): {
   value: Plain;

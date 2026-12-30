@@ -183,7 +183,7 @@ class PlaybookImporter {
   private readonly rescued = new Set<Ulid>();
   /** The later plays that run on hosts of their own, as the note names them. */
   private readonly ownHosts: string[] = [];
-  /** The add_host steps so far, and the groups they fill (R4T5-2). */
+  /** The add_host steps so far, and the groups they fill (AFD-562). */
   private readonly adders: { key: string; groups: string }[] = [];
   private readonly rolesWithHandlers = new Set<string>();
   private seq = 0;
@@ -299,7 +299,7 @@ class PlaybookImporter {
     };
   }
 
-  /** R3T1-3: a pause goes on in the same run, an approval in a new one: what is gone after it. */
+  /** AFD-560: a pause goes on in the same run, an approval in a new one: what is gone after it. */
   private lostAtApprovals(doc: FlowDocument): void {
     if (![...walkNodes(doc.nodes)].some((n) => n.type === 'approval')) return;
     const { model, findings } = validateFlow(doc);
@@ -717,10 +717,10 @@ class PlaybookImporter {
     else if (play.maxFailPercentage !== undefined)
       settings.max_fail_percentage = play.maxFailPercentage;
     if (Object.keys(settings).length) {
-      // R3T5-1: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
+      // AFD-562: any_errors_fatal sends every host into the rescue. A share of failed hosts does not:
       // Ansible does not count a failure that a rescue takes, so only the failed hosts roll back.
       const { max_fail_percentage: limit, ...rest } = settings;
-      // R5T5-2: Ansible holds the failed hosts of a batch against that batch, not against all.
+      // AFD-562: Ansible holds the failed hosts of a batch against that batch, not against all.
       const batch =
         play.serial !== undefined && limit && limit < 100 ? { max_fail_per_batch: true } : {};
       const uncounted =
@@ -728,7 +728,7 @@ class PlaybookImporter {
           ? []
           : own.filter((s) => this.rescued.has(s.node.id));
       for (const s of own) {
-        // R5T1-7: no host fails at an approval, so it has no limit.
+        // AFD-562: no host fails at an approval, so it has no limit.
         const free = uncounted.includes(s) || s.node.type === 'approval';
         const set = { ...(free ? rest : { ...settings, ...batch }), ...s.node.settings };
         if (Object.keys(set).length) s.node.settings = set;
@@ -828,7 +828,7 @@ class PlaybookImporter {
     /** Its result is read later: a name of its own. */
     kept = false,
   ): void {
-    // CR-D21: with a time, the pause goes on by itself: no approval, which waits for a person.
+    // AFD-562: with a time, the pause goes on by itself: no approval, which waits for a person.
     const timed = t.params.seconds != null || t.params.minutes != null;
     if (shortName(t.module) === 'pause' && typeof t.params.prompt === 'string' && !timed) {
       const node: FlowNode = {
@@ -1094,7 +1094,7 @@ class PlaybookImporter {
       const rescue = level.nodes.slice(first);
       this.failureFacts(rescue);
       // Hosts that fail inside the rescue still run the always steps, then fail. A block in it may
-      // have sent its own on already (R5T1-3).
+      // have sent its own on already (AFD-562).
       const sent = new Set(
         level.edges.filter((e) => e.from.port === 'failed_hosts').map((e) => e.from.node),
       );
@@ -1217,7 +1217,7 @@ class PlaybookImporter {
   }
 
   /**
-   * R5T1-6: end_play ends the play for every host, also for those that did not come by it (an
+   * AFD-562: end_play ends the play for every host, also for those that did not come by it (an
    * include whose `when` left them out). Where the ways meet again, they are asked whether it did.
    */
   private endOthers(level: Level, ends: readonly { m: MetaForm; flag: string }[]): void {
@@ -1314,7 +1314,7 @@ class PlaybookImporter {
 
   /**
    * A decision that lets the hosts for which an include's `when` holds into the include. It gives the
-   * answer the `when` gave, also where a decision would read a backslash otherwise (R4T7-1).
+   * answer the `when` gave, also where a decision would read a backslash otherwise (AFD-560).
    */
   private includeGate(
     level: Level,
@@ -1447,7 +1447,7 @@ class PlaybookImporter {
     const label = m.name ? cleanTitle(m.name) : `meta ${m.action}`;
     let gate: FlowNode | undefined;
     let whens: unknown[] = Array.isArray(when) ? when : [when];
-    // R4T5-2: Ansible asks one host and ends the play for all of them. Where each host goes its own
+    // AFD-562: Ansible asks one host and ends the play for all of them. Where each host goes its own
     // way that answer has to be the same for all.
     const together = this.onOwnHosts && m.action !== 'end_host';
     if (together && (when !== undefined || this.ends)) {
@@ -1691,7 +1691,7 @@ function allReads(node: FlowNode): string[] {
  */
 function readsOf(node: FlowNode): string[] {
   const impl = node.impl;
-  // A decision reads its values as a step does (R3T5-7).
+  // A decision reads its values as a step does (AFD-562).
   if (!impl) return node.condition ? exprRefs(node.condition) : [];
   const kw = keywordReads(impl);
   // AFD-183: a set_fact step may read its own facts (a value it builds up over a loop).

@@ -103,7 +103,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
     await api.mergeChoose(flow, c?.id as string, 'ours');
     assert.ok(doc.getText().includes('  title: Validate it\n'), 'a choice can be taken back');
 
-    // R4T7-2: an edit by hand between two choices stays, saved, and is staged.
+    // AFD-561: an edit by hand between two choices stays, saved, and is staged.
     const backup = (parse(doc.getText()) as FlowDocument).nodes.find(
       (n) => n.title === 'Back up the config',
     );
@@ -115,7 +115,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
     });
     assert.ok(renamed.ok, renamed.error);
 
-    // R2T7-5: Finish right after a choice, as fast as two clicks: it waits for the choice.
+    // AFD-561: Finish right after a choice, as fast as two clicks: it waits for the choice.
     // The flow is clean before (as opened, or saved): Finish then saw nothing to save.
     assert.ok(await doc.save());
     const [, finished] = await Promise.all([
@@ -145,7 +145,7 @@ describe('AFD-283: flows merge in git by their steps', () => {
     assert.equal(git('commit', '-q', '--no-edit').status, 0);
   });
 
-  it("R6T3-1: in a rebase Mine is one's own commit, and Finish waits for a choice", async () => {
+  it("AFD-561: in a rebase Mine is one's own commit, and Finish waits for a choice", async () => {
     const title = (from: string, to: string) => {
       const text = readFileSync(flow.fsPath, 'utf8');
       assert.ok(text.includes(`  title: ${from}\n`));

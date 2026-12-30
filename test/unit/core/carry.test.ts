@@ -100,7 +100,7 @@ describe('a secret at an approval', () => {
     expect(vetCarried(flow(o), 'start', told({ rc: 0 }, ['msg'])).stop).toContain('"Build"');
   });
 
-  it('data of set_stats with number keys stops the run where a later step reads it (R4T1-1)', () => {
+  it('data of set_stats with number keys stops the run where a later step reads it (AFD-560)', () => {
     const carried = {
       vlans: { 10: 'users' },
       afd_held: { carried: [], stats: [], hosts: [], changed: ['vlans'] },

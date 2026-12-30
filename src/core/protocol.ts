@@ -877,7 +877,7 @@ export interface DomSummary {
 
 /**
  * AFD-283: a merge git left to the designer: its conflicts with what is chosen for each (nothing
- * yet: R6T3-1).
+ * yet: AFD-561).
  */
 export interface MergeView {
   /** The file's path in the repository. */

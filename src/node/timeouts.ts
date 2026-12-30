@@ -28,7 +28,7 @@ export const TIMEOUTS = {
   awxProjectSync: 180_000,
   /** AFD-276: one Ansible Flow Server request without data. */
   runnerRequest: 30_000,
-  /** CR-D3: before a launch without an answer is sent again, with the same key. */
+  /** AFD-564: before a launch without an answer is sent again, with the same key. */
   runnerResend: [1_000, 3_000, 10_000, 20_000] as readonly number[],
   /** AFD-276: between two looks at a run on the server. */
   runnerPoll: 2_000,

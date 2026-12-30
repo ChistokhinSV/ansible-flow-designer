@@ -1,4 +1,4 @@
-// R6T1-8: the comments of an inventory file, each with the key it is about, so that a host moved to
+// AFD-563: the comments of an inventory file, each with the key it is about, so that a host moved to
 // another group takes its own along.
 import { Lexer } from 'yaml';
 

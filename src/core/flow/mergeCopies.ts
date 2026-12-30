@@ -1,4 +1,4 @@
-// R3T5-6: copies of shared subflows in a three-way merge. What a copy does comes from its source as
+// AFD-561: copies of shared subflows in a three-way merge. What a copy does comes from its source as
 // one thing, so it is merged as one: its steps field by field would mix two versions, or keep both
 // sides' steps when each side's Update gave them IDs of its own. Before the merge proper:
 // - both sides have the same version: one side's IDs are given to the other, and the merge sees one

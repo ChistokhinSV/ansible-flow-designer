@@ -1,4 +1,4 @@
-// CR-D19: a value set where a comment follows on its line leaves the comment one, and the value whole.
+// AFD-563: a value set where a comment follows on its line leaves the comment one, and the value whole.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { applyEdits } from '../../../src/core/yaml/edits';
@@ -37,7 +37,7 @@ const VALUES: [string, unknown, unknown?][] = [
   ['a block', new Literal('echo a\necho b\n'), 'echo a\necho b\n'],
 ];
 
-describe('a value set beside a comment (CR-D19)', () => {
+describe('a value set beside a comment (AFD-563)', () => {
   for (const eol of ['\n', '\r\n'])
     for (const [where, before, after] of [
       ['top', '', 'z: 1\n'],

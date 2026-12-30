@@ -1,4 +1,4 @@
-// R4T7-1: decisions whose backslashes read otherwise up to 1.3 (every one kept as written) than in a
+// AFD-560: decisions whose backslashes read otherwise up to 1.3 (every one kept as written) than in a
 // `when:`. The answers are Ansible's, on ansible-core 2.19, 2.20 and 2.21: [condition, up to 1.3,
 // as a `when:`, now]; `e` where it gives none (the condition is refused, or the regex is wrong).
 const r = String.raw;

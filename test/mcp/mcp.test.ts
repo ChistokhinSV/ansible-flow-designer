@@ -140,7 +140,7 @@ describe('MCP server', () => {
     expect((parse(disk()) as FlowDocument).flow.version).toBe(4);
   });
 
-  it('R2T7-7: an expression that backtracks without end is stopped, and the server goes on', async () => {
+  it('AFD-557: an expression that backtracks without end is stopped, and the server goes on', async () => {
     const path = 'flows/slow/slow.flow.yaml';
     await call('flow_new', { path, name: 'Slow' });
     const impl = {
@@ -161,7 +161,7 @@ describe('MCP server', () => {
     rmSync(join(repo, 'flows/slow'), { recursive: true });
   });
 
-  it('R2T7-9: a new flow has a place of its own; a path that is not there is said', async () => {
+  it('AFD-557: a new flow has a place of its own; a path that is not there is said', async () => {
     const at = async (path: string) => {
       const r = await call('flow_new', { path, name: 'X' });
       expect(r.isError, path).toBe(true);
@@ -182,7 +182,7 @@ describe('MCP server', () => {
       expect((await call('source_outline', { path })).isError, path).toBe(false);
   });
 
-  it('R2T7-6: two flows with one key say that they write one generated file', async () => {
+  it('AFD-558: two flows with one key say that they write one generated file', async () => {
     const make = (at: string) =>
       call('flow_new', { path: `flows/pair/${at}.flow.yaml`, name: 'Pair', key: 'pair' });
     expect((await make('core')).text).not.toContain('has the key');

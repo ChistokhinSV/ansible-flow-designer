@@ -1,4 +1,4 @@
-// R5T3-1: two branches that were merged both ways have more than one common version. Git merges
+// AFD-561: two branches that were merged both ways have more than one common version. Git merges
 // those with each other first and gives the result to the driver as the common version. Where they
 // differ, no value is the common one: with ours there, the real merge saw a change of one side
 // only and dropped the other's without a word. So the driver writes both versions with git's

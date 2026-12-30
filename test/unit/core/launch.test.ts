@@ -114,7 +114,7 @@ describe('parseInput', () => {
       value: { vlan: 10, name: 'users' },
     });
     expect(parseInput('dict', '{"a": 1}')).toEqual({ value: { a: 1 } });
-    // R4T2-6: YAML's own short form of a map.
+    // AFS-566: YAML's own short form of a map.
     expect(parseInput('dict', '{h1: a, n: 2}')).toEqual({ value: { h1: 'a', n: 2 } });
     for (const no of ['{h1: a', '{{ given }}', '{% if x %}', '[a]'])
       expect(parseInput('dict', no)).toHaveProperty('error');
@@ -135,7 +135,7 @@ describe('parseInput', () => {
       });
   });
 
-  it('a device whose name has a blank is one name, never two (R1T2-1)', () => {
+  it('a device whose name has a blank is one name, never two (AFD-564)', () => {
     expect(parseInput('host_list', '["core 01"]')).toEqual({ value: ['core 01'] });
     // Typed as text it may be one device or two names: refused, with how to say it.
     expect(parseInput('host_list', 'db, core 01')).toEqual({
@@ -229,7 +229,7 @@ describe('readFields', () => {
     });
     // Typed on one line, spaces round a text are not meant; several lines are kept whole.
     expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
-    // The field says so (R3T1-7), only where it is so.
+    // The field says so (AFD-564), only where it is so.
     const typed = { type: 'string', text: '' };
     expect(losesSpaces(typed, ' a ')).toBe(true);
     expect([' ', 'a b', ' a\nb '].map((t) => losesSpaces(typed, t))).toEqual([false, false, false]);
@@ -237,7 +237,7 @@ describe('readFields', () => {
     expect(parseInput('string', 'a\nb\n')).toEqual({ value: 'a\nb\n' });
   });
 
-  it('an empty default, and a value someone emptied, are given empty (R1T2-8)', () => {
+  it('an empty default, and a value someone emptied, are given empty (AFD-560)', () => {
     const inputs = {
       note: { type: 'string', default: '' },
       extra: { type: 'list', default: [] },

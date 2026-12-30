@@ -1,4 +1,4 @@
-// R2T7-6: flows of one folder that share a key. Generated files are named by the key alone
+// AFD-558: flows of one folder that share a key. Generated files are named by the key alone
 // (generated/<key>.yml), so each save writes over the other flow's code, and whoever runs the
 // committed file (ansible-playbook, AWX) runs the steps of the one saved last.
 import { readdirSync, readFileSync, statSync } from 'node:fs';

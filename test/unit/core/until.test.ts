@@ -24,7 +24,7 @@ describe('comparesWholeResult', () => {
   ])('leaves %s', (expr) => expect(comparesWholeResult(expr, r)).toBe(false));
 });
 
-describe('until beside failed_when: false (R4T1-7)', () => {
+describe('until beside failed_when: false (AFD-560)', () => {
   const codes = (settings: object, keywords: object) => {
     const node = {
       ...{ id: '01JCRRX0000000000000000001', key: 'poll', type: 'task', title: 'Poll', settings },

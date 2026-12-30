@@ -112,7 +112,7 @@ describe('the Merge note (AFD-283)', () => {
       .slice(1);
   };
 
-  it("in a rebase Mine is git's theirs, and nothing is pressed yet (R6T3-1)", () => {
+  it("in a rebase Mine is git's theirs, and nothing is pressed yet (AFD-561)", () => {
     const [mine, theirs] = show({ mine: 'theirs' });
     expect(mine?.textContent).toBe('Mine: Greet everyone');
     expect(theirs?.textContent).toBe('Theirs: Say hello to the team');
@@ -122,7 +122,7 @@ describe('the Merge note (AFD-283)', () => {
     expect(posted).toContainEqual(expect.objectContaining({ side: 'theirs' }));
   });
 
-  it('sides nobody can tell apart go by their commits (R6T3-1)', () => {
+  it('sides nobody can tell apart go by their commits (AFD-561)', () => {
     const [one, other] = show({});
     expect(one?.textContent).toBe('3f2a1bc: Say hello to the team');
     expect(other?.textContent).toBe('9c04d7e: Greet everyone');

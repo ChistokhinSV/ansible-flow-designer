@@ -1,4 +1,4 @@
-// CR-D20: a role with dependencies, split into task files, ran them once per file.
+// AFD-562: a role with dependencies, split into task files, ran them once per file.
 import { describe, expect, it } from 'vitest';
 import { createIdFactory } from '../../../src/core/flow/ids';
 import { walkNodes } from '../../../src/core/flow/walk';
@@ -30,7 +30,7 @@ const io: SourceIO = {
   },
 };
 
-describe('a role with dependencies (CR-D20)', () => {
+describe('a role with dependencies (AFD-562)', () => {
   it('is imported as one step, a split role without them as a step per file', async () => {
     const { playbook } = await readPlaybook(io, 'site.yml');
     const { doc } = importPlaybook(playbook ?? { path: '', plays: [] }, {

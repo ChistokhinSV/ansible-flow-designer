@@ -247,7 +247,7 @@ describe('an "all" join (AFD-489)', () => {
     expect(codes(doc)).toEqual([['join-never-passes', 'error']]);
     const both = flow({ p: fork, book, b: {}, j: join, last: {} }, [...wires, 'book.ok_hosts > j']);
     expect(codes(both)).toEqual([]);
-    // R3T7-2: only failed hosts come to it: the job itself does its work, so it is said, not refused.
+    // AFS-572: only failed hosts come to it: the job itself does its work, so it is said, not refused.
     const rescue = flow({ p: fork, book, b: {}, j: join, last: {} }, [
       ...wires.slice(0, 4),
       'book.ok_hosts > done',

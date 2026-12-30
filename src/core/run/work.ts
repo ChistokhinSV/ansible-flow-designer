@@ -78,7 +78,7 @@ export interface RunWork {
   told?: true;
   /** AFD-509: the groups say `open`, `looked` and `acts`; a run kept from before does not. */
   looks?: true;
-  /** R5T5-1: `done` is said at a step's end only; a run kept from before may say it at its start. */
+  /** AFD-559: `done` is said at a step's end only; a run kept from before may say it at its start. */
   ends?: true;
   /** Per step; `''` holds the work no step can be named for. */
   steps: Record<Ulid, WorkGroup[]>;
@@ -257,7 +257,7 @@ export const isGenerated = (task: string): boolean =>
   );
 
 /**
- * R5T5-1: those that put a host in a group before the step's work: it is not through the step by
+ * AFD-559: those that put a host in a group before the step's work: it is not through the step by
  * them, also where they were skipped. A host cut off in the work would else read as never touched.
  */
 const STARTS = /^\[[^\]]*\] (keep this batch |count the hosts it |target is here)/;
@@ -493,7 +493,7 @@ export function readWork(doc: FlowDocument, summary: RunSummary): WorkReader {
   };
 
   /**
-   * R5T5-1: a run kept from before `ends`: a host that nothing sent on from a step with a limit, or
+   * AFD-559: a run kept from before `ends`: a host that nothing sent on from a step with a limit, or
    * with a target nobody left, may have been cut off in it.
    */
   const early = (id: Ulid, host: string): boolean =>

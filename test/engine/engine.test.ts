@@ -115,7 +115,7 @@ const HELLO = 'samples/hello.flow.yaml';
 const ANNOTATED = 'test/fixtures/flows/annotated.flow.yaml';
 /** Every YAML line break, in a note that tries to end its comment and become code. */
 const BREAKS = [0x0d, 0x0a, 0x85, 0x2028, 0x2029].map((c) => String.fromCharCode(c));
-/** R3T1-1: each condition as a step's `when:` and as a decision, one after the other. */
+/** AFD-560: each condition as a step's `when:` and as a decision, one after the other. */
 const conditionsFlow = (conditions: string[], values: unknown) => () => {
   const id = createIdFactory();
   const node = (key: string, type: string, more: Record<string, unknown>) => ({
@@ -1417,7 +1417,7 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
-    name: 'a decision answers as the same text does as a when: (R3T1-1)',
+    name: 'a decision answers as the same text does as a when: (AFD-560)',
     flow: HELLO,
     transform: conditionsFlow(
       CONDITIONS.map(([c]) => c),
@@ -1440,7 +1440,7 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
-    name: 'a decision keeps the backslashes nobody means as an escape (R4T7-1)',
+    name: 'a decision keeps the backslashes nobody means as an escape (AFD-560)',
     flow: HELLO,
     transform: conditionsFlow(
       BACKSLASHES.map(([c]) => c),
@@ -1461,7 +1461,7 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
-    name: 'a step in a loop says which item failed and why (R4T7-6)',
+    name: 'a step in a loop says which item failed and why (AFD-559)',
     flow: HELLO,
     transform: loopFlow,
     vars: { devices: ['h01'] },

@@ -47,7 +47,7 @@ describe('flow outputs', () => {
     expect(doc(text).flow.outputs?.line?.from).toBe('make.text');
   });
 
-  it('are set on a flow with no inputs, and beside the outputs it has (CR-D13)', () => {
+  it('are set on a flow with no inputs, and beside the outputs it has (AFD-558)', () => {
     const bare = DATA.replace(/^ {2}inputs:\n(?: {4}.*\n)+/m, '');
     expect(doc(bare).flow.inputs).toBeUndefined();
     for (const text of [bare, DATA]) {

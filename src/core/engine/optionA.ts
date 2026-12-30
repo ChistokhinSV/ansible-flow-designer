@@ -136,7 +136,7 @@ interface FailLimit {
   failedHere: string;
   count: string;
   over: string;
-  /** Hosts it is a share of, where those are not all of the step (R5T5-2). */
+  /** Hosts it is a share of, where those are not all of the step (AFD-562). */
   total?: string;
   /** The group of the hosts the step started on, where its own count misses the lost ones. */
   started?: string;
@@ -162,7 +162,7 @@ class Generator {
   private approvals: string[] = [];
   /** Work nodes that run on an inventory_target (AFD-14). */
   private readonly overrides: Map<Ulid, string>;
-  /** R4T5-2: the groups of hosts that failed in subflows whose target's hosts go their own way. */
+  /** AFD-562: the groups of hosts that failed in subflows whose target's hosts go their own way. */
   private readonly failedInPlays: { group: string; node: FlowNode; ctx: LevelCtx }[] = [];
   /** Where the outcome and the list above stood when a subflow with such hosts began. */
   private readonly begun = new Map<Ulid, { outcome: number; plays: number }>();
@@ -178,7 +178,7 @@ class Generator {
   private readonly reads = new Map<Ulid, Set<string>>();
   /** AFD-460: the flow has an end that stops the run: only then do plays carry the test. */
   private readonly stops: boolean;
-  /** R1T8-12: group names two steps would share: each then takes a name of its own. */
+  /** AFD-560: group names two steps would share: each then takes a name of its own. */
   private readonly clashes: Set<string>;
   /** Steps whose work depends on which host comes first; empty: the code keeps no order. */
   private readonly ordered: ReadonlySet<Ulid>;
@@ -633,7 +633,7 @@ class Generator {
     const changes = this.carriedChanges();
     if (!vars.length && !changes.length) return undefined;
     // One expression, as for the flow's outputs: the host's name is a key inside it. Only what a
-    // host never got is left out: a null is a value, and is null after the approval too (R2T1-7).
+    // host never got is left out: a null is a value, and is null after the approval too (AFD-560).
     const values = `{} | combine(${[
       ...vars.map((n) => `{'${n}': ${n}} if ${n} is defined else {}`),
       ...changes.map((n) => `{'${n}': {'changed': true}} if ${n} | default({}) is changed else {}`),
@@ -784,7 +784,7 @@ class Generator {
   }
 
   /**
-   * R1T8-12: `-` and `_` are one character in a group name, so step `x` (its `target_timeout`) and
+   * AFD-560: `-` and `_` are one character in a group name, so step `x` (its `target_timeout`) and
    * step `x-target` (its `timeout`) would fill one group, and each host of it take both ways.
    */
   private sharedNames(): Set<string> {
@@ -917,7 +917,7 @@ class Generator {
     }
     if (ctx.parent && ctx.parent.node.subflow?.boundary?.in === node.id) out.push(ctx.entry);
     this.readsOf(ctx, node.id, out);
-    // R1T8-1: the hosts of every group came from the start pattern, so it alone names them all. It
+    // AFD-560: the hosts of every group came from the start pattern, so it alone names them all. It
     // cannot be joined to a group: Ansible splits text with a comma on commas only (`h1,h2:group`
     // loses h2), and a pattern of only exclusions stops meaning "all but".
     const start = out.find((h) => h.startsWith('{{'));
@@ -1019,7 +1019,7 @@ class Generator {
   }
 
   /**
-   * R1T8-4: whether localhost joins the step's play so that it never loses every host (`keeper`):
+   * AFD-560: whether localhost joins the step's play so that it never loses every host (`keeper`):
    * where other hosts wait for a later step. Not with batches, whose size it would change, nor
    * with a max_fail_percentage that means the run to stop.
    */
@@ -1042,9 +1042,9 @@ class Generator {
   }
 
   /**
-   * R1T8-11: the hosts a role or task file ended itself (`meta: end_host`, end_play, end_batch)
+   * AFD-560: the hosts a role or task file ended itself (`meta: end_host`, end_play, end_batch)
    * took no port: they stop in the outcome play, by name. Where no step follows there is nothing
-   * they miss, and they go on to the end. R5T1-4: in a subflow whose target's hosts go their own way
+   * they miss, and they go on to the end. AFD-560: in a subflow whose target's hosts go their own way
    * they have left that play, or that job, without a failure, as in the playbook: a group for the run
    * view, and the later plays have them. `arrived`: in a rolling play, who came to the step.
    */
@@ -1067,7 +1067,7 @@ class Generator {
     if (!last) {
       group = this.group(ctx.path, node.key, 'ended');
       this.routes[group] = { node: node.id, port: 'ended' };
-      // R2T1-9: by its own tag the step can be left out, and its hosts then took no port either.
+      // AFD-560: by its own tag the step can be left out, and its hosts then took no port either.
       const tagged = !!node.settings?.tags?.length;
       const own = this.inOwnWay(node);
       if (tagged || !own)
@@ -1097,7 +1097,7 @@ class Generator {
   }
 
   /**
-   * R2T1-3: the group that says a host came through a role or task file step, where the groups of
+   * AFD-560: the group that says a host came through a role or task file step, where the groups of
    * its ports cannot: a port that leaves the subflow fills the subflow's group, and a host on two
    * branches at once (a parallel, an `always` port) may be in it by the other one.
    */
@@ -1114,7 +1114,7 @@ class Generator {
   }
 
   /**
-   * R2T1-8: `meta: end_play` in a role ends a rolling play for every host: the batches to come
+   * AFD-559: `meta: end_play` in a role ends a rolling play for every host: the batches to come
    * never start, and a host of this batch that was elsewhere in the subflow goes no further. Who
    * is not at the play's last task, and was not at the step that ended it, stops by name too.
    */
@@ -1175,7 +1175,7 @@ class Generator {
     if (limitPerBatch(node)) return this.batchLimit(ctx, node, limit, failedHere);
     const over = (n: string) => `(${n}) * 100 > ${limit} * (ansible_play_hosts_all | length)`;
     if (!this.hidden(node) || limit >= 100) return { limit, failedHere, count, over: over(count) };
-    // R4T1-2: a host lost in the middle of a role leaves the play at once, so no task of its own
+    // AFD-560: a host lost in the middle of a role leaves the play at once, so no task of its own
     // can count it: it started the step and is no longer in the play. Not where that play itself
     // ends: a host the role ended is out of it as well, but not of the next batch or play.
     const started = this.group(ctx.path, node.key, 'started');
@@ -1184,8 +1184,8 @@ class Generator {
   }
 
   /**
-   * R5T5-2: the same with the share of each batch for itself. What a batch lost inside a role is
-   * known behind it (R4T1-2), and by then the play has other hosts: each host keeps who was in the
+   * AFD-562: the same with the share of each batch for itself. What a batch lost inside a role is
+   * known behind it (AFD-560), and by then the play has other hosts: each host keeps who was in the
    * batch with it. `overAll` judges the batch before, `overLast` the last one.
    */
   private batchLimit(ctx: LevelCtx, node: FlowNode, limit: number, failedHere: string): FailLimit {
@@ -1219,7 +1219,7 @@ class Generator {
   }
 
   /**
-   * R3T5-1: past max_fail_percentage the whole step has failed. Where its failure is handled, the
+   * AFD-562: past max_fail_percentage the whole step has failed. Where its failure is handled, the
    * hosts it did not fail wait for the count (all batches included) and then take the same way as
    * the failed ones; Ansible does so with any_errors_fatal around a rescue. In a play of its own,
    * so that a retry of the failed hosts at a pause is counted.
@@ -1587,7 +1587,7 @@ class Generator {
   }
 
   /**
-   * R3T5-2: Ansible passes over a play none of whose hosts is in the run: a limit left them out, or
+   * AFD-562: Ansible passes over a play none of whose hosts is in the run: a limit left them out, or
    * the inventory has none. Here the arriving hosts then leave by ok_hosts and no step runs. A
    * target whose hosts were lost earlier still counts: its work was due, so the step fails.
    */
@@ -1652,7 +1652,7 @@ class Generator {
     ];
   }
 
-  // ---- a subflow whose target's hosts go their own way (R4T5-2, flow/ownWay) ---------------------
+  // ---- a subflow whose target's hosts go their own way (AFD-562, flow/ownWay) ---------------------
 
   /** Such subflows of the flow. */
   private ownWays(): FlowNode[] {
@@ -1964,7 +1964,7 @@ class Generator {
       'ansible.builtin.meta': 'end_play',
       when: 'afd_arriving | length == 0',
     };
-    // R2T2-1: the target's hosts this run has, as Ansible counts them: without those a limit leaves
+    // AFD-560: the target's hosts this run has, as Ansible counts them: without those a limit leaves
     // out, and with those lost before this step, for which the work was not done.
     const inRun: Out[] = [
       {
@@ -2036,7 +2036,7 @@ class Generator {
       const timeout = timeoutValue(settings.timeout);
       const reg = registerName(node, impl);
       const hidden = this.hidden(node);
-      // R1T8-4: the arriving hosts wait for the result, also when the target loses every host.
+      // AFD-560: the arriving hosts wait for the result, also when the target loses every host.
       const keep = hidden && settings.serial === undefined && target !== KEEPER;
       const extra: Out[] = hidden ? [handlersNow(node)] : [];
       let body: OutMap;
@@ -2094,7 +2094,7 @@ class Generator {
             : []),
           ...inRun,
           ...this.recordInputs(node),
-          // R2T7-2: the stub of a playbook step fails as the playbook does: nothing rescues it.
+          // AFD-560: the stub of a playbook step fails as the playbook does: nothing rescues it.
           ...(runsPlaybook(node)
             ? [body, ...extra, ...this.captures(node), finished]
             : [
@@ -2551,7 +2551,7 @@ class Generator {
         ? on('unreachable')
         : this.unreachableNotEnabled(ctx, node);
       okChoices.push({ test: `(${reg}.unreachable | default(false))`, group, port: 'unreachable' });
-      // R2T1-5: the result of an include is never "changed", whatever its tasks did.
+      // AFD-560: the result of an include is never "changed", whatever its tasks did.
       if (enabled.has('unchanged') && !hidden)
         okChoices.push({ test: `not ${reg}.changed`, group: on('unchanged'), port: 'unchanged' });
     } else if (sim) {
@@ -2559,7 +2559,7 @@ class Generator {
         if (enabled.has(port))
           okChoices.push({ test: simOn([port], runsOnce(impl)), group: on(port), port });
     }
-    // R3T5-1: they wait in groups of their own until the step's failures are counted (limitPlays).
+    // AFD-562: they wait in groups of their own until the step's failures are counted (limitPlays).
     const asked = this.limitOf(ctx, node);
     const later = !!asked && limitIsHandled(this.model, node);
     const wait = (part: string) => this.group(ctx.path, node.key, part);
@@ -2618,7 +2618,7 @@ class Generator {
             },
           ]
         : [];
-    // R2T7-2: the stub of a playbook step fails as the playbook does: no rescue, only ok_hosts.
+    // AFD-560: the stub of a playbook step fails as the playbook does: no rescue, only ok_hosts.
     if (runsPlaybook(node))
       return [body, ...extra, ...this.captures(node), route(node, 'ok_hosts', on('ok_hosts'))];
     const block: OutMap = {
@@ -2778,7 +2778,7 @@ class Generator {
     return [
       {
         // Ansible doubles the backslashes of a string in `{{ }}`, and not in a `when:` or in `{% %}`
-        // (R3T1-1): there `'\n'` is a line break; what `'\b'` is, flow/backslashes says. A condition written in braces gets what it asks for.
+        // (AFD-560): there `'\n'` is a line break; what `'\b'` is, flow/backslashes says. A condition written in braces gets what it asks for.
         block: [
           choose(node, choices, { group: yes, port: 'true' }, expr.includes('\\') && !braces),
         ],
@@ -3230,7 +3230,7 @@ function hostOrderMatters(node: FlowNode): boolean {
 }
 
 /**
- * R4T1-1: what is carried goes through JSON, whose keys are all text and which has no dates: a map
+ * AFD-560: what is carried goes through JSON, whose keys are all text and which has no dates: a map
  * of VLAN numbers came back with other keys, and `20 in vlans` was false. Such values go as YAML
  * beside it, `afd_exact`, so that a run in which either part is of an earlier version still goes on.
  * They are told by how Python writes them: a key without quotes, a date, bytes. Inside a text the
@@ -3291,7 +3291,7 @@ function failureRecord(node: FlowNode, keyPath: string, shared?: string): OutMap
 const KEEPER = 'localhost';
 
 /**
- * R1T8-4: Ansible ends the run when every host of a play is lost, and an unreachable host takes no
+ * AFD-560: Ansible ends the run when every host of a play is lost, and an unreachable host takes no
  * rescue. localhost is in the play and leaves it before the step's work, so it takes part in
  * nothing, and the play still has not lost all its hosts. `here`: the step's own hosts, one of
  * which it may be.
@@ -3304,7 +3304,7 @@ function keeper(node: FlowNode, here: string): OutMap {
   };
 }
 
-/** R1T8-5: handlers run at a play's end otherwise, when the host has long taken ok_hosts. */
+/** AFD-560: handlers run at a play's end otherwise, when the host has long taken ok_hosts. */
 function handlersNow(node: FlowNode): OutMap {
   return {
     name: `[${node.key}] run the handlers it notified`,
@@ -3313,7 +3313,7 @@ function handlersNow(node: FlowNode): OutMap {
 }
 
 /**
- * R1T8-2: after a failed include (or a failure any_errors_fatal shares) Ansible runs the rescue
+ * AFD-560: after a failed include (or a failure any_errors_fatal shares) Ansible runs the rescue
  * and still keeps the host out of every later play, so its fail port led nowhere. This takes that
  * back, for the hosts of this play at once: not while one of them is unreachable, whose tasks
  * would go on where the connection was lost.

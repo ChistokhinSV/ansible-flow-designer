@@ -2,7 +2,7 @@
 import { tags } from './jinja';
 
 /**
- * A text as a Jinja expression that gives exactly it, for use inside `{{ }}` (R2T5-13). Ansible
+ * A text as a Jinja expression that gives exactly it, for use inside `{{ }}` (AFD-560). Ansible
  * keeps the backslashes of a string there as they are written, so none can escape anything: a text
  * with both kinds of quotes is joined from parts. `'%c' % 92` is a backslash at the end of a part,
  * where it would take the quote with it; 13 a carriage return, which Jinja reads as a line feed.
@@ -43,7 +43,7 @@ export function jinjaValue(value: unknown): string {
  * expression it stands for: as a quoted text it was never rendered, since Ansible does not template
  * the result of an expression again. A whole template keeps its value's type; text around
  * templates is joined; the marks of `{{- x -}}` take the space beside them, and are no part of the
- * expression (R3T1-4: `- x` was minus x). Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
+ * expression (AFD-560: `- x` was minus x). Blocks and comments ({% %}, {# #}) cannot be an expression and stay text.
  */
 export function defaultExpr(value: unknown): string {
   if (typeof value === 'string') {

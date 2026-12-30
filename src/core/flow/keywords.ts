@@ -97,7 +97,7 @@ export const SETTINGS: readonly string[] = [
   'tags',
 ];
 
-/** The fields of a binding (`impl`, `undo`); the schema describes them (R2T7-3). */
+/** The fields of a binding (`impl`, `undo`); the schema describes them (AFD-557). */
 export const BINDING_FIELDS: readonly string[] = [
   'kind',
   'ref',
@@ -110,7 +110,7 @@ export const BINDING_FIELDS: readonly string[] = [
 const ROLE_PART = /^(tasks|vars|defaults|handlers)_from$/;
 
 /**
- * R2T7-3: a field written into a binding that nothing reads, with its right place: `when` beside
+ * AFD-557: a field written into a binding that nothing reads, with its right place: `when` beside
  * `params` guarded nothing, and the step ran on every host. `part`: impl or undo.
  */
 export function bindingPlace(key: string, part = 'impl'): string | undefined {
@@ -121,7 +121,7 @@ export function bindingPlace(key: string, part = 'impl'): string | undefined {
 }
 
 /**
- * R3T7-2: keywords a step does without and still does its work, or fails where everybody sees it.
+ * AFS-572: keywords a step does without and still does its work, or fails where everybody sees it.
  * Flows that hold one ran before anybody looked for them, so it is a warning.
  */
 const DOES_WITHOUT: ReadonlySet<string> = new Set([

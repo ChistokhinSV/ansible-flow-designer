@@ -67,7 +67,7 @@ function withRunOnce(doc: FlowDocument, ...keys: string[]): FlowDocument {
   return copy;
 }
 
-/** A copy whose steps of these keys (or every nth step) run a playbook (R2T7-2). */
+/** A copy whose steps of these keys (or every nth step) run a playbook (AFD-560). */
 function withPlaybook(doc: FlowDocument, ...keys: (string | number)[]): FlowDocument {
   const copy = structuredClone(doc);
   let i = 0;
@@ -80,7 +80,7 @@ function withPlaybook(doc: FlowDocument, ...keys: (string | number)[]): FlowDocu
   return copy;
 }
 
-/** A copy whose steps and subflows with a target of their own pass over an empty one (R3T5-2). */
+/** A copy whose steps and subflows with a target of their own pass over an empty one (AFD-562). */
 function withEmptyTargets(doc: FlowDocument): FlowDocument {
   const copy = structuredClone(doc);
   for (const { node } of buildModel(copy).nodes.values())
@@ -95,7 +95,7 @@ function withSettings(doc: FlowDocument, key: string, settings: object): FlowDoc
   return copy;
 }
 
-/** A copy whose subflows of steps have hosts of their own that go their own way (R4T5-2). */
+/** A copy whose subflows of steps have hosts of their own that go their own way (AFD-562). */
 function withOwnWays(
   doc: FlowDocument,
   target_mode: 'play' | 'job',
@@ -153,7 +153,7 @@ export function simulateCases(fuzz = 60): Case[] {
     inputs: { devices: FIVE },
     force: { gate: { failed: ['h01', 'h02', 'h03'] } },
   });
-  // R5T5-2: with serial: the batches behind too many failures, of all hosts or of one batch.
+  // AFD-562: with serial: the batches behind too many failures, of all hosts or of one batch.
   for (const max_fail_per_batch of [false, true])
     for (const serial of [2, '40%', 1]) {
       const at = `serial ${serial}${max_fail_per_batch ? ', per batch' : ''}`;
@@ -236,7 +236,7 @@ export function simulateCases(fuzz = 60): Case[] {
       inputs: { devices: eight },
       force: { probe: { [port]: ['h03'] }, work: { timeout: ['h02'], failed: ['h05'] } },
     });
-  // R2T7-2: a host that fails inside a playbook is out of the run, whatever its ports are wired to.
+  // AFD-560: a host that fails inside a playbook is out of the run, whatever its ports are wired to.
   add('playbook: failed hosts stop, the rest go on', withPlaybook(ports, 'work', 'br2'), {
     inputs: { devices: eight },
     force: {

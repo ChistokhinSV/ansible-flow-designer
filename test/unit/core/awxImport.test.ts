@@ -107,8 +107,8 @@ describe('AWX workflow → flow', () => {
   it('is a valid flow: schema, no errors, and the text round-trips', () => {
     expect(schema(doc)).toEqual([]);
     const errors = validateFlow(doc).findings.filter((f) => f.severity === 'error');
-    // R2T7-2: its jobs are whole playbooks here, whose failed hosts cannot reach a recovery:
-    // said, not refused (R3T7-2).
+    // AFD-560: its jobs are whole playbooks here, whose failed hosts cannot reach a recovery:
+    // said, not refused (AFS-572).
     expect(errors).toEqual([]);
     expect(validateFlow(doc).findings.map((f) => f.code)).toContain('playbook-port-unroutable');
     expect(result.notes.join('\n')).toMatch(
@@ -186,7 +186,7 @@ describe('AWX workflow → flow', () => {
   it('binds job templates; status by the playbook in this repository', () => {
     expect(node('precheck')).toMatchObject({
       title: 'AFD fixture · precheck',
-      // CR-D18: tags pick tasks in AWX; on a step they would only label them, and all would run.
+      // AFD-562: tags pick tasks in AWX; on a step they would only label them, and all would run.
       disabled: true,
       intent:
         'Switched off by the import: AWX runs it with only the tasks tagged precheck; here it would run all of it for real. Check reachability and free flash before the upgrade',

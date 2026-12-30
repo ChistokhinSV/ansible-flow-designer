@@ -275,7 +275,7 @@ export async function flowValidate(
   const loaded = await load(io, input.path);
   if (isResult(loaded)) return loaded;
   const repo = await io.repoFindings?.(loaded.path, loaded.model.doc).catch(() => []);
-  // R4T7-4: what a run loses at an approval, read in the files the steps run.
+  // AFD-560: what a run loses at an approval, read in the files the steps run.
   const index = await io.inventory
     ?.varIndex?.(indexInputs(loaded.model.doc.nodes))
     .catch(() => undefined);
@@ -486,7 +486,7 @@ export async function flowEdit(
 }
 
 /**
- * R2T7-9: a place for a new flow that would lose it or do harm: git runs what is in its folder,
+ * AFD-557: a place for a new flow that would lose it or do harm: git runs what is in its folder,
  * generated/ belongs to the code, and file systems take names of 255 bytes at most.
  */
 function newPathProblem(path: string): string | undefined {
@@ -664,7 +664,7 @@ export async function sourceOutlineTool(
     );
   const at = io.source?.(path);
   if (!at) return fail('Reading playbooks is not available here');
-  // R2T7-9: a path outside, or a wrong one, read as a folder without playbooks.
+  // AFD-557: a path outside, or a wrong one, read as a folder without playbooks.
   const there =
     (await exists(at.io, at.path)) ||
     (await at.io.list(at.path)).length > 0 ||

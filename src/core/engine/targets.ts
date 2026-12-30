@@ -34,7 +34,7 @@ export function workTargets(model: FlowModel): Map<Ulid, string> {
   );
 }
 
-/** Whether the node passes over its own target when none of it is in the run (R3T5-2). */
+/** Whether the node passes over its own target when none of it is in the run (AFD-562). */
 export function mayBeEmpty(node: FlowNode): boolean {
   return node.settings?.target_optional === true && !!node.settings.inventory_target?.trim();
 }

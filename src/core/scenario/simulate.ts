@@ -164,7 +164,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
     }
   };
 
-  /** R2T7-2: a host a playbook step failed is out of the run: no later play has it. */
+  /** AFD-560: a host a playbook step failed is out of the run: no later play has it. */
   const lost = new Set<string>();
   const lose = (step: PlanStep, h: string, msg: string) => {
     abort(step, [h], `[${keyOf(step)}] TODO`, () => msg);
@@ -215,7 +215,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
             node: step.node,
             message: `${step.label} has max_fail_percentage and serial ${serial}: which hosts are in a batch is Ansible's`,
           });
-        // R5T5-2: batch by batch: past the limit the ones behind do not start the work.
+        // AFD-562: batch by batch: past the limit the ones behind do not start the work.
         const worked: string[] = [];
         let failedHere = 0;
         let total = named.length;
@@ -236,7 +236,7 @@ export function simulateRun(doc: FlowDocument, s: Omit<Scenario, 'expect' | 'nam
         const share = perBatch
           ? `Too many hosts of a batch`
           : `${failedHere} of ${named.length} hosts`;
-        // R3T5-1: past the limit the hosts it did not fail take the failure route too.
+        // AFD-562: past the limit the hosts it did not fail take the failure route too.
         const all = `[${keyOf(step)}] max_fail_percentage ${limit} exceeded`;
         for (const h of hosts) {
           if (!works.has(h) && !handled) continue;

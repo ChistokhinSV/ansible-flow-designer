@@ -485,7 +485,7 @@ async function keepAwxRun(
   await keepFinishedRun(deps.storage.fsPath, doc.flow.id, run, keep);
 }
 
-/** CR-D2: a Stop during the launch that AWX did not take: it is said, since the job goes on. */
+/** AFD-564: a Stop during the launch that AWX did not take: it is said, since the job goes on. */
 const notStopped = (e: unknown) =>
   void vscode.window.showErrorMessage(`The run in AWX was not stopped: ${(e as Error).message}`);
 
@@ -495,7 +495,7 @@ export async function launchInAwx(
   deps: AwxDeps,
   options: { inputs?: Record<string, unknown>; yes?: boolean } = {},
 ): Promise<RunView> {
-  // CR-D2: Stop holds while the launch is prepared too.
+  // AFD-564: Stop holds while the launch is prepared too.
   const preparing = runPreparing(document.uri);
   try {
     return await prepareAndLaunch(document, deps, options, preparing.signal);
@@ -597,7 +597,7 @@ async function prepareAndLaunch(
 
   const launched = { id: template.id, name, workflow: !!workflow };
   const vars = launchVars(doc, inputs);
-  // CR-D3: what is there now tells this launch's job from earlier ones when no answer comes.
+  // AFD-564: what is there now tells this launch's job from earlier ones when no answer comes.
   const before = await newestJob(awx, launched);
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   const lost = async (e: Error): Promise<RunView> => {
@@ -806,7 +806,7 @@ export async function followUnfinishedAwx(
   const waiting = runs.filter((r) => !followed.has(r.id));
   if (waiting.length === 0) return undefined;
   const awx = await awxClient(document.uri, deps.secrets);
-  // CR-D1: the ones of the AWX in use first; one of another AWX is only said.
+  // AFD-564: the ones of the AWX in use first; one of another AWX is only said.
   const here = 'error' in awx ? undefined : waiting.find((r) => isOfAwx(r, awx.base));
   const run = here ?? (waiting[0] as RunView);
   // Another opening of the flow took it while the token was read.

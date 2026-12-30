@@ -216,7 +216,7 @@ const HANG_UP =
   'exec 3<&0; (while read -r _; do :; done; trap "" HUP; kill -HUP 0) <&3 3<&- >/dev/null 2>&1 & "$@" </dev/null 3<&-; rc=$?; kill $! 2>/dev/null; exit $rc';
 
 /**
- * R5T1-1: a script on the controller gets its inputs from this shell, in `AFD_INPUT` and on standard
+ * AFD-560: a script on the controller gets its inputs from this shell, in `AFD_INPUT` and on standard
  * input. Ansible writes `stdin:` once the command has started, and fails the task with "Broken pipe"
  * when that ended without reading it: a script that needs no input did its work and still failed.
  * The shell reads all of it first; what the script does not read is dropped, and the exit code is
@@ -250,7 +250,7 @@ function scriptTask(node: FlowNode, impl: ImplBinding, timeout?: number | string
     ...(p.run_on === 'controller' ? {} : { AFD_INPUT: json }),
     AFD_CHECK_MODE: "{{ ansible_check_mode | ternary('true', 'false') }}",
   };
-  // R6T1-2: a template or a list of maps too. Ansible merges a list's maps in order, the last wins.
+  // AFD-560: a template or a list of maps too. Ansible merges a list's maps in order, the last wins.
   const environment = (
     !own
       ? ours

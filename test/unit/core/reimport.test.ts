@@ -154,7 +154,7 @@ describe('re-import from source (AFD-61)', () => {
   });
 });
 
-describe('what a re-import does not merge (CR-D22)', () => {
+describe('what a re-import does not merge (AFD-562)', () => {
   const FULL = `- name: One
   hosts: edge
   gather_facts: false
@@ -256,7 +256,7 @@ describe('what a re-import does not merge (CR-D22)', () => {
     expect(await said(from, to)).toContainEqual(expect.stringMatching(line));
   });
 
-  it('R6T1-3: names a play variable of two plays, and a role the source no longer has', async () => {
+  it('AFD-562: names a play variable of two plays, and a role the source no longer has', async () => {
     const plays = (second: string, roles = '[ntp, wipe]') => `- hosts: edge
   gather_facts: false
   vars: {image: v1, db_password: old}

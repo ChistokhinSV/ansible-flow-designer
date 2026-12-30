@@ -298,7 +298,7 @@ async function runInCopy(
   let left: string[] = [];
   const reads = { doc, playbook: request.playbook, inventory: request.inventory };
   if (remote) {
-    // CR-C5: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
+    // AFD-564: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
     const paths = { root: request.root, probe: request.probeDir };
     const { copyForRun } = await import('../ssh/hostCopy');
     const own = await copyForRun(remote, paths, request.syncAlso ?? [], !!request.commit, reads);
@@ -463,7 +463,7 @@ async function runInCopy(
       changed = true;
       hooks.quiet?.();
     }
-    // CR-D11: a slow summary (thousands of hosts) leaves most of the time to everything else here.
+    // AFD-559: a slow summary (thousands of hosts) leaves most of the time to everything else here.
     if (!changed || (!step?.paused && Date.now() < restUntil)) return;
     changed = false;
     const began = Date.now();
@@ -547,7 +547,7 @@ async function runInCopy(
         hooks.log?.(line);
       }));
   let execution: Execution;
-  // CR-D2: stopped while it was prepared (the copy to a host takes a while): nothing starts.
+  // AFD-564: stopped while it was prepared (the copy to a host takes a while): nothing starts.
   const early = !!request.signal?.aborted;
   if (early) stopped = true;
   try {
@@ -579,7 +579,7 @@ async function runInCopy(
   let fate: Fate | undefined;
   const halted = await stopping;
   const own = rc;
-  // R7D-2: 0 as well, when Ansible's last event is not here (VS Code says 0 of a killed shell).
+  // AFD-564: 0 as well, when Ansible's last event is not here (VS Code says 0 of a killed shell).
   let cut = rc !== 0;
   if (!early && !stopped && !cut) {
     await following?.stop();
