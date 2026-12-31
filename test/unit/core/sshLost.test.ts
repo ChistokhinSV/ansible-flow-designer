@@ -134,7 +134,8 @@ describe.skipIf(process.platform !== 'linux')('a run on an SSH host', () => {
   beforeEach(() => {
     cut();
     kill();
-    rmSync(home, { recursive: true, force: true });
+    // A process just killed can still be writing there for a moment (AFD-570).
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     rmSync(down, { force: true });
     rmSync(greets, { force: true });
     mkdirSync(root, { recursive: true });

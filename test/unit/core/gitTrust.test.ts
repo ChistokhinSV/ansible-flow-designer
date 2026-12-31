@@ -17,7 +17,8 @@ const repo = () => {
 const local = (dir: string) =>
   execFileSync('git', ['config', '--local', '--list'], { cwd: dir, encoding: 'utf8' });
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe('trustForGit', () => {
