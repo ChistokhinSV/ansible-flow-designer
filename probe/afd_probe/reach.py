@@ -22,7 +22,8 @@ REACH = re.compile(
     r"^ansible_((\w+_)?(host|port|user|connection|transport|private_key_file|remote_addr)"
     r"|\w+_args|network_os|proxy\w*|\w+_proxy\w*|become\w*|remote_user|\w+_executable)$"
 )
-SECRET = re.compile(r"pass|secret|token", re.IGNORECASE)
+# Whole words: `passive_ip` is an address.
+SECRET = re.compile(r"(^|_)(pass(word|wd|phrase|code)?|secret|token)s?(_|$)", re.IGNORECASE)
 WORD = re.compile(r"[A-Za-z_]\w*")
 # A host that a template names itself. Another way to say it (`hostvars[gw]`) can be any host.
 NAMED = re.compile(r"""\bhostvars\s*\[\s*\\?['"]([^'"\\]+)\\?['"]\s*\]""")

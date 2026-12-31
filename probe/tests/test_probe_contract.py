@@ -243,10 +243,12 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
     assert reach("two") != where
     # A name put together in the template can be any host.
     (probe.cache / "two" / "group_vars" / "site.yml").write_text(
-        "ansible_host: \"{{ hostvars['gw-' ~ rack].mgmt }}\""
+        "ansible_host: \"{{ hostvars['gw-' ~ rack].passive_ip }}\""
     )
-    where = reach("two")
+    text = text.replace("oob", "passive_ip")
     two.write_text(text)
+    where = reach("two")
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
     assert reach("two") != where
 
 
