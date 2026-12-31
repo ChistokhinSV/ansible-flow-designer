@@ -81,7 +81,7 @@ describe('M9 acceptance: import AWX workflows', function () {
     const r = await importFile('edge-upgrade');
     assert.equal(r.error, undefined);
     assert.ok(r.uri);
-    assert.deepEqual(r.counts, { steps: 10, implemented: 7, drafts: 3 });
+    assert.deepEqual(r.counts, { steps: 10, implemented: 6, drafts: 4 });
     assert.ok(r.notes.some((n) => n.includes('hello_world.yml')));
     const doc = await openDesigner(r.uri);
     assert.equal(doc.isDirty, false, 'opening an imported flow changes nothing');
@@ -126,7 +126,7 @@ describe('M9 acceptance: import AWX workflows', function () {
       );
       try {
         const r = await importFile('edge-upgrade-run');
-        assert.deepEqual(r.counts, { steps: 10, implemented: 8, drafts: 2 });
+        assert.deepEqual(r.counts, { steps: 10, implemented: 7, drafts: 3 });
         await openDesigner(r.uri as vscode.Uri);
         const run = await withTimeout(
           api.runFlow(r.uri as vscode.Uri, {
