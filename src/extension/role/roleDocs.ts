@@ -45,6 +45,14 @@ function sameFiles(a: readonly RoleFile[], b: readonly RoleFile[]): boolean {
   return a.length === b.length && a.every((f) => b.find((g) => g.path === f.path)?.text === f.text);
 }
 
+/** A file of the role with a change in an editor that is not on the disk. */
+function unsavedOf(o: Pick<Open, 'folder' | 'dir' | 'files'>): RoleFile | undefined {
+  return o.files.find((f) => {
+    const at = vscode.Uri.joinPath(o.folder.uri, o.dir, ...f.path.split('/')).toString();
+    return vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.toString() === at);
+  });
+}
+
 export class RoleDocuments implements vscode.FileSystemProvider {
   private readonly open = new Map<string, Open>();
   private readonly queue = new Map<string, Promise<Open>>();
@@ -70,10 +78,7 @@ export class RoleDocuments implements vscode.FileSystemProvider {
     const parsed = parseFlow(new TextDecoder().decode(content));
     if (!parsed.doc) throw vscode.FileSystemError.NoPermissions('The flow does not parse');
     // AFD-583: an unsaved editor has the text from before a pull; saving it here would undo that.
-    const unsaved = o.files.find((f) => {
-      const at = vscode.Uri.joinPath(o.folder.uri, o.dir, ...f.path.split('/')).toString();
-      return vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.toString() === at);
-    });
+    const unsaved = unsavedOf(o);
     if (unsaved)
       throw vscode.FileSystemError.NoPermissions(
         `${unsaved.path} of role ${o.map.role} has unsaved changes in an editor: save or revert it first, then close the role and open it again`,
@@ -132,7 +137,9 @@ export class RoleDocuments implements vscode.FileSystemProvider {
     // Not posix.relative: the folder's drive letter may be cased otherwise (C: and c:).
     const dir = vscode.workspace.asRelativePath(roleDir, false);
     const files = await this.read(folder, dir);
-    if (had && sameFiles(files, had.files)) return had;
+    // AFD-593: a change in an editor can be reverted; a read of it has step IDs the open document
+    // does not have, and that could then never be saved.
+    if (had && (sameFiles(files, had.files) || unsavedOf(had))) return had;
     const role = posix.basename(dir);
     const read = (await roleFlow()).roleAsFlow(role, files, createIdFactory());
     if ('error' in read) throw vscode.FileSystemError.Unavailable(read.error);

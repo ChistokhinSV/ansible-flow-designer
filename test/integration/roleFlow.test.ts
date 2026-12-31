@@ -94,6 +94,29 @@ describe('AFD-447: Edit Role as Flow', () => {
     );
   });
 
+  it('saves again once an unsaved change in one of its files is reverted (AFD-593)', async () => {
+    const a = await testApi();
+    const uri = await opened();
+    const doc = docOf(uri);
+    const patch = { title: 'Say hi' };
+    await a.run(uri, { kind: 'updateNode', id: idOf(doc, 'say-hello'), patch });
+    const text = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    const file = vscode.Uri.file(join(roleDir(), 'tasks', 'main.yml'));
+    const tasks = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(tasks, vscode.ViewColumn.Beside);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(file, new vscode.Position(0, 0), '#');
+    await vscode.workspace.applyEdit(edit);
+    // VS Code looks at the role while the file is unsaved, as it does before each save.
+    await vscode.workspace.fs.stat(uri);
+    assert.equal(await Promise.resolve(text?.save()).catch(() => false), false, 'refused');
+    await vscode.window.showTextDocument(tasks, vscode.ViewColumn.Beside);
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    assert.equal(tasks.isDirty, false, 'reverted');
+    assert.ok(await text?.save(), 'saved');
+    assert.equal(readFileSync(file.fsPath, 'utf8'), TASKS.replace('Say hello', 'Say hi'));
+  });
+
   it('refuses at Save what a role cannot hold, and leaves the files', async () => {
     const a = await testApi();
     const uri = await opened();
