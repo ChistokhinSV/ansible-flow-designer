@@ -54,7 +54,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
         .get(doc.uri.toString())
         ?.openLaunch(
           mode,
-          'The targets match other hosts now: check them, then Run again.',
+          'The hosts, or where they come from, are others now: check them, then Run again.',
           undefined,
           more.step,
         );

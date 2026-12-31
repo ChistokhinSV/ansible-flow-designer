@@ -452,8 +452,31 @@ export function sameFacts(a: LaunchFacts, b: LaunchFacts): boolean {
       [...f.prod].sort(),
       f.uses.map((u) => [u.pattern ?? u.declared, u.count ?? null]),
       f.environment,
+      // AFD-584: the same names in another file are other hosts, with other variables.
+      f.sources,
     ]);
   return key(a) === key(b);
+}
+
+/**
+ * AFD-584: a person takes a while to answer, and a branch can be switched meanwhile. The facts read
+ * again after a question until they are those last agreed to; `ask` shows other ones, and without
+ * it they are not agreed to.
+ */
+export async function agreedFacts(
+  shown: LaunchFacts,
+  read: () => Promise<{ ok: true; facts: LaunchFacts } | { ok: false; error: string }>,
+  ask?: (facts: LaunchFacts) => Promise<boolean>,
+): Promise<{ facts: LaunchFacts } | { error: string } | 'changed' | 'cancelled'> {
+  let facts = shown;
+  for (;;) {
+    const now = await read();
+    if (!now.ok) return { error: now.error };
+    if (sameFacts(facts, now.facts)) return { facts: now.facts };
+    if (!ask) return 'changed';
+    facts = now.facts;
+    if (!(await ask(facts))) return 'cancelled';
+  }
 }
 
 /**

@@ -19,6 +19,7 @@ import type { FlowDocument } from '../../core/flow/types';
 import type { RunErrorCode, RunView } from '../../core/protocol';
 import type { ProcessSpec } from '../../core/run/command';
 import {
+  agreedFacts,
   type LaunchFacts,
   realRunLines,
   realRunQuestion,
@@ -260,23 +261,28 @@ async function prepareAndRun(
   if ('error' in probe) return fail(probe.error);
   const found = await launchFacts(doc, inputs, folder.uri, deps.probes);
   if (!found.ok) return fail(found.error);
-  const facts = found.facts;
-  const { uses, prod } = facts;
+  let facts = found.facts;
   // Stopped while the inventory was read: nothing is asked any more.
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-82: the dialog showed other facts than the inventory gives now: show them again first.
   if (options.expect && !sameFacts(options.expect, facts))
     return fail('What the run would touch changed since the dialog showed it', 'changed');
 
-  if (options.mode === 'real' && !options.confirmed && !(deps.testMode && options.yes)) {
+  // AFD-584: a person takes a while to answer, and a branch can be switched meanwhile.
+  const flowAsked = document.getText();
+  let asked = false;
+  const asksReal = options.mode === 'real' && !options.confirmed && !(deps.testMode && options.yes);
+  const confirmReal = async (of: LaunchFacts, changed: boolean): Promise<boolean> => {
     const go = 'Run for real';
+    asked = true;
     const pick = await vscode.window.showWarningMessage(
-      realRunQuestion(doc.flow.name, facts),
-      { modal: true, detail: realRunLines(facts).join('\n') },
+      `${changed ? 'What the run would touch changed while you were asked. ' : ''}${realRunQuestion(doc.flow.name, of)}`,
+      { modal: true, detail: realRunLines(of).join('\n') },
       go,
     );
-    if (pick !== go) return fail(CANCELLED, 'cancelled');
-  }
+    return pick === go;
+  };
+  if (asksReal && !(await confirmReal(facts, false))) return fail(CANCELLED, 'cancelled');
 
   // AFD-486: a skeleton run started without the launch dialog (Run from Here, Run This Step, the
   // command) says what the dialog would: which steps change hosts in it anyway.
@@ -288,6 +294,7 @@ async function prepareAndRun(
     );
     if (reach.steps.length || reach.unchecked.length) {
       const go = 'Run Anyway';
+      asked = true;
       const pick = await vscode.window.showWarningMessage(
         reach.steps.length
           ? 'Some steps change hosts in this check run too.'
@@ -306,6 +313,7 @@ async function prepareAndRun(
     vaultPassword === undefined &&
     (ask === 'always' || (ask === 'auto' && facts.vault))
   ) {
+    asked = true;
     vaultPassword = await vscode.window.showInputBox({
       title: 'Vault password',
       prompt: 'Used for this run only; never stored or logged',
@@ -314,6 +322,23 @@ async function prepareAndRun(
     });
     if (vaultPassword === undefined) return fail(CANCELLED, 'cancelled');
   }
+
+  // AFD-584: what was agreed to is what runs.
+  if (asked && !signal.aborted) {
+    const agreed = await agreedFacts(
+      facts,
+      () => launchFacts(doc, inputs, folder.uri, deps.probes),
+      asksReal ? (now) => confirmReal(now, true) : undefined,
+    );
+    if (agreed === 'cancelled') return fail(CANCELLED, 'cancelled');
+    if (agreed === 'changed')
+      return fail('What the run would touch changed while the run asked its questions', 'changed');
+    if ('error' in agreed) return fail(agreed.error);
+    facts = agreed.facts;
+    if (document.getText() !== flowAsked)
+      return fail('The flow changed while the run asked its questions. Run it again');
+  }
+  const { uses, prod } = facts;
 
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-141: the repository's callbacks keep running next to ours; without an answer, ours alone.
