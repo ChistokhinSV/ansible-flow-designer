@@ -440,31 +440,39 @@
   color: var(--vscode-textLink-foreground, var(--afd-accent));
 }
 
+/* AFD-588: a title line and a paragraph per parameter, each over the panel's full width. */
 .afd-params {
-  width: 100%;
-  border-collapse: collapse;
+  list-style: none;
+  margin: var(--afd-space-3) 0 0;
+  padding: 0;
   font-size: var(--afd-fs-12);
-  margin-top: var(--afd-space-3);
 }
 
-.afd-params th,
-.afd-params td {
-  text-align: left;
-  vertical-align: top;
-  padding: 4px 6px;
+.afd-params > li {
+  padding: 6px 0;
   border-bottom: 1px solid var(--afd-border);
-  overflow-wrap: break-word;
 }
 
-/* AFD-388: a long token in a description (a backticked variable name, a default) breaks inside
-   the panel instead of pushing the table past its edge. Only there: names and types keep whole. */
-.afd-params td:nth-child(3) {
+.afd-params-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.afd-params-title > .mono {
+  min-width: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.afd-params th {
-  color: var(--afd-muted);
-  font-weight: 600;
+.afd-params-title > button {
+  margin-left: auto;
+}
+
+/* AFD-388: a long token in a description breaks inside the panel. */
+.afd-params p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .afd-facts {

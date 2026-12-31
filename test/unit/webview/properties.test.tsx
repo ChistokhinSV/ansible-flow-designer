@@ -157,6 +157,11 @@ describe('Details: Binding (AFD-43)', () => {
     const understand = await unfold('About');
     expect(within(understand).getByText('cisco.ios.ios_config', { selector: 'h3' })).toBeTruthy();
     expect(within(understand).getByText(/cisco.ios 9.0.3/)).toBeTruthy();
+    // AFD-588: a description is a paragraph below its title line, not a narrow table column.
+    const described = within(understand).getByText('When to copy running-config to startup-config');
+    expect(described.tagName).toBe('P');
+    expect(described.closest('li')?.textContent).toMatch(/^save_when/);
+    expect(understand.querySelector('table')).toBeNull();
     const configure = screen.getByRole('region', { name: 'Configure' });
     const lines = configure.querySelector('[data-param="lines"]') as HTMLElement;
     expect(lines.querySelector('[data-ref="target_image"]')?.textContent).toBe('target_image');

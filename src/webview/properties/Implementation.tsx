@@ -598,46 +598,7 @@ function ModuleDoc({
         {doc.deprecated ? <span className="afd-badge tone-warn">deprecated</span> : null}
       </div>
       {doc.description ? <p className="afd-doc-text">{doc.description.split('\n')[0]}</p> : null}
-      <table className="afd-params">
-        <thead>
-          <tr>
-            <th>Parameter</th>
-            <th>Type</th>
-            <th>Description</th>
-            <th>
-              <span className="afd-sr-only">Add</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map(([name, o]) => (
-            <tr key={name}>
-              <td className="mono">
-                {name}
-                {o.required ? <abbr title="required"> *</abbr> : null}
-              </td>
-              <td className="muted">{o.type}</td>
-              <td>
-                {o.description.split('\n')[0]}
-                <OptionFacts option={o} />
-              </td>
-              <td>
-                <button
-                  type="button"
-                  className="icon afd-edit-only"
-                  aria-label={`Add ${name} to the parameters`}
-                  title={inConfigure.has(name) ? `${name} is in Configure` : `Add ${name}`}
-                  disabled={inConfigure.has(name)}
-                  data-add-param={name}
-                  onClick={() => addParam(name)}
-                >
-                  <span className="codicon codicon-add" aria-hidden="true" />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <OptionDocs options={shown} inConfigure={inConfigure} add={addParam} />
       {options.length > PARAMS_SHOWN ? (
         <button type="button" className="link" onClick={() => setAll(!all)}>
           {all ? 'Show Fewer Parameters' : `Show ${options.length - PARAMS_SHOWN} More Parameters`}
@@ -672,6 +633,53 @@ function ModuleDoc({
         </>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * AFD-588: parameters as the About section documents them: a title line (name, type, Add) and the
+ * description as a paragraph below it. A table left a long name's description one word per line.
+ */
+function OptionDocs({
+  options,
+  inConfigure,
+  add,
+}: {
+  options: [string, CatalogOption][];
+  inConfigure?: Set<string>;
+  add?(name: string): void;
+}) {
+  return (
+    <ul className="afd-params" aria-label="Parameters">
+      {options.map(([name, o]) => (
+        <li key={name}>
+          <div className="afd-params-title">
+            <span className="mono">
+              {name}
+              {o.required ? <abbr title="required"> *</abbr> : null}
+            </span>
+            <span className="muted">{o.type}</span>
+            {add ? (
+              <button
+                type="button"
+                className="icon afd-edit-only"
+                aria-label={`Add ${name} to the parameters`}
+                title={inConfigure?.has(name) ? `${name} is in Configure` : `Add ${name}`}
+                disabled={inConfigure?.has(name)}
+                data-add-param={name}
+                onClick={() => add(name)}
+              >
+                <span className="codicon codicon-add" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+          <p>
+            {o.description.split('\n')[0]}
+            <OptionFacts option={o} />
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -735,23 +743,7 @@ function RoleDoc({
           {spec.description ? (
             <p className="afd-doc-text">{spec.description.split('\n')[0]}</p>
           ) : null}
-          <table className="afd-params">
-            <tbody>
-              {Object.entries(spec.options).map(([name, o]) => (
-                <tr key={name}>
-                  <td className="mono">
-                    {name}
-                    {o.required ? <abbr title="required"> *</abbr> : null}
-                  </td>
-                  <td className="muted">{o.type}</td>
-                  <td>
-                    {o.description.split('\n')[0]}
-                    <OptionFacts option={o} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <OptionDocs options={Object.entries(spec.options)} />
         </>
       ) : entry === 'main' && role.defaults && Object.keys(role.defaults).length ? (
         <>
@@ -760,20 +752,7 @@ function RoleDoc({
             No argument spec (meta/argument_specs.yml): these are the variables of the role's
             defaults, each optional.
           </p>
-          <table className="afd-params">
-            <tbody>
-              {Object.entries(role.defaults).map(([name, o]) => (
-                <tr key={name}>
-                  <td className="mono">{name}</td>
-                  <td className="muted">{o.type}</td>
-                  <td>
-                    {o.description.split('\n')[0]}
-                    <OptionFacts option={o} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <OptionDocs options={Object.entries(role.defaults)} />
           {role.vars?.length ? (
             <p className="muted" data-role-vars>
               Set by the role itself (vars), not to be passed: {role.vars.join(', ')}.
