@@ -163,7 +163,7 @@ def inventory(
 
     `names`: the targets are the items of a run's host list, read as the generated start play
     reads them; else each is a pattern as it stands in a play's `hosts:`.
-    `beside` (the playbook's folders): also two digests of how the hosts are reached (AFD-584).
+    `beside` (the playbook's folders): also how the hosts are reached, as digests (AFD-584).
     """
     from ansible import constants as C
     from ansible.inventory.manager import InventoryManager
@@ -195,7 +195,7 @@ def inventory(
             if group.name not in ("all", "ungrouped"):
                 groups[group.name] = groups.get(group.name, 0) + 1
     source_list = sources if isinstance(sources, list) else [sources]
-    reach: dict[str, list[str]] = {}
+    reach: dict[str, dict[str, str]] = {}
     if beside is not None:
         from afd_probe.reach import digests
 

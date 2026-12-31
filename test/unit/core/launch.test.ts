@@ -312,7 +312,9 @@ describe('the real-run confirmation', () => {
     expect(sameFacts(facts, { ...facts, prod: [] })).toBe(false);
     expect(sameFacts(facts, { ...facts, environment: 'local' })).toBe(false);
     expect(sameFacts(facts, { ...facts, sources: ['inventory/other.yml'] })).toBe(false);
-    expect(sameFacts({ ...facts, state: ['a'] }, { ...facts, state: ['b'] })).toBe(false);
+    expect(sameFacts({ ...facts, state: { host: 'a' } }, { ...facts, state: { host: 'b' } })).toBe(
+      false,
+    );
   });
 
   it('AFD-584: what changed while a question stood is asked again, or not run', async () => {
@@ -337,7 +339,7 @@ describe('the real-run confirmation', () => {
     expect(await agreedFacts(facts, reads(other))).toBe('changed');
 
     // The same names elsewhere are asked about; a key file that is new at each read is not.
-    const at = (...state: string[]) => ({ ...facts, state });
+    const at = (host: string, key: string) => ({ ...facts, state: { host, key } });
     asked.length = 0;
     expect(await agreedFacts(at('a', '1'), reads(at('a', '2'), at('a', '3')), ask)).toEqual({
       facts: at('a', '3'),

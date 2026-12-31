@@ -1,6 +1,5 @@
 // What a run would touch, asked of the inventory through the probe (the real-run confirmation and
 // the launch dialog, AFD-82). AFD-271: without VS Code, for every host that runs flows.
-import { createHash } from 'node:crypto';
 import { resolvePattern, targetUses } from '../../core/engine/targets';
 import { buildModel } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
@@ -33,7 +32,7 @@ interface InventoryFacts {
   prod_hosts: string[];
   vault: boolean;
   /** Where the hosts are, and the other ways to them, as digests; when `beside` was asked. */
-  reach?: string[];
+  reach?: Record<string, string>;
   /** Per group, how many of the matched hosts it has. */
   groups?: Record<string, number>;
 }
@@ -109,7 +108,7 @@ export async function launchFacts(
       ok: false,
       error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
     };
-  const reached = new Map<string, string[]>();
+  const reached = new Map<string, Record<string, string>>();
   const uses = await targetFacts(doc, inputs, async (pattern) => {
     const f = await probe.client.call<InventoryFacts>(
       'inventory',
@@ -135,10 +134,11 @@ export async function launchFacts(
       environment: probe.label,
       ...(found.reach
         ? {
-            state: found.reach.map((own, i) =>
-              createHash('sha256')
-                .update(JSON.stringify([own, [...reached].map(([p, r]) => [p, r[i]]).sort()]))
-                .digest('hex'),
+            // Each variable of each pattern on its own: one can be new at every read.
+            state: Object.fromEntries(
+              [['', found.reach] as const, ...reached].flatMap(([pattern, vars]) =>
+                Object.entries(vars).map(([name, digest]) => [`${pattern} ${name}`, digest]),
+              ),
             ),
           }
         : {}),

@@ -397,10 +397,10 @@ export interface LaunchFacts {
   vault: boolean;
   environment: string;
   /**
-   * AFD-584: digests of how the hosts are reached: the same names can have other addresses. Kept by
+   * AFD-584: digests of how the hosts are reached, by variable: the same names can have other addresses. Kept by
    * the host and never sent on: variable files with passwords in them count too.
    */
-  state?: string[];
+  state?: Record<string, string>;
 }
 
 /** Confirmation lines for the targets: pattern, host count and the nodes that run there. */
@@ -459,7 +459,7 @@ export function sameFacts(a: LaunchFacts, b: LaunchFacts): boolean {
       f.environment,
       // AFD-584: the same names in another file are other hosts, with other variables.
       f.sources,
-      f.state ?? null,
+      Object.entries(f.state ?? {}).sort(([x], [y]) => (x < y ? -1 : 1)),
     ]);
   return key(a) === key(b);
 }
@@ -484,9 +484,13 @@ export async function agreedFacts(
       // in a row is nothing to agree to, and asking would never end.
       const again = await read();
       if (!again.ok) return { error: again.error };
-      const [one, two] = [now.facts.state, again.facts.state];
-      const steady = (s?: string[]) => s?.map((part, i) => (one?.[i] === two?.[i] ? part : ''));
-      const as = (f: LaunchFacts) => ({ ...f, state: steady(f.state) });
+      const [one = {}, two = {}] = [now.facts.state, again.facts.state];
+      const as = (f: LaunchFacts) => ({
+        ...f,
+        state: Object.fromEntries(
+          Object.entries(f.state ?? {}).filter(([name]) => one[name] === two[name]),
+        ),
+      });
       if (sameFacts(as(facts), as(again.facts))) return { facts: again.facts };
       now = again;
     }

@@ -172,14 +172,14 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
         )
     inv = probe.cache / "one"
 
-    def reach(folder: str = "one") -> tuple[str, ...]:
+    def reach(folder: str = "one") -> dict[str, str]:
         reply = probe.call(
             "inventory",
             inventory=f"/afd-cache/{folder}",
             targets=["sw-edge-01"],
             beside=["/afd-cache/book"],
         )
-        return tuple(reply["result"]["reach"])
+        return reply["result"]["reach"]
 
     before = reach()
     # A cache written while the inventory is read, and variables of other hosts, are no change.
@@ -187,17 +187,19 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
     (inv / "host_vars").mkdir()
     (inv / "host_vars" / "sw-edge-02.yml").write_text("ansible_user: lee")
     assert reach() == before
-    seen = {before}
+    seen = [before]
     text = (inv / "hosts.yml").read_text()
     (inv / "hosts.yml").write_text(text.replace("192.0.2.1", "192.0.2.2"))
-    seen.add(reach())
+    assert reach() not in seen
+    seen.append(reach())
     (inv / "group_vars").mkdir()
     (inv / "group_vars" / "site.yml").write_text("ansible_user: lee")
-    seen.add(reach())
+    assert reach() not in seen
+    seen.append(reach())
     (book / "group_vars").mkdir(parents=True)
     (book / "group_vars" / "all.yml").write_text("ansible_port: 2222")
-    seen.add(reach())
-    assert len(seen) == 4
+    assert reach() not in seen
+    seen.append(reach())
     # An address another host has; a key file that is new at each read leaves the first as it is.
     two = probe.cache / "two" / "hosts.yml"
     text = (
@@ -205,21 +207,24 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
         " ansible_private_key_file: /tmp/a}, gw-01: {mgmt: 192.0.2.9}}}"
     )
     two.write_text(text)
-    where, how = reach("two")
+    where = reach("two")
     two.write_text(text.replace("/tmp/a", "/tmp/b"))
-    assert reach("two")[0] == where and reach("two")[1] != how
+    now = reach("two")
+    assert {k for k in now if now[k] != where[k]} == {"ansible_private_key_file"}
+    where = now
+    text = text.replace("/tmp/a", "/tmp/b")
     two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
-    assert reach("two")[0] != where
+    assert reach("two") != where
     # The address written in a variable file, from what the inventory says.
     two.write_text("site: {hosts: {sw-edge-01: {oob: 192.0.2.1}}}")
     (probe.cache / "two" / "group_vars").mkdir()
     (probe.cache / "two" / "group_vars" / "site.yml").write_text(
         "---\nntp: 192.0.2.7\nansible_host: >-\n  {{ oob }}\n"
     )
-    where, _ = reach("two")
-    assert reach("two")[0] == where
+    where = reach("two")
+    assert reach("two") == where
     two.write_text("site: {hosts: {sw-edge-01: {oob: 192.0.2.2}}}")
-    assert reach("two")[0] != where
+    assert reach("two") != where
     # The same in one line, by way of another host's own file; a host nobody names does not count.
     (probe.cache / "two" / "host_vars").mkdir()
     (probe.cache / "two" / "host_vars" / "gw-01.yml").write_text("mgmt: '{{ oob }}'\n")
@@ -231,11 +236,18 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
         " {gw-01: {oob: 192.0.2.9}, gw-02: {oob: 192.0.2.7}}}}}"
     )
     two.write_text(text)
-    where, _ = reach("two")
+    where = reach("two")
     two.write_text(text.replace("192.0.2.7", "192.0.2.6"))
-    assert reach("two")[0] == where
+    assert reach("two") == where
     two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
-    assert reach("two")[0] != where
+    assert reach("two") != where
+    # A name put together in the template can be any host.
+    (probe.cache / "two" / "group_vars" / "site.yml").write_text(
+        "ansible_host: \"{{ hostvars['gw-' ~ rack].mgmt }}\""
+    )
+    where = reach("two")
+    two.write_text(text)
+    assert reach("two") != where
 
 
 def test_inventory_detects_production_and_vault(probe):

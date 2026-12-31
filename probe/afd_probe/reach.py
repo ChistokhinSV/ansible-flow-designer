@@ -1,11 +1,11 @@
-"""How the hosts of a run are reached, as two digests (AFD-584): where they are and who signs in,
-and the other ways there. A script inventory can name a new key file or socket at each read;
-the caller then still has the first to compare.
+"""How the hosts of a run are reached, as one digest per variable (AFD-584). A script inventory can
+name a new key file or socket at each read: the caller then leaves out that variable alone.
 
 A person agrees to a run while its question or dialog is open, and a branch can be switched
-meanwhile: the names of the hosts stay, their addresses or logins do not. Digests that differ
-mean another look. What the inventory answers is compared, not its files: reading an inventory can
-write a cache beside it. Nothing is decrypted or templated, and no secret goes in.
+meanwhile: the names of the hosts stay, their addresses or logins do not. A digest that differs
+means another look. What the inventory answers is compared, not its files: reading an inventory can
+write a cache beside it. Nothing is decrypted or templated. The files can
+have passwords in them, so the digests stay in the extension.
 """
 
 from __future__ import annotations
@@ -22,11 +22,10 @@ REACH = re.compile(
     r"^ansible_((\w+_)?(host|port|user|connection|transport|private_key_file|remote_addr)"
     r"|\w+_args|network_os|proxy\w*|\w+_proxy\w*|become\w*|remote_user|\w+_executable)$"
 )
-WHERE = re.compile(r"^ansible_((\w+_)?(host|port|user|connection|remote_addr)|remote_user)$")
 SECRET = re.compile(r"pass|secret|token", re.IGNORECASE)
 WORD = re.compile(r"[A-Za-z_]\w*")
 # A host that a template names itself. Another way to say it (`hostvars[gw]`) can be any host.
-NAMED = re.compile(r"""\bhostvars\s*\[\s*\\?['"]([^'"\\]+)\\?['"]""")
+NAMED = re.compile(r"""\bhostvars\s*\[\s*\\?['"]([^'"\\]+)\\?['"]\s*\]""")
 EXTENSIONS = (".yml", ".yaml", ".json")
 
 
@@ -114,14 +113,9 @@ def _var_files(places: list[str], hosts: Iterable[Any]) -> Iterable[str]:
 
 def digests(
     root: str, sources: list[Any], hosts: list[Any], every: list[Any], beside: list[str]
-) -> list[str]:
+) -> dict[str, str]:
     """The digests for these hosts, of `every` one of the inventory; `beside`: folders of the
     playbooks, relative to the root."""
-    where, how = hashlib.sha256(), hashlib.sha256()
-
-    def add(out: Any, *parts: Any) -> None:
-        out.update(json.dumps(parts, sort_keys=True, default=str).encode("utf-8", "replace"))
-
     places = [root, *(os.path.join(root, b) for b in beside)]
     for source in sources:
         path = os.path.join(root, str(source))
@@ -140,7 +134,8 @@ def digests(
         names = NAMED.findall(text)
         if said:
             words.update(WORD.findall(text))
-            more = known if len(names) < said else {n: known[n] for n in names if n in known}
+            sure = len(names) == said and all(n in known for n in names)
+            more = {n: known[n] for n in names} if sure else known
             for name, host in more.items():
                 read.setdefault(name, host)
 
@@ -158,28 +153,29 @@ def digests(
         seen: set[str] = set()
         for name, host in list(read.items()):
             own = merged.setdefault(name, _merged(host))
-            ways = (
-                {k for k in own if REACH.match(k) or WHERE.match(k)} if name in targets else set()
-            )
+            ways = {k for k in own if REACH.match(k)} if name in targets else set()
             for text in _reached(own, words | ways)[1]:
                 if text not in seen:
                     seen.add(text)
                     follow(text)
 
-    for name in sorted(read):
-        own = merged[name]
-        ways = {k for k in own if WHERE.match(k)} if name in targets else set()
-        groups = [(g.name, g.depth, g.priority) for g in _groups(read[name])]
-        add(where, name, groups, _picked(own, _reached(own, words | ways)[0]))
-        if name in targets:
-            add(how, name, _picked(own, _reached(own, {k for k in own if REACH.match(k)})[0]))
-    for path in sorted(files):
-        add(where, path, hashlib.sha256(files[path] or b"").hexdigest(), files[path] is None)
+    out: dict[str, Any] = {}
+
+    def add(name: str, *parts: Any) -> None:
+        text = json.dumps(parts, sort_keys=True, default=str)
+        out.setdefault(name, hashlib.sha256()).update(text.encode("utf-8", "replace"))
+
+    for host in sorted(read):
+        own = merged[host]
+        ways = {k for k in own if REACH.match(k)} if host in targets else set()
+        # No variable has these names: the groups, whose files win over another, and the files.
+        add("(groups)", host, [(g.name, g.depth, g.priority) for g in _groups(read[host])])
+        for name, value in _picked(own, _reached(own, words | ways)[0]).items():
+            add(name, host, value)
     # The login and the ssh options every host has.
     from ansible import constants as C
 
-    if C.CONFIG_FILE:
-        add(
-            where, str(C.CONFIG_FILE), hashlib.sha256(_bytes(str(C.CONFIG_FILE)) or b"").hexdigest()
-        )
-    return [where.hexdigest(), how.hexdigest()]
+    for path in [*sorted(files), *([str(C.CONFIG_FILE)] if C.CONFIG_FILE else [])]:
+        content = files[path] if path in files else _bytes(path)
+        add("(files)", path, None if content is None else hashlib.sha256(content).hexdigest())
+    return {name: digest.hexdigest() for name, digest in sorted(out.items())}
