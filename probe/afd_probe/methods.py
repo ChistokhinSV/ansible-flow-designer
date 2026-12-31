@@ -157,11 +157,13 @@ def inventory(
     inventory: str | None = None,
     targets: list[str] | None = None,
     names: bool = False,
+    beside: list[str] | None = None,
 ) -> dict[str, Any]:
     """Hosts the flow's targets resolve to, their groups, and what looks like production.
 
     `names`: the targets are the items of a run's host list, read as the generated start play
     reads them; else each is a pattern as it stands in a play's `hosts:`.
+    `beside` (the playbook's folders): also a digest of how the hosts are reached (AFD-584).
     """
     from ansible import constants as C
     from ansible.inventory.manager import InventoryManager
@@ -193,7 +195,13 @@ def inventory(
             if group.name not in ("all", "ungrouped"):
                 groups[group.name] = groups.get(group.name, 0) + 1
     source_list = sources if isinstance(sources, list) else [sources]
+    reach: dict[str, str] = {}
+    if beside is not None:
+        from afd_probe.reach import digest
+
+        reach["reach"] = digest(root, source_list, hosts, beside)
     return {
+        **reach,
         "sources": [str(s) for s in source_list],
         "count": len(hosts),
         "hosts": [h.name for h in hosts[:50]],

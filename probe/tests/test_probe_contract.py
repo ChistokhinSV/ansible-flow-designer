@@ -162,6 +162,44 @@ def test_inventory_has_a_group_without_hosts(probe):
         assert (got["empty"], got["unknown"]) == (([alone], []) if there else ([], [alone]))
 
 
+def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
+    """AFD-584: what a person agreed to is compared with this before the run starts."""
+    book = probe.cache / "book"
+    for name in ("one", "two"):
+        (probe.cache / name).mkdir()
+        (probe.cache / name / "hosts.yml").write_text(
+            "site: {hosts: {sw-edge-01: {ansible_host: '{{ mgmt }}', mgmt: 192.0.2.1, mtu: 1500}}}"
+        )
+    inv = probe.cache / "one"
+
+    def reach(folder: str = "one") -> str:
+        reply = probe.call(
+            "inventory",
+            inventory=f"/afd-cache/{folder}",
+            targets=["sw-edge-01"],
+            beside=["/afd-cache/book"],
+        )
+        return reply["result"]["reach"]
+
+    before = reach()
+    # A cache written while the inventory is read, and variables of other hosts, are no change.
+    (inv / "cache.json").write_text("{}")
+    (inv / "host_vars").mkdir()
+    (inv / "host_vars" / "sw-edge-02.yml").write_text("ansible_user: lee")
+    assert reach() == before
+    seen = {before}
+    text = (inv / "hosts.yml").read_text()
+    (inv / "hosts.yml").write_text(text.replace("192.0.2.1", "192.0.2.2"))
+    seen.add(reach())
+    (inv / "group_vars").mkdir()
+    (inv / "group_vars" / "site.yml").write_text("ansible_user: lee")
+    seen.add(reach())
+    (book / "group_vars").mkdir(parents=True)
+    (book / "group_vars" / "all.yml").write_text("ansible_port: 2222")
+    seen.add(reach())
+    assert len(seen) == 4
+
+
 def test_inventory_detects_production_and_vault(probe):
     inv = "probe/tests/fixtures/prod/inventory.ini"
     result = probe.call("inventory", inventory=inv, targets=["core-prd-01", "lab-sw-01"])["result"]

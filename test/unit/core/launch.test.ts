@@ -312,6 +312,7 @@ describe('the real-run confirmation', () => {
     expect(sameFacts(facts, { ...facts, prod: [] })).toBe(false);
     expect(sameFacts(facts, { ...facts, environment: 'local' })).toBe(false);
     expect(sameFacts(facts, { ...facts, sources: ['inventory/other.yml'] })).toBe(false);
+    expect(sameFacts({ ...facts, state: 'a' }, { ...facts, state: 'b' })).toBe(false);
   });
 
   it('AFD-584: what changed while a question stood is asked again, or not run', async () => {

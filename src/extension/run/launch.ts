@@ -29,7 +29,7 @@ interface Pending {
   expires: number;
   /** What the dialog shows now: Run checks the inventory still says so. */
   facts?: LaunchFacts;
-  /** AFD-584: and the flow it shows them for. */
+  /** AFD-584: and the flow it was opened for: its fields and warnings are of that one. */
   flow: string;
 }
 
@@ -72,7 +72,7 @@ export async function planLaunch(
   const empty = 'error' in start && fields.find((f) => f.name === start.field);
   const found =
     'inputs' in start
-      ? await launchFacts(doc, start.inputs, folder.uri, deps.probes)
+      ? await launchFacts(doc, start.inputs, folder.uri, deps.probes, document.uri)
       : {
           ok: false as const,
           // An empty host list with groups beside it asks for the hosts, it is no error yet.
@@ -164,13 +164,11 @@ export async function checkLaunch(
   sweep();
   const p = pending.get(token);
   if (!p || p.uri !== document.uri.toString()) return { error: 'This dialog has expired' };
-  const flow = document.getText();
-  const doc = parseFlow(flow).doc;
+  const doc = parseFlow(document.getText()).doc;
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!doc || !folder) return { error: 'The flow does not parse' };
-  const found = await launchFacts(doc, inputs, folder.uri, deps.probes);
+  const found = await launchFacts(doc, inputs, folder.uri, deps.probes, document.uri);
   p.facts = found.ok ? found.facts : undefined;
-  p.flow = flow;
   return found.ok
     ? { facts: found.facts, vault: asksVault(document, found.facts) }
     : { error: found.error };

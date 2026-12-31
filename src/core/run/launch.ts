@@ -396,7 +396,7 @@ export interface LaunchFacts {
   prod: string[];
   vault: boolean;
   environment: string;
-  /** AFD-584: a digest of the inventory's files: the same hosts can have other addresses. */
+  /** AFD-584: a digest of how the hosts are reached: the same names can have other addresses. */
   state?: string;
 }
 

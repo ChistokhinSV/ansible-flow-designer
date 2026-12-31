@@ -38,7 +38,6 @@ import {
   repositoryCallbacks,
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
-import { inventoryState } from '../../node/run/inventoryState';
 import { askToStop, takeLock } from '../../node/run/lock';
 import { unansweredPrompt } from '../../node/run/prompts';
 import {
@@ -146,17 +145,18 @@ export async function launchFacts(
   inputs: Record<string, unknown>,
   folder: vscode.Uri,
   probes: ProbeManager,
+  /** The flow's file, where the facts are compared later (AFD-584). */
+  flow?: vscode.Uri,
 ): Promise<{ ok: true; facts: LaunchFacts } | { ok: false; error: string }> {
   // The targets first: an empty list needs no Ansible environment to say so.
   if (targetsOf(doc, inputs).length === 0)
     return { ok: false, error: 'No target hosts: the targets input is empty' };
   const probe = probes.forFolder(folder);
   if ('error' in probe) return { ok: false, error: probe.error };
-  const inventory = inventoryOf(folder);
-  // Read first: a change while Ansible answers then shows at the next look.
-  const state = await inventoryState(folder.fsPath, inventory);
-  const found = await factsOfLaunch(doc, inputs, probe, inventory);
-  return found.ok ? { ok: true, facts: { ...found.facts, state } } : found;
+  // Ansible reads the variables beside the playbook too, which stands in the flow's generated/.
+  const dir = flow && vscode.workspace.asRelativePath(vscode.Uri.joinPath(flow, '..'), false);
+  const beside = dir === undefined ? undefined : [`${dir}/generated`.replaceAll('\\', '/')];
+  return factsOfLaunch(doc, inputs, probe, inventoryOf(folder), beside);
 }
 
 /**
@@ -283,7 +283,7 @@ async function prepareAndRun(
     const now = placed();
     if (!now.ok) return now;
     place = now;
-    return launchFacts(doc, inputs, folder.uri, deps.probes);
+    return launchFacts(doc, inputs, folder.uri, deps.probes, document.uri);
   };
   const found = await look();
   if (!found.ok) return fail(found.error);
@@ -305,7 +305,9 @@ async function prepareAndRun(
         modal: true,
         detail: [
           ...(changed && of.state !== facts.state
-            ? ['The inventory files changed: an address or a variable can be another one now.']
+            ? [
+                'The hosts are reached in another way now: an address, a login or another variable of theirs changed.',
+              ]
             : []),
           ...realRunLines(of),
         ].join('\n'),
