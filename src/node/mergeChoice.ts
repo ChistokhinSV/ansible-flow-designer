@@ -62,7 +62,7 @@ export function withChoice(state: MergeState, id: string, side: MergeSide, text:
 }
 
 /** Everything a flow says, one entry per value; steps, wires and notes by ID on whatever level. */
-function said(doc: FlowDocument): Map<string, { value: string; words: string }> {
+export function said(doc: FlowDocument): Map<string, { value: string; words: string }> {
   const out = new Map<string, { value: string; words: string }>();
   const titles = new Map<string, string>();
   const put = (at: string, value: unknown, words: string) =>

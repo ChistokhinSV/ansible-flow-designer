@@ -73,6 +73,12 @@ export function MergeNote() {
             : `Git does not tell which side is yours, so nothing is chosen. ${merge.names.ours.id}: ${merge.names.ours.says}. ${merge.names.theirs.id}: ${merge.names.theirs.says}. The flow has the value of ${merge.names.ours.id} until you choose.`}
         </p>
       ) : null}
+      {merge.missing?.length ? (
+        <p className="afd-merge-broken">
+          Not in the flow yet, because an earlier version of the merge driver left them out:{' '}
+          {merge.missing.join('; ')}. Finish merge asks whether to put them in.
+        </p>
+      ) : null}
       {merge.broken.length ? (
         <p className="afd-merge-broken">
           The merged flow breaks a rule neither side broke: {merge.broken.join('; ')}

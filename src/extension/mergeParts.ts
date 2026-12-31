@@ -7,11 +7,13 @@ import { sideName, sideWords, withSideWords } from '../core/flow/mergeWords';
 import { validateFlow } from '../core/flow/validate';
 import type { MergeView } from '../core/protocol';
 import { mergeFlowTexts, otherSides } from '../node/flowMerge';
+import { missingChanges } from '../node/mergeMissing';
 import { mergeSides, type RunGit, type Sides } from '../node/mergeSides';
 import type { WaitingMerge } from './flowMerge';
 
 export { planReimport } from '../core/import/reimport';
 export { withChoice } from '../node/mergeChoice';
+export { missingChanges, withMissing } from '../node/mergeMissing';
 
 const sides = new Map<string, Sides>();
 
@@ -52,8 +54,10 @@ export async function mergeView(
     const left = new Set(validateFlow(now).findings.map((f) => f.message));
     broken = broken.filter((b) => merged.merge.unplaced.includes(b) || left.has(b));
   }
+  const missing = missingChanges(w.state, current);
   return {
     ...about,
+    ...(missing.length ? { missing } : {}),
     conflicts: merged.merge.conflicts.map((c) => {
       // The driver left git's "ours" in the file: chosen by itself only where that is one's own.
       const chosen = choices[c.id] ?? (mine === 'ours' ? 'ours' : undefined);
