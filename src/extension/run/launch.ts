@@ -35,6 +35,9 @@ interface Pending {
 
 const pending = new Map<string, Pending>();
 
+/** The facts as the canvas gets them: the digests stay here. */
+const shownFacts = ({ state: _, ...facts }: LaunchFacts): LaunchFacts => facts;
+
 function sweep(now = Date.now()) {
   for (const [token, p] of pending) if (p.expires <= now) pending.delete(token);
 }
@@ -110,7 +113,9 @@ export async function planLaunch(
       fields,
       groups,
       groupHosts,
-      ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
+      ...(facts
+        ? { facts: shownFacts(facts) }
+        : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
       ...(realInCheck ? { realInCheck } : {}),
       ...(mode === 'check' && runnerConfigured(document.uri)
@@ -170,7 +175,7 @@ export async function checkLaunch(
   const found = await launchFacts(doc, inputs, folder.uri, deps.probes, document.uri);
   p.facts = found.ok ? found.facts : undefined;
   return found.ok
-    ? { facts: found.facts, vault: asksVault(document, found.facts) }
+    ? { facts: shownFacts(found.facts), vault: asksVault(document, found.facts) }
     : { error: found.error };
 }
 

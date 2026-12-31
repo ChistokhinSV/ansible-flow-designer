@@ -172,14 +172,14 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
         )
     inv = probe.cache / "one"
 
-    def reach(folder: str = "one") -> str:
+    def reach(folder: str = "one") -> tuple[str, ...]:
         reply = probe.call(
             "inventory",
             inventory=f"/afd-cache/{folder}",
             targets=["sw-edge-01"],
             beside=["/afd-cache/book"],
         )
-        return reply["result"]["reach"]
+        return tuple(reply["result"]["reach"])
 
     before = reach()
     # A cache written while the inventory is read, and variables of other hosts, are no change.
@@ -198,6 +198,18 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
     (book / "group_vars" / "all.yml").write_text("ansible_port: 2222")
     seen.add(reach())
     assert len(seen) == 4
+    # An address another host has; a key file that is new at each read leaves the first as it is.
+    two = probe.cache / "two" / "hosts.yml"
+    text = (
+        "site: {hosts: {sw-edge-01: {ansible_host: \"{{ hostvars['gw-01'].mgmt }}\","
+        " ansible_private_key_file: /tmp/a}, gw-01: {mgmt: 192.0.2.9}}}"
+    )
+    two.write_text(text)
+    where, how = reach("two")
+    two.write_text(text.replace("/tmp/a", "/tmp/b"))
+    assert reach("two")[0] == where and reach("two")[1] != how
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
+    assert reach("two")[0] != where
 
 
 def test_inventory_detects_production_and_vault(probe):

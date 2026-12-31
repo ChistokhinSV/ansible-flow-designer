@@ -291,8 +291,13 @@ async function prepareAndRun(
   // Stopped while the inventory was read: nothing is asked any more.
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-82: the dialog showed other facts than the inventory gives now: show them again first.
-  if (options.expect && !sameFacts(options.expect, facts))
-    return fail('What the run would touch changed since the dialog showed it', 'changed');
+  if (options.expect && !sameFacts(options.expect, facts)) {
+    const agreed = await agreedFacts(options.expect, look);
+    if (typeof agreed === 'string')
+      return fail('What the run would touch changed since the dialog showed it', 'changed');
+    if ('error' in agreed) return fail(agreed.error);
+    facts = agreed.facts;
+  }
 
   let asked = false;
   const asksReal = options.mode === 'real' && !options.confirmed && !(deps.testMode && options.yes);
@@ -304,7 +309,7 @@ async function prepareAndRun(
       {
         modal: true,
         detail: [
-          ...(changed && of.state !== facts.state
+          ...(changed && sameFacts({ ...of, state: facts.state }, facts)
             ? [
                 'The hosts are reached in another way now: an address, a login or another variable of theirs changed.',
               ]

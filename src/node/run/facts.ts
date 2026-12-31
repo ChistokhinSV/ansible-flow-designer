@@ -32,8 +32,8 @@ interface InventoryFacts {
   prod_groups: string[];
   prod_hosts: string[];
   vault: boolean;
-  /** A digest of how the hosts are reached, when `beside` was asked. */
-  reach?: string;
+  /** Where the hosts are, and the other ways to them, as digests; when `beside` was asked. */
+  reach?: string[];
   /** Per group, how many of the matched hosts it has. */
   groups?: Record<string, number>;
 }
@@ -109,7 +109,7 @@ export async function launchFacts(
       ok: false,
       error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
     };
-  const reached = new Map<string, string>();
+  const reached = new Map<string, string[]>();
   const uses = await targetFacts(doc, inputs, async (pattern) => {
     const f = await probe.client.call<InventoryFacts>(
       'inventory',
@@ -135,9 +135,11 @@ export async function launchFacts(
       environment: probe.label,
       ...(found.reach
         ? {
-            state: createHash('sha256')
-              .update(JSON.stringify([found.reach, [...reached].sort()]))
-              .digest('hex'),
+            state: found.reach.map((own, i) =>
+              createHash('sha256')
+                .update(JSON.stringify([own, [...reached].map(([p, r]) => [p, r[i]]).sort()]))
+                .digest('hex'),
+            ),
           }
         : {}),
     },

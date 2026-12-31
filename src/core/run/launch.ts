@@ -396,8 +396,11 @@ export interface LaunchFacts {
   prod: string[];
   vault: boolean;
   environment: string;
-  /** AFD-584: a digest of how the hosts are reached: the same names can have other addresses. */
-  state?: string;
+  /**
+   * AFD-584: digests of how the hosts are reached: the same names can have other addresses. Kept by
+   * the host and never sent on: variable files with passwords in them count too.
+   */
+  state?: string[];
 }
 
 /** Confirmation lines for the targets: pattern, host count and the nodes that run there. */
@@ -473,9 +476,20 @@ export async function agreedFacts(
 ): Promise<{ facts: LaunchFacts } | { error: string } | 'changed' | 'cancelled'> {
   let facts = shown;
   for (;;) {
-    const now = await read();
+    let now = await read();
     if (!now.ok) return { error: now.error };
     if (sameFacts(facts, now.facts)) return { facts: now.facts };
+    if (sameFacts({ ...facts, state: undefined }, { ...now.facts, state: undefined })) {
+      // An inventory can name a new key file or socket at each read: what differs between two reads
+      // in a row is nothing to agree to, and asking would never end.
+      const again = await read();
+      if (!again.ok) return { error: again.error };
+      const [one, two] = [now.facts.state, again.facts.state];
+      const steady = (s?: string[]) => s?.map((part, i) => (one?.[i] === two?.[i] ? part : ''));
+      const as = (f: LaunchFacts) => ({ ...f, state: steady(f.state) });
+      if (sameFacts(as(facts), as(again.facts))) return { facts: again.facts };
+      now = again;
+    }
     if (!ask) return 'changed';
     facts = now.facts;
     if (!(await ask(facts))) return 'cancelled';
