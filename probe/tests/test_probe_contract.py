@@ -220,6 +220,22 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
     assert reach("two")[0] == where
     two.write_text("site: {hosts: {sw-edge-01: {oob: 192.0.2.2}}}")
     assert reach("two")[0] != where
+    # The same in one line, by way of another host's own file; a host nobody names does not count.
+    (probe.cache / "two" / "host_vars").mkdir()
+    (probe.cache / "two" / "host_vars" / "gw-01.yml").write_text("mgmt: '{{ oob }}'\n")
+    (probe.cache / "two" / "group_vars" / "site.yml").write_text(
+        '{"ntp": 1, "ansible_host": "{{ hostvars[\'gw-01\'].mgmt }}"}'
+    )
+    text = (
+        "all: {children: {site: {hosts: {sw-edge-01: }}, more: {hosts:"
+        " {gw-01: {oob: 192.0.2.9}, gw-02: {oob: 192.0.2.7}}}}}"
+    )
+    two.write_text(text)
+    where, _ = reach("two")
+    two.write_text(text.replace("192.0.2.7", "192.0.2.6"))
+    assert reach("two")[0] == where
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
+    assert reach("two")[0] != where
 
 
 def test_inventory_detects_production_and_vault(probe):

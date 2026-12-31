@@ -24,8 +24,9 @@ REACH = re.compile(
 )
 WHERE = re.compile(r"^ansible_((\w+_)?(host|port|user|connection|remote_addr)|remote_user)$")
 SECRET = re.compile(r"pass|secret|token", re.IGNORECASE)
-KEY = re.compile(r"^[\s{,]*[\"']?([A-Za-z_]\w*)[\"']?\s*:")
 WORD = re.compile(r"[A-Za-z_]\w*")
+# A host that a template names itself. Another way to say it (`hostvars[gw]`) can be any host.
+NAMED = re.compile(r"""\bhostvars\s*\[\s*\\?['"]([^'"\\]+)\\?['"]""")
 EXTENSIONS = (".yml", ".yaml", ".json")
 
 
@@ -44,47 +45,33 @@ def _plain(value: Any) -> Any:
 
 def _merged(host: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for group in host.get_groups():
+    for group in _groups(host):
         out.update(group.vars)
     return {**out, **host.vars}
 
 
-def _defined(text: str) -> dict[str, str]:
-    """The variables of a variable file, each as it is written there: from its name at the start of
-    a line to the next one. Read without YAML's tags, which may need a password or a plugin."""
-    out: dict[str, str] = {}
-    name = None
-    for line in text.splitlines():
-        if at := KEY.match(line):
-            name = at.group(1)
-            out[name] = ""
-        if name:
-            out[name] += line + "\n"
-    return out
+def _groups(host: Any) -> list[Any]:
+    """The groups of a host, the one that wins last."""
+    return sorted(host.get_groups(), key=lambda g: (g.depth, g.priority, g.name))
 
 
-def _reached(
-    merged: dict[str, Any], files: dict[str, str], first: re.Pattern[str]
-) -> tuple[set[str], set[str], str]:
-    """The names of the variables that reach a host, with those they are written from; the words of
-    the ones that read other hosts (`hostvars['gw'].mgmt`), and all their templates."""
-    wanted = {k for k in [*merged, *files] if first.match(k)}
-    todo, others, said = list(wanted), set(), ""
+def _template(value: Any) -> str:
+    """A value that is written as a template, as text; nothing for another one."""
+    text = value if isinstance(value, str) else json.dumps(_plain(value), default=str)
+    return text if "{{" in text or "{%" in text else ""
+
+
+def _reached(merged: dict[str, Any], first: set[str]) -> tuple[set[str], list[str]]:
+    """These variables of a host with those they are written from, and their templates."""
+    wanted = {name for name in first if name in merged}
+    todo, said = list(wanted), []
     while todo:
-        name = todo.pop()
-        text = files.get(name, "")
-        if name in merged:
-            text += json.dumps(_plain(merged[name]), default=str).replace(chr(92), "")
-        if "{{" not in text and "{%" not in text:
-            continue
-        said += text
-        words = set(WORD.findall(text))
-        if "hostvars" in words:
-            others |= words
-        more = {w for w in words if w in merged or w in files} - wanted
-        wanted |= more
-        todo += more
-    return wanted, others, said
+        if text := _template(_plain(merged[todo.pop()])):
+            said.append(text)
+            more = {w for w in WORD.findall(text) if w in merged} - wanted
+            wanted |= more
+            todo += more
+    return wanted, said
 
 
 def _picked(own: dict[str, Any], names: set[str]) -> dict[str, Any]:
@@ -135,45 +122,64 @@ def digests(
     def add(out: Any, *parts: Any) -> None:
         out.update(json.dumps(parts, sort_keys=True, default=str).encode("utf-8", "replace"))
 
-    def add_host(out: Any, host: Any, names: set[str]) -> None:
-        add(out, host.name, _picked(host.vars, names))
-        for g in sorted(host.get_groups(), key=lambda x: x.name):
-            add(out, g.name, g.depth, g.priority, _picked(g.vars, names))
-
     places = [root, *(os.path.join(root, b) for b in beside)]
     for source in sources:
         path = os.path.join(root, str(source))
         places.append(path if os.path.isdir(path) else os.path.dirname(path))
-    # What the variable files write an address from can stand in the inventory.
-    files: dict[str, str] = {}
-    for path in _var_files(places, hosts):
-        for name, text in _defined((_bytes(path) or b"").decode("utf-8", "replace")).items():
-            files[name] = files.get(name, "") + text
-
+    known = {h.name: h for h in every}
+    targets = {h.name for h in hosts}
     read = {h.name: h for h in hosts}
-    for host in sorted(hosts, key=lambda h: h.name):
-        merged = _merged(host)
-        for out, first in ((where, WHERE), (how, REACH)):
-            names, others, said = _reached(merged, files, first)
-            add_host(out, host, names)
-            if not others:
-                continue
-            # The hosts it names; every one when the name is only known in the run.
-            quoted = set(re.findall(r"['\"]([^'\"]+)['\"]", said))
-            named = [h for h in every if h.name in quoted]
-            for other in sorted(named or every, key=lambda h: h.name):
-                own = _merged(other)
-                also, _, _ = _reached(
-                    own, files, re.compile("^(" + "|".join(sorted(others)) + ")$")
-                )
-                add_host(out, other, also)
-                read[other.name] = other
+    merged: dict[str, dict[str, Any]] = {}
+    files: dict[str, bytes | None] = {}
+    # Every word of the templates in the variable files, and of those that read other hosts: what
+    # an address is written from there can stand in the inventory, with any host it names.
+    words: set[str] = set()
 
-    for path in _var_files(places, read.values()):
-        add(where, path, _bytes(path))
+    def follow(text: str) -> None:
+        said = len(re.findall(r"\bhostvars\b", text))
+        names = NAMED.findall(text)
+        if said:
+            words.update(WORD.findall(text))
+            more = known if len(names) < said else {n: known[n] for n in names if n in known}
+            for name, host in more.items():
+                read.setdefault(name, host)
+
+    size = (-1, -1)
+    while size != (len(read), len(words)):
+        size = (len(read), len(words))
+        for path in _var_files(places, list(read.values())):
+            if path not in files:
+                files[path] = _bytes(path)
+                text = _template(
+                    (files[path] or b"").replace(b"\0", b"").decode("utf-8", "replace")
+                )
+                words.update(WORD.findall(text))
+                follow(text)
+        seen: set[str] = set()
+        for name, host in list(read.items()):
+            own = merged.setdefault(name, _merged(host))
+            ways = (
+                {k for k in own if REACH.match(k) or WHERE.match(k)} if name in targets else set()
+            )
+            for text in _reached(own, words | ways)[1]:
+                if text not in seen:
+                    seen.add(text)
+                    follow(text)
+
+    for name in sorted(read):
+        own = merged[name]
+        ways = {k for k in own if WHERE.match(k)} if name in targets else set()
+        groups = [(g.name, g.depth, g.priority) for g in _groups(read[name])]
+        add(where, name, groups, _picked(own, _reached(own, words | ways)[0]))
+        if name in targets:
+            add(how, name, _picked(own, _reached(own, {k for k in own if REACH.match(k)})[0]))
+    for path in sorted(files):
+        add(where, path, hashlib.sha256(files[path] or b"").hexdigest(), files[path] is None)
     # The login and the ssh options every host has.
     from ansible import constants as C
 
     if C.CONFIG_FILE:
-        add(where, str(C.CONFIG_FILE), _bytes(str(C.CONFIG_FILE)))
+        add(
+            where, str(C.CONFIG_FILE), hashlib.sha256(_bytes(str(C.CONFIG_FILE)) or b"").hexdigest()
+        )
     return [where.hexdigest(), how.hexdigest()]
