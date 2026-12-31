@@ -162,6 +162,11 @@ export async function dropWireEnd(
   await run({ kind: 'rewireFrom', edge: edgeId, from: { node: on.node, port } });
 }
 
+/** A new wire let go on a step's body: it ends at the step's entry. */
+export async function wireOnto(from: PortRef, node: Ulid): Promise<void> {
+  await run({ kind: 'connect', from, to: { node, port: 'in' } });
+}
+
 /** Finishes a pick started from a port menu with the clicked node. */
 export async function completePick(target: Ulid): Promise<void> {
   const { pick, snapshot, setPick, setError } = useUi.getState();

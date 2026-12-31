@@ -67,7 +67,8 @@ You can also drag a pattern from the palette onto an open fail port or a node.
 **Rollback** builds a subflow with one undo step per step the hosts completed on this level,
 newest first: the failing step itself, then the ones before it. A step with an `undo` binding in
 the file gets an undo step bound to it; the others get steps to build (delete those with nothing to
-undo). The next failure port on the level reuses the same Rollback.
+undo). An undo step takes over **Become** and its user from the step it reverses. The next failure port
+on the level reuses the same Rollback.
 
 ### Say what undoes a step
 

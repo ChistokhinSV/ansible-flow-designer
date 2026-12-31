@@ -5,7 +5,12 @@
 import * as vscode from 'vscode';
 import { CMD } from './commands/ids';
 
-const CODES = new Set(['binding-unknown-var', 'setting-unknown-var', 'value-lost-at-approval']);
+const CODES = new Set([
+  'binding-unknown-var',
+  'setting-unknown-var',
+  'template-unknown-var',
+  'value-lost-at-approval',
+]);
 const NAME = /reads (?:flow input )?"([^"]+)"/;
 
 export class UseFactActions implements vscode.CodeActionProvider {

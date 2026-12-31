@@ -188,7 +188,7 @@ export function PreviewCard() {
       </dl>
       <footer className="afd-preview-actions">
         {node.type === 'subflow' ? (
-          <span className="muted">Double-click or Enter to open</span>
+          <span className="muted">Enter, or a double-click beside the title, opens it</span>
         ) : (
           <span />
         )}

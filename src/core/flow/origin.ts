@@ -735,6 +735,7 @@ const UNKNOWN_READS = new Set([
   'binding-unknown-var',
   'condition-unknown-var',
   'setting-unknown-var',
+  'template-unknown-var',
 ]);
 
 /**

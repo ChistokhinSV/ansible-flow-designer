@@ -191,6 +191,60 @@ describe('a fact from an earlier subflow in the Data lens (AFD-308)', () => {
   });
 });
 
+describe('a fact inside an earlier subflow, where a value is looked for', () => {
+  it('the @ list and Add from offer it, and choosing it lifts it', () => {
+    const d = doc(inSubflow(''));
+    const show = d.nodes.find((n) => n.id === SHOW) as FlowDocument['nodes'][number];
+    expect(refChoices(buildModel(d), show).find((c) => c.name === 'test_message')).toMatchObject({
+      label: 'two-facts/save-var.test_message',
+      detail: 'fact set by "Save var" inside "2 facts" · lifts it to two-facts',
+      expose: { node: SAVE, output: 'test_message' },
+    });
+  });
+
+  it('an approval whose message reads it warns, with Add as input', () => {
+    const text = inSubflow('').replace(
+      / {2}type: task\n {2}title: Show var\n {2}impl:[\s\S]*?test_message \}\}'\n/,
+      "  type: approval\n  title: Show var\n  approval:\n    message: 'Reboot {{ test_message }}?'\n",
+    );
+    const templates = (d: FlowDocument) =>
+      validateFlow(d).findings.filter((f) => f.code === 'template-unknown-var');
+    const [finding, ...more] = templates(doc(text));
+    expect(more).toEqual([]);
+    expect(finding).toMatchObject({ node: SHOW, subject: 'test_message', severity: 'warning' });
+    const fix = problemFix(buildModel(doc(text)), finding as never);
+    const after = doc(planCommand(text, fix?.command as never, { newId: createIdFactory() }).text);
+    expect(after.nodes.find((n) => n.id === SHOW)?.inputs).toEqual({
+      test_message: { type: 'any', from: 'two-facts.test_message' },
+    });
+    expect(templates(after)).toEqual([]);
+  });
+});
+
+describe('an end whose summary reads a value of each host', () => {
+  const summary = (body: string, inputs = '') =>
+    validateFlow(
+      doc(
+        FLOW.replace(
+          'title: Done, outcome: success}',
+          `title: Done, outcome: success, ${inputs}summary: ${JSON.stringify(body)}}`,
+        ),
+      ),
+    )
+      .findings.filter((f) => f.code === 'template-unknown-var')
+      .map((f) => `${f.severity} ${f.subject}`);
+  const LOOP = '{% for h, has in afd_each.items() %}{{ h }}: {{ has.os_version }}{% endfor %}';
+
+  it('a field that is no input is said; the input, and the loop names, are not', () => {
+    expect(summary(LOOP)).toEqual(['warning os_version']);
+    expect(summary("{{ afd_each[afd_hosts[0]]['os_version'] }}")).toEqual(['warning os_version']);
+    expect(summary('{{ afd_hosts | join(", ") }} {{ afd_each.items() | length }}')).toEqual([]);
+    expect(
+      summary(LOOP, 'inputs: {os_version: {type: any, from: save-var.test_message}}, '),
+    ).toEqual([]);
+  });
+});
+
 describe('Add as input for a fact set inside an earlier subflow (AFD-343)', () => {
   it('one click: the step inside outputs it, the subflow lifts it, the reader reads the subflow', () => {
     const text = inSubflow('');

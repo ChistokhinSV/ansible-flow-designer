@@ -25,7 +25,15 @@ import { factSetter, factSource, setFactNames } from './facts';
 import { comesBack, limitIsHandled } from './failLimit';
 import { resolveFlowOutput } from './flowOutputs';
 import { healPlan } from './heal';
-import { conditionHasBraces, exprRefs, refsIn, singleRef, templated } from './jinja';
+import {
+  conditionHasBraces,
+  eachHostReads,
+  exprRefs,
+  parseRefs,
+  refsIn,
+  singleRef,
+  templated,
+} from './jinja';
 import { deadPlaybookPorts, joinProblems, portCarries, runsPlaybook } from './joins';
 import {
   BARE_PARAMS,
@@ -1580,6 +1588,54 @@ function checkConditions(
   }
 }
 
+/**
+ * A summary or an approval's message that reads a name which is no input of the node: the run
+ * renders it in a part of its own, where an earlier step's fact is gone, and leaves out one it
+ * cannot render. `afd_each` has the node's inputs and nothing else.
+ */
+function checkTemplates(
+  model: FlowModel,
+  node: FlowNode,
+  level: string,
+  path: Path,
+  flowInputs: Set<string>,
+  external: Set<string>,
+  add: (f: Finding) => void,
+): void {
+  const texts: [string, unknown, Path][] = [];
+  if (node.type === 'approval' || (node.type === 'end' && level === ROOT))
+    texts.push(['summary', node.summary, [...path, 'summary']]);
+  if (node.type === 'approval')
+    texts.push(['message', node.approval?.message, [...path, 'approval', 'message']]);
+  const inputs = node.inputs ?? {};
+  for (const [what, text, where] of texts) {
+    if (typeof text !== 'string' || !text.trim()) continue;
+    const each = new Set(eachHostReads(text));
+    for (const name of new Set([...parseRefs(text), ...each])) {
+      if (name in inputs) continue;
+      const ofEach = each.has(name);
+      if (!ofEach && (MAGIC_VARS.test(name) || external.has(name))) continue;
+      const flow = !ofEach && flowInputs.has(name);
+      const optional = !flow && !ofEach && onlyGuarded(JSON.stringify(text), name);
+      add({
+        code: 'template-unknown-var',
+        severity: flow || optional ? 'info' : 'warning',
+        brief: ofEach
+          ? `The ${what} uses ${name} of each host, which is not an input, so it cannot be rendered.`
+          : `${what}: ${unknownBrief(model, node, name, flow, optional)}`,
+        message: flow
+          ? `${label(node)} ${what} reads flow input "${name}" directly: add it as a node input (from: flow.${name}) to show the dependency`
+          : optional
+            ? `${label(node)} ${what} reads "${name}" only with a fallback (default or is defined): fine when nothing sets it`
+            : `${label(node)} ${what} reads "${name}"${ofEach ? ' of each host (afd_each)' : ''}, which is not an input of this node, so the run may leave the ${what} out${hintFor(model, node, level, name)}`,
+        path: where,
+        node: node.id,
+        subject: name,
+      });
+    }
+  }
+}
+
 /** The Timing settings a step may take at run time (AFD-112, round 4: Q4). */
 const RUN_TIME_TIMING = ['retries', 'delay', 'timeout'] as const;
 
@@ -1769,6 +1825,7 @@ function checkReferences(model: FlowModel, add: (f: Finding) => void): void {
   for (const { node, path, level } of model.nodes.values()) {
     checkBindingVars(model, node, level, path, flowInputs, external, add);
     checkConditions(model, node, level, path, flowInputs, external, add);
+    checkTemplates(model, node, level, path, flowInputs, external, add);
     checkTimingInputs(model, node, level, path, flowInputs, external, add);
     checkSettings(node, path, add);
     checkBindingFields(node, path, add);

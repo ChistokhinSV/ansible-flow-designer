@@ -5,7 +5,7 @@
 // variable picked that is not an input yet becomes one in the same edit, when the text reads it.
 import { useMemo, useState } from 'react';
 import { type RefChoice, refChoices } from '../../core/catalog/draft';
-import { parseRefs } from '../../core/flow/jinja';
+import { namesIn } from '../../core/flow/jinja';
 import { modelOf } from '../../core/flow/model';
 import type { ContractField, FlowNode } from '../../core/flow/types';
 import { YamlField } from '../properties/YamlField';
@@ -18,6 +18,17 @@ const RUN_VARS: RefChoice[] = [
   { name: 'afd_hosts', label: 'afd_hosts', detail: 'the hosts that reached this step' },
   { name: 'afd_each', label: 'afd_each', detail: "each host's inputs, by host" },
 ];
+
+/** Of the inputs picked, those the text still names: alone, or of each host (`has.os_version`). */
+export function pickedInputs(
+  text: string,
+  chosen: readonly { name: string; field?: ContractField }[],
+): Record<string, ContractField> {
+  const names = namesIn(text);
+  const out: Record<string, ContractField> = {};
+  for (const c of chosen) if (c.field && names.has(c.name)) out[c.name] = c.field;
+  return out;
+}
 
 export function TemplateField({
   node,
@@ -49,10 +60,7 @@ export function TemplateField({
       ...Object.entries(typed.inputs).map(([name, field]) => ({ name, field })),
       ...also,
     ];
-    // Only the inputs the text still reads.
-    const reads = new Set(parseRefs(text));
-    const inputs: Record<string, ContractField> = {};
-    for (const c of chosen) if (c.field && reads.has(c.name)) inputs[c.name] = c.field;
+    const inputs = pickedInputs(text, chosen);
     if (text === value && Object.keys(inputs).length === 0) return;
     onCommit(text, inputs);
   };

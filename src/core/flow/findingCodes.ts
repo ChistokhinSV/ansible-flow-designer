@@ -408,6 +408,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'settings.retries, delay or timeout is given at run time ({{ … }}) and reads a variable that is not an input of the step.',
     fix: 'Add the input the message names (set_io, from: flow.<name>), or use ask_at_run_time, which adds the flow input and the node input.',
   },
+  'template-unknown-var': {
+    meaning:
+      "A summary or an approval's message reads a variable that is not an input of the node, by itself or of each host (afd_each has the node's inputs only). The run renders it apart from the steps before, and leaves out a text it cannot render.",
+    fix: 'Add the input the message names (set_io), from the step or the flow input that has the value, or fix the name.',
+  },
   'setting-input-type': {
     meaning:
       'settings.retries, delay or timeout reads an input of a type that holds no number (boolean, list, dict, host_list), so the task fails when Ansible renders it.',

@@ -86,7 +86,12 @@ export interface ProblemFix {
   command: FlowCommand;
 }
 
-const READS = new Set(['binding-unknown-var', 'setting-unknown-var', 'value-lost-at-approval']);
+const READS = new Set([
+  'binding-unknown-var',
+  'setting-unknown-var',
+  'template-unknown-var',
+  'value-lost-at-approval',
+]);
 
 /**
  * AFD-336: Add as input, for a variable a step reads that is not one of its inputs: from the flow

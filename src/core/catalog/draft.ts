@@ -615,11 +615,12 @@ export function refChoices(model: FlowModel, node: FlowNode, fieldsOf?: FieldsOf
     }
   };
   for (const up of upstream) if (up.type === 'subflow') inside(up, up.key);
-  // AFD-287: a fact an upstream set_fact step sets that is no output there yet.
-  for (const up of upstream)
-    for (const fact of setFactNames(up.impl)) {
-      if (up.outputs?.[fact]) continue;
-      const from = `${up.key}.${fact}`;
+  // AFD-287: a fact an upstream set_fact step sets that is no output there yet, also one inside an
+  // earlier subflow, which lifts it.
+  const facts = (step: FlowNode, path: string, sub?: FlowNode): void => {
+    for (const fact of setFactNames(step.impl)) {
+      if (step.outputs?.[fact]) continue;
+      const from = `${path}.${fact}`;
       if (sources.has(from)) continue;
       sources.add(from);
       const as = freeName(fact, taken);
@@ -627,11 +628,17 @@ export function refChoices(model: FlowModel, node: FlowNode, fieldsOf?: FieldsOf
       out.push({
         name: as,
         label: from,
-        detail: `fact set by "${up.title}" · makes it an output there`,
+        detail: sub
+          ? `fact set by "${step.title}" inside "${sub.title}" · lifts it to ${path.split('/')[0]}`
+          : `fact set by "${step.title}" · makes it an output there`,
         field: { type: 'any', from },
-        expose: { node: up.id, output: fact, field: { type: 'any' } },
+        expose: { node: step.id, output: fact, field: { type: 'any' } },
       });
     }
+    for (const inner of step.subflow?.nodes ?? [])
+      if (inner?.key) facts(inner, `${path}/${inner.key}`, step);
+  };
+  for (const up of upstream) facts(up, up.key);
   // AFD-106: an upstream module step's registered result that is no output yet.
   for (const up of upstream) {
     if (!registersResult(up.impl)) continue;

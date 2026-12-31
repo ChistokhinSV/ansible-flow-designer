@@ -61,6 +61,9 @@ one too: what the finished run says. Set it in the node's Details (**Summary**),
   - `afd_hosts`: the hosts that reached the step;
   - `afd_each`: each of those hosts with the step's inputs it has (`afd_each['fw-01'].target_version`);
   - `hostvars`, for anything else a host has.
+- Everything the text reads must be an input of the node, also what it reads of each host through
+  `afd_each` (`has.os_version`). Problems names what is not (`template-unknown-var`), with **Add as
+  input**.
 - A summary that cannot be rendered (a variable no host has, a filter that does not exist) is left
   out and the task says why in the run's output. No host fails for it.
 - The text is kept with the run (at most 20,000 characters): do not put secrets in it.

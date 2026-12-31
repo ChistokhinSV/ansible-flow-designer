@@ -118,6 +118,31 @@ describe('failure patterns (D-16): one edit, existing IDs kept', () => {
     );
   });
 
+  it('an undo step runs as the step it reverses: with become, as the same user', () => {
+    let text = apply(EDGE, { kind: 'deleteNode', id: id(EDGE, 'rollback') }).text;
+    text = apply(text, {
+      kind: 'updateNode',
+      id: id(text, 'push-baseline'),
+      patch: {
+        settings: { become: true },
+        undo: { kind: 'module', ref: 'ansible.builtin.copy', params: { dest: '/etc/ntp.conf' } },
+      },
+    }).text;
+    const r = apply(text, {
+      kind: 'applyPattern',
+      pattern: 'rollback',
+      from: { node: id(text, 'validate'), port: 'failed_hosts' },
+    });
+    const steps = docOf(r.text).nodes.find((n) => n.id === r.created)?.subflow?.nodes ?? [];
+    const undo = (key: string) => {
+      const title = docOf(text).nodes.find((n) => n.key === key)?.title;
+      return steps.find((n) => n?.title === `Undo ${title}`);
+    };
+    expect(undo('push-baseline')?.settings).toEqual({ become: true });
+    expect(undo('validate')).toBeTruthy();
+    expect(undo('validate')?.settings).toBeUndefined();
+  });
+
   it('rollback creates handler and failed end when the level has neither', () => {
     const text = apply(EDGE, { kind: 'deleteNode', id: id(EDGE, 'rollback') }).text;
     const noFailed = apply(text, { kind: 'deleteNode', id: id(text, 'failed') }).text;
