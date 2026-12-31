@@ -10,6 +10,7 @@ have passwords in them, so the digests stay in the extension.
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -20,7 +21,7 @@ from typing import Any
 # What says where a host is and who signs in. Facts kept by an inventory's cache do not count.
 REACH = re.compile(
     r"^ansible_((\w+_)?(host|port|user|connection|transport|private_key_file|remote_addr)"
-    r"|\w+_args|network_os|proxy\w*|\w+_proxy\w*|become\w*|remote_user|\w+_executable)$"
+    r"|\w+_args|network_os|proxy\w*|\w+_proxy\w*|become\w*|remote_user|\w+_executable|\w+_config_file)$"
 )
 # Whole words: `passive_ip` is an address.
 SECRET = re.compile(r"(^|_)(pass(word|wd|phrase|code)?|secret|token)s?(_|$)", re.IGNORECASE)
@@ -28,6 +29,11 @@ WORD = re.compile(r"[A-Za-z_]\w*")
 # A host that a template names itself. Another way to say it (`hostvars[gw]`) can be any host.
 NAMED = re.compile(r"""\bhostvars\s*\[\s*\\?['"]([^'"\\]+)\\?['"]\s*\]""")
 EXTENSIONS = (".yml", ".yaml", ".json")
+# Another file that says where a host is: an ssh config (`-F`, `config_file`) and what it includes.
+SSH_CONFIG = re.compile(r"""(?:(?<![\w-])-F\s*|config_file\s*[=:]\s*)['"]?([^\s'",]+)""")
+SSH_INCLUDE = re.compile(r"^\s*Include\s+(.+)$", re.IGNORECASE | re.MULTILINE)
+# The file a lookup reads its answer from (`file='addr.csv'`, `'hosts.txt'`).
+LOOKUP = re.compile(r"\b(lookup|query|q)\s*\(")
 
 
 def _plain(value: Any) -> Any:
@@ -112,6 +118,36 @@ def _var_files(places: list[str], hosts: Iterable[Any]) -> Iterable[str]:
                     yield from _files(os.path.join(folder, entry))
 
 
+def _text(content: bytes | None) -> str:
+    return (content or b"").replace(b"\0", b"").decode("utf-8", "replace")
+
+
+def _found(written: str, places: list[str]) -> list[str]:
+    """The files a path can mean, from these folders; one with a template in it by its end."""
+    name = os.path.expanduser(os.path.expandvars(re.sub(r"^.*\}\}[/\\]*", "", written)))
+    if not name:
+        return []
+    paths = {os.path.normpath(os.path.join(p, name)) for p in places}
+    return sorted(f for p in paths for f in glob.glob(p) if os.path.isfile(f))
+
+
+def _ssh_configs(texts: Iterable[str], places: list[str]) -> list[str]:
+    """The ssh configs these options name, and those they include."""
+    out: list[str] = []
+    todo = [f for t in texts for n in SSH_CONFIG.findall(t) for f in _found(n, places)]
+    # Read when no option names another.
+    todo += _found("~/.ssh/config", places)
+    while todo:
+        path = todo.pop()
+        if path in out or len(out) >= 50:
+            continue
+        out.append(path)
+        for line in SSH_INCLUDE.findall(_text(_bytes(path))):
+            for name in line.split():
+                todo += _found(name.strip("\"'"), [os.path.expanduser("~/.ssh")])
+    return out
+
+
 def digests(
     root: str, sources: list[Any], hosts: list[Any], every: list[Any], beside: list[str]
 ) -> dict[str, str]:
@@ -130,7 +166,13 @@ def digests(
     # an address is written from there can stand in the inventory, with any host it names.
     words: set[str] = set()
 
+    looked: set[str] = set()
+
     def follow(text: str) -> None:
+        if LOOKUP.search(text):
+            for name in re.split(r"[\s'\"=,()\[\]{}\\]+", text):
+                if "." in name or "/" in name:
+                    looked.update(_found(name, [*places, *(f"{p}/files" for p in places)]))
         said = len(re.findall(r"\bhostvars\b", text))
         names = NAMED.findall(text)
         if said:
@@ -146,9 +188,7 @@ def digests(
         for path in _var_files(places, list(read.values())):
             if path not in files:
                 files[path] = _bytes(path)
-                text = _template(
-                    (files[path] or b"").replace(b"\0", b"").decode("utf-8", "replace")
-                )
+                text = _template(_text(files[path]))
                 words.update(WORD.findall(text))
                 follow(text)
         seen: set[str] = set()
@@ -176,7 +216,15 @@ def digests(
     # The login and the ssh options every host has.
     from ansible import constants as C
 
-    for path in [*sorted(files), *([str(C.CONFIG_FILE)] if C.CONFIG_FILE else [])]:
+    config = str(C.CONFIG_FILE) if C.CONFIG_FILE else ""
+    said = [_text(_bytes(config))] if config else []
+    said += [_text(content) for content in files.values()]
+    said += [v for k, v in os.environ.items() if k.startswith("ANSIBLE_")]
+    said += [f"{k}={v}" for own in merged.values() for k, v in own.items() if REACH.match(k)]
+    # Each under its own name: one can be new at every read.
+    for path in sorted({*_ssh_configs(said, places), *looked} - {*files}):
+        add(f"(file {path})", hashlib.sha256(_bytes(path) or b"").hexdigest())
+    for path in [*sorted(files), *([config] if config else [])]:
         content = files[path] if path in files else _bytes(path)
         add("(files)", path, None if content is None else hashlib.sha256(content).hexdigest())
     return {name: digest.hexdigest() for name, digest in sorted(out.items())}

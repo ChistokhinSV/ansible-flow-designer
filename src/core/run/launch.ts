@@ -383,6 +383,8 @@ export interface TargetUse {
   optional?: true;
   /** AFD-587: a host those steps are delegated to, by name. */
   delegated?: true;
+  /** AFD-592: the hosts a playbook of those steps names itself. */
+  playbook?: true;
   count?: number;
   prod: string[];
 }
@@ -413,6 +415,10 @@ export function targetLines(uses: TargetUse[]): string[] {
       return `Also on ${u.pattern ?? `${u.declared}, resolved at run time`}, delegated to by ${where}${
         u.count === 0 ? ': not in the inventory, so reached by this name' : ''
       }`;
+    if (u.playbook)
+      return `Also on ${u.pattern ?? u.declared}${
+        u.count === undefined ? ', resolved at run time' : `: ${hostsWord(u.count)}`
+      }, the hosts the playbook of ${where} names itself`;
     const hosts =
       u.count === undefined
         ? 'resolved at run time'
@@ -427,7 +433,7 @@ export function targetLines(uses: TargetUse[]): string[] {
 
 /** Hosts the run's inventory_targets add. */
 export const extraHosts = (f: LaunchFacts) =>
-  f.uses.reduce((n, u) => n + ((!u.delegated && u.count) || 0), 0);
+  f.uses.reduce((n, u) => n + ((!u.delegated && !u.playbook && u.count) || 0), 0);
 
 /** The real-run question: the same words in the modal and the dialog. */
 export function realRunQuestion(flowName: string, f: LaunchFacts): string {

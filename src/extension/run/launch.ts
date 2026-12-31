@@ -15,6 +15,7 @@ import {
   readFields,
 } from '../../core/run/launch';
 import { realInCheckRun } from '../../node/ai/checkModeScan';
+import { codeDigest } from '../../node/run/code';
 import { environmentFor } from '../env/environment';
 import { runnerConfigured } from '../runner/runnerRun';
 import { serverEnvironment } from '../runner/serverEnvironments';
@@ -31,6 +32,8 @@ interface Pending {
   facts?: LaunchFacts;
   /** AFD-584: and the flow it was opened for: its fields and warnings are of that one. */
   flow: string;
+  /** AFD-592: and the roles, playbooks and scripts its steps ran then, as a digest. */
+  code: string;
 }
 
 const pending = new Map<string, Pending>();
@@ -103,6 +106,7 @@ export async function planLaunch(
     expires: Date.now() + TOKEN_MS,
     facts,
     flow,
+    code: await codeDigest(modelOf(doc), folder.uri.fsPath, dirname(document.uri.fsPath)),
   });
   return {
     ok: true,

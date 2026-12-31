@@ -687,7 +687,9 @@ function OptionFacts({ option }: { option: CatalogOption }) {
   const facts: string[] = [];
   if (option.choices?.length) facts.push(option.choices.map(String).join(' · '));
   if (option.default !== undefined && option.default !== null)
-    facts.push(`default ${String(option.default)}`);
+    facts.push(
+      `default ${typeof option.default === 'object' ? JSON.stringify(option.default) : String(option.default)}`,
+    );
   if (option.aliases?.length) facts.push(`alias: ${option.aliases.join(', ')}`);
   return facts.length > 0 ? <span className="muted afd-facts"> {facts.join(', ')}</span> : null;
 }

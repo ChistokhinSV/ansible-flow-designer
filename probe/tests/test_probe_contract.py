@@ -252,6 +252,36 @@ def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
     assert reach("two") != where
 
 
+def test_inventory_notices_another_ssh_config_or_looked_up_address(probe):
+    """AFD-592: an address in a file that is neither the inventory nor its variables."""
+    inv = probe.cache / "inv"
+    (inv / "group_vars").mkdir(parents=True)
+    (inv / "hosts.yml").write_text("site: {hosts: {sw-edge-01: }}")
+
+    def reach() -> dict[str, str]:
+        reply = probe.call("inventory", inventory="/afd-cache/inv", targets=["site"], beside=[])
+        return reply["result"]["reach"]
+
+    variables = inv / "group_vars" / "site.yml"
+    variables.write_text("ansible_ssh_common_args: -F /afd-cache/inv/ssh.cfg")
+    (inv / "ssh.cfg").write_text("Include /afd-cache/inv/more/*.cfg")
+    (inv / "more").mkdir()
+    (inv / "more" / "a.cfg").write_text("Host sw-edge-01\n  HostName 192.0.2.1")
+    before = reach()
+    assert reach() == before
+    (inv / "more" / "a.cfg").write_text("Host sw-edge-01\n  HostName 192.0.2.2")
+    assert reach() != before
+
+    variables.write_text(
+        "ansible_host: \"{{ lookup('csvfile', inventory_hostname, file='addr.csv', col=1) }}\""
+    )
+    (inv / "addr.csv").write_text("sw-edge-01,192.0.2.1")
+    before = reach()
+    assert reach() == before
+    (inv / "addr.csv").write_text("sw-edge-01,192.0.2.2")
+    assert reach() != before
+
+
 def test_inventory_detects_production_and_vault(probe):
     inv = "probe/tests/fixtures/prod/inventory.ini"
     result = probe.call("inventory", inventory=inv, targets=["core-prd-01", "lab-sw-01"])["result"]

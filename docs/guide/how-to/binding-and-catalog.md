@@ -211,7 +211,8 @@ connection: local
 ## Playbook bindings
 
 A step bound to a playbook imports it with `afd_hosts` set to the hosts that arrive. Its plays
-should target `"{{ afd_hosts }}"`; the checklist says whether they do. Only `ok_hosts` can be routed
+should target `"{{ afd_hosts }}"`; the checklist says whether they do. When a play names hosts of
+its own instead, the question before a real run names them too. Only `ok_hosts` can be routed
 for a playbook: hosts that fail inside it stop there and fail the run. A recovery wired to
 `failed_hosts`, `unreachable`, `timeout` or `always` of a playbook step never gets a host: Problems
 and the launch check warn about such a wire, and scenarios end the host at the step. The flow still

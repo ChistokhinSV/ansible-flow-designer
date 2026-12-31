@@ -18,7 +18,12 @@ import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { summarizeRun } from '../../../src/core/run/events';
-import { realRunLines, sameFacts, targetLines } from '../../../src/core/run/launch';
+import {
+  realRunLines,
+  realRunQuestion,
+  sameFacts,
+  targetLines,
+} from '../../../src/core/run/launch';
 import { launchFacts } from '../../../src/node/run/facts';
 
 const FIXTURE = join(__dirname, '../../fixtures/engine/inventory-target.flow.yaml');
@@ -383,6 +388,7 @@ describe('hosts that steps delegate to (AFD-587)', () => {
         { client, label: 'x' },
         undefined,
         ['g'],
+        [{ target: 'gw-01', nodes: ['slow'] }],
       );
       if (!r.ok) throw new Error(r.error);
       return r.facts;
@@ -394,6 +400,11 @@ describe('hosts that steps delegate to (AFD-587)', () => {
       `Also on {{ gw }}, resolved at run time, delegated to by [${second.key}]`,
     );
     expect(lines).not.toContain('localhost');
+    // AFD-592: the hosts of a playbook step's own plays, beside the hosts of the run.
+    expect(lines).toContain('Also on gw-01: 1 host, the hosts the playbook of [slow] names itself');
+    expect(realRunQuestion('x', shown)).toBe(
+      'Run "x" for real on 1 host and 1 inventory_target host?',
+    );
     expect(shown.prod).toContain('gw-01');
     expect(sameFacts(shown, await facts())).toBe(true);
     address = 'b';

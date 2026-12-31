@@ -8,6 +8,7 @@
 // environment, following its events, redaction, keeping the result) is node/run/runFlow.ts, shared
 // with hosts that run flows without VS Code. This file asks the questions and supplies the terminal.
 
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { realInCheckLines } from '../../core/ai/runTools';
@@ -31,6 +32,7 @@ import { type FailureFilters, type PointSpec, STEP_TIMEOUT_S } from '../../core/
 import { makeCodeDir, sweepCodeDirs } from '../../node/ai/agentCode';
 import { realInCheckRun } from '../../node/ai/checkModeScan';
 import type { DebugRunHooks } from '../../node/debug/adapter';
+import { codeDigest } from '../../node/run/code';
 import { type Execution, endTree, exitOrGone, processAlive } from '../../node/run/exec';
 import {
   launchFacts as factsOfLaunch,
@@ -39,7 +41,7 @@ import {
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
 import { askToStop, takeLock } from '../../node/run/lock';
-import { unansweredPrompt } from '../../node/run/prompts';
+import { playbookHosts, unansweredPrompt } from '../../node/run/prompts';
 import {
   LIVE_MS,
   runFlow as runGenerated,
@@ -90,6 +92,8 @@ export interface RunOptions {
   expect?: LaunchFacts;
   /** AFD-584: and the text of the flow it showed them for: another flow is another run. */
   flow?: string;
+  /** AFD-592: `codeDigest` of when the dialog opened. */
+  code?: string;
   /** From the dialog: the vault password for this run (asked for otherwise). */
   vaultPassword?: string;
   /** AFD-244: start at a top-level step, or run that step alone. Skeleton runs only. */
@@ -156,7 +160,21 @@ export async function launchFacts(
   // Ansible reads the variables beside the playbook too, which stands in the flow's generated/.
   const dir = flow && vscode.workspace.asRelativePath(vscode.Uri.joinPath(flow, '..'), false);
   const beside = dir === undefined ? undefined : [`${dir}/generated`.replaceAll('\\', '/')];
-  return factsOfLaunch(doc, inputs, probe, inventoryOf(folder), beside);
+  const found = await factsOfLaunch(
+    doc,
+    inputs,
+    probe,
+    inventoryOf(folder),
+    beside,
+    await playbookHosts(doc, folder.fsPath),
+  );
+  // AFD-592: the label leaves out the container's options, and they can set the login.
+  const env = environmentFor(folder);
+  if (found.ok && found.facts.state && env.ok)
+    found.facts.state['(environment)'] = createHash('sha256')
+      .update(JSON.stringify(env.env))
+      .digest('hex');
+  return found;
 }
 
 /**
@@ -224,6 +242,10 @@ async function prepareAndRun(
   const { folder, generated, doc } = prepared;
   // AFD-584: a person takes a while to answer, and a branch can be switched meanwhile.
   const flowAsked = document.getText();
+  const codeNow = () => codeDigest(modelOf(doc), folder.uri.fsPath, dirname(document.uri.fsPath));
+  const codeAsked = await codeNow();
+  if (options.code !== undefined && options.code !== codeAsked)
+    return fail('The files the flow runs changed since the dialog showed it', 'changed');
   if (!generated.dir) return fail('Code generation failed');
   // AFD-244: a partial run executes a trimmed copy of the flow, generated beside generated/ for
   // this run only; the flow's own code is not touched.
@@ -377,6 +399,17 @@ async function prepareAndRun(
   }
   if ((asked || !options.inputs) && document.getText() !== flowAsked)
     return fail('The flow changed while the run asked its questions. Run it again');
+  // AFD-592: the code in the repository is of the branch that is there now.
+  if (asked || !options.inputs) {
+    if ((await codeNow()) !== codeAsked)
+      return fail(
+        'The files the flow runs (roles, playbooks, scripts) changed while the run asked its questions. Run it again',
+      );
+    const again = await prepareRun(document, deps.schema, { refuseKept: true });
+    if (!again.ok) return fail(again.error);
+    if (document.getText() !== flowAsked)
+      return fail('The flow changed while the run asked its questions. Run it again');
+  }
   const { uses, prod } = facts;
   const { probe, inventory } = place;
 
