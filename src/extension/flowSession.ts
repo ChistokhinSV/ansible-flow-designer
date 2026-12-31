@@ -66,6 +66,7 @@ import { checkBindings } from '../node/catalog/bindingCheck';
 import { sameKeyFindings } from '../node/flowSiblings';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
+import { settleLeft } from '../node/run/leftRuns';
 import { sharedFindings } from '../node/sharedRefs';
 import { TIMEOUTS } from '../node/timeouts';
 import type { CatalogService } from './catalog/catalogService';
@@ -1579,10 +1580,14 @@ export class FlowSession implements vscode.Disposable {
     const storage = this.deps.run?.(this.uri).storage;
     const flowId = (await this.snapshot()).doc?.flow.id;
     if (!storage || !flowId) return;
-    const message = { type: 'runs' as const, runs: await listRuns(storage, flowId) };
+    const runs = await listRuns(storage, flowId);
+    const message = { type: 'runs' as const, runs };
     // The panel may have closed while the list was read.
     if (!panel) this.broadcast(message);
     else if (this.readyPanels.has(panel)) this.post(panel, message);
+    // AFD-577: one a closed window left has ended since: a host may take a while to say so.
+    if (runs.some((r) => r.running) && (await settleLeft(storage.fsPath, flowId)))
+      this.broadcast({ type: 'runs', runs: await listRuns(storage, flowId) });
   }
 
   /** AFD-245: an earlier run on the canvas again; its per-host output is read from its folder. */

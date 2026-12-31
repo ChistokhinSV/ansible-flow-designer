@@ -119,6 +119,12 @@ cannot run flows on one. The server's guide has a page
 ### Fixed
 
 - **Binding › About:** each parameter is a title line with its description as a paragraph below. In a narrow panel the descriptions were squeezed to about one word per line.
+- A real run that goes on after its VS Code window was closed or reloaded is in the flow's list of runs as running, and later with how it ended. Before, it was missing there, and on this machine, in a container or in WSL a second real run started beside it without a word: that one now asks first.
+- The question before a run and the launch dialog also name the hosts that steps delegate to, and ask again when such a host's address or login changed meanwhile.
+- **Commit & Push** and **Pull** stop and name a file VS Code could not save. Before, they went on without the edit and said it was done.
+- **Commit & Push** of a branch the Git host refuses to change says what the host answered, not "Pull first". When a colleague pushed first, it says "Pull first" again.
+- A run in a container whose image has a user of its own shows its result. Before, the run changed its hosts and then said that it did not finish.
+- A run in a container whose image does not exist says so, not "Run 'docker run --help'".
 - **Finish merge** names what one side changed and the flow does not have, and offers to put it in, where an older merge driver stopped at a flow one side had upgraded to the newer format. Before, finishing such a merge lost that side's work without a word.
 - **Edit Role as Flow** reads a role's files as they are on disk, unless one has unsaved changes in an editor. Before, a save could write back an older text that VS Code still had of a file changed elsewhere.
 - A run whose hosts, their addresses or logins, its inventory, environment or flow changed while its questions or the launch dialog were open asks again or does not start, and says so. Before, it could start on other hosts than the question named.

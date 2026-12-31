@@ -547,6 +547,8 @@ async function prepareAndRun(
       signal,
       // AFD-341: the values each step's inputs had, per host (redacted, size-limited).
       ...(config.get<boolean>('run.recordInputs', true) ? {} : { recordInputs: false }),
+      // A reload of the window ends this session, not the run.
+      leaves: true,
       ...(partial ? { partial, syncAlso: [relative(codeDir)] } : {}),
       // A partial run executes a trimmed copy generated for it, not the kept files.
       ...(!partial && generated.accepted.length ? { keptCode: generated.accepted } : {}),
