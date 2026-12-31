@@ -18,7 +18,8 @@ import { buildModel } from '../../../src/core/flow/model';
 import type { FlowDocument, FlowNode } from '../../../src/core/flow/types';
 import { validateFlow } from '../../../src/core/flow/validate';
 import { summarizeRun } from '../../../src/core/run/events';
-import { targetLines } from '../../../src/core/run/launch';
+import { realRunLines, sameFacts, targetLines } from '../../../src/core/run/launch';
+import { launchFacts } from '../../../src/node/run/facts';
 
 const FIXTURE = join(__dirname, '../../fixtures/engine/inventory-target.flow.yaml');
 const base = () => parse(readFileSync(FIXTURE, 'utf8')) as FlowDocument;
@@ -342,5 +343,60 @@ describe('hosts of a target that all go one way are said (AFD-562)', () => {
     Object.assign(find(d, 'maint').settings ?? {}, { target_mode: 'together' });
     const names = (x: FlowDocument) => plays(x).all.map((p) => [p.name, p.hosts, p.tasks?.length]);
     expect(names(d)).toEqual(names(base()));
+  });
+});
+
+describe('hosts that steps delegate to (AFD-587)', () => {
+  const doc = base();
+  const [first, second] = doc.nodes.filter((n) => n.type === 'task') as [FlowNode, FlowNode];
+  const to = (n: FlowNode, delegate_to: string) => {
+    n.impl = { kind: 'module', ref: 'ansible.builtin.ping', keywords: { delegate_to } };
+  };
+
+  it('are named before a run, and a new address of theirs asks again', async () => {
+    to(first, 'gw-01');
+    to(second, 'localhost');
+    second.undo = {
+      kind: 'module',
+      ref: 'ansible.builtin.ping',
+      keywords: { delegate_to: '{{ gw }}' },
+    };
+    let address = 'a';
+    const facts = async () => {
+      const client = {
+        call: async <T>(_: string, p?: Record<string, unknown>) =>
+          ({
+            sources: ['hosts.yml'],
+            count: 1,
+            hosts: p?.targets,
+            unknown: [],
+            prod_groups: [],
+            prod_hosts: p?.targets?.toString() === 'gw-01' ? ['gw-01'] : [],
+            vault: false,
+            reach: { ansible_host: p?.targets?.toString() === 'gw-01' ? address : 'same' },
+          }) as T,
+      };
+      const name = Object.entries(doc.flow.inputs ?? {}).find(([, f]) => f.type === 'host_list');
+      const r = await launchFacts(
+        doc,
+        { [name?.[0] ?? '']: ['fw-01'] },
+        { client, label: 'x' },
+        undefined,
+        ['g'],
+      );
+      if (!r.ok) throw new Error(r.error);
+      return r.facts;
+    };
+    const shown = await facts();
+    const lines = realRunLines(shown).join('\n');
+    expect(lines).toContain(`Also on gw-01, delegated to by [${first.key}]`);
+    expect(lines).toContain(
+      `Also on {{ gw }}, resolved at run time, delegated to by [${second.key}]`,
+    );
+    expect(lines).not.toContain('localhost');
+    expect(shown.prod).toContain('gw-01');
+    expect(sameFacts(shown, await facts())).toBe(true);
+    address = 'b';
+    expect(sameFacts(shown, await facts())).toBe(false);
   });
 });

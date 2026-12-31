@@ -7,7 +7,7 @@ import { commitLine } from '../../core/awx/launch';
 import { launchVars, surveyAction, surveyFor } from '../../core/awx/survey';
 import type { AwxJob, AwxJobTemplate, AwxNamed } from '../../core/awx/types';
 import { engineFor } from '../../core/engine/engines';
-import { resolvePattern, targetUses } from '../../core/engine/targets';
+import { delegatedTo, resolvePattern, targetUses } from '../../core/engine/targets';
 import type { FlowCommand } from '../../core/flow/commands';
 import { parseFlow } from '../../core/flow/document';
 import { flowFileKey } from '../../core/flow/ids';
@@ -577,6 +577,10 @@ async function prepareAndLaunch(
       ...uses.map(
         (u) =>
           `Also on inventory_target ${resolvePattern(u.target, inputs) ?? u.target} (${u.nodes.map((k) => `[${k}]`).join(', ')}), in AWX's inventory`,
+      ),
+      ...delegatedTo(buildModel(doc)).map(
+        (u) =>
+          `Also on ${resolvePattern(u.target, inputs) ?? u.target}, delegated to by ${u.nodes.map((k) => `[${k}]`).join(', ')}`,
       ),
       ...(segments ?? [])
         .filter((s) => s.gate)

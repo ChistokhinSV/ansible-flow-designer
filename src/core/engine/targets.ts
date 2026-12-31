@@ -62,6 +62,22 @@ export function targetUses(
   return [...uses.values()];
 }
 
+const HERE = /^\s*(localhost|127\.0\.0\.1|::1|\{\{-?\s*inventory_hostname\s*-?\}\})\s*$/;
+
+/** AFD-587: the hosts steps hand their work to (`delegate_to`), other than the controller. */
+export function delegatedTo(model: FlowModel): { target: string; nodes: string[] }[] {
+  const uses = new Map<string, string[]>();
+  for (const [id, { node }] of model.nodes)
+    for (const binding of [node.impl, node.undo]) {
+      const to = binding?.keywords?.delegate_to;
+      if (typeof to !== 'string' || !to.trim() || HERE.test(to)) continue;
+      const nodes = uses.get(to.trim()) ?? [];
+      uses.set(to.trim(), nodes);
+      if (!nodes.includes(node.key ?? id)) nodes.push(node.key ?? id);
+    }
+  return [...uses].map(([target, nodes]) => ({ target, nodes }));
+}
+
 /**
  * A pattern as the words Ansible reads in it (its split_host_pattern): items between commas, else,
  * when it is not one address, words between blanks and colons.

@@ -1,6 +1,6 @@
 // What a run would touch, asked of the inventory through the probe (the real-run confirmation and
 // the launch dialog, AFD-82). AFD-271: without VS Code, for every host that runs flows.
-import { resolvePattern, targetUses } from '../../core/engine/targets';
+import { delegatedTo, resolvePattern, targetUses } from '../../core/engine/targets';
 import { buildModel } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RepositoryConfig } from '../../core/run/command';
@@ -42,8 +42,11 @@ async function targetFacts(
   inputs: Record<string, unknown>,
   count: (pattern: string) => Promise<InventoryFacts>,
 ): Promise<TargetUse[]> {
+  const model = buildModel(doc);
+  type Use = ReturnType<typeof targetUses>[number] & { delegated?: true };
+  const delegated: Use[] = delegatedTo(model).map((u) => ({ ...u, delegated: true }));
   return Promise.all(
-    targetUses(buildModel(doc)).map(async (u): Promise<TargetUse> => {
+    [...targetUses(model), ...delegated].map(async (u: Use): Promise<TargetUse> => {
       const pattern = resolvePattern(u.target, inputs);
       const use: TargetUse = {
         pattern,
@@ -51,6 +54,7 @@ async function targetFacts(
         nodes: u.nodes,
         prod: [],
         ...(u.optional ? { optional: true } : {}),
+        ...(u.delegated ? { delegated: true } : {}),
       };
       if (!pattern) return use;
       try {
