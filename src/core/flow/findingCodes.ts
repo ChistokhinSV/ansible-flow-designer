@@ -368,6 +368,11 @@ export const FINDING_CODES: Record<string, FindingCode> = {
       'A node marked as verifying a recovery or a change is not a task or a subflow: it checks nothing.',
     fix: 'Take the mark off (update_node verifies_recovery: null, or verifies_change: null).',
   },
+  'undo-elsewhere': {
+    meaning:
+      'An undo step of a Rollback reverses a step with an inventory_target of its own, but has none: it runs on the hosts that failed, and the target keeps the change.',
+    fix: 'Give the undo step the same target (update_node settings.inventory_target), or rename it if it is meant for the failed hosts.',
+  },
   'rollback-not-verified': {
     meaning:
       'The flow rolls back, and no step verifies the recovery after it (a check inside the rollback, or before it, does not count): a run says the rollback ran, not that the host is sound again ("recovery not verified").',
