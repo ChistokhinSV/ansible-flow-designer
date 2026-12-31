@@ -38,6 +38,7 @@ import {
   repositoryCallbacks,
 } from '../../node/run/facts';
 import { stamp } from '../../node/run/ids';
+import { inventoryState } from '../../node/run/inventoryState';
 import { askToStop, takeLock } from '../../node/run/lock';
 import { unansweredPrompt } from '../../node/run/prompts';
 import {
@@ -88,6 +89,8 @@ export interface RunOptions {
   confirmed?: boolean;
   /** The facts the dialog showed: when the inventory answers differently now, nothing runs. */
   expect?: LaunchFacts;
+  /** AFD-584: and the text of the flow it showed them for: another flow is another run. */
+  flow?: string;
   /** From the dialog: the vault password for this run (asked for otherwise). */
   vaultPassword?: string;
   /** AFD-244: start at a top-level step, or run that step alone. Skeleton runs only. */
@@ -149,7 +152,11 @@ export async function launchFacts(
     return { ok: false, error: 'No target hosts: the targets input is empty' };
   const probe = probes.forFolder(folder);
   if ('error' in probe) return { ok: false, error: probe.error };
-  return factsOfLaunch(doc, inputs, probe, inventoryOf(folder));
+  const inventory = inventoryOf(folder);
+  // Read first: a change while Ansible answers then shows at the next look.
+  const state = await inventoryState(folder.fsPath, inventory);
+  const found = await factsOfLaunch(doc, inputs, probe, inventory);
+  return found.ok ? { ok: true, facts: { ...found.facts, state } } : found;
 }
 
 /**
@@ -210,9 +217,13 @@ async function prepareAndRun(
   // ADR-0041: an agent's run is check mode, always.
   if (agent && options.mode !== 'check') return fail('Runs from tools are check-mode runs');
 
+  if (options.flow !== undefined && options.flow !== document.getText())
+    return fail('The flow changed since the dialog showed it', 'changed');
   const prepared = await prepareRun(document, deps.schema, { refuseKept: true });
   if (!prepared.ok) return fail(prepared.error);
   const { folder, generated, doc } = prepared;
+  // AFD-584: a person takes a while to answer, and a branch can be switched meanwhile.
+  const flowAsked = document.getText();
   if (!generated.dir) return fail('Code generation failed');
   // AFD-244: a partial run executes a trimmed copy of the flow, generated beside generated/ for
   // this run only; the flow's own code is not touched.
@@ -256,10 +267,25 @@ async function prepareAndRun(
   if (unanswered) return fail(unanswered);
 
   const config = vscode.workspace.getConfiguration('afd', document.uri);
-  const inventory = config.get<string>('run.inventory', '') || undefined;
-  const probe = deps.probes.forFolder(folder.uri);
-  if ('error' in probe) return fail(probe.error);
-  const found = await launchFacts(doc, inputs, folder.uri, deps.probes);
+  // AFD-584: where the run goes is read with the facts, each time: a question can name only what
+  // the run then takes.
+  const placed = () => {
+    const now = environmentFor(folder.uri);
+    if (!now.ok) return { ok: false as const, error: now.error };
+    const at = deps.probes.forFolder(folder.uri);
+    if ('error' in at) return { ok: false as const, error: at.error };
+    return { ok: true as const, env: now.env, probe: at, inventory: inventoryOf(folder.uri) };
+  };
+  const first = placed();
+  if (!first.ok) return fail(first.error);
+  let place = first;
+  const look = async (): ReturnType<typeof launchFacts> => {
+    const now = placed();
+    if (!now.ok) return now;
+    place = now;
+    return launchFacts(doc, inputs, folder.uri, deps.probes);
+  };
+  const found = await look();
   if (!found.ok) return fail(found.error);
   let facts = found.facts;
   // Stopped while the inventory was read: nothing is asked any more.
@@ -268,8 +294,6 @@ async function prepareAndRun(
   if (options.expect && !sameFacts(options.expect, facts))
     return fail('What the run would touch changed since the dialog showed it', 'changed');
 
-  // AFD-584: a person takes a while to answer, and a branch can be switched meanwhile.
-  const flowAsked = document.getText();
   let asked = false;
   const asksReal = options.mode === 'real' && !options.confirmed && !(deps.testMode && options.yes);
   const confirmReal = async (of: LaunchFacts, changed: boolean): Promise<boolean> => {
@@ -277,7 +301,15 @@ async function prepareAndRun(
     asked = true;
     const pick = await vscode.window.showWarningMessage(
       `${changed ? 'What the run would touch changed while you were asked. ' : ''}${realRunQuestion(doc.flow.name, of)}`,
-      { modal: true, detail: realRunLines(of).join('\n') },
+      {
+        modal: true,
+        detail: [
+          ...(changed && of.state !== facts.state
+            ? ['The inventory files changed: an address or a variable can be another one now.']
+            : []),
+          ...realRunLines(of),
+        ].join('\n'),
+      },
       go,
     );
     return pick === go;
@@ -327,7 +359,7 @@ async function prepareAndRun(
   if (asked && !signal.aborted) {
     const agreed = await agreedFacts(
       facts,
-      () => launchFacts(doc, inputs, folder.uri, deps.probes),
+      look,
       asksReal ? (now) => confirmReal(now, true) : undefined,
     );
     if (agreed === 'cancelled') return fail(CANCELLED, 'cancelled');
@@ -335,10 +367,11 @@ async function prepareAndRun(
       return fail('What the run would touch changed while the run asked its questions', 'changed');
     if ('error' in agreed) return fail(agreed.error);
     facts = agreed.facts;
-    if (document.getText() !== flowAsked)
-      return fail('The flow changed while the run asked its questions. Run it again');
   }
+  if ((asked || !options.inputs) && document.getText() !== flowAsked)
+    return fail('The flow changed while the run asked its questions. Run it again');
   const { uses, prod } = facts;
+  const { probe, inventory } = place;
 
   if (signal.aborted) return fail(CANCELLED, 'cancelled');
   // AFD-141: the repository's callbacks keep running next to ours; without an answer, ours alone.
@@ -493,7 +526,7 @@ async function prepareAndRun(
       mode: options.mode,
       doc,
       code,
-      env: env.env,
+      env: place.env,
       environment: probe.label,
       root: folder.uri.fsPath,
       probeDir: deps.probeDir,

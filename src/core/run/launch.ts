@@ -396,6 +396,8 @@ export interface LaunchFacts {
   prod: string[];
   vault: boolean;
   environment: string;
+  /** AFD-584: a digest of the inventory's files: the same hosts can have other addresses. */
+  state?: string;
 }
 
 /** Confirmation lines for the targets: pattern, host count and the nodes that run there. */
@@ -454,6 +456,7 @@ export function sameFacts(a: LaunchFacts, b: LaunchFacts): boolean {
       f.environment,
       // AFD-584: the same names in another file are other hosts, with other variables.
       f.sources,
+      f.state ?? null,
     ]);
   return key(a) === key(b);
 }

@@ -79,7 +79,8 @@ and the files stay as they were: a decision, an approval or a new subflow, a ste
 the start, or a failure wire to anything but the end (or a block's rescue). The same goes for every
 field you changed that a role has no place for: a step switched off, an undo, **Serial**, what a step
 does, a default taken away without deleting its input. Save names the step and the field; set it back
-and save again. If the role's files were changed elsewhere since you opened it, close it and open it
+and save again. It is refused too while one of the role's files has unsaved changes in an editor: save
+or revert them first. If the role's files were changed elsewhere since you opened it, close it and open it
 again.
 
 Save also refuses a change it cannot write without touching something else, and names the task: a

@@ -29,6 +29,8 @@ interface Pending {
   expires: number;
   /** What the dialog shows now: Run checks the inventory still says so. */
   facts?: LaunchFacts;
+  /** AFD-584: and the flow it shows them for. */
+  flow: string;
 }
 
 const pending = new Map<string, Pending>();
@@ -44,7 +46,8 @@ export async function planLaunch(
   /** AFD-83: start the targets field with this (the Inventory view's Run Flow on This Group…). */
   prefill: { targets?: string; texts?: Record<string, string> } = {},
 ): Promise<{ ok: true; plan: LaunchPlan } | { ok: false; error: string; environment?: boolean }> {
-  const doc = parseFlow(document.getText()).doc;
+  const flow = document.getText();
+  const doc = parseFlow(flow).doc;
   if (!doc) return { ok: false, error: 'The flow does not parse: fix it before running' };
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!folder) return { ok: false, error: 'Open the flow inside a workspace folder to run it' };
@@ -96,6 +99,7 @@ export async function planLaunch(
     mode,
     expires: Date.now() + TOKEN_MS,
     facts,
+    flow,
   });
   return {
     ok: true,
@@ -160,11 +164,13 @@ export async function checkLaunch(
   sweep();
   const p = pending.get(token);
   if (!p || p.uri !== document.uri.toString()) return { error: 'This dialog has expired' };
-  const doc = parseFlow(document.getText()).doc;
+  const flow = document.getText();
+  const doc = parseFlow(flow).doc;
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!doc || !folder) return { error: 'The flow does not parse' };
   const found = await launchFacts(doc, inputs, folder.uri, deps.probes);
   p.facts = found.ok ? found.facts : undefined;
+  p.flow = flow;
   return found.ok
     ? { facts: found.facts, vault: asksVault(document, found.facts) }
     : { error: found.error };

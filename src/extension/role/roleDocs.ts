@@ -69,6 +69,15 @@ export class RoleDocuments implements vscode.FileSystemProvider {
     const o = await this.load(uri);
     const parsed = parseFlow(new TextDecoder().decode(content));
     if (!parsed.doc) throw vscode.FileSystemError.NoPermissions('The flow does not parse');
+    // AFD-583: an unsaved editor has the text from before a pull; saving it here would undo that.
+    const unsaved = o.files.find((f) => {
+      const at = vscode.Uri.joinPath(o.folder.uri, o.dir, ...f.path.split('/')).toString();
+      return vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.toString() === at);
+    });
+    if (unsaved)
+      throw vscode.FileSystemError.NoPermissions(
+        `${unsaved.path} of role ${o.map.role} has unsaved changes in an editor: save or revert it first, then close the role and open it again`,
+      );
     const { flowToRole } = await roleFlow();
     const now = await this.read(o.folder, o.dir);
     // Changed outside since it was read (or the flow is of an older read): the steps no longer

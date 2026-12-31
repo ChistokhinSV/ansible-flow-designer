@@ -49,15 +49,15 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
     if (!doc) return undefined;
     const result = await runFlow(doc, host.runDeps(doc.uri), { mode, ...more });
     // AFD-82: the inventory answers differently from what the dialog showed: show it again.
-    if (result.errorCode === 'changed') {
-      await host.sessions
-        .get(doc.uri.toString())
-        ?.openLaunch(
-          mode,
-          'The hosts, or where they come from, are others now: check them, then Run again.',
-          undefined,
-          more.step,
-        );
+    const session = host.sessions.get(doc.uri.toString());
+    // The dialog runs the whole flow: a part of it is asked for again where it was.
+    if (result.errorCode === 'changed' && session && !more.partial) {
+      await session.openLaunch(
+        mode,
+        'The flow, its hosts, or where they come from are others now: check them, then Run again.',
+        undefined,
+        more.step,
+      );
       return result;
     }
     if (result.state === 'error')
@@ -140,6 +140,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
               vaultPassword,
               confirmed: launch.mode === 'check' || !!launch.facts,
               expect: launch.facts,
+              flow: launch.flow,
             },
             step === true,
           );
@@ -148,6 +149,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
           vaultPassword,
           confirmed: launch.mode === 'check' || !!launch.facts,
           expect: launch.facts,
+          flow: launch.flow,
           ...(step === true ? { step: true } : {}),
         });
       },
