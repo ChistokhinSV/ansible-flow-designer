@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import {
+  agreedFacts,
   checkInputs,
   hostNames,
   inventoryLine,
@@ -310,6 +311,42 @@ describe('the real-run confirmation', () => {
     expect(sameFacts(facts, { ...facts, count: 11 })).toBe(false);
     expect(sameFacts(facts, { ...facts, prod: [] })).toBe(false);
     expect(sameFacts(facts, { ...facts, environment: 'local' })).toBe(false);
+    expect(sameFacts(facts, { ...facts, sources: ['inventory/other.yml'] })).toBe(false);
+    expect(sameFacts({ ...facts, state: { host: 'a' } }, { ...facts, state: { host: 'b' } })).toBe(
+      false,
+    );
+  });
+
+  it('AFD-584: what changed while a question stood is asked again, or not run', async () => {
+    const other = { ...facts, hosts: ['sw-edge-01', 'sw-edge-02'], count: 2 };
+    const reads =
+      (...list: (typeof facts)[]) =>
+      async () =>
+        ({ ok: true, facts: list.length > 1 ? list.shift() : list[0] }) as {
+          ok: true;
+          facts: typeof facts;
+        };
+    const asked: number[] = [];
+    const ask = async (f: typeof facts) => asked.push(f.count) > 0;
+    expect(await agreedFacts(facts, reads(facts), ask)).toEqual({ facts });
+    expect(asked).toEqual([]);
+    expect(await agreedFacts(facts, reads(other), ask)).toEqual({ facts: other });
+    expect(asked).toEqual([2]);
+    // Changed back while asked about the other: asked about that too.
+    expect(await agreedFacts(facts, reads(other, facts), ask)).toEqual({ facts });
+    expect(asked).toEqual([2, 2, facts.count]);
+    expect(await agreedFacts(facts, reads(other), async () => false)).toBe('cancelled');
+    expect(await agreedFacts(facts, reads(other))).toBe('changed');
+
+    // The same names elsewhere are asked about; a key file that is new at each read is not.
+    const at = (host: string, key: string) => ({ ...facts, state: { host, key } });
+    asked.length = 0;
+    expect(await agreedFacts(at('a', '1'), reads(at('a', '2'), at('a', '3')), ask)).toEqual({
+      facts: at('a', '3'),
+    });
+    expect(asked).toEqual([]);
+    expect(await agreedFacts(at('a', '1'), reads(at('a', '2')))).toBe('changed');
+    expect(await agreedFacts(at('a', '1'), reads(at('b', '2'), at('b', '3')))).toBe('changed');
   });
 });
 

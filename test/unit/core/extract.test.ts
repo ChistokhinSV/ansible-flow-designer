@@ -354,3 +354,41 @@ ${wire(1, 1, 'ok_hosts', 2)}${wire(2, 2, 'ok_hosts', 3)}${wire(3, 3, 'ok_hosts',
     ]);
   });
 });
+
+describe('steps with nothing wired after them (pasted tasks)', () => {
+  const nodeId = (n: number) => `01M7EBXJE1AAPH3JC9N9DFQNZ${'ABCDEFGH'[n]}`;
+  const task = (n: number, key: string) =>
+    `- {id: ${nodeId(n)}, key: ${key}, type: task, title: ${key}}`;
+  const wire = (n: number, from: number, port: string, to: number) =>
+    `- {id: 01M7EBXJE1AAPH3JC9N9DFQP0${n}, from: {node: ${nodeId(from)}, port: ${port}}, to: {node: ${nodeId(to)}, port: in}}`;
+  const flow = (nodes: string[], edges: string[]) =>
+    [
+      'schema_version: 2',
+      'flow: {id: 01M7EBXJE1AAPH3JC9N9DFQNZQ, key: pasted, name: Pasted, version: 1}',
+      'nodes:',
+      ...nodes,
+      'edges:',
+      ...edges,
+      '',
+    ].join('\n');
+  const boundaryOf = (text: string, nodes: number[]) => {
+    const r = planCommand(
+      text,
+      { kind: 'extractSubflow', nodes: nodes.map(nodeId), title: 'Work', position: { x: 0, y: 0 } },
+      { newId: createIdFactory() },
+    );
+    const after = parse(r.text) as FlowDocument;
+    return buildModel(after).nodes.get(r.created as string)?.node.subflow?.boundary;
+  };
+
+  it('the hosts that pass the last one leave by ok_hosts, a failure handler aside', () => {
+    const text = flow(
+      [task(0, 'one'), task(1, 'two'), task(2, 'tell')],
+      [wire(1, 0, 'ok_hosts', 1), wire(2, 1, 'failed_hosts', 2)],
+    );
+    expect(boundaryOf(text, [0, 1, 2])).toEqual({
+      in: nodeId(0),
+      outputs: { ok_hosts: [{ node: nodeId(1), port: 'ok_hosts' }] },
+    });
+  });
+});

@@ -25,6 +25,7 @@ import {
   ReactFlow,
   useReactFlow,
   useStore,
+  useStoreApi,
   type Viewport,
   ViewportPortal,
 } from '@xyflow/react';
@@ -81,7 +82,7 @@ import { FindBar } from '../panels/FindBar';
 import { FirstFlow, useFirstFlowShown } from '../panels/FirstFlow';
 import { INSERTABLE } from '../panels/QuickAdd';
 import { useLevelGaps } from '../paramGaps';
-import { completePick, dropPattern, dropWireEnd, insertOnWire } from '../portActions';
+import { completePick, dropPattern, dropWireEnd, insertOnWire, wireOnto } from '../portActions';
 import { hasPreview } from '../preview';
 import { useUi } from '../store';
 import { inVsCode } from '../transport';
@@ -337,6 +338,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   );
   const { screenToFlowPosition, setViewport, fitView, getViewport, setCenter, getInternalNode } =
     useReactFlow();
+  const flowStore = useStoreApi();
   const centerOn = useUi((s) => s.centerOn);
   const model = useModel();
   const pickAt = useUi((s) => (s.pick ? s.pickAt : null));
@@ -1006,6 +1008,13 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
         return;
       const point = 'changedTouches' in event ? event.changedTouches[0] : event;
       if (!point) return;
+      // Let go on a step, not on its small port: wired to it, as a wire's dragged end is.
+      const hit = document.elementFromPoint?.(point.clientX, point.clientY);
+      const onto = hit?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId;
+      if (onto && onto !== state.fromNode.id) {
+        void wireOnto({ node: state.fromNode.id, port: state.fromHandle.id }, onto);
+        return;
+      }
       openQuickAdd({
         type: 'task',
         position: screenToFlowPosition({ x: point.clientX, y: point.clientY }),
@@ -1423,7 +1432,10 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       onNodesChange={onNodesChange}
       onEdgesChange={(changes: EdgeChange[]) => {
         const picked = changes.filter((c) => c.type === 'select');
-        const on = picked.findLast((c) => c.selected);
+        // A box drawn with Shift takes the wires of its steps too, after the steps: one of them
+        // selected here would take the place of the steps.
+        const boxed = flowStore.getState().userSelectionActive;
+        const on = boxed ? undefined : picked.findLast((c) => c.selected);
         const current = useUi.getState().selection;
         if (on) {
           if (current.edge !== on.id) select({ edge: on.id });

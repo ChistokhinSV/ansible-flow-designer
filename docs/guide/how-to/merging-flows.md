@@ -125,7 +125,9 @@ the two go by their commit, author and subject, and again nothing is chosen for 
 When all is as it should be, **Finish
 merge** saves the flow and marks the file as merged (`git add`); commit to finish the merge. It
 stops and says so when a place is not chosen yet, and when the flow does not have a side you chose,
-for example after an undo. In a rebase, `git rebase --continue` goes on after it.
+for example after an undo. An older merge driver may have stopped at a flow one side had upgraded and
+left the other side's file: the note then names what is missing, and **Finish merge** offers **Put
+Them In** (look the flow over, then finish) or **Finish Without Them**. In a rebase, `git rebase --continue` goes on after it.
 
 Until then **Commit & Push**, **Pull**, **Update** and a dev run on the server refuse and name the flow.
 When your own changes are only in a stash, they name the stash entry too.

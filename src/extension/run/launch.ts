@@ -29,9 +29,14 @@ interface Pending {
   expires: number;
   /** What the dialog shows now: Run checks the inventory still says so. */
   facts?: LaunchFacts;
+  /** AFD-584: and the flow it was opened for: its fields and warnings are of that one. */
+  flow: string;
 }
 
 const pending = new Map<string, Pending>();
+
+/** The facts as the canvas gets them: the digests stay here. */
+const shownFacts = ({ state: _, ...facts }: LaunchFacts): LaunchFacts => facts;
 
 function sweep(now = Date.now()) {
   for (const [token, p] of pending) if (p.expires <= now) pending.delete(token);
@@ -44,7 +49,8 @@ export async function planLaunch(
   /** AFD-83: start the targets field with this (the Inventory view's Run Flow on This Group…). */
   prefill: { targets?: string; texts?: Record<string, string> } = {},
 ): Promise<{ ok: true; plan: LaunchPlan } | { ok: false; error: string; environment?: boolean }> {
-  const doc = parseFlow(document.getText()).doc;
+  const flow = document.getText();
+  const doc = parseFlow(flow).doc;
   if (!doc) return { ok: false, error: 'The flow does not parse: fix it before running' };
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!folder) return { ok: false, error: 'Open the flow inside a workspace folder to run it' };
@@ -69,7 +75,7 @@ export async function planLaunch(
   const empty = 'error' in start && fields.find((f) => f.name === start.field);
   const found =
     'inputs' in start
-      ? await launchFacts(doc, start.inputs, folder.uri, deps.probes)
+      ? await launchFacts(doc, start.inputs, folder.uri, deps.probes, document.uri)
       : {
           ok: false as const,
           // An empty host list with groups beside it asks for the hosts, it is no error yet.
@@ -96,6 +102,7 @@ export async function planLaunch(
     mode,
     expires: Date.now() + TOKEN_MS,
     facts,
+    flow,
   });
   return {
     ok: true,
@@ -106,7 +113,9 @@ export async function planLaunch(
       fields,
       groups,
       groupHosts,
-      ...(facts ? { facts } : { factsError: found.ok ? undefined : found.error }),
+      ...(facts
+        ? { facts: shownFacts(facts) }
+        : { factsError: found.ok ? undefined : found.error }),
       vault: asksVault(document, facts),
       ...(realInCheck ? { realInCheck } : {}),
       ...(mode === 'check' && runnerConfigured(document.uri)
@@ -163,10 +172,10 @@ export async function checkLaunch(
   const doc = parseFlow(document.getText()).doc;
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!doc || !folder) return { error: 'The flow does not parse' };
-  const found = await launchFacts(doc, inputs, folder.uri, deps.probes);
+  const found = await launchFacts(doc, inputs, folder.uri, deps.probes, document.uri);
   p.facts = found.ok ? found.facts : undefined;
   return found.ok
-    ? { facts: found.facts, vault: asksVault(document, found.facts) }
+    ? { facts: shownFacts(found.facts), vault: asksVault(document, found.facts) }
     : { error: found.error };
 }
 

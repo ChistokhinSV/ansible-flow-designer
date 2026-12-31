@@ -2045,20 +2045,25 @@ export class FlowSession implements vscode.Disposable {
         if (this.document.getText() !== text) continue;
       }
       if (next.text !== text) {
-        const edit = new vscode.WorkspaceEdit();
-        this.ownText = next.text;
-        for (const e of diffEdits(text, next.text))
-          edit.replace(
-            this.uri,
-            new vscode.Range(this.document.positionAt(e.start), this.document.positionAt(e.end)),
-            e.newText,
-          );
-        if (!(await vscode.workspace.applyEdit(edit))) return no('VS Code did not apply the edit');
+        if (!(await this.writeText(text, next.text))) return no('VS Code did not apply the edit');
       }
       keepChoice(w, id, side);
       this.broadcast({ type: 'mergeConflicts', merge: await this.viewOf(w) });
       return;
     }
+  }
+
+  /** The flow's `text` made `next`, in one edit (one undo step). */
+  private async writeText(text: string, next: string): Promise<boolean> {
+    const edit = new vscode.WorkspaceEdit();
+    this.ownText = next;
+    for (const e of diffEdits(text, next))
+      edit.replace(
+        this.uri,
+        new vscode.Range(this.document.positionAt(e.start), this.document.positionAt(e.end)),
+        e.newText,
+      );
+    return vscode.workspace.applyEdit(edit);
   }
 
   /** AFD-283: Finish merge: saved, the waiting state gone, the file added to git's index. */
@@ -2079,11 +2084,33 @@ export class FlowSession implements vscode.Disposable {
     };
     if (!parseFlow(this.document.getText()).doc)
       return stay('the flow does not read as it is now. Correct its YAML first');
-    const { missingComments, notReady } = await mergeParts();
+    const { missingComments, notReady, withMissing } = await mergeParts();
     // The same as at a choice, for a note drawn before the file said something else.
     const view = await this.viewOf(w);
     const why = notReady(w, view, this.document.getText());
     if (why) return stay(why);
+    if (view.missing?.length) {
+      const text = this.document.getText();
+      const more = view.missing.length - 12;
+      const answer = await vscode.window.showWarningMessage(
+        `Changes of this merge are not in ${w.file}`,
+        {
+          modal: true,
+          detail: `${view.missing.slice(0, 12).join('\n')}${more > 0 ? `\n... and ${more} more` : ''}\n\nAn earlier version of the merge driver left them out. Git takes both sides as merged once this is committed, so they do not come back by themselves.`,
+        },
+        'Put Them In',
+        'Finish Without Them',
+      );
+      if (answer === 'Put Them In') {
+        // Looked at before it is finished: the button is there again.
+        if (this.document.getText() !== text) return stay('the flow changed meanwhile');
+        const put = withMissing(w.state, text);
+        if ('refused' in put) return stay(put.refused);
+        if (!(await this.writeText(text, put.text))) return stay('VS Code did not apply the edit');
+        return stay('the changes left out are in the flow now. Look at it, then Finish merge');
+      }
+      if (answer !== 'Finish Without Them') return false;
+    }
     // What the note says is wrong, also in a flow edited since: finished only when the person says so.
     const { broken, next } = view;
     if (broken.length) {

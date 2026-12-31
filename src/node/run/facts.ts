@@ -31,6 +31,8 @@ interface InventoryFacts {
   prod_groups: string[];
   prod_hosts: string[];
   vault: boolean;
+  /** Where the hosts are, and the other ways to them, as digests; when `beside` was asked. */
+  reach?: Record<string, string>;
   /** Per group, how many of the matched hosts it has. */
   groups?: Record<string, number>;
 }
@@ -72,6 +74,11 @@ export async function launchFacts(
   inputs: Record<string, unknown>,
   probe: RunProbe,
   inventory: string | undefined,
+  /**
+   * The playbook's folders, relative to the root: the facts then tell a host's other address or
+   * login too (`LaunchFacts.state`, AFD-584).
+   */
+  beside?: string[],
 ): Promise<{ ok: true; facts: LaunchFacts } | { ok: false; error: string }> {
   const targets = targetsOf(doc, inputs);
   if (targets.length === 0)
@@ -80,7 +87,7 @@ export async function launchFacts(
   try {
     found = await probe.client.call<InventoryFacts>(
       'inventory',
-      { inventory, targets, names: true },
+      { inventory, targets, names: true, ...(beside ? { beside } : {}) },
       TIMEOUTS.probeInventory,
     );
   } catch (e) {
@@ -101,13 +108,16 @@ export async function launchFacts(
       ok: false,
       error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
     };
-  const uses = await targetFacts(doc, inputs, (pattern) =>
-    probe.client.call<InventoryFacts>(
+  const reached = new Map<string, Record<string, string>>();
+  const uses = await targetFacts(doc, inputs, async (pattern) => {
+    const f = await probe.client.call<InventoryFacts>(
       'inventory',
-      { inventory, targets: [pattern] },
+      { inventory, targets: [pattern], ...(beside ? { beside } : {}) },
       TIMEOUTS.probeInventory,
-    ),
-  );
+    );
+    if (f.reach) reached.set(pattern, f.reach);
+    return f;
+  });
   const prod = [
     ...new Set([...found.prod_groups, ...found.prod_hosts, ...uses.flatMap((u) => u.prod)]),
   ];
@@ -122,6 +132,16 @@ export async function launchFacts(
       prod,
       vault: found.vault,
       environment: probe.label,
+      ...(found.reach
+        ? {
+            // Each variable of each pattern on its own: one can be new at every read.
+            state: Object.fromEntries(
+              [['', found.reach] as const, ...reached].flatMap(([pattern, vars]) =>
+                Object.entries(vars).map(([name, digest]) => [`${pattern} ${name}`, digest]),
+              ),
+            ),
+          }
+        : {}),
     },
   };
 }

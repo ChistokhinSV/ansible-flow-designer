@@ -889,6 +889,8 @@ export interface MergeView {
   conflicts: (MergeConflict & { chosen?: MergeSide })[];
   /** Rules the merged flow breaks that neither side broke. */
   broken: string[];
+  /** AFD-582: what a side changed that the flow does not have, in words: Finish merge asks. */
+  missing?: string[];
   /** Why Finish did not finish it just now. */
   unfinished?: string;
 }

@@ -12,6 +12,7 @@ import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
 import { Details } from '../../../src/webview/details/Details';
+import { pickedInputs } from '../../../src/webview/details/TemplateField';
 import { NodeRunPanel, RunPanel } from '../../../src/webview/panels/RunPanel';
 import { TopBar } from '../../../src/webview/panels/TopBar';
 import { useUi } from '../../../src/webview/store';
@@ -501,6 +502,15 @@ describe('a summary the run computed (AFD-439)', () => {
     // A task shows none: nothing would render it.
     render(<Details id={id('check')} />);
     expect(screen.queryByLabelText('Summary')).toBeNull();
+  });
+
+  it('an input picked for the text stays when only a field of each host reads it', () => {
+    const text = '{% for h, has in afd_each.items() %}{{ h }}: {{ has.os_version }}{% endfor %}';
+    const inputs = pickedInputs(text, [
+      { name: 'os_version', field: { type: 'any', from: 'check.os_version' } },
+      { name: 'dropped', field: { type: 'any', from: 'check.dropped' } },
+    ]);
+    expect(inputs).toEqual({ os_version: { type: 'any', from: 'check.os_version' } });
   });
 
   it('AFD-466: the message is shown as the run rendered it, Markdown and HTML, and edited with {{ }}', () => {

@@ -118,10 +118,22 @@ cannot run flows on one. The server's guide has a page
 
 ### Fixed
 
+- **Finish merge** names what one side changed and the flow does not have, and offers to put it in, where an older merge driver stopped at a flow one side had upgraded to the newer format. Before, finishing such a merge lost that side's work without a word.
+- **Edit Role as Flow** reads a role's files as they are on disk, unless one has unsaved changes in an editor. Before, a save could write back an older text that VS Code still had of a file changed elsewhere.
+- A run whose hosts, their addresses or logins, its inventory, environment or flow changed while its questions or the launch dialog were open asks again or does not start, and says so. Before, it could start on other hosts than the question named.
+- Saving a role that is open as a flow is refused while one of its files has unsaved changes in an editor. Before, that could undo what a pull had changed in the file.
 - **Security, 1.3 is affected:** in Restricted Mode the designer ran git for the history and for Pull, and settings of a repository you had not trusted could make git run a program. It runs no git there now: the history, Pull and Commit & Push are there once you trust the workspace.
 - **Security, 1.3 is affected:** the access token of Ansible Flow Server goes to the server's own address only. When the server's git remote had a different push address, Commit & Push sent the token there too; an `http://` remote on the host of an `https://` server sent it unencrypted; and git took it along when the server sent it on to another address. If you had such a push address, remote or redirect, revoke the token (**My account › Access tokens** on the server), make a new one and connect again. A remote with another scheme or port than the address you connected to now uses git's own sign-in: correct it to the server's address.
 - **Security:** secret inputs are hidden in base64 too, a secret with a slash is hidden in URLs, values a server hands to a run are hidden in its events, and a paused debug run no longer shows a secret read through a template.
 - **Security:** the inputs of a script step on the controller are no longer visible in the controller's process list. Generate the code again for this.
+- **Rollback:** an "Undo" step runs with the Become setting and user of the step it reverses. It ran without them, so an undo that needs root failed. Check the Rollbacks you already have: their steps are not changed.
+- A box drawn with Shift around wired steps selects the steps. It ended with one of their wires selected, and Extract into Subflow was not offered.
+- The summary of an end, and the summary and message of an approval, keep an input you picked when only `afd_each` reads it (`has.os_version`). Problems now names what such a text reads that is not an input, with **Add as input**; the run left out a summary like that without a word.
+- A value a `set_fact` step sets inside an earlier subflow is offered in the **@** list and under **Add from…**.
+- **Extract into Subflow** on steps with nothing wired after them, such as pasted tasks, lets the hosts leave by `ok_hosts`. They stayed in the subflow, and the step wired after it never ran.
+- A wire let go anywhere on a step connects to it. It opened Add Node unless it met the small square.
+- The card of a subflow says where a double-click opens it: beside the title, which a double-click renames.
+- For AI assistants with several folders open: a new flow at a path that starts with a folder's name goes into that folder, not into a new one of the same name inside the first.
 - Renaming or moving steps on the canvas while someone types in the text editor no longer damages the flow's YAML: the change is made in the text as it is then, or refused with the reason when the typing does not stop.
 - Renaming a step no longer makes a step inside a subflow read another step's values: when the subflow has a step with the new key itself, the rename is refused and says where.
 - **Binding** no longer warns "an input without a source" about an input that has a default (`false`, `0` and an empty text are defaults too), is optional or is set outside the flow. It and the flow check now go by the same rule: a default left without a value (`default:` or `null`) is no value, and both say so.

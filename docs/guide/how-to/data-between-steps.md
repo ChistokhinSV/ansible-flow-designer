@@ -30,7 +30,8 @@ loses it. So the designer offers it wherever you look for a value:
 - **Add from…** under the step's Inputs.
 
 Each makes the fact an output of the step that sets it and an input of the step that reads it, in
-one edit.
+one edit. A fact set inside an earlier subflow is offered too, and becomes an output of that subflow.
+The message and the summary of an approval, and the summary of an end, get the warning and its fix as well.
 
 ## Inputs
 

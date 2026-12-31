@@ -102,9 +102,10 @@ export function workspaceSource(folder: vscode.WorkspaceFolder): SourceIO {
     async read(path) {
       if (!(await allowed(path))) return undefined;
       try {
-        // Open editors win, so an unsaved playbook imports as shown.
+        // Open editors win, so an unsaved playbook imports as shown. AFD-583: only an unsaved one:
+        // right after a file was written its document still has the text from before.
         const open = vscode.workspace.textDocuments.find(
-          (d) => d.uri.toString() === uri(path).toString(),
+          (d) => (d.isDirty || d.isUntitled) && d.uri.toString() === uri(path).toString(),
         );
         if (open) return open.getText();
         if ((await vscode.workspace.fs.stat(uri(path))).size > IMPORT_MAX_BYTES) return undefined;

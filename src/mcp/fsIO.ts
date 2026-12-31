@@ -232,6 +232,13 @@ export class FsFlowIO implements FlowIO {
             ...(this.roots.length > 1 && first === basename(r) ? [join(r, ...rest)] : []),
           ];
         });
+    // A new file at a path that starts with a folder's name, as flow_list writes paths, goes into
+    // that folder: joined to the first one, it made a folder of the same name inside it.
+    if (!mustExist && !isAbsolute(path) && this.roots.length > 1) {
+      const [first, ...rest] = path.split(/[\\/]/);
+      const named = this.roots.find((r) => basename(r) === first);
+      if (named && rest.length > 0) candidates.unshift(join(named, ...rest));
+    }
     for (const c of candidates) {
       // Symlinks are followed before the check, so a link cannot lead outside the roots.
       const target = real(c);

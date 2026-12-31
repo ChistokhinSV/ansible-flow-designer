@@ -60,6 +60,30 @@ export function tags(text: string): Tag[] {
   return out;
 }
 
+/** Every name between the braces of a text, also the fields and keys (`has.x`, `has['x']`). */
+export const namesIn = (text: string): Set<string> =>
+  new Set(tags(text).flatMap((t) => t.body.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []));
+
+/**
+ * The fields a template reads of each host through `afd_each`: `has.x` where `has` is what a loop
+ * over it gives, `afd_each[h].x`, and both with `['x']`.
+ */
+export function eachHostReads(text: string): string[] {
+  const bodies = tags(text).map((t) => t.body);
+  const loops = bodies.flatMap((b) => [
+    ...(/\bfor\s+\w+\s*,\s*(\w+)\s+in\s+afd_each\b/.exec(b)?.slice(1) ?? []),
+    ...(/\bfor\s+(\w+)\s+in\s+afd_each\.values\b/.exec(b)?.slice(1) ?? []),
+  ]);
+  const host = ['afd_each\\[(?:[^[\\]]|\\[[^[\\]]*\\])+\\]', ...loops].join('|');
+  const read = new RegExp(
+    `(?<![\\w.'"])(?:${host})(?:\\.(\\w+)(?!\\w*\\()|\\[(['"])(\\w+)\\2\\])`,
+    'g',
+  );
+  return [
+    ...new Set(bodies.flatMap((b) => [...b.matchAll(read)].map((m) => m[1] ?? m[3] ?? ''))),
+  ].filter(Boolean);
+}
+
 /** Text and chip segments of a parameter value; complex expressions stay text. */
 export function segments(value: string): Segment[] {
   const out: Segment[] = [];

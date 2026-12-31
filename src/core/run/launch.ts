@@ -396,6 +396,11 @@ export interface LaunchFacts {
   prod: string[];
   vault: boolean;
   environment: string;
+  /**
+   * AFD-584: digests of how the hosts are reached, by variable: the same names can have other addresses. Kept by
+   * the host and never sent on: variable files with passwords in them count too.
+   */
+  state?: Record<string, string>;
 }
 
 /** Confirmation lines for the targets: pattern, host count and the nodes that run there. */
@@ -452,8 +457,47 @@ export function sameFacts(a: LaunchFacts, b: LaunchFacts): boolean {
       [...f.prod].sort(),
       f.uses.map((u) => [u.pattern ?? u.declared, u.count ?? null]),
       f.environment,
+      // AFD-584: the same names in another file are other hosts, with other variables.
+      f.sources,
+      Object.entries(f.state ?? {}).sort(([x], [y]) => (x < y ? -1 : 1)),
     ]);
   return key(a) === key(b);
+}
+
+/**
+ * AFD-584: a person takes a while to answer, and a branch can be switched meanwhile. The facts read
+ * again after a question until they are those last agreed to; `ask` shows other ones, and without
+ * it they are not agreed to.
+ */
+export async function agreedFacts(
+  shown: LaunchFacts,
+  read: () => Promise<{ ok: true; facts: LaunchFacts } | { ok: false; error: string }>,
+  ask?: (facts: LaunchFacts) => Promise<boolean>,
+): Promise<{ facts: LaunchFacts } | { error: string } | 'changed' | 'cancelled'> {
+  let facts = shown;
+  for (;;) {
+    let now = await read();
+    if (!now.ok) return { error: now.error };
+    if (sameFacts(facts, now.facts)) return { facts: now.facts };
+    if (sameFacts({ ...facts, state: undefined }, { ...now.facts, state: undefined })) {
+      // An inventory can name a new key file or socket at each read: what differs between two reads
+      // in a row is nothing to agree to, and asking would never end.
+      const again = await read();
+      if (!again.ok) return { error: again.error };
+      const [one = {}, two = {}] = [now.facts.state, again.facts.state];
+      const as = (f: LaunchFacts) => ({
+        ...f,
+        state: Object.fromEntries(
+          Object.entries(f.state ?? {}).filter(([name]) => one[name] === two[name]),
+        ),
+      });
+      if (sameFacts(as(facts), as(again.facts))) return { facts: again.facts };
+      now = again;
+    }
+    if (!ask) return 'changed';
+    facts = now.facts;
+    if (!(await ask(facts))) return 'cancelled';
+  }
 }
 
 /**

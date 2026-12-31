@@ -162,6 +162,96 @@ def test_inventory_has_a_group_without_hosts(probe):
         assert (got["empty"], got["unknown"]) == (([alone], []) if there else ([], [alone]))
 
 
+def test_inventory_says_when_the_same_hosts_are_reached_another_way(probe):
+    """AFD-584: what a person agreed to is compared with this before the run starts."""
+    book = probe.cache / "book"
+    for name in ("one", "two"):
+        (probe.cache / name).mkdir()
+        (probe.cache / name / "hosts.yml").write_text(
+            "site: {hosts: {sw-edge-01: {ansible_host: '{{ mgmt }}', mgmt: 192.0.2.1, mtu: 1500}}}"
+        )
+    inv = probe.cache / "one"
+
+    def reach(folder: str = "one") -> dict[str, str]:
+        reply = probe.call(
+            "inventory",
+            inventory=f"/afd-cache/{folder}",
+            targets=["sw-edge-01"],
+            beside=["/afd-cache/book"],
+        )
+        return reply["result"]["reach"]
+
+    before = reach()
+    # A cache written while the inventory is read, and variables of other hosts, are no change.
+    (inv / "cache.json").write_text("{}")
+    (inv / "host_vars").mkdir()
+    (inv / "host_vars" / "sw-edge-02.yml").write_text("ansible_user: lee")
+    assert reach() == before
+    seen = [before]
+    text = (inv / "hosts.yml").read_text()
+    (inv / "hosts.yml").write_text(text.replace("192.0.2.1", "192.0.2.2"))
+    assert reach() not in seen
+    seen.append(reach())
+    (inv / "group_vars").mkdir()
+    (inv / "group_vars" / "site.yml").write_text("ansible_user: lee")
+    assert reach() not in seen
+    seen.append(reach())
+    (book / "group_vars").mkdir(parents=True)
+    (book / "group_vars" / "all.yml").write_text("ansible_port: 2222")
+    assert reach() not in seen
+    seen.append(reach())
+    # An address another host has; a key file that is new at each read leaves the first as it is.
+    two = probe.cache / "two" / "hosts.yml"
+    text = (
+        "site: {hosts: {sw-edge-01: {ansible_host: \"{{ hostvars['gw-01'].mgmt }}\","
+        " ansible_private_key_file: /tmp/a}, gw-01: {mgmt: 192.0.2.9}}}"
+    )
+    two.write_text(text)
+    where = reach("two")
+    two.write_text(text.replace("/tmp/a", "/tmp/b"))
+    now = reach("two")
+    assert {k for k in now if now[k] != where[k]} == {"ansible_private_key_file"}
+    where = now
+    text = text.replace("/tmp/a", "/tmp/b")
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
+    assert reach("two") != where
+    # The address written in a variable file, from what the inventory says.
+    two.write_text("site: {hosts: {sw-edge-01: {oob: 192.0.2.1}}}")
+    (probe.cache / "two" / "group_vars").mkdir()
+    (probe.cache / "two" / "group_vars" / "site.yml").write_text(
+        "---\nntp: 192.0.2.7\nansible_host: >-\n  {{ oob }}\n"
+    )
+    where = reach("two")
+    assert reach("two") == where
+    two.write_text("site: {hosts: {sw-edge-01: {oob: 192.0.2.2}}}")
+    assert reach("two") != where
+    # The same in one line, by way of another host's own file; a host nobody names does not count.
+    (probe.cache / "two" / "host_vars").mkdir()
+    (probe.cache / "two" / "host_vars" / "gw-01.yml").write_text("mgmt: '{{ oob }}'\n")
+    (probe.cache / "two" / "group_vars" / "site.yml").write_text(
+        '{"ntp": 1, "ansible_host": "{{ hostvars[\'gw-01\'].mgmt }}"}'
+    )
+    text = (
+        "all: {children: {site: {hosts: {sw-edge-01: }}, more: {hosts:"
+        " {gw-01: {oob: 192.0.2.9}, gw-02: {oob: 192.0.2.7}}}}}"
+    )
+    two.write_text(text)
+    where = reach("two")
+    two.write_text(text.replace("192.0.2.7", "192.0.2.6"))
+    assert reach("two") == where
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
+    assert reach("two") != where
+    # A name put together in the template can be any host.
+    (probe.cache / "two" / "group_vars" / "site.yml").write_text(
+        "ansible_host: \"{{ hostvars['gw-' ~ rack].passive_ip }}\""
+    )
+    text = text.replace("oob", "passive_ip")
+    two.write_text(text)
+    where = reach("two")
+    two.write_text(text.replace("192.0.2.9", "192.0.2.8"))
+    assert reach("two") != where
+
+
 def test_inventory_detects_production_and_vault(probe):
     inv = "probe/tests/fixtures/prod/inventory.ini"
     result = probe.call("inventory", inventory=inv, targets=["core-prd-01", "lab-sw-01"])["result"]

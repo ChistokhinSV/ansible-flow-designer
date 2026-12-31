@@ -6,7 +6,7 @@ phase.
 
 ## Open, navigate, go back
 
-- Double-click a subflow, press **Enter**, or use **Open Subflow** (node menu, its Details, its
+- Double-click a subflow beside its title (on the title it renames), press **Enter**, or use **Open Subflow** (node menu, its Details, its
   preview card).
 - **Back**, the breadcrumb, or **Alt+↑** returns to the parent level.
 - With nothing selected, the right panel describes the subflow you are in (its title, intent,
@@ -60,6 +60,8 @@ The steps and the wires between them move into the new subflow, with their IDs, 
   get a named exit for the second one (named after the step and port, such as `check_true`);
 - so does a wired fail port when another of the steps has nothing on its fail port of that name: its
   hosts leave by the subflow's own port and end where they did;
+- with nothing wired after the steps yet, the hosts that pass the last one leave by `ok_hosts`: wire
+  the next step there;
 - outputs that steps outside read become subflow outputs, and those references are rewritten.
 
 It works inside subflows too. The reverse is **Dissolve Subflow** in a subflow's right-click menu

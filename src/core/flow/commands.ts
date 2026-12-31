@@ -2863,6 +2863,22 @@ function extractSubflow(
   for (const e of outgoing)
     addExit(exitFor.get(e.id) ?? exitPort(e.from.port), { node: e.from.node, port: e.from.port });
   for (const x of enclosing) addExit(exitOf(x.ref.port), x.ref);
+  // Steps with nothing wired after them yet (pasted tasks): the hosts that pass the last one leave
+  // by ok_hosts, so the next step wired to the subflow gets them.
+  if (Object.keys(outputs).every(isFailPort)) {
+    const passed = new Set<Ulid>([entry]);
+    for (const id of passed)
+      for (const e of inner)
+        if (e.from.node === id && !isFailPort(e.from.port)) passed.add(e.to.node);
+    const last = entries.filter(
+      ({ node }) =>
+        passed.has(node.id) &&
+        !inner.some((e) => e.from.node === node.id && !isFailPort(e.from.port)),
+    );
+    const only = last.length === 1 ? last[0]?.node : undefined;
+    if (only && (only.type === 'task' || only.type === 'subflow'))
+      addExit('ok_hosts', { node: only.id, port: 'ok_hosts' });
+  }
 
   const item: Record<string, YamlValue> = { id, key, type: 'subflow', title: cmd.title };
   // As far along as its least advanced work step; "specified" needs a contract of its own. Format 2
