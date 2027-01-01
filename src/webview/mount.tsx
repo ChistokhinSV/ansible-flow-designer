@@ -6,6 +6,7 @@ import './styles/index.css';
 import { createRoot } from 'react-dom/client';
 import type { Palette, ThemeKind } from '../core/theme';
 import { App } from './App';
+import { Boundary } from './Boundary';
 import { setTransport } from './bus';
 import { applyStandaloneTheme } from './theme/standalone';
 import type { DesignerTransport } from './transport';
@@ -65,7 +66,11 @@ export function mount(el: HTMLElement, options: MountOptions): MountedDesigner {
   dark?.addEventListener('change', apply);
   el.style.height = '100%';
   const root = createRoot(el);
-  root.render(<App />);
+  root.render(
+    <Boundary>
+      <App />
+    </Boundary>,
+  );
   return {
     setTheme(theme) {
       choice = theme;

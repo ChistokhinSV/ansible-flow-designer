@@ -9,6 +9,7 @@ All notable changes to Ansible Flow Designer.
 - What a check run may do names each step once. A script or command set to run for real in a check was listed both as changing devices and as "cannot be known"; now only as changing devices.
 - The Code view names a scenario shown on the canvas as a scenario and says whether it passed. It called a failed one the last skeleton run, with 0 failed.
 - A run's output no longer shows a line in two halves or a broken character where the program wrote it in pieces, and a secret written in pieces is masked as well. A line of more than 4 million characters is left out, and the output says so.
+- One error while drawing no longer leaves an empty page. A message says what failed, shows the text typed in fields and not saved, and **Draw Again** opens the flow with that text in its fields. An error in the side panel leaves the canvas working.
 
 ## 2.0.0 — Script steps, roles edited as flows, checks that verify a change or a recovery, and runs on a 2.0 server
 
