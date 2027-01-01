@@ -24,7 +24,7 @@ import { reasonOf } from '../../../src/core/run/reason';
 import { redactPlain } from '../../../src/core/run/redact';
 import { runPassed, runVerdict } from '../../../src/core/run/view';
 import { auditFile } from '../../../src/node/run/audit';
-import { type Execution, processAlive, startProcess } from '../../../src/node/run/exec';
+import { type Execution, lineReader, processAlive, startProcess } from '../../../src/node/run/exec';
 import { stamp } from '../../../src/node/run/ids';
 import { listRuns, loadRun, runsDir } from '../../../src/node/run/pastRuns';
 import { type RunFlowRequest, runFlow } from '../../../src/node/run/runFlow';
@@ -386,6 +386,39 @@ describe('AFD-271: startProcess', () => {
     );
     await expect(run.exit).resolves.toBe(3);
     expect(lines.sort()).toEqual(['one', 'two']);
+  });
+
+  // AFD-548: each chunk was decoded and split by itself.
+  it('puts a line, a character and a secret cut between two chunks together again', async () => {
+    const lines: string[] = [];
+    const run = startProcess(
+      node(`
+        const text = Buffer.from('site Zürich token fictional-token-1 done\\r\\nlast line');
+        const at = [text.indexOf(0xc3) + 1, text.indexOf('token-1') + 2, text.indexOf('\\n')];
+        const send = (from, [to, ...more]) => {
+          process.stdout.write(text.subarray(from, to));
+          process.stderr.write('e');
+          if (to !== undefined) setTimeout(() => send(to, more), 100);
+        };
+        send(0, at);
+      `),
+      {},
+      (line) => lines.push(redactPlain(line, ['fictional-token-1'])),
+    );
+    await expect(run.exit).resolves.toBe(0);
+    expect(lines.sort()).toEqual(['eeee', 'last line', 'site Zürich token ******** done']);
+  });
+
+  it('leaves out a line without an end that grows too long, and no piece of a secret in it', () => {
+    const lines: string[] = [];
+    const reader = lineReader((line) => lines.push(line), 20);
+    reader.take('first\n0123456789 fictional-');
+    reader.take('token-1');
+    for (let i = 0; i < 3; i++) reader.take('0123456789');
+    reader.take('\nnext');
+    reader.take(' one\n\n');
+    reader.end();
+    expect(lines).toEqual(['first', '(a line of 58 characters was left out)', 'next one']);
   });
 
   it('gives the named variables to the input, one base64 line each', async () => {

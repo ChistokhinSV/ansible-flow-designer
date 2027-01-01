@@ -12,6 +12,45 @@ export interface Execution {
   terminate(): void;
 }
 
+/** The longest line of output kept, in characters. */
+const LINE_MAX = 4 * 1024 * 1024;
+
+/**
+ * AFD-548: one stream's text as whole lines. What a chunk ends with waits for its line break, or
+ * the line is two broken ones, and a secret across them is in neither for the one who masks lines.
+ * A line over `max` is left out whole and said to be: a piece of it could end inside a secret.
+ */
+export function lineReader(
+  log: (line: string) => void,
+  max = LINE_MAX,
+): { take(text: string): void; end(): void } {
+  let parts: string[] = [];
+  let size = 0;
+  const add = (text: string) => {
+    size += text.length;
+    if (size > max) parts = [];
+    else parts.push(text);
+  };
+  const end = () => {
+    const line = parts.join('').replace(/\r$/, '');
+    if (size > max) log(`(a line of ${size} characters was left out)`);
+    else if (line.trim()) log(line);
+    parts = [];
+    size = 0;
+  };
+  return {
+    take(text) {
+      const [rest, ...more] = text.split('\n');
+      add(rest ?? '');
+      for (const next of more) {
+        end();
+        add(next);
+      }
+    },
+    end,
+  };
+}
+
 /**
  * Runs `spec` with `env` on top of this process's environment, feeding its output to `log` line
  * by line. AFD-247: a spec with `input` names the variables whose values go to the process's
@@ -39,17 +78,20 @@ export function startProcess(
       child.stdin.write(`${Buffer.from(env[name] ?? '', 'utf8').toString('base64')}\n`);
     child.stdin.end();
   }
-  const lines = (chunk: Buffer) => {
-    for (const line of chunk.toString().split(/\r?\n/)) if (line.trim()) log(line);
-  };
-  child.stdout?.on('data', lines);
-  child.stderr?.on('data', lines);
+  const out = lineReader(log);
+  const err = lineReader(log);
+  child.stdout?.setEncoding('utf8').on('data', out.take);
+  child.stderr?.setEncoding('utf8').on('data', err.take);
   const exit = new Promise<number | undefined>((resolve) => {
     child.on('error', (e) => {
       log(e.message);
       resolve(undefined);
     });
-    child.on('close', (code) => resolve(code ?? undefined));
+    child.on('close', (code) => {
+      out.end();
+      err.end();
+      resolve(code ?? undefined);
+    });
   });
   return {
     exit,
