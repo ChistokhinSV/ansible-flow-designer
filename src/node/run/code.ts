@@ -50,7 +50,8 @@ export async function codeDigest(model: FlowModel, root: string, flowDir: string
   }
   if (!places.size) return '';
   const cfg = await readFile(join(root, 'ansible.cfg'), 'utf8').catch(() => '');
-  for (const dir of parseConfig(cfg, root).rolesPath) places.add(dir);
+  // Read from nowhere: its own join drops the first slash of an absolute root.
+  for (const dir of parseConfig(cfg, '').rolesPath) places.add(join(root, dir));
   const files = new Set<string>();
   const walk = async (path: string): Promise<void> => {
     if (files.size >= MAX_FILES || files.has(path)) return;
