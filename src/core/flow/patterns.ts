@@ -166,19 +166,22 @@ export function isRollback(node: FlowNode | undefined): boolean {
  * What a Rollback from `source` undoes, newest first (AFD-54): the source itself (it may have
  * changed part of a host) and the steps the hosts passed on this level before it, each bound to
  * that step's `undo` binding when it has one, else a step to build. What a step needed root (or
- * another user) for needs it to be undone too.
+ * another user) for needs it to be undone too, and what it did on hosts of its own is undone there
+ * (AFD-591), not on the hosts that failed.
  */
+const UNDO_KEEPS = ['become', 'become_user', 'inventory_target', 'target_optional'] as const;
+
 function undoSteps(level: Level, source: FlowNode): NodeRecipe[] {
   return undone(level, source).map((n) => {
-    const { become, become_user } = n.settings ?? {};
-    const settings: NodeSettings = {
-      ...(become === undefined ? {} : { become }),
-      ...(become_user === undefined ? {} : { become_user }),
-    };
+    const settings: NodeSettings = Object.fromEntries(
+      UNDO_KEEPS.flatMap((k) => (n.settings?.[k] === undefined ? [] : [[k, n.settings[k]]])),
+    );
     return {
       type: 'task',
       title: `Undo ${n.title}`,
-      intent: `Reverse ${n.title} for the failed hosts`,
+      intent: n.settings?.inventory_target?.trim()
+        ? `Reverse ${n.title} on its own hosts`
+        : `Reverse ${n.title} for the failed hosts`,
       ...(Object.keys(settings).length > 0 ? { settings } : {}),
       ...(n.undo?.ref ? { impl: n.undo } : {}),
     };

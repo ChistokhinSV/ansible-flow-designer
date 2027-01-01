@@ -897,6 +897,12 @@
   gap: 8px;
 }
 
+/* A parameter's name can be longer than the panel is wide. */
+.afd-param-group label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .afd-param-group > h4 {
   margin: 0;
 }

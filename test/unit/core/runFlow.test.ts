@@ -94,6 +94,23 @@ describe('AFD-271: runFlow without VS Code', () => {
     expect(done.flowVersion).toBe(doc.flow.version);
   });
 
+  it('AFD-577: can be found while it goes, and leaves nothing of that when it was followed', async () => {
+    const host = writesEvents(events);
+    const req = request({ leaves: true });
+    const file = join(runsDir(storage, doc.flow.id), req.id, 'followed.json');
+    let there = '';
+    await runFlow(req, {
+      report: () => undefined,
+      execute: (spec, env) => {
+        there = readFileSync(file, 'utf8');
+        return host.execute(spec, env);
+      },
+    });
+    expect(JSON.parse(there)).toMatchObject({ root: req.root, view: { id: req.id } });
+    expect(there).not.toContain('hunter2-secret');
+    expect(existsSync(file)).toBe(false);
+  });
+
   it('keeps secret inputs out of every file, and takes them out of the kept events', async () => {
     // A task that prints the secret: the kept events must not hold it.
     const leaky = `${events.trimEnd()}\n${JSON.stringify({

@@ -2389,6 +2389,25 @@ function checkUndoMissing(model: FlowModel, add: (f: Finding) => void): void {
     const level = source && model.levels.get(source.level);
     if (!source || !level) continue;
     for (const n of undone(level, source.node)) {
+      const own = n.settings?.inventory_target?.trim();
+      // AFD-591: a Rollback made before its undo steps kept the target reverses it elsewhere.
+      for (const u of own && n.undo?.ref ? (target.node.subflow?.nodes ?? []) : [])
+        if (
+          u?.title === `Undo ${n.title}` &&
+          u.impl?.ref === n.undo?.ref &&
+          !u.settings?.inventory_target?.trim() &&
+          !target.node.settings?.inventory_target?.trim() &&
+          !told.has(u.id)
+        ) {
+          told.add(u.id);
+          add({
+            code: 'undo-elsewhere',
+            severity: 'warning',
+            message: `${label(u)} reverses ${label(n)}, which runs on ${own}, but runs on the hosts that failed: give it the same inventory target`,
+            path: model.nodes.get(u.id)?.path ?? ['nodes'],
+            node: u.id,
+          });
+        }
       // A step with nothing bound is a TODO already; a subflow's own steps say theirs.
       if (told.has(n.id) || n.undo?.ref || n.type !== 'task' || !n.impl?.ref || n.disabled)
         continue;

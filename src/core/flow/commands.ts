@@ -727,6 +727,11 @@ function edgeItem(ctx: CommandContext, from: PortRef, to: PortRef): Record<strin
   };
 }
 
+const notAnInput = (node: FlowNode, port: string) =>
+  node.type === 'start'
+    ? 'Nothing leads into Start: a flow begins there'
+    : `"${port}" is not an input of ${node.type}`;
+
 function addEdge(tx: YamlTransaction, ctx: CommandContext, from: PortRef, to: PortRef): Ulid {
   const st = state(tx);
   const level = checkOutput(st, from);
@@ -734,7 +739,7 @@ function addEdge(tx: YamlTransaction, ctx: CommandContext, from: PortRef, to: Po
   if (b.level !== level.id)
     throw new CommandError('cross-level', 'Both ends must be in the same level');
   if (!isPortLegal(b.node, to.port) || portDirection(to.port) !== 'in') {
-    throw new CommandError('bad-port', `"${to.port}" is not an input of ${b.node.type}`);
+    throw new CommandError('bad-port', notAnInput(b.node, to.port));
   }
   if (from.node === to.node || reachable(level, to.node, from.node)) {
     throw new CommandError('cycle', 'This edge would create a cycle');
@@ -1014,7 +1019,7 @@ function rewire(tx: YamlTransaction, edgeId: Ulid, to: PortRef): void {
   if (target.level !== entry.level)
     throw new CommandError('cross-level', 'Both ends must be in the same level');
   if (!isPortLegal(target.node, to.port) || portDirection(to.port) !== 'in') {
-    throw new CommandError('bad-port', `"${to.port}" is not an input of ${target.node.type}`);
+    throw new CommandError('bad-port', notAnInput(target.node, to.port));
   }
   if (edge.to.node === to.node && edge.to.port === to.port) return;
   const level = levelOf(st, entry.level);

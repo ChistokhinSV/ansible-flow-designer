@@ -32,6 +32,7 @@ import { ProbeClient } from '../node/env/probeClient';
 import { agentRunSettings, environmentSettings, runInventory } from '../node/env/userSettings';
 import type { Execution } from '../node/run/exec';
 import { launchFacts, type RunProbe, repositoryCallbacks } from '../node/run/facts';
+import { playbookHosts } from '../node/run/prompts';
 import { runFlow } from '../node/run/runFlow';
 import { keepAgentVerdicts } from '../node/scenario/verdictFile';
 import { copiesOf } from '../node/ssh/copies';
@@ -191,7 +192,14 @@ export class HeadlessRuns implements AgentRunBackend {
       if (ready) {
         const probe = this.probe(target.root, env.env);
         context.probe = probe;
-        const found = await launchFacts(doc, preflight.inputs, probe, inventory);
+        const found = await launchFacts(
+          doc,
+          preflight.inputs,
+          probe,
+          inventory,
+          undefined,
+          await playbookHosts(doc, target.root),
+        );
         if (found.ok) preflight.facts = found.facts;
         else preflight.factsError = found.error;
       } else if (!preflight.missing.length)

@@ -3,7 +3,7 @@
 // Delete of one flow. A remote that is the connected Ansible Flow Server's git address gets the
 // token and the certificate setting of the connection, for that git call only (a self-signed lab
 // server works as the designer's own requests do); any other remote uses git's own sign-in.
-import { basename, dirname, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { createIdFactory, SLUG } from '../../core/flow/ids';
 import { copiedFlowText } from '../../core/flow/template';
@@ -56,6 +56,22 @@ async function flowFiles(root: string, flow: vscode.Uri): Promise<string[]> {
     out.push(rel(vscode.Uri.joinPath(flow, '..', `${key}.scenarios.yaml`)));
   }
   return out;
+}
+
+/**
+ * AFD-573: saves what is open. A file VS Code could not save (it changed on the disk meanwhile)
+ * stays unsaved in its tab: git would take the one on the disk, and the edit would be left out.
+ */
+async function saveAllIn(root: string): Promise<void> {
+  await vscode.workspace.saveAll(false);
+  const left = vscode.workspace.textDocuments.filter((d) => {
+    const at = d.isDirty && d.uri.scheme === 'file' ? relative(root, d.uri.fsPath) : '..';
+    return !at.startsWith('..') && !isAbsolute(at);
+  });
+  if (left.length)
+    throw new Error(
+      `Not saved: ${left.map((d) => basename(d.uri.fsPath)).join(', ')}. Save it first (it may have changed on the disk meanwhile), then try again. Nothing was sent or pulled.`,
+    );
 }
 
 /**
@@ -117,7 +133,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     if (!repo) return;
     try {
       // Unsaved flows are part of what is sent.
-      await vscode.workspace.saveAll(false);
+      await saveAllIn(repo.root);
       await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       // AFD-326: a folder sends what changed in it; the repository's top sends everything.
@@ -169,7 +185,7 @@ export function flowsGitCommands(host: Host): vscode.Disposable[] {
     const repo = await repositoryFor(flow, folderOf(flow ?? dir), dir);
     if (!repo) return;
     try {
-      await vscode.workspace.saveAll(false);
+      await saveAllIn(repo.root);
       await needFinished(repo.root);
       const up = await upstreamOf(repo.root);
       const auth = await authFor(repo.scope, [up.url], secrets);

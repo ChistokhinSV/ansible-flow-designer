@@ -22,7 +22,11 @@ export interface GitAuth {
 }
 
 export class ProjectGitError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** All git said, where the message is a part of it. */
+    readonly said = message,
+  ) {
     super(message);
     this.name = 'ProjectGitError';
   }
@@ -98,7 +102,8 @@ export function git(
             said +=
               " (the server sends git on to another address, and the token does not go there: correct the remote's address)";
         }
-        fail(new ProjectGitError(said.split('\n').slice(-3).join(' ')));
+        const last = said.split('\n').filter((l) => !l.startsWith('hint: '));
+        fail(new ProjectGitError((last.length ? last : [said]).slice(-3).join(' '), said));
       },
     );
   });
@@ -336,10 +341,21 @@ export async function commitAndPush(
     ['push', '-q', ...(up.tracked ? [] : ['-u']), up.remote, `HEAD:refs/heads/${up.branch}`],
     options.auth && { server: up.url, ...options.auth },
   ).catch((e: Error) => {
+    const said = e instanceof ProjectGitError ? e.said : e.message;
+    // AFD-573: "[remote rejected]" is a rule of the host (a protected branch, a hook): a pull
+    // changes nothing there, and what the host says about it is in its "remote:" lines.
+    const theirs = said.split('\n').filter((l) => /^remote: *\S/.test(l));
     throw new ProjectGitError(
-      /rejected|non-fast-forward|fetch first/i.test(e.message)
-        ? `The server has changes this folder has not: Pull first, then push again (${e.message})`
-        : e.message,
+      /\[remote rejected\]/.test(said)
+        ? `The server refused the push${staged ? ' (the commit is in this folder)' : ''}: ${[
+            ...theirs.map((l) => l.replace(/^remote: */, '').trim()).slice(0, 5),
+            /\[remote rejected\].*\((.*)\)\s*$/m.exec(said)?.[1] ?? '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}`
+        : /\[rejected\]|non-fast-forward|fetch first/i.test(said)
+          ? `The server has changes this folder has not: Pull first, then push again (${e.message})`
+          : e.message,
     );
   });
   return { committed: staged, pushed: `${up.remote}/${up.branch}` };
@@ -376,7 +392,7 @@ export async function pullBranch(folder: string, auth?: GitAuth): Promise<string
       auth && { server: up.url, ...auth },
     ).catch((e: Error) => {
       throw new ProjectGitError(
-        /conflict/i.test(e.message)
+        /conflict/i.test(e instanceof ProjectGitError ? e.said : e.message)
           ? `Pulling stopped at a conflict: open the flow and choose in its Merge note, or resolve it in Source Control; then git rebase --continue (${e.message})`
           : e.message,
       );

@@ -57,7 +57,7 @@ are read again when flows change, when VS Code gets the focus back, and on **Ref
 ### Commit, push and pull from the Flows pane
 
 The **Flows** pane's title has **Pull** and **Commit & Push…** (in a git repository). Commit & Push
-saves open flows, asks for a message, commits every change of the folder and pushes the branch;
+saves open flows (one that cannot be saved stops it, with the file's name), asks for a message, commits every change of the folder and pushes the branch;
 Pull brings the branch's new commits, puts this folder's own commits on top and keeps changes that
 are not committed. When those do not fit the new commits, Pull says so: choose in the
 flow's **Merge** note, or resolve the conflict marks in Source Control. The changes as they were stay in

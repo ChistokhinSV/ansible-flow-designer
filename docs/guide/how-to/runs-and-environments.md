@@ -201,6 +201,9 @@ folder ignores itself in Git.
 - **No new events for 20 s:** a notification and the top bar say so, with **Show Terminal**. A
   step may be slow, or the run may be waiting for input there (an SSH host key question, a
   `pause`).
+- **When the window is reloaded or closed,** a run can go on without it. **Run shown** then lists it as
+  running, and with how it ended once it has (open the flow again to read the list anew). A real
+  run you start meanwhile in the same folder asks first: both would work on the same devices.
 
 Unbound steps print `TODO: <intent>`. Bound modules run in check mode; the catalog badges say which
 modules support it.
@@ -325,6 +328,7 @@ inventory picked, it names the one the folder's `ansible.cfg` names ("Inventory:
 words, what the run touches:
 - the inventory (`afd.run.inventory`, else `ansible.cfg`'s default);
 - how many hosts match the targets, and hosts missing from the inventory;
+- the hosts steps run on or delegate to beyond the targets;
 - groups whose names look like production.
 
 **Run for Real** in the dialog waits until the hosts of what you typed are read, then runs with no

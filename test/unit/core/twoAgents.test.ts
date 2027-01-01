@@ -32,7 +32,7 @@ beforeEach(() => {
   writeFileSync(at('.vscode/settings.json'), '{"afd.codegen.onSave": false}');
   agents = [1, 2].map(() => new FsFlowIO([root], schema, () => '01J0000000000000000000000A'));
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const both = (work: (io: FsFlowIO, i: number) => Promise<unknown>) =>
   Promise.allSettled(agents.map(work));

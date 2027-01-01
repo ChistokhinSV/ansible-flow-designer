@@ -1,6 +1,6 @@
 // What a run would touch, asked of the inventory through the probe (the real-run confirmation and
 // the launch dialog, AFD-82). AFD-271: without VS Code, for every host that runs flows.
-import { resolvePattern, targetUses } from '../../core/engine/targets';
+import { delegatedTo, resolvePattern, targetUses } from '../../core/engine/targets';
 import { buildModel } from '../../core/flow/model';
 import type { FlowDocument } from '../../core/flow/types';
 import type { RepositoryConfig } from '../../core/run/command';
@@ -41,27 +41,38 @@ async function targetFacts(
   doc: FlowDocument,
   inputs: Record<string, unknown>,
   count: (pattern: string) => Promise<InventoryFacts>,
+  plays: { target: string; nodes: string[] }[],
 ): Promise<TargetUse[]> {
+  const model = buildModel(doc);
+  type Use = ReturnType<typeof targetUses>[number] & {
+    delegated?: true;
+    playbook?: true;
+  };
+  const delegated: Use[] = delegatedTo(model).map((u) => ({ ...u, delegated: true }));
   return Promise.all(
-    targetUses(buildModel(doc)).map(async (u): Promise<TargetUse> => {
-      const pattern = resolvePattern(u.target, inputs);
-      const use: TargetUse = {
-        pattern,
-        declared: u.target,
-        nodes: u.nodes,
-        prod: [],
-        ...(u.optional ? { optional: true } : {}),
-      };
-      if (!pattern) return use;
-      try {
-        const f = await count(pattern);
-        use.count = f.count;
-        use.prod = [...f.prod_groups, ...f.prod_hosts];
-      } catch {
-        // Counted at run time only; the confirmation says so.
-      }
-      return use;
-    }),
+    [...targetUses(model), ...delegated, ...plays.map((u): Use => ({ ...u, playbook: true }))].map(
+      async (u: Use): Promise<TargetUse> => {
+        const pattern = resolvePattern(u.target, inputs);
+        const use: TargetUse = {
+          pattern,
+          declared: u.target,
+          nodes: u.nodes,
+          prod: [],
+          ...(u.optional ? { optional: true } : {}),
+          ...(u.delegated ? { delegated: true } : {}),
+          ...(u.playbook ? { playbook: true } : {}),
+        };
+        if (!pattern) return use;
+        try {
+          const f = await count(pattern);
+          use.count = f.count;
+          use.prod = [...f.prod_groups, ...f.prod_hosts];
+        } catch {
+          // Counted at run time only; the confirmation says so.
+        }
+        return use;
+      },
+    ),
   );
 }
 
@@ -79,6 +90,8 @@ export async function launchFacts(
    * login too (`LaunchFacts.state`, AFD-584).
    */
   beside?: string[],
+  /** The hosts playbook steps run on by themselves (`playbookHosts`, AFD-592). */
+  plays: { target: string; nodes: string[] }[] = [],
 ): Promise<{ ok: true; facts: LaunchFacts } | { ok: false; error: string }> {
   const targets = targetsOf(doc, inputs);
   if (targets.length === 0)
@@ -109,15 +122,20 @@ export async function launchFacts(
       error: `None of the targets (${targets.join(', ')}) ${found.empty?.length ? 'has a host' : 'is'} in the inventory`,
     };
   const reached = new Map<string, Record<string, string>>();
-  const uses = await targetFacts(doc, inputs, async (pattern) => {
-    const f = await probe.client.call<InventoryFacts>(
-      'inventory',
-      { inventory, targets: [pattern], ...(beside ? { beside } : {}) },
-      TIMEOUTS.probeInventory,
-    );
-    if (f.reach) reached.set(pattern, f.reach);
-    return f;
-  });
+  const uses = await targetFacts(
+    doc,
+    inputs,
+    async (pattern) => {
+      const f = await probe.client.call<InventoryFacts>(
+        'inventory',
+        { inventory, targets: [pattern], ...(beside ? { beside } : {}) },
+        TIMEOUTS.probeInventory,
+      );
+      if (f.reach) reached.set(pattern, f.reach);
+      return f;
+    },
+    plays,
+  );
   const prod = [
     ...new Set([...found.prod_groups, ...found.prod_hosts, ...uses.flatMap((u) => u.prod)]),
   ];

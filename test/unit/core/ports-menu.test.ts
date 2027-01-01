@@ -143,6 +143,38 @@ describe('failure patterns (D-16): one edit, existing IDs kept', () => {
     expect(undo('validate')?.settings).toBeUndefined();
   });
 
+  it('an undo step runs where the step it reverses ran (AFD-591)', () => {
+    let text = apply(EDGE, { kind: 'deleteNode', id: id(EDGE, 'rollback') }).text;
+    text = apply(text, {
+      kind: 'updateNode',
+      id: id(text, 'push-baseline'),
+      patch: {
+        settings: { inventory_target: 'managers', target_optional: true },
+        undo: { kind: 'module', ref: 'ansible.builtin.command', params: { cmd: 'close-rule' } },
+      },
+    }).text;
+    const made = apply(text, {
+      kind: 'applyPattern',
+      pattern: 'rollback',
+      from: { node: id(text, 'validate'), port: 'failed_hosts' },
+    });
+    const steps = docOf(made.text).nodes.find((n) => n.id === made.created)?.subflow?.nodes ?? [];
+    const undo = steps.find((n) => n.key.includes('push-baseline'));
+    expect(undo?.settings).toMatchObject({ inventory_target: 'managers', target_optional: true });
+    const elsewhere = (yaml: string) =>
+      validateFlow(docOf(yaml))
+        .findings.filter((f) => f.code === 'undo-elsewhere')
+        .map((f) => f.node);
+    expect(elsewhere(made.text)).toEqual([]);
+    // A Rollback made before that has a step without the target: Problems says so.
+    const old = apply(made.text, {
+      kind: 'updateNode',
+      id: undo?.id as string,
+      patch: { settings: { inventory_target: null } },
+    }).text;
+    expect(elsewhere(old)).toEqual([undo?.id]);
+  });
+
   it('rollback creates handler and failed end when the level has neither', () => {
     const text = apply(EDGE, { kind: 'deleteNode', id: id(EDGE, 'rollback') }).text;
     const noFailed = apply(text, { kind: 'deleteNode', id: id(text, 'failed') }).text;

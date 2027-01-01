@@ -6,7 +6,7 @@
 // What differs between hosts is given as hooks: how the process is started (a VS Code terminal
 // task, or a plain child process), who is told that the run went quiet, what is cleaned up.
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GenerateResult } from '../../core/engine/types';
 import { modelOf } from '../../core/flow/model';
@@ -53,8 +53,10 @@ import {
 import type { Fate } from '../ssh/hostCopy';
 import { followRunFile, putRunFile, removeRunDir } from '../ssh/remote';
 import { appendAudit } from './audit';
+import { brokenOff, hasStats } from './ended';
 import { type Execution, startProcess } from './exec';
 import { type Inspector, localInspector, sshInspector } from './inspect';
+import { dropFollowed, goingBeside, keepFollowed } from './leftRuns';
 import { keepRun, runsDir } from './pastRuns';
 import { writeControl } from './stepChannel';
 import { stopStarted } from './stop';
@@ -72,6 +74,11 @@ export interface RunFlowRequest {
   startedAt: string;
   mode: 'check' | 'real';
   doc: FlowDocument;
+  /**
+   * AFD-577: this process can end before the run does (a window that is reloaded): the run is then
+   * found again in `storage`, asked about before the next one, and listed with how it ended.
+   */
+  leaves?: boolean;
   /** The code that runs: its routes map the events back to nodes. */
   code: GenerateResult;
   env: Environment;
@@ -182,8 +189,8 @@ export interface RunFlowHooks {
   /** Whether to watch for a run gone quiet (no event for `STALL_MS`). */
   watchQuiet?: boolean;
   /**
-   * An earlier run of the folder that nobody follows any more still goes on on the SSH host (`words`
-   * say so): whether to start this one all the same. Without it the run starts, and its view says it.
+   * An earlier run of the folder that is not followed here still goes on (`words` say so): whether
+   * to start this one all the same. Without it the run starts, and its view says it.
    */
   beside?(words: string): Promise<boolean>;
   /** The run went quiet. */
@@ -209,37 +216,8 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   }
 }
 
-/** Why a run that ended did not get to its end, though its exit code reads like an answer. */
-/** Ansible's last event is there. */
-const hasStats = (events: string) => /"event": ?"stats"/.test(events);
-
-function brokenOff(
-  rc: number | undefined,
-  events: string,
-  fate: Fate | undefined,
-  stopped: boolean,
-  /** What the process here ended with. */
-  code: number | undefined,
-): string | undefined {
-  if (stopped || rc === undefined || !events.trim()) return undefined;
-  if (rc > 128 && rc !== 250)
-    return `The run was ended from outside (exit ${rc}), and its step may be half done`;
-  // Python's code for an output nobody takes any more: Ansible ends early, last event and all.
-  if (rc === 120)
-    return 'The connection to the run was lost, and it ended early there (exit 120): later steps may not have run';
-  if (hasStats(events)) return undefined;
-  // Ansible's own error (exit 1 and such) has no last event either, and says itself what it is.
-  if (rc === 0)
-    return 'Ansible ended (exit 0), but the record of the steps is not complete: steps may be missing here';
-  if (fate?.is === 'gone' && /"event": ?"(start|result)"/.test(events))
-    return `The run ended without its last event (exit ${rc}), and its step may be half done`;
-  return rc === code
-    ? undefined
-    : `The connection to the run was lost, and the run ended there (exit ${rc})`;
-}
-
 /** A run nobody sees any more, and where it says how it ends. */
-function lostWords(env: Environment, dir: string | undefined, stopped: boolean): string {
+export function lostWords(env: Environment, dir: string | undefined, stopped: boolean): string {
   const where = env.kind === 'ssh' ? env.host : env.kind === 'wsl' ? 'WSL' : 'this machine';
   const said = stopped ? 'Stop did not get through' : 'Connection lost';
   const look = dir
@@ -297,6 +275,15 @@ async function runInCopy(
   let beside: string | undefined;
   let left: string[] = [];
   const reads = { doc, playbook: request.playbook, inventory: request.inventory };
+  const askBeside = async (words: string) => {
+    beside = words;
+    hooks.log?.(words);
+    return !hooks.beside || (await hooks.beside(words));
+  };
+  if (!remote && request.leaves && mode === 'real') {
+    const words = await goingBeside(request.storage, request.root);
+    if (words && !(await askBeside(words))) return fail('Cancelled', 'cancelled');
+  }
   if (remote) {
     // AFD-564: a copy of its own: what the probe or another run syncs meanwhile is not this run's.
     const paths = { root: request.root, probe: request.probeDir };
@@ -313,9 +300,8 @@ async function runInCopy(
         remotePaths(own.env, undefined, paths).root,
       );
     if (own.beside) {
-      beside = `An earlier run of this folder still goes on on ${remote.host}, and nobody follows it here`;
-      hooks.log?.(beside);
-      if (hooks.beside && !(await hooks.beside(beside))) return fail('Cancelled', 'cancelled');
+      const words = `An earlier run of this folder still goes on on ${remote.host}, and nobody follows it here`;
+      if (!(await askBeside(words))) return fail('Cancelled', 'cancelled');
     }
     remote = own.env;
     const failed =
@@ -328,6 +314,9 @@ async function runInCopy(
     const links = await missingInMount(request.env, request.root, !!request.commit, reads);
     if (links.error) return fail(links.error);
     left = links.left;
+    // AFD-577: an image's own user may have another number than this account, and writes the
+    // events here: the run would change its hosts and then say that it did not finish.
+    if (process.platform !== 'win32') await chmod(runDir, 0o1777).catch(() => undefined);
   }
   // AFD-346: the control the run reads at its first step boundary, there before the process is.
   // ADR-0040: a debug run's failure filters go with every control written.
@@ -403,6 +392,27 @@ async function runInCopy(
     ...(keptCode?.length ? { keptCode } : {}),
     ...(beside ? { beside } : {}),
   };
+  // AFD-577: found again by a later session, when this one ends before the run.
+  if (request.leaves)
+    await keepFollowed(runDir, {
+      root: request.root,
+      env: remote ?? request.env,
+      ...(spec.look ? { look: spec.look } : {}),
+      ...(spec.marks ? { marks: spec.marks } : {}),
+      ...(request.step
+        ? {
+            step: {
+              timeoutS: request.step.timeoutS,
+              titles: Object.fromEntries(
+                [...modelOf(doc).nodes].map(([n, e]) => [n, e.node.title ?? n]),
+              ),
+            },
+          }
+        : {}),
+      audit: !!request.audit,
+      routes: code.routes,
+      view: running,
+    });
   hooks.report(running);
 
   const env: Record<string, string> = { ...spec.env };
@@ -710,6 +720,7 @@ async function runInCopy(
     });
   // AFD-245: kept with its events, so the run can be shown again later.
   await keepRun(runDir, done);
+  if (request.leaves) await dropFollowed(runDir);
   hooks.report(done);
   return done;
 }

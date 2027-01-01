@@ -141,6 +141,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
               confirmed: launch.mode === 'check' || !!launch.facts,
               expect: launch.facts,
               flow: launch.flow,
+              code: launch.code,
             },
             step === true,
           );
@@ -150,6 +151,7 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
           confirmed: launch.mode === 'check' || !!launch.facts,
           expect: launch.facts,
           flow: launch.flow,
+          code: launch.code,
           ...(step === true ? { step: true } : {}),
         });
       },
