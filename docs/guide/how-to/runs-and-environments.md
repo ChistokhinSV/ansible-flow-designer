@@ -329,7 +329,9 @@ words, what the run touches:
 - the inventory (`afd.run.inventory`, else `ansible.cfg`'s default);
 - how many hosts match the targets, and hosts missing from the inventory;
 - the hosts steps run on or delegate to beyond the targets;
-- groups whose names look like production.
+- groups whose names look like production;
+- steps that can cut the run short, with work of other hosts left undone. Tick **Run it anyway** to run
+  the flow as it is, or [expand the playbook step](roles.md#a-playbook-step) first.
 
 **Run for Real** in the dialog waits until the hosts of what you typed are read, then runs with no
 further question. Just before it starts, the run

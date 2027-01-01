@@ -7,7 +7,9 @@
 import * as vscode from 'vscode';
 import { formatOf } from '../../core/flow/migrate';
 import { nodeDesigns } from '../../core/flow/semantic';
+import { validateFlow } from '../../core/flow/validate';
 import type { RunApproval, RunErrorCode, RunView } from '../../core/protocol';
+import { cutShort, cutShortLines } from '../../core/run/cutShort';
 import { inputText } from '../../core/run/launch';
 import type { RunStep } from '../../core/run/step';
 import { followLimit } from '../../node/awx/client';
@@ -746,6 +748,9 @@ async function prepareAndLaunch(
   // AFD-282: work the server does not have can be checked there as a dev run (check mode only).
   const mayDev = !!drift && features.includes('dev-runs');
   let devRun = options.dev === true;
+  // AFD-566: by the flow here; the server's commit may differ, and the lines above say when it does.
+  const problems = validateFlow(doc);
+  const cut = cutShortLines(cutShort(problems.model, problems.findings));
   if (devRun && !features.includes('dev-runs'))
     return fail(
       'This server does not take dev runs: push the work, then run it',
@@ -770,6 +775,7 @@ async function prepareAndLaunch(
           `Operation: ${config.name}`,
           `Commit: ${launch.commit.slice(0, 12)}`,
           `Targets: ${launch.targets.length} (${launch.targets.slice(0, 8).join(', ')}${launch.targets.length > 8 ? ', …' : ''})`,
+          ...(cut.length ? ['', ...cut] : []),
         ].join('\n'),
       },
       real,
@@ -789,6 +795,7 @@ async function prepareAndLaunch(
             ...(chosenLine ? [chosenLine] : []),
           ]
         : []),
+      ...(cut.length ? ['', ...cut] : []),
     ];
     const check = 'Check on Server';
     const real = 'Run for Real on Server';

@@ -46,6 +46,27 @@ the role again (changes made in the subflow are lost; it asks first).
 A step that runs one task file of a role (`tasks_from`) and a role of a collection cannot be
 expanded.
 
+### A playbook step
+
+A step bound to a playbook expands the same way, and for it the gain is larger. Ansible imports a
+playbook whole: a host that fails in it gets no recovery, and when all its hosts fail the run ends,
+with the rollbacks of other branches undone. As steps, failed hosts leave the subflow by
+`failed_hosts` and the run goes on.
+
+- Plays on `"{{ afd_hosts }}"` run on the hosts that arrive. A play that names other hosts keeps
+  them, as an **Inventory target** on its subflow.
+- The values the step gives the playbook win over the `vars` of its plays. All of them become inputs
+  of the subflow.
+- A message names what an import does differently, such as handlers of a role that run when its step
+  ends. Read it before the first real run, and run a check.
+
+It is refused, with the reason, where the steps would do something else than the playbook: a
+`group_vars` or `host_vars` folder beside the playbook (and no inventory there), a play in batches of
+several sizes, an `import_playbook` with a condition or variables, hosts that arrive mixed with
+others, tasks that read `afd_hosts`. The step then stays as it is.
+
+**Update Expanded Playbook** and **Collapse to Playbook Step** work as for a role.
+
 ## Collapse to Role Step
 
 While the subflow is as it was made, **Collapse to Role Step** turns it back into the role step,
@@ -93,7 +114,8 @@ A role of a collection is not in the repository and cannot be opened.
 ## For agents
 
 `flow_edit` takes `expand_role` (`node`; on an expanded subflow it reads the role again,
-`replace_changes: true` when it was changed since) and `collapse_role` (`node`).
+`replace_changes: true` when it was changed since) and `collapse_role` (`node`). Both take a playbook
+step too.
 
 ## See also
 

@@ -135,6 +135,8 @@ export type CanvasAction =
  */
 export const HOST_ACTIONS = [
   'expandRole',
+  // AFD-566: the same message on a playbook step; named apart, as a host may read roles only.
+  'expandPlaybook',
   'insertShared',
   'openRole',
   'openText',
@@ -494,7 +496,10 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
         { icon: 'debug-disconnect', ...lock },
       ),
     );
-  if (edit && node.type === 'task' && node.impl?.kind === 'role' && handled(ctx, 'expandRole')) {
+  const expands =
+    (node.impl?.kind === 'role' && handled(ctx, 'expandRole')) ||
+    (node.impl?.kind === 'playbook' && handled(ctx, 'expandPlaybook'));
+  if (edit && node.type === 'task' && node.impl && expands) {
     const why =
       formatOf(model.doc) < 2
         ? 'Needs flow format 2'
@@ -516,9 +521,10 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
   if (edit && node.expanded_from) {
     // AFD-293: the way back, while the subflow is as it was made.
     const edited = refDesign(node) !== node.expanded_from.design;
+    const what = node.expanded_from.playbook === undefined ? 'Role' : 'Playbook';
     design.push(
       item(
-        'Collapse to Role Step',
+        `Collapse to ${what} Step`,
         { do: 'collapseRole', node: id },
         {
           icon: 'fold',
@@ -528,9 +534,13 @@ function nodeMenu(model: FlowModel, id: Ulid, ctx: CanvasMenuContext): CanvasMen
         },
       ),
     );
-    if (handled(ctx, 'expandRole'))
+    if (handled(ctx, what === 'Role' ? 'expandRole' : 'expandPlaybook'))
       design.push(
-        item('Update Expanded Role', { do: 'expandRole', node: id }, { icon: 'refresh', ...lock }),
+        item(
+          `Update Expanded ${what}`,
+          { do: 'expandRole', node: id },
+          { icon: 'refresh', ...lock },
+        ),
       );
   }
   if (edit && node.type === 'subflow') {

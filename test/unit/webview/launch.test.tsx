@@ -6,9 +6,12 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import type { FlowDocument } from '../../../src/core/flow/types';
+import { validateFlow } from '../../../src/core/flow/validate';
+import type { Snapshot } from '../../../src/core/protocol';
 import type { LaunchFacts, LaunchPlan } from '../../../src/core/run/launch';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { useUi } from '../../../src/webview/store';
+import { playbookFlow } from '../../shared/playbookStep';
 import { posted } from './setup';
 
 const plan: LaunchPlan = {
@@ -68,6 +71,27 @@ async function answered(facts: Partial<LaunchFacts> = {}) {
 }
 
 describe('launch dialog', () => {
+  it('a real run that can be cut short asks for a tick, a check only says it (AFD-566)', () => {
+    const doc = parse(playbookFlow()) as FlowDocument;
+    useUi.setState({
+      snapshot: { doc, findings: validateFlow(doc).findings } as unknown as Snapshot,
+    });
+    const ready = { ...plan, vault: false, fields: [] };
+    const dialog = open(ready);
+    expect(dialog.textContent).toContain('This run can be cut short');
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+    expect(sent('launchRun')).toHaveLength(0);
+    expect(within(dialog).getByRole('alert').textContent).toContain('Tick this');
+    fireEvent.click(within(dialog).getByLabelText('Run it anyway'));
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+    expect(sent('launchRun')).toHaveLength(1);
+    cleanup();
+    const check = open({ ...ready, token: 't-2', mode: 'check' });
+    expect(check.textContent).toContain('This run can be cut short');
+    expect(within(check).queryByLabelText('Run it anyway')).toBeNull();
+    useUi.setState({ snapshot: null });
+  });
+
   it('a real run waits until the hosts it names are those of the fields (AFD-558)', async () => {
     const dialog = open({
       ...plan,

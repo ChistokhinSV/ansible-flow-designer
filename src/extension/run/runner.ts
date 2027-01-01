@@ -17,8 +17,10 @@ import { type PartialRun, partialFlow, partialLine } from '../../core/engine/par
 import { buildModel, modelOf } from '../../core/flow/model';
 import type { SchemaValidator } from '../../core/flow/schema';
 import type { FlowDocument } from '../../core/flow/types';
+import { validateFlow } from '../../core/flow/validate';
 import type { RunErrorCode, RunView } from '../../core/protocol';
 import type { ProcessSpec } from '../../core/run/command';
+import { cutShort, cutShortLines } from '../../core/run/cutShort';
 import {
   agreedFacts,
   type LaunchFacts,
@@ -322,6 +324,8 @@ async function prepareAndRun(
   }
 
   let asked = false;
+  const checked = validateFlow(runDoc);
+  const cut = cutShortLines(cutShort(checked.model, checked.findings));
   const asksReal = options.mode === 'real' && !options.confirmed && !(deps.testMode && options.yes);
   const confirmReal = async (of: LaunchFacts, changed: boolean): Promise<boolean> => {
     const go = 'Run for real';
@@ -337,6 +341,7 @@ async function prepareAndRun(
               ]
             : []),
           ...realRunLines(of),
+          ...(cut.length ? ['', ...cut] : []),
         ].join('\n'),
       },
       go,

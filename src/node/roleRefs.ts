@@ -51,7 +51,17 @@ export function roleDir(root: string, dir: string): string | undefined {
   return rel.startsWith('..') || isAbsolute(rel) ? undefined : full;
 }
 
-/** Problems for the flow's expanded roles; none without a repository root. */
+/** A file of the repository, when it stays inside `root` and is not too large. */
+function repoText(root: string, path: string): string | undefined {
+  const full = roleDir(root, path);
+  try {
+    return full && statSync(full).size <= MAX_BYTES ? readFileSync(full, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Problems for the flow's expanded roles and playbooks; none without a repository root. */
 export function roleFindings(doc: FlowDocument, root?: string): Finding[] {
   if (!root) return [];
   const out: Finding[] = [];
@@ -59,6 +69,27 @@ export function roleFindings(doc: FlowDocument, root?: string): Finding[] {
     const was = node.expanded_from;
     if (!was) continue;
     const label = `"${node.title}"`;
+    if (was.playbook !== undefined) {
+      const files = was.files.map((f) => ({ path: f, text: repoText(root, f) }));
+      const gone = files.find((f) => f.text === undefined);
+      if (gone)
+        out.push({
+          code: 'role-source',
+          severity: 'warning',
+          message: `${label} was expanded from playbook ${was.playbook}, and ${gone.path} is gone: it runs as it is`,
+          path: [...path, 'expanded_from', 'files'],
+          node: node.id,
+        });
+      else if (roleFingerprint(files as { path: string; text: string }[]) !== was.source)
+        out.push({
+          code: 'role-source',
+          severity: 'info',
+          message: `${label}: playbook ${was.playbook} changed since it was expanded: Update Expanded Playbook reads it again`,
+          path: [...path, 'expanded_from', 'source'],
+          node: node.id,
+        });
+      continue;
+    }
     const dir = roleDir(root, was.dir);
     const files = dir ? roleFilesOnDisk(dir) : undefined;
     if (!files)

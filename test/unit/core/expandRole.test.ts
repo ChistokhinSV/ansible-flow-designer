@@ -315,7 +315,7 @@ describe('expanding a role', () => {
       ['role-source', 'info'],
     ]);
     const web = nodeOf(doc, 'web');
-    if (web.expanded_from) web.expanded_from.dir = 'roles/gone';
+    if (web.expanded_from?.role) web.expanded_from.dir = 'roles/gone';
     expect(roleFindings(doc, repo).map((f) => [f.code, f.severity])).toEqual([
       ['role-source', 'warning'],
     ]);
