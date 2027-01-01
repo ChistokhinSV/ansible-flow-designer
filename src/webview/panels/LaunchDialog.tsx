@@ -3,9 +3,10 @@
 // a modal (round 1: P4, P8; walkthrough W6, W9, W10). Secret inputs and the vault password live in
 // this component's state only: never in the store, the saved state or what `inspect` reports.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { modelOf } from '../../core/flow/model';
 import type { ContractType } from '../../core/flow/types';
+import { CUT_SHORT_TITLE, type CutShort, cutShort } from '../../core/run/cutShort';
 import { impactLines, impactOf } from '../../core/run/impact';
 import {
   checkInputs,
@@ -68,6 +69,13 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
   // before the first step whatever the tick says, so the tick stays and says why.
   const [steppedWhy, setSteppedWhy] = useState<string>();
   const real = plan.mode === 'real';
+  // AFD-566: Problems says it while the flow is made; who runs it may never have looked there.
+  const findings = useUi((s) => s.snapshot?.findings);
+  const cut = useMemo(
+    () => (flowDoc && findings ? cutShort(modelOf(flowDoc), findings) : []),
+    [flowDoc, findings],
+  );
+  const [cutAgreed, setCutAgreed] = useState(false);
 
   // The host counts the hosts again when what picks them changes: the host lists, and an input an
   // inventory_target of the flow names (secrets do not pick hosts).
@@ -155,6 +163,11 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
     if (plan.vault && !vault) {
       setProblem({ field: '__vault', text: 'The vault password is needed for this run' });
       document.getElementById('afd-launch-__vault')?.focus();
+      return;
+    }
+    if (real && cut.length && !cutAgreed) {
+      setProblem({ field: '__cut', text: 'Tick this to run the flow as it is' });
+      document.getElementById('afd-launch-__cut')?.focus();
       return;
     }
     // The canvas switches to Run mode once the run starts (AFD-81).
@@ -308,6 +321,22 @@ function Dialog({ plan }: { plan: LaunchPlan }) {
             <Facts plan={now} />
           )}
           <RealInCheck plan={plan} />
+          <CutShortSteps
+            steps={cut}
+            onGo={close}
+            {...(real
+              ? {
+                  ask: {
+                    agreed: cutAgreed,
+                    problem: problem?.field === '__cut' ? problem.text : undefined,
+                    onAgree: (on: boolean) => {
+                      setCutAgreed(on);
+                      if (problem?.field === '__cut') setProblem(null);
+                    },
+                  },
+                }
+              : {})}
+          />
           {/* AFD-376: the tick stays in view with Run (it hid under the footer below a vault field). */}
           <div className="afd-launch-footer">
             {plan.steps ? (
@@ -597,6 +626,62 @@ function Field({
         <span className="afd-help afd-launch-origin" data-launch-origin={field.name}>
           {shownOrigin}
         </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** AFD-566: the steps that can end the run early, each a link to it; a real run asks for a tick. */
+function CutShortSteps({
+  steps,
+  onGo,
+  ask,
+}: {
+  steps: CutShort[];
+  onGo: () => void;
+  ask?: { agreed: boolean; problem: string | undefined; onAgree: (on: boolean) => void };
+}) {
+  if (steps.length === 0) return null;
+  return (
+    <div className="afd-launch-facts tone-warn" data-launch-cut={steps.length}>
+      <strong>{CUT_SHORT_TITLE}</strong>
+      <ul>
+        {steps.map((s) => (
+          <li key={`${s.node} ${s.text}`}>
+            <button
+              type="button"
+              className="link"
+              title="Close this and show the step"
+              onClick={() => {
+                onGo();
+                useUi.getState().reveal(s.node);
+              }}
+            >
+              {s.title}
+            </button>
+            : {s.text}
+          </li>
+        ))}
+      </ul>
+      {ask ? (
+        <div className="afd-field">
+          <label>
+            <input
+              id="afd-launch-__cut"
+              type="checkbox"
+              checked={ask.agreed}
+              aria-invalid={!!ask.problem}
+              aria-describedby={ask.problem ? 'afd-launch-__cut-why' : undefined}
+              onChange={(e) => ask.onAgree(e.target.checked)}
+            />{' '}
+            Run it anyway
+          </label>
+          {ask.problem ? (
+            <span className="afd-help tone-warn" id="afd-launch-__cut-why" role="alert">
+              {ask.problem}
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

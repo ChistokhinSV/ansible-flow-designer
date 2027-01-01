@@ -73,6 +73,8 @@ import {
   type ContractField,
   type Decision,
   type ExpandedFrom,
+  type Expansion,
+  expandedFromWords,
   type FlowDocument,
   type FlowNode,
   type HandlerKind,
@@ -306,14 +308,14 @@ export type FlowCommand =
    */
   | { kind: 'adoptReference'; node: Ulid; ref: SubflowRef; source?: FlowNode }
   /**
-   * AFD-293: a step bound to a role becomes the subflow the host read from the role (or an expanded
-   * subflow takes the role as it is now: Update Expanded Role).
+   * AFD-293: a step bound to a role (AFD-566: or a playbook) becomes the subflow the host read from
+   * it (or an expanded subflow takes the role as it is now: Update Expanded Role).
    */
   | {
       kind: 'expandRole';
       id: Ulid;
       source: Pick<FlowNode, 'subflow' | 'inputs' | 'intent'>;
-      expanded: Omit<ExpandedFrom, 'design' | 'step'>;
+      expanded: Expansion;
     }
   /** AFD-293: an expanded subflow, as it was made, becomes the role step again. */
   | { kind: 'collapseRole'; id: Ulid }
@@ -3553,11 +3555,11 @@ function expandRole(
   requireFormat(state(tx).doc, 2, 'Expand into Subflow');
   const { node, path } = nodeAt(state(tx), cmd.id);
   const was = node.expanded_from;
-  if (!was && (node.type !== 'task' || node.impl?.kind !== 'role'))
-    throw new CommandError('not-role', `${node.title} is not a step bound to a role`);
+  if (!was && (node.type !== 'task' || !['role', 'playbook'].includes(node.impl?.kind ?? '')))
+    throw new CommandError('not-role', `${node.title} is not a step bound to a role or a playbook`);
   if (node.ref) throw new CommandError('shared', `${node.title} is a shared subflow`);
   if (!cmd.source.subflow?.nodes?.length)
-    throw new CommandError('empty', `Role ${cmd.expanded.role} gave no steps`);
+    throw new CommandError('empty', `The ${expandedFromWords(cmd.expanded)} gave no steps`);
   const step: ExpandedFrom['step'] = was?.step ?? {
     impl: structuredClone(node.impl as ImplBinding),
     ...(node.inputs ? { inputs: structuredClone(node.inputs) } : {}),
@@ -3566,7 +3568,7 @@ function expandRole(
   // The step's own inputs feed the role's variables of the same name.
   const inputs: Contract = { ...(copy.inputs ?? {}), ...(step.inputs ?? {}) };
   const made = { subflow: copy.subflow, inputs, outputs: node.outputs };
-  const expanded: ExpandedFrom = { ...cmd.expanded, design: refDesign(made), step };
+  const expanded = { ...cmd.expanded, design: refDesign(made), step } as ExpandedFrom;
   // Update: where this flow takes an input from stays. The fingerprint is without it, so Collapse
   // still refuses rather than drop it.
   const edited = !!was && refDesign(node) !== was.design;
@@ -3576,7 +3578,7 @@ function expandRole(
     if (here.from !== undefined) inputs[name] = { ...field, from: here.from };
     if (here.default !== undefined && !sameValue(here.default, field.default))
       say.push(
-        `${node.title}: ${name} has the value of the role now; it was ${here.secret ? 'another' : JSON.stringify(here.default)} here`,
+        `${node.title}: ${name} has the value of the ${step.impl.kind} now; it was ${here.secret ? 'another' : JSON.stringify(here.default)} here`,
       );
   }
   if (node.type !== 'subflow') setField(tx, path, 'type', 'subflow', NODE_ORDER);
@@ -3587,7 +3589,14 @@ function expandRole(
     (Object.keys(inputs).length ? inputs : null) as YamlValue,
     NODE_ORDER,
   );
-  setField(tx, path, 'impl', { kind: 'role', ref: step.impl.ref } as YamlValue, NODE_ORDER);
+  setField(
+    tx,
+    path,
+    'impl',
+    // A playbook binding reads elsewhere as work nobody can see, and these steps are all of it.
+    (step.impl.kind === 'role' ? { kind: 'role', ref: step.impl.ref } : null) as YamlValue,
+    NODE_ORDER,
+  );
   setField(tx, path, 'expanded_from', expanded as unknown as YamlValue, NODE_ORDER);
   setField(tx, path, 'subflow', copy.subflow as unknown as YamlValue, NODE_ORDER);
 }
@@ -3595,11 +3604,15 @@ function expandRole(
 function collapseRole(tx: YamlTransaction, cmd: Extract<FlowCommand, { kind: 'collapseRole' }>) {
   const { node, path } = nodeAt(state(tx), cmd.id);
   const was = node.expanded_from;
-  if (!was) throw new CommandError('not-expanded', `${node.title} was not expanded from a role`);
+  if (!was)
+    throw new CommandError(
+      'not-expanded',
+      `${node.title} was not expanded from a role or playbook`,
+    );
   if (refDesign(node) !== was.design)
     throw new CommandError(
       'edited',
-      `${node.title} was changed since it was expanded from role ${was.role}: collapsing would lose those changes`,
+      `${node.title} was changed since it was expanded from ${expandedFromWords(was)}: collapsing would lose those changes`,
     );
   setField(tx, path, 'subflow', null, NODE_ORDER);
   setField(tx, path, 'expanded_from', null, NODE_ORDER);

@@ -92,7 +92,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   'playbook-port-unroutable': {
     meaning:
       'A wire starts at a port of a playbook step that never carries a host: only ok_hosts does. A host that fails inside a playbook stops there, so a recovery wired to failed_hosts never runs: the run stops there for that host, and fails. A warning, also in the launch check: the hosts that finish go on.',
-    fix: 'Disconnect it. To handle the failure, bind a role or modules, or import the playbook as steps.',
+    fix: 'To handle the failure, expand the playbook into steps (Expand into Subflow in the step menu). Otherwise disconnect it.',
   },
   'open-fail-port': {
     meaning:
@@ -183,8 +183,8 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   },
   'role-source': {
     meaning:
-      'A subflow expanded from a role: the role changed since it was expanded (info), or its folder is gone (warning).',
-    fix: 'Update Expanded Role reads the role again (changes made in the subflow are lost); when the folder is gone, the subflow runs as it is.',
+      'A subflow expanded from a role or a playbook: the role or playbook changed since it was expanded (info), or its files are gone (warning).',
+    fix: 'Update Expanded Role (or Playbook) reads it again (changes made in the subflow are lost); when the files are gone, the subflow runs as it is.',
   },
   'rolling-unsupported': {
     meaning:
@@ -495,7 +495,7 @@ export const FINDING_CODES: Record<string, FindingCode> = {
   'step-can-end-run': {
     meaning:
       'Ansible ends the whole run when this step loses all its hosts (a playbook step whose hosts all fail, or a role in batches when all hosts of one batch are unreachable): the other batches and the hosts of other branches then get no later step, a rollback included.',
-    fix: 'Bind a role or modules instead of the playbook, take serial or rolling off, or accept it with a reason.',
+    fix: 'A playbook: Expand into Subflow in the step menu makes steps of it. Batches: take serial or rolling off. Or accept it with a reason. A real run asks about it first.',
   },
   'once-per-part': {
     meaning:

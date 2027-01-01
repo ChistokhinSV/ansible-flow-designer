@@ -75,6 +75,11 @@ export interface PlaybookImportOptions {
    * `flowInputs` (the flow's own) is read from it.
    */
   pasted?: { flowInputs: Contract; plays: boolean };
+  /**
+   * AFD-566: the pattern of the hosts that arrive, for a playbook that becomes part of a flow: every
+   * play on another one runs on hosts of its own, the first too. Default: the first play's.
+   */
+  arriving?: string;
 }
 
 /** A level being built: nodes, wires, and the ports the next step hangs off. */
@@ -212,13 +217,16 @@ class PlaybookImporter {
     );
     this.targets = ['devices', 'targets', 'hosts'].find((n) => !names.has(n)) ?? 'flow_targets';
     const first = plays[0];
-    this.hosts = first?.hosts;
+    const { arriving } = this.opts;
+    this.hosts = arriving ?? first?.hosts;
     this.collectVars(plays);
 
     const top = new Level(this.opts.newId, [], true);
     const start = top.start();
     top.cursor = [{ node: start.id, port: 'ok_hosts' }];
-    this.book(book, top, plays.length > 1 || !!this.opts.pasted?.plays);
+    // A play on hosts of its own needs a subflow to say so on, also when it is the only one.
+    const alone = arriving !== undefined && first?.hosts !== arriving;
+    this.book(book, top, plays.length > 1 || alone || !!this.opts.pasted?.plays);
     const done: FlowNode = {
       id: this.opts.newId(),
       key: 'done',
@@ -240,13 +248,13 @@ class PlaybookImporter {
       },
       ...this.inputs,
     };
-    if (this.hosts && !/^[\w.-]+([,:][\w.-]+)*$/.test(this.hosts))
+    if (!arriving && this.hosts && !/^[\w.-]+([,:][\w.-]+)*$/.test(this.hosts))
       this.notes.push(
         `The first play targets "${this.hosts}", a pattern the flow cannot use as a default: give ${this.targets} when running.`,
       );
     if (this.ownHosts.length)
       this.notes.push(
-        `${this.targets} picks the hosts of the first play only. As in the playbook, these run on hosts of their own, whatever you pick: ${this.ownHosts.join(', ')}. One whose hosts are not in the run is passed over: check that the inventory has these names.`,
+        `${arriving ? 'As in the playbook, these run on hosts of their own, whatever hosts arrive' : `${this.targets} picks the hosts of the first play only. As in the playbook, these run on hosts of their own, whatever you pick`}: ${this.ownHosts.join(', ')}. One whose hosts are not in the run is passed over: check that the inventory has these names.`,
       );
     if (this.rolesWithHandlers.size)
       this.notes.push(

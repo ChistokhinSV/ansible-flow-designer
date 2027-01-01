@@ -305,7 +305,7 @@ function checkPlaybookPorts(model: FlowModel, add: (f: Finding) => void): void {
       // AFS-572: no error. The rest of such a flow does its work, and a host that fails here fails the
       // run: refusing it stopped nightly jobs that had always run.
       severity: 'warning',
-      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire${port === 'unchanged' || port === 'timeout' ? '' : ': the run stops there for that host, and fails'}` : ''}. Take the wire off, or bind a role or modules (or import the playbook as steps), whose ports carry hosts`,
+      message: `${label(node)} runs a playbook: ${why}. ${port} never carries a host${behind ? `, so ${label(behind)} never runs by this wire${port === 'unchanged' || port === 'timeout' ? '' : ': the run stops there for that host, and fails'}` : ''}. Take the wire off, or expand the playbook into steps (Expand into Subflow), whose ports carry hosts`,
       path: model.nodes.get(node.id)?.path ?? [],
       node: node.id,
       port,
@@ -327,7 +327,7 @@ function checkRunEnd(model: FlowModel, add: (f: Finding) => void): void {
       severity: 'warning',
       message:
         why === 'playbook'
-          ? `${label(node)} runs a playbook: when every host of it fails or is lost there, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Bind a role or modules, or accept this with a reason`
+          ? `${label(node)} runs a playbook: when every host of it fails or is lost there, Ansible ends the whole run, and hosts of other branches get no later step, a rollback included. Expand into Subflow makes steps of it, whose failures keep to their own path; or accept this with a reason`
           : `${label(node)} runs in batches: when every host of a batch is lost as unreachable in its role or task file, Ansible ends the whole run: the batches before and after it, and hosts of other branches, get no later step, a rollback included. Take the batches off, or accept this with a reason`,
       path,
       node: node.id,

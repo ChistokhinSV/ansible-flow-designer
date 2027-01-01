@@ -282,6 +282,11 @@ to are shown as stopped, and Problems says so beforehand (`step-can-end-run`). I
 when all hosts of one batch are lost, with `serial: 1` the first lost device: the batches before it
 get no later step either.
 
+A playbook step loses this limit when you expand it: right-click it and choose
+[Expand into Subflow](roles.md#a-playbook-step). Where a limit is left, a real run asks first: the
+launch dialog lists the steps that can cut the run short and wants a tick at **Run it anyway**. A
+problem you accepted with a reason is not asked about.
+
 **Max failures** (`max_fail_percentage`) says how many hosts may fail before the step has failed for
 all. Past it, what comes next depends on the step's wires, or those of a subflow around it:
 

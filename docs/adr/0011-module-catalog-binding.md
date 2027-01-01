@@ -165,3 +165,25 @@ environment's filters, tests or lookups) from the loaded index. set_fact's doc n
 option, `key_value`, for its facts: Configure shows the facts as **Facts**, and neither its
 checklist nor the catalog checks ask for `key_value` or call a fact an unknown parameter
 (AFD-222).
+
+## Amendment: a playbook step expands into steps (AFD-566, 2027-01-01)
+
+Ansible ends the run when an imported playbook loses all its hosts, and a host that fails in it never
+reaches a recovery. Other hosts then lose their rollback. Three ways out were tried in ansible-core
+2.19, 2.20 and 2.21:
+
+- **A generated copy of the playbook with `localhost` in each play**, as role steps have. Rejected. A
+  failing `run_once` task and `any_errors_fatal` on a task still end the run, and so does any run with a
+  `--limit` without localhost. The copy also loses what lies beside the playbook.
+- **A placeholder host in the import.** Rejected: the playbook sees it in `ansible_play_hosts`.
+- **The playbook as steps.** Chosen: each failure has its own port, and all the cases above keep the
+  other branches and the recovery (`test/engine/playbookStep.test.ts`).
+
+Expand into Subflow does it with the importer (ADR-0021), on request only: the steps are a copy, and
+some things run in another order. Where the copy would work on other hosts or with other values than
+the playbook, it is refused with the reason instead of a note. `expanded_from` names the `playbook` and
+the `files` it was read from in place of `role` and `dir`. Nothing a run does depends on it.
+
+A playbook step that stays one, and a role in batches that loses a batch, keep the limit. They are a
+warning while the flow is made, and a question before a real run (`core/run/cutShort.ts`). It is no
+error: refusing such flows would stop jobs that have always run.

@@ -824,19 +824,26 @@
         },
         "expanded_from": {
           "type": "object",
-          "required": ["role", "dir", "mode", "source", "design", "step"],
+          "required": ["mode", "source", "design", "step"],
+          "oneOf": [{ "required": ["role", "dir"] }, { "required": ["playbook", "files"] }],
           "additionalProperties": false,
-          "description": "Format 2: this subflow was expanded from a step bound to a role (Expand into Subflow). Collapse to Role Step turns it back while it is as it was made; when the role changes, Update Expanded Role reads it again.",
+          "description": "Format 2: this subflow was expanded from a step bound to a role or a playbook (Expand into Subflow). Collapse to Role Step (or Playbook Step) turns it back while it is as it was made; when the role or playbook changes, Update Expanded Role (or Playbook) reads it again.",
           "properties": {
             "role": { "type": "string", "description": "The role name." },
             "dir": { "type": "string", "description": "Repository path of the role's folder." },
+            "playbook": { "type": "string", "description": "Repository path of the playbook." },
+            "files": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Repository paths of the files the playbook's steps were read from."
+            },
             "mode": {
               "enum": ["files", "tasks"],
               "description": "files: a step per task file (include_role tasks_from); tasks: a copy of each task of the role."
             },
             "source": {
               "type": "string",
-              "description": "Fingerprint of the role's tasks, handlers, defaults and vars when it was expanded."
+              "description": "Fingerprint of the role's tasks, handlers, defaults and vars, or of the playbook's files, when it was expanded."
             },
             "design": {
               "type": "string",
@@ -846,15 +853,15 @@
               "type": "object",
               "required": ["impl"],
               "additionalProperties": false,
-              "description": "The role step before the expand.",
+              "description": "The step before the expand.",
               "properties": {
                 "impl": {
                   "$ref": "#/$defs/impl",
-                  "description": "The role binding the step had: Collapse to Role Step writes it back."
+                  "description": "The binding the step had: collapsing writes it back."
                 },
                 "inputs": {
                   "$ref": "#/$defs/contract",
-                  "description": "The inputs the step had: Collapse to Role Step writes them back."
+                  "description": "The inputs the step had: collapsing writes them back."
                 }
               }
             }

@@ -111,3 +111,47 @@ The upgrade step `portsStep` removes `undo` and `cancelled` from `ports:` (the k
 is left), every wire from or to them on any level and every subflow exit through them, and says
 how many. A node's `undo` binding stays (Rollback binds its undo steps to it). The node design
 fingerprint ignores legacy ports, so tested records still match after the upgrade.
+
+## Amendment (AFD-472, 2027-01-01): 2.0 stays on format 2; when the next format comes
+
+A format 3 was planned for 2.0, for the fields 2.0 adds. It is dropped.
+
+- **Why.** A new format protects people on an older designer, and 1.3.1, the last stable release
+  before 2.0, has very few. The cost falls on everyone else: an upgrade question before a new field
+  can be set, in a release meant for first-time users.
+- **What 1.3.1 does with a 2.0 flow** (its schema, tried field by field):
+  - `flow.policy`, `stops_run`, `result`, `summary`, `verifies_recovery` and `verifies_change` are
+    schema errors, so it generates nothing.
+  - An input's `secret` and the settings `target_mode`, `target_optional` and `max_fail_per_batch`
+    pass without a word. It goes by an input's name alone to tell a secret, and runs the step
+    without the setting. This is accepted: the answer is to update to 2.0.
+- **Format 2 is what 2.0 reads.** Files of 2.0 release candidates need no change.
+
+**The rule from 2.0 on.** A change to the file raises the format when a designer that does not know
+it would do harm by going on:
+
+| The change                                                                                   | Format                            |
+| -------------------------------------------------------------------------------------------- | --------------------------------- |
+| decides which hosts a step runs on, whether, when or in what order it runs, or what stops it | raise                             |
+| decides what is secret, or who the run acts as                                               | raise                             |
+| renames or removes a field, or gives an old value another meaning                            | raise, with an upgrade step       |
+| only describes or shows something (a label, a note, a position)                              | keep; an optional field is enough |
+
+What goes with it:
+
+- **The schema is not enough.** It refuses an unknown field on a node or on the flow, but not in
+  `settings` or in an input. Ask what the last stable release does with the new file, and try it.
+- **How a designer since 2.0 meets a newer format:** it opens the flow read-only, says which
+  formats it reads, and generates nothing (`newerFormat`). Raising the number is therefore safe.
+- **Collect such changes** into one format per release, rather than one format per field.
+- **The next format must split `CURRENT_FORMAT`.** Today it is the newest format read, the one new
+  flows get and the one the upgrade leads to. A format written only where a flow needs it makes
+  these different numbers, and the upgrade banner, the merge and the copies of shared subflows
+  each have to take the right one.
+- **Setting a field of a newer format** offers the upgrade with the edit, as one undo step. An
+  upgrade that must come first would leave a file in a format it does not use yet.
+- **The server** lists the formats it reads in its contract fixtures; its pin of the designer and
+  that list move together.
+
+ADR-0031 widened format 2 for templated retries and delay. Under this rule that stays right: an
+older designer refuses such a flow.

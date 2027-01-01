@@ -6,13 +6,25 @@ import { createIdFactory } from '../core/flow/ids';
 import { modelOf } from '../core/flow/model';
 import { refDesign } from '../core/flow/refs';
 import type { Ulid } from '../core/flow/types';
+import { expandedFromWords } from '../core/flow/types';
 import { expandRoleSource, expansionNotes } from '../core/import/expandRole';
 import { defsOf } from '../core/inventory/varIndex';
 import { CMD } from './commands/ids';
 import type { Host } from './host';
 import { workspaceSource } from './import/common';
 
-/** The quick fix on a changed role: Update Expanded Role. */
+/** What expanding does about a problem: a role or playbook that changed, or a playbook step. */
+function fixFor(d: vscode.Diagnostic): string | undefined {
+  if (d.code === 'role-source' && d.severity !== vscode.DiagnosticSeverity.Warning)
+    return d.message.includes('Update Expanded Playbook')
+      ? 'Update Expanded Playbook'
+      : 'Update Expanded Role';
+  // AFD-566: as steps, its failed hosts go on and the run does not end with them.
+  const playbook = d.code === 'step-can-end-run' && d.message.includes(' runs a playbook: ');
+  return playbook || d.code === 'playbook-port-unroutable' ? 'Expand into Subflow' : undefined;
+}
+
+/** The quick fixes of Expand into Subflow. */
 export class ExpandedRoleActions implements vscode.CodeActionProvider {
   static readonly kinds = [vscode.CodeActionKind.QuickFix];
 
@@ -22,13 +34,16 @@ export class ExpandedRoleActions implements vscode.CodeActionProvider {
     context: vscode.CodeActionContext,
   ): vscode.CodeAction[] {
     return context.diagnostics
-      .filter((d) => d.code === 'role-source' && d.severity !== vscode.DiagnosticSeverity.Warning)
-      .map((d) => {
-        const a = new vscode.CodeAction('Update Expanded Role', vscode.CodeActionKind.QuickFix);
+      .flatMap((d) => {
+        const title = fixFor(d);
+        return title ? [{ d, title }] : [];
+      })
+      .map(({ d, title }) => {
+        const a = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
         a.diagnostics = [d];
         a.command = {
           command: CMD.expandRole,
-          title: 'Update Expanded Role',
+          title,
           arguments: [document.uri, { code: d.code, message: d.message }],
         };
         return a;
@@ -39,7 +54,7 @@ export class ExpandedRoleActions implements vscode.CodeActionProvider {
 type Target = Ulid | { code: string | number | { value: string | number }; message: string };
 
 /**
- * Expand into Subflow on a role step, or Update Expanded Role on a subflow expanded from one: the
+ * Expand into Subflow on a role or playbook step, or Update Expanded Role on a subflow expanded from one: the
  * node by ID, or by the problem a quick fix came from.
  */
 export async function expandRole(host: Host, uri: vscode.Uri | undefined, target: Target) {
@@ -48,7 +63,7 @@ export async function expandRole(host: Host, uri: vscode.Uri | undefined, target
   const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
   if (!folder) {
     void vscode.window.showErrorMessage(
-      'Expand into Subflow reads the role from a workspace folder',
+      'Expand into Subflow reads the role or playbook from a workspace folder',
     );
     return undefined;
   }
@@ -71,7 +86,7 @@ export async function expandRole(host: Host, uri: vscode.Uri | undefined, target
   if (was && refDesign(node) !== was.design) {
     const go = 'Update';
     const pick = await vscode.window.showWarningMessage(
-      `"${node.title}" was changed since it was expanded from role ${was.role}. Updating replaces its steps with the role as it is now, and those changes are lost.`,
+      `"${node.title}" was changed since it was expanded from ${expandedFromWords(was)}. Updating replaces its steps with the ${was.playbook === undefined ? 'role' : 'playbook'} as it is now, and those changes are lost.`,
       { modal: true },
       go,
     );
@@ -82,7 +97,7 @@ export async function expandRole(host: Host, uri: vscode.Uri | undefined, target
     : { key: node.key, impl: node.impl, inputs: node.inputs };
   const read = await expandRoleSource(workspaceSource(folder), step, createIdFactory());
   if (!read.source || !read.expanded) {
-    void vscode.window.showErrorMessage(read.error ?? 'The role could not be read');
+    void vscode.window.showErrorMessage(read.error ?? 'It could not be read');
     return undefined;
   }
   const outcome = await session.runCommand({

@@ -292,7 +292,8 @@
   padding-left: 18px;
 }
 
-.afd-launch-errors button.link {
+.afd-launch-errors button.link,
+.afd-launch-facts button.link {
   text-align: left;
 }
 

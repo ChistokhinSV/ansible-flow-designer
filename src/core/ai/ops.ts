@@ -895,11 +895,11 @@ async function commandsOf(
     case 'expand_role': {
       const { id, node, path } = resolveNode(st.model, op.node);
       const was = node.expanded_from;
-      if (!was && (node.type !== 'task' || node.impl?.kind !== 'role'))
-        throw new RefError(`${path} is not a step bound to a role`);
+      if (!was && (node.type !== 'task' || !['role', 'playbook'].includes(node.impl?.kind ?? '')))
+        throw new RefError(`${path} is not a step bound to a role or a playbook`);
       if (was && !op.replace_changes && refDesign(node) !== was.design)
         throw new RefError(
-          `${path} was changed since it was expanded: replace_changes: true reads the role again and drops those changes`,
+          `${path} was changed since it was expanded: replace_changes: true reads the ${was.playbook === undefined ? 'role' : 'playbook'} again and drops those changes`,
         );
       const io = await ctx.source?.();
       if (!io) throw new RefError('The repository files are not available here');
@@ -910,8 +910,7 @@ async function commandsOf(
           : { key: node.key, impl: node.impl, inputs: node.inputs },
         ctx.newId,
       );
-      if (!read.source || !read.expanded)
-        throw new RefError(read.error ?? 'The role could not be read');
+      if (!read.source || !read.expanded) throw new RefError(read.error ?? 'It could not be read');
       notes.push(...read.notes);
       return [{ kind: 'expandRole', id, source: read.source, expanded: read.expanded }];
     }

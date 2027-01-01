@@ -297,7 +297,7 @@
       },
       {
         "command": "afd.flow.expandRole",
-        "title": "Expand Role into Subflow",
+        "title": "Expand Role or Playbook into Subflow",
         "category": "Ansible Flow"
       },
       {
@@ -3622,14 +3622,14 @@
                   },
                   {
                     "type": "object",
-                    "description": "Turn a step bound to a role into a subflow of the role's work, in its place (wires kept), so each part gets its own ports and routing. A role whose tasks/main.yml only includes task files: a step per file (include_role tasks_from), still the role. Any other role: a copy of each task, its handlers as notify links, its defaults and vars (and the params the step passed) as the subflow's inputs, its templates and files from the repository root. On a subflow expanded before: reads the role again (after the role changed). Format 2; the role must be in the repository.",
+                    "description": "Turn a step bound to a role or a playbook into a subflow of its work, in its place (wires kept), so each part gets its own ports and routing. A playbook: a copy of each task, its plays on afd_hosts on the hosts that arrive and any other on its own hosts; after it, hosts that fail go on by failed_hosts, which a playbook step cannot do. A role whose tasks/main.yml only includes task files: a step per file (include_role tasks_from), still the role. Any other role: a copy of each task, its handlers as notify links, its defaults and vars (and the params the step passed) as the subflow's inputs, its templates and files from the repository root. On a subflow expanded before: reads the role or playbook again (after it changed). Format 2; the role or playbook must be in the repository.",
                     "properties": {
                       "op": {
                         "const": "expand_role"
                       },
                       "node": {
                         "type": "string",
-                        "description": "The role step, or a subflow expanded from one."
+                        "description": "The role or playbook step, or a subflow expanded from one."
                       },
                       "replace_changes": {
                         "type": "boolean",
@@ -3644,7 +3644,7 @@
                   },
                   {
                     "type": "object",
-                    "description": "Turn a subflow expanded from a role back into the role step it was (binding and inputs as before). Refused when the subflow was changed since it was expanded.",
+                    "description": "Turn a subflow expanded from a role or a playbook back into the step it was (binding and inputs as before). Refused when the subflow was changed since it was expanded.",
                     "properties": {
                       "op": {
                         "const": "collapse_role"

@@ -5,26 +5,36 @@
 // defaults and vars (and the values the step passed) as the subflow's inputs, and its templates and
 // files written from the repository root (AFD-291). The host reads the files; the command
 // (expandRole) puts the subflow in the step's place.
+// AFD-566: a step bound to a playbook too. Ansible imports a playbook whole: a host that fails in it
+// is out of the run, and the run ends when all of them do. As steps, each failure has its own way.
 
 import type { IdFactory } from '../flow/ids';
-import type {
-  Contract,
-  Edge,
-  ExpandedFrom,
-  FlowDocument,
-  FlowNode,
-  SubflowBody,
-} from '../flow/types';
+import type { Contract, Edge, Expansion, FlowDocument, FlowNode, SubflowBody } from '../flow/types';
 import { walkNodes } from '../flow/walk';
-import { importPlaybook } from './playbook';
-import { isMapping, join, normalize, parseAnsible, repeatedNotes, type SourceIO } from './read';
+import { flatPlays, importPlaybook } from './playbook';
+import {
+  dirname,
+  isMapping,
+  join,
+  normalize,
+  parseAnsible,
+  repeatedNotes,
+  type SourceIO,
+} from './read';
+import type { ImportResult } from './result';
 import { VAULT } from './secrets';
-import { mergeKeywords, type ReadOptions, type RoleForm, readPlaybook } from './source';
+import {
+  mergeKeywords,
+  type PlaybookForm,
+  type ReadOptions,
+  type RoleForm,
+  readPlaybook,
+} from './source';
 
 /** What a host hands the expandRole command: the subflow to put in place and where it came from. */
 export interface RoleExpansion {
   source?: Pick<FlowNode, 'subflow' | 'inputs' | 'intent'>;
-  expanded?: Omit<ExpandedFrom, 'design' | 'step'>;
+  expanded?: Expansion;
   notes: string[];
   error?: string;
   /**
@@ -162,7 +172,9 @@ export async function expandRoleSource(
   opts: ReadOptions = {},
 ): Promise<RoleExpansion> {
   const impl = step.impl;
-  if (impl?.kind !== 'role') return { notes: [], error: 'The step is not bound to a role' };
+  if (impl?.kind === 'playbook') return expandPlaybookSource(io, step, newId, opts);
+  if (impl?.kind !== 'role')
+    return { notes: [], error: 'The step is not bound to a role or a playbook' };
   const params = impl.params ?? {};
   if (params.tasks_from !== undefined)
     return {
@@ -265,9 +277,46 @@ export async function expandRoleSource(
     { key: step.key, newId, generatedDir: 'flows/expand/generated', allInputs: true },
     read.notes,
   );
-  const body = levelOf(result.doc);
+  const { body, inputs } = copyOf(result, step, params);
   if (!body.nodes?.length)
     return { notes: result.notes, error: `Role ${impl.ref} has no tasks to copy` };
+  for (const n of walkNodes(body.nodes)) {
+    if ((n.impl?.kind === 'module' || n.impl?.kind === 'role') && Object.keys(keywords).length) {
+      const kw = mergeKeywords(keywords, n.impl.keywords ?? {});
+      if (Object.keys(kw).length) n.impl.keywords = kw;
+    }
+  }
+  const notes = [
+    ...repeatedNotes(`${dir}/tasks/main.yml`, tasks),
+    ...repeatedNotes(
+      `${dir}/handlers/main.yml`,
+      parseAnsible(handlers ? (handlersText ?? '') : ''),
+    ),
+    ...result.notes.filter((n) => !n.includes(VIRTUAL)),
+  ];
+  if (varsText && isMap(varsText))
+    notes.push(
+      `The variables in ${dir}/vars are inputs of the subflow now: inventory and group_vars can set them, which they could not in the role.`,
+    );
+  return {
+    source: {
+      subflow: body,
+      ...(Object.keys(inputs).length ? { inputs } : {}),
+      intent: `A copy of role ${impl.ref}, one step per task`,
+    },
+    expanded: { role: impl.ref, dir, mode: 'tasks', source },
+    notes,
+    ...(result.unknown?.length ? { unknown: result.unknown } : {}),
+  };
+}
+
+/** The imported steps as a subflow of the flow: its level, and the inputs they read from it. */
+function copyOf(
+  result: ImportResult,
+  step: Pick<FlowNode, 'key' | 'inputs'>,
+  params: Record<string, unknown>,
+): { body: SubflowBody; inputs: Contract } {
+  const body = levelOf(result.doc);
   // Flow inputs of the copy are the subflow's inputs: steps read them from the subflow.
   // The import's hosts input is the flow's business, not the subflow's.
   const inputs: Contract = Object.fromEntries(
@@ -299,34 +348,110 @@ export async function expandRoleSource(
     for (const side of ['inputs', 'outputs'] as const)
       for (const f of Object.values(n[side] ?? {}))
         if (f?.from?.startsWith('flow.')) f.from = `${step.key}.${f.from.slice(5)}`;
-    if ((n.impl?.kind === 'module' || n.impl?.kind === 'role') && Object.keys(keywords).length) {
-      const kw = mergeKeywords(keywords, n.impl.keywords ?? {});
-      if (Object.keys(kw).length) n.impl.keywords = kw;
-    }
   }
   clean(body);
-  const notes = [
-    ...repeatedNotes(`${dir}/tasks/main.yml`, tasks),
-    ...repeatedNotes(
-      `${dir}/handlers/main.yml`,
-      parseAnsible(handlers ? (handlersText ?? '') : ''),
-    ),
-    ...result.notes.filter((n) => !n.includes(VIRTUAL)),
-  ];
-  if (varsText && isMap(varsText))
-    notes.push(
-      `The variables in ${dir}/vars are inputs of the subflow now: inventory and group_vars can set them, which they could not in the role.`,
-    );
+  return { body, inputs };
+}
+
+/** The hosts that arrive, as the generated code hands them to a playbook. */
+const ARRIVING = '{{ afd_hosts }}';
+/** The same as a playbook may write it, also with what it runs on when nobody hands it hosts. */
+const ARRIVE = /^\{\{-?\s*afd_hosts\s*(\|\s*default\([^()]*\)\s*)?-?\}\}$/;
+
+/**
+ * AFD-566: the subflow a playbook step expands into: its plays as an import reads them, those on
+ * `afd_hosts` on the hosts that arrive and any other on its own hosts. What the import could only
+ * say in a note, and would change which hosts or values the work gets, is refused here: nobody
+ * asked for another playbook.
+ */
+async function expandPlaybookSource(
+  io: SourceIO,
+  step: Pick<FlowNode, 'key'> & { impl: FlowNode['impl']; inputs?: FlowNode['inputs'] },
+  newId: IdFactory,
+  opts: ReadOptions,
+): Promise<RoleExpansion> {
+  const ref = step.impl?.ref ?? '';
+  const refused = (why: string, notes: string[] = []): RoleExpansion => ({
+    notes,
+    error: `Playbook ${ref} cannot be expanded: ${why}`,
+  });
+  if (/\{[{%]/.test(ref)) return refused('its path is known only when the flow runs');
+  const path = normalize(ref);
+  const read = await readPlaybook(io, path, opts);
+  const book = read.playbook;
+  if (!book?.plays.length) return refused(read.notes[0] ?? 'it has no plays', read.notes);
+  const why = (await otherwise(io, book)) ?? undefined;
+  if (why) return refused(why);
+
+  const params = step.impl?.params ?? {};
+  // What the step gives the playbook wins over the vars of its plays, as the vars of an import do.
+  // An input without a value yet is named too, so the steps that read it take it from the subflow.
+  const given = {
+    ...Object.fromEntries(Object.entries(step.inputs ?? {}).map(([k, f]) => [k, f?.default ?? ''])),
+    ...params,
+  };
+  for (const play of flatPlays(book)) {
+    play.vars = { ...play.vars, ...structuredClone(given) };
+    if (ARRIVE.test(play.hosts.trim())) play.hosts = ARRIVING;
+  }
+  const result = importPlaybook(
+    book,
+    {
+      key: step.key,
+      newId,
+      generatedDir: 'flows/expand/generated',
+      allInputs: true,
+      arriving: ARRIVING,
+    },
+    read.notes,
+  );
+  const { body, inputs } = copyOf(result, step, params);
+  if (/\bafd_hosts\b/.test(JSON.stringify(body)))
+    return refused('its tasks read afd_hosts, which only a playbook step has');
+  if (!body.nodes?.length) return refused('it has no tasks', result.notes);
+  const files = [path, ...read.files.filter((f) => f !== path && !/(^|\/)roles\//.test(f)).sort()];
   return {
     source: {
       subflow: body,
       ...(Object.keys(inputs).length ? { inputs } : {}),
-      intent: `A copy of role ${impl.ref}, one step per task`,
+      intent: `A copy of playbook ${path}, one step per task`,
     },
-    expanded: { role: impl.ref, dir, mode: 'tasks', source },
-    notes,
+    expanded: { playbook: path, files, mode: 'tasks', source: await playbookSource(io, files) },
+    notes: result.notes,
     ...(result.unknown?.length ? { unknown: result.unknown } : {}),
   };
+}
+
+const playbookSource = async (io: SourceIO, files: readonly string[]) =>
+  roleFingerprint(
+    await Promise.all(files.map(async (path) => ({ path, text: (await io.read(path)) ?? '' }))),
+  );
+
+/** Why the steps of a playbook would not do what the playbook does; undefined when they would. */
+async function otherwise(io: SourceIO, book: PlaybookForm): Promise<string | undefined> {
+  const folder = dirname(book.path);
+  const beside = await io.list(folder);
+  const vars = beside.find((e) => e.dir && /^(group|host)_vars$/.test(e.name));
+  // Ansible reads them for an inventory in the same folder too, and the flow has that one.
+  const inventory = beside.some((e) => !e.dir && /^(hosts|inventory)[^/]*$|\.ini$/i.test(e.name));
+  if (vars && !inventory)
+    return `it reads ${join(folder, vars.name)}, which the steps of a flow do not see. Put those variables beside the inventory first`;
+  for (const play of book.plays) {
+    if (play.kind === 'import_playbook') {
+      if (!play.playbook) return `${play.file} could not be read (${play.missing ?? 'not found'})`;
+      const keywords = Object.keys(play.keywords).filter((k) => k !== 'name');
+      if (keywords.length)
+        return `it imports ${play.file} with ${keywords.join(', ')}, which its steps would not have`;
+      const inner = await otherwise(io, play.playbook);
+      if (inner) return inner;
+      continue;
+    }
+    if (play.batches)
+      return `its play "${play.name}" runs in batches of several sizes (${play.batches}). A flow has one size, and its steps would run on all hosts at once`;
+    if (play.hosts.includes('afd_hosts') && !ARRIVE.test(play.hosts.trim()))
+      return `its play "${play.name}" runs on ${play.hosts}, and a flow cannot combine the hosts that arrive with others`;
+  }
+  return undefined;
 }
 
 const isMap = (text: string | undefined) => {

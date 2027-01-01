@@ -216,7 +216,8 @@ its own instead, the question before a real run names them too. Only `ok_hosts` 
 for a playbook: hosts that fail inside it stop there and fail the run. A recovery wired to
 `failed_hosts`, `unreachable`, `timeout` or `always` of a playbook step never gets a host: Problems
 and the launch check warn about such a wire, and scenarios end the host at the step. The flow still
-runs. To handle the failure, bind a role or modules, or import the playbook as steps.
+runs. To handle the failure, right-click the step and choose
+[Expand into Subflow](roles.md#a-playbook-step).
 
 ## Role limits
 

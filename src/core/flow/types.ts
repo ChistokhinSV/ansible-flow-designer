@@ -111,20 +111,40 @@ export interface SubflowRef {
 /**
  * AFD-293: a subflow expanded from a role step: the role, its folder, how it was expanded (a step
  * per task file, or a copy of each task), the fingerprint of the role's files and of the subflow as
- * it was made, and the step it was, for Collapse to Role Step.
+ * it was made, and the step it was, for Collapse to Role Step. AFD-566: or from a playbook step,
+ * with the files the playbook was read from.
  */
-export interface ExpandedFrom {
-  role: string;
-  /** Repository path of the role's folder. */
-  dir: string;
+export type ExpandedFrom = (
+  | {
+      role: string;
+      /** Repository path of the role's folder. */
+      dir: string;
+      playbook?: undefined;
+    }
+  | {
+      /** Repository path of the playbook. */
+      playbook: string;
+      /** Repository paths of the files its steps were read from, the playbook first. */
+      files: string[];
+      role?: undefined;
+    }
+) & {
   mode: 'files' | 'tasks';
-  /** Fingerprint of the role's tasks, handlers, defaults and vars when it was expanded. */
+  /** Fingerprint of those files, or of the role's tasks, handlers, defaults and vars. */
   source: string;
   /** Fingerprint of the subflow as it was made: a different one means it was changed here. */
   design: string;
-  /** The role step's binding and inputs before the expand. */
+  /** The step's binding and inputs before the expand. */
   step: { impl: ImplBinding; inputs?: Contract };
-}
+};
+
+type WithoutStep<T> = T extends unknown ? Omit<T, 'design' | 'step'> : never;
+/** What a host read: the command adds the step it was and the fingerprint of the subflow. */
+export type Expansion = WithoutStep<ExpandedFrom>;
+
+/** What it was expanded from, in words: `role web`, `playbook playbooks/site.yml`. */
+export const expandedFromWords = (was: ExpandedFrom | Expansion): string =>
+  was.playbook !== undefined ? `playbook ${was.playbook}` : `role ${was.role}`;
 
 export const ANNOTATION_KINDS = ['note', 'section', 'text'] as const;
 export type AnnotationKind = (typeof ANNOTATION_KINDS)[number];
