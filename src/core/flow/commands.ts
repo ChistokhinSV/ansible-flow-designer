@@ -19,6 +19,7 @@ import { Literal, type YamlValue } from '../yaml/render';
 import { YamlEditError, YamlTransaction } from '../yaml/transaction';
 import { annotationValue, nextAnnotationKey, TIE_OFFSET } from './annotations';
 import { hasPort, levelTaken, openOnPurpose, portKey, untakenFailPorts } from './bubbling';
+import { jinjaOf } from './carried';
 import { inheritedSettings, parseClip } from './clipboard';
 import { stableId } from './completeIds';
 import { enclosing, liftOf, readerLevel, resolveFrom } from './dataRefs';
@@ -38,7 +39,7 @@ import { CONTINUES_ON, healPlan, healSummary, spliceProblem } from './heal';
 import { type IdFactory, SLUG, slugify, uniqueKey } from './ids';
 import { mapStrings, renameExprRef, renameRef } from './jinja';
 import { defaultExpr } from './jinjaValue';
-import { BARE_KEYWORDS } from './keywords';
+import { BARE_KEYWORDS, isBareParam, keywordReads } from './keywords';
 import { existingLift, liftField, liftName } from './lift';
 import { sync } from './mergeText';
 import { CURRENT_FORMAT, FormatError, formatOf, migrate, newer, newerFormat } from './migrate';
@@ -1383,6 +1384,9 @@ function recordDecision(
   addDecision(tx, decisionItem(st.doc, area, what, node, reason, by));
 }
 
+const levelEntries = (st: State, level: string) =>
+  [...st.model.nodes.values()].filter((e) => e.level === level);
+
 /**
  * AFD-540: a reader inside a subflow finds the innermost step of a key. One with the new key on the
  * reader's level, or between it and the renamed step (on `level`), would be read instead.
@@ -1405,7 +1409,7 @@ function refuseNearer(
   }
 }
 
-function renameKey(tx: YamlTransaction, id: Ulid, newKey: string): void {
+function renameKey(tx: YamlTransaction, id: Ulid, newKey: string, notes: string[]): void {
   const st = state(tx);
   const { node, path, level } = nodeAt(st, id);
   if (newKey === node.key) return;
@@ -1439,6 +1443,19 @@ function renameKey(tx: YamlTransaction, id: Ulid, newKey: string): void {
           path: ['flow', 'outputs', name, 'from'],
           value: newKey + from.slice(oldKey.length),
         });
+    }
+  // AFD-541: the steps of its level name a handler they notify by its key. Where the key is no
+  // handler's, the name is a topic, which stays.
+  if (node.notified)
+    for (const { node: n, path: at } of levelEntries(st, level)) {
+      if (!Array.isArray(n.notify)) continue;
+      n.notify.forEach((name, i) => {
+        if (name === oldKey) rewrites.push({ path: [...at, 'notify', i], value: newKey });
+      });
+      if (n.notify.includes(newKey))
+        notes.push(
+          `${n.title ?? n.key} notifies the topic ${newKey}, which is this handler's key now: only this handler runs for it`,
+        );
     }
   tx.applyAll([
     (f) => setIn(f, [...path, 'key'], newKey),
@@ -1488,7 +1505,7 @@ function updateNode(
         : {}),
     };
   }
-  if (patch.key !== undefined) renameKey(tx, cmd.id, patch.key);
+  if (patch.key !== undefined) renameKey(tx, cmd.id, patch.key, notes);
   const { path } = nodeAt(state(tx), cmd.id);
   if (patch.title !== undefined && patch.title.trim() === '') {
     throw new CommandError('bad-title', 'Title must not be empty');
@@ -2138,6 +2155,43 @@ function inputRefRewrites(
   return out;
 }
 
+/** Every `from: flow.<old>[.path]` (AFD-541): `flow` is the flow for all levels. */
+function flowInputRewrites(st: State, from: string, to: string): { path: Path; value: string }[] {
+  const out: { path: Path; value: string }[] = [];
+  const head = `flow.${from}`;
+  const read = (fields: Contract | undefined, path: Path) => {
+    for (const [name, field] of Object.entries(fields ?? {})) {
+      const ref = field?.from;
+      if (ref === head || ref?.startsWith(`${head}.`))
+        out.push({ path: [...path, name, 'from'], value: `flow.${to}${ref.slice(head.length)}` });
+    }
+  };
+  for (const { node, path } of st.model.nodes.values())
+    for (const side of ['inputs', 'outputs'] as const) read(node[side], [...path, side]);
+  read(st.doc.flow.outputs, ['flow', 'outputs']);
+  return out;
+}
+
+/**
+ * The steps whose expressions still have the name of an input that was renamed: the step itself, or
+ * for a flow input those that have no input of that name. Nobody can tell what it means there: a
+ * loop variable, a text, a variable of the hosts, or this input read without saying so.
+ */
+function stillReads(st: State, target: Ulid | 'flow', name: string): string[] {
+  // A name written by hand, `retry-count`, is no variable: nothing reads it.
+  if (varNameProblem(name)) return [];
+  const word = new RegExp(`(?<![\\w.])${name}(?!\\w)`);
+  return [...st.model.nodes.values()]
+    .map((e) => e.node)
+    .filter(
+      (n) =>
+        (target === 'flow'
+          ? !n.inputs?.[name] && ![n.impl, n.undo].some((b) => keywordReads(b).own.includes(name))
+          : n.id === target) && jinjaOf(n).some((text) => word.test(text)),
+    )
+    .map((n) => `"${n.title ?? n.key}"`);
+}
+
 /**
  * AFD-21: `from: sub/step.output` names a step inside another subflow. Each subflow on the way
  * lifts the output (as extract_subflow does, AFD-7), and the reference reads the outermost one, so
@@ -2248,6 +2302,7 @@ function setContractField(
   tx: YamlTransaction,
   cmd: Extract<FlowCommand, { kind: 'setContractField' }>,
   notes: string[],
+  say: string[] = [],
 ): void {
   const st = state(tx);
   let base: Path;
@@ -2306,11 +2361,28 @@ function setContractField(
   }
   // A renamed node input: the binding's parameters read it by name (chips are Jinja, D-26).
   if (cmd.target !== 'flow' && cmd.side === 'inputs' && cmd.rename && cmd.rename !== cmd.name) {
-    const params = nodeAt(state(tx), cmd.target).node.impl?.params;
-    if (params) {
-      const next = mapStrings(params, (s) => renameRef(s, cmd.name, name));
-      if (JSON.stringify(next) !== JSON.stringify(params))
-        tx.apply((f) => setIn(f, [...base, 'impl', 'params'], next as YamlValue));
+    // And those of its undo (AFD-541).
+    for (const part of ['impl', 'undo'] as const) {
+      const binding = nodeAt(state(tx), cmd.target).node[part];
+      // A loop variable or a task variable of that name is what the task reads.
+      if (!binding || keywordReads(binding).own.includes(cmd.name)) continue;
+      for (const key of ['params', 'keywords'] as const) {
+        const was = binding[key];
+        if (!was || typeof was !== 'object') continue;
+        const next = Object.fromEntries(
+          Object.entries(was).map(([k, v]) => {
+            // `when` and its kind, an assert's `that`, a debug's `var` are bare expressions.
+            const bare =
+              key === 'keywords'
+                ? BARE_KEYWORDS.has(k)
+                : binding.kind === 'module' && isBareParam(binding.ref, k);
+            const rename = bare ? renameExprRef : renameRef;
+            return [k, mapStrings(v, (s) => rename(s, cmd.name, name))];
+          }),
+        );
+        if (JSON.stringify(next) !== JSON.stringify(was))
+          tx.apply((f) => setIn(f, [...base, part, key], next as YamlValue));
+      }
     }
     // AFD-112: and Timing given at run time, and until, which read the step's inputs too.
     const settings = nodeAt(state(tx), cmd.target).node.settings;
@@ -2321,28 +2393,31 @@ function setContractField(
         key === 'until' ? renameExprRef(v, cmd.name, name) : renameRef(v, cmd.name, name);
       if (next !== v) tx.apply((f) => setIn(f, [...base, 'settings', key], next));
     }
-    // And task keywords (when, loop, …: when and its kind are bare expressions) and a
-    // decision's condition, which read inputs by name as well.
+    // And a decision's condition, and what an approval or an end shows, which read inputs by name.
     const renamed = nodeAt(state(tx), cmd.target).node;
-    const keywords = renamed.impl?.keywords;
-    if (keywords) {
-      const next = Object.fromEntries(
-        Object.entries(keywords).map(([k, v]) => [
-          k,
-          mapStrings(v, (s) =>
-            BARE_KEYWORDS.has(k) && !s.includes('{{')
-              ? renameExprRef(s, cmd.name, name)
-              : renameRef(s, cmd.name, name),
-          ),
-        ]),
-      );
-      if (JSON.stringify(next) !== JSON.stringify(keywords))
-        tx.apply((f) => setIn(f, [...base, 'impl', 'keywords'], next as YamlValue));
+    for (const at of [['summary'], ['approval', 'message']] as const) {
+      const v = at[1] ? renamed.approval?.message : renamed.summary;
+      if (typeof v !== 'string') continue;
+      const next = renameRef(v, cmd.name, name);
+      if (next !== v) tx.apply((f) => setIn(f, [...base, ...at], next));
     }
     if (typeof renamed.condition === 'string') {
       const next = renameExprRef(renamed.condition, cmd.name, name);
       if (next !== renamed.condition) tx.apply((f) => setIn(f, [...base, 'condition'], next));
     }
+  }
+  // AFD-541: a renamed flow input: every reader names it `flow.<name>`.
+  if (cmd.rename && cmd.rename !== cmd.name && exists && cmd.side === 'inputs') {
+    if (cmd.target === 'flow') {
+      const rewrites = flowInputRewrites(state(tx), cmd.name, name);
+      if (rewrites.length > 0)
+        tx.applyAll(rewrites.map((r) => (f: YamlFile) => setIn(f, r.path, r.value)));
+    }
+    const still = stillReads(state(tx), cmd.target, cmd.name);
+    if (still.length > 0)
+      say.push(
+        `${still.join(', ')}: an expression still says ${cmd.name}, which may mean something else there. Change it to ${name} where it means this input`,
+      );
   }
   const after_ = state(tx);
   const side =
@@ -3963,6 +4038,9 @@ function pasteNodes(
     n.key = key;
     n.title ??= key;
   });
+  const handlers = new Map(
+    [...renamed].filter(([old]) => source.some((n) => n.key === old && n.notified)),
+  );
   // Inner levels see the pasted keys too, unless they have a node of the same key.
   const follow = (list: FlowNode[], shadow: ReadonlySet<string>) => {
     for (const n of list) {
@@ -3972,6 +4050,9 @@ function pasteNodes(
           const key = head && !shadow.has(head) ? renamed.get(head) : undefined;
           if (field && key) field.from = [key, ...rest].join('.');
         }
+      // Of its own level only: a handler is notified by the steps beside it (AFD-541).
+      if (list === nodes && Array.isArray(n.notify))
+        n.notify = n.notify.map((name) => handlers.get(name) ?? name);
       const inner = n.subflow?.nodes ?? [];
       if (inner.length > 0)
         follow(inner, new Set([...shadow, ...inner.flatMap((c) => (c?.key ? [c.key] : []))]));
@@ -4286,7 +4367,7 @@ export function planCommand(
       setPortEnabled(tx, cmd);
       break;
     case 'setContractField':
-      setContractField(tx, cmd, notes);
+      setContractField(tx, cmd, notes, say);
       break;
     case 'useFact': {
       const st = state(tx);

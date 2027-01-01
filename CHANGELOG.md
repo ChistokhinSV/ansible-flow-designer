@@ -14,6 +14,8 @@ All notable changes to Ansible Flow Designer.
 - **Stop Run** also ends a run that went on after its window was closed or reloaded or the extension host crashed; before, it did nothing. It says "Stopped by the user" only when the run has ended, and otherwise that the run may still go on, where, and what to do. When the designer itself no longer answers, **Stop** says so.
 - On an SSH host, two folders with the same file names that changed places in the copy there are noticed, and the copy is made anew. The first run on each host after this update copies the folder once in full.
 - A run on an SSH host whose login prints a lot of text is no longer taken as lost when it has ended.
+- A renamed handler step is still notified: the steps that name it follow, and a step pasted together with its handler notifies the pasted one. Before, the renamed handler never ran.
+- A renamed flow input is followed by every step that reads it. A renamed step input is followed in an assert's `that`, a debug's `var`, the step's undo and an approval's or end's text. Where an expression may mean something else by that name, it stays and a message names the step.
 
 ## 2.0.0 — Script steps, roles edited as flows, checks that verify a change or a recovery, and runs on a 2.0 server
 
