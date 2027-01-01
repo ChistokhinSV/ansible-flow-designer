@@ -2,7 +2,7 @@
 
 All notable changes to Ansible Flow Designer.
 
-## Unreleased
+## 2.0.0 — Script steps, roles edited as flows, checks that verify a change or a recovery, and runs on a 2.0 server
 
 **Update the extension and Ansible Flow Server together.** This version needs a 2.0 server; the 1.3 extension
 cannot run flows on one. The server's guide has a page
