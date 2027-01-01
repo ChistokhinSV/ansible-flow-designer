@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en" data-product="designer">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Visual Ansible playbooks in VS Code | Ansible Flow Designer</title>
+    <meta
+      name="description"
+      content="Build Ansible playbooks with your AI assistant in VS Code. Review changes on a diagram with your team and simulate failures before you run."
+    />
+    <link rel="canonical" href="https://chistokhinsv.github.io/ansible-flow-designer/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://chistokhinsv.github.io/ansible-flow-designer/" />
+    <meta property="og:title" content="Visual Ansible playbooks in VS Code | Ansible Flow Designer" />
+    <meta property="og:description" content="Build Ansible playbooks with your AI assistant in VS Code. Review changes on a diagram with your team and simulate failures before you run." />
+    <meta property="og:image" content="https://chistokhinsv.github.io/ansible-flow-designer/img/share.jpg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="img/icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="flow.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <div id="flow" data-hosts="sw-edge-01 sw-edge-02 sw-edge-03" data-failing="sw-edge-02">
+      <header class="hero">
+        <div class="wrap">
+          <div class="bar">
+            <a class="brand" href="#flow"><img src="img/icon.svg" alt="" width="36" height="36" />Ansible Flow Designer</a>
+            <nav aria-label="Main">
+              <a href="https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/docs/guide/how-to/ai-assistants.md">AI setup</a>
+              <a href="https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/docs/guide/README.md">Guide</a>
+              <a href="https://chistokhinsv.github.io/ansible-flow-server/">Flow Server</a>
+              <a href="https://github.com/ChistokhinSV/ansible-flow-designer">GitHub</a>
+            </nav>
+          </div>
+          <div class="hero-in">
+            <div>
+              <h1>Design Ansible playbooks in VS Code</h1>
+              <p class="lead">
+                Ask your AI assistant to draft a flow, or draw it yourself. Review the diagram with
+                your team and simulate failures before you run the generated playbook.
+              </p>
+              <a class="start" href="https://marketplace.visualstudio.com/items?itemName=chistokhinsv.ansible-flow-designer"><i></i>Install in VS Code</a>
+              <p class="after-start">
+                Free and open source (MIT). No telemetry.<br />
+                Also available on <a href="https://open-vsx.org/extension/chistokhinsv/ansible-flow-designer">Open VSX</a>.
+              </p>
+            </div>
+            <div class="hero-shot">
+              <img
+                src="img/canvas.webp"
+                width="1800"
+                height="1210"
+                alt="A firewall upgrade in VS Code with an approval before the upgrade and an orange branch for rollback."
+              />
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="main" class="wrap">
+        <section class="step" aria-labelledby="h-split">
+          <h2 class="pill port" id="h-split" data-on-wire data-fail-from>What if one switch fails?</h2>
+          <div class="lanes">
+            <div class="say">
+              <p>
+                Ask Copilot, Claude Code or Codex to change the flow.
+              </p>
+              <blockquote class="prompt">“If a switch rejects the new configuration, roll back only that switch.”</blockquote>
+              <p>
+                Open <strong>Lens → Changes</strong> to compare the diagram with a version in Git.
+                You and your teammates can see which steps and connections the assistant changed.
+              </p>
+              <details>
+                <summary>See the generated YAML</summary>
+                <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways, and not every browser lets the keyboard reach it otherwise -->
+                <section class="code" tabindex="0" aria-label="Excerpt from the generated playbook">
+                  <pre>- name: "[push-baseline] Push baseline"
+  hosts: flow_backup_config_ok_hosts
+  tasks:
+    - block:
+        - ansible.builtin.include_role:
+            name: netops.baseline.push_ntp_aaa
+        - ansible.builtin.group_by:
+            key: <b>flow_push_baseline_ok_hosts</b>
+      rescue:
+        - ansible.builtin.group_by:
+            key: <em>flow_push_baseline_failed_hosts</em></pre>
+                </section>
+              </details>
+            </div>
+            <div class="lane-fail">
+              <p class="pill small end-fail" data-fail-to>Rollback</p>
+              <p>
+                The orange branch sends <strong>sw-edge-02</strong> to Rollback.
+                The other two switches continue to Validate. Click the orange port in VS Code to change that behavior.
+              </p>
+              <figure class="shot">
+                <picture>
+                  <source srcset="img/failure-menu-dark.webp" media="(prefers-color-scheme: dark)" />
+                  <img src="img/failure-menu-light.webp" width="1200" height="880" loading="lazy" alt="The menu of a step's failed hosts port: Rollback, Notify On-Call and Stop, Exclude and Report, Retry, Stop Flow, Accept with Reason." />
+                </picture>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        <section class="step shift" aria-labelledby="h-test">
+          <h2 class="pill" id="h-test" data-on-wire>Test the rollback before a run</h2>
+          <div class="in beside">
+            <div class="say">
+              <p>
+                Simulate a failed update on <strong>sw-edge-02</strong>. The test passes if only that switch
+                takes the rollback path and the other two reach Done.
+              </p>
+              <p>The simulator checks the flow as you edit it, without connecting to any devices.</p>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="img/scenarios-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="img/scenarios-light.webp" width="1600" height="1116" loading="lazy" alt="A scenario on the canvas: Push baseline fails for sw-edge-02, one host goes to Rollback and two reach Done. The scenario passes." />
+              </picture>
+            </figure>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="h-debug">
+          <h2 class="pill" id="h-debug" data-on-wire>Debug a failed step in VS Code</h2>
+          <div class="in beside">
+            <div class="say">
+              <p>
+                Press <strong>F5</strong> to start the debugger. When a step fails, inspect the host’s variables
+                and choose <strong>Retry</strong> to repeat that step only on the affected hosts.
+              </p>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="img/debug-dark.webp" media="(prefers-color-scheme: dark)" />
+                <img src="img/debug-light.webp" width="1600" height="1148" loading="lazy" alt="A run paused after Backup config: one of three hosts failed, with the reason and the buttons Retry, Step, Continue and Stop." />
+              </picture>
+            </figure>
+          </div>
+        </section>
+
+        <section class="step shift" aria-labelledby="h-team">
+          <h2 class="pill" id="h-team" data-on-wire>Share a run with your team</h2>
+          <div class="sibling">
+            <div>
+              <p>
+                Start a run from VS Code. A teammate can review the results and approve the next step
+                in a browser with Ansible Flow Server.
+              </p>
+              <p><a href="https://chistokhinsv.github.io/ansible-flow-server/">See Ansible Flow Server</a></p>
+            </div>
+            <img src="img/server.webp" width="1100" height="700" loading="lazy" alt="A run on Ansible Flow Server waiting for a decision before three firewalls are upgraded." />
+          </div>
+        </section>
+
+        <section class="step end" aria-labelledby="h-go">
+          <h2 class="pill" id="h-go" data-on-wire>Try a sample flow</h2>
+          <div class="in">
+            <p>
+              In VS Code, choose <strong>Open Sample Flow…</strong> and select <strong>Hello, Ansible</strong>.
+              You can explore the diagram and generated YAML without installing Ansible.
+            </p>
+            <a class="start" href="https://marketplace.visualstudio.com/items?itemName=chistokhinsv.ansible-flow-designer"><i></i>Install in VS Code</a>
+            <p class="note">
+              <a href="https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/docs/guide/tutorials/04-ai-assistant.md">Build a flow with an AI assistant</a>
+              or <a href="https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/docs/guide/tutorials/01-first-flow.md">follow the first tutorial</a>.
+            </p>
+          </div>
+        </section>
+
+        <section class="step shift end" aria-label="The end of the run">
+          <p class="pill small" data-on-wire>Done</p>
+          <p class="result">sw-edge-01 and sw-edge-03 passed validation. Only sw-edge-02 went to Rollback.</p>
+        </section>
+      </main>
+    </div>
+    <footer>
+      <div class="wrap">
+        <p>Ansible Flow Designer is an independent project, not made or endorsed by Red Hat.</p>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-designer">Source</a>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/CHANGELOG.md">Changes</a>
+        <a href="https://github.com/ChistokhinSV/ansible-flow-designer/issues">Report a problem</a>
+      </div>
+    </footer>
+  </body>
+</html>
