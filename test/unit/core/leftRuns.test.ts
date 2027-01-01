@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type RunRequest, runProcess } from '../../../src/core/run/command';
 import { auditFile } from '../../../src/node/run/audit';
 import {
   goingBeside,
@@ -12,8 +13,10 @@ import {
   leftRuns,
   loadLeft,
   settleLeft,
+  stopLeft,
 } from '../../../src/node/run/leftRuns';
 import { listRuns, loadRun, runsDir } from '../../../src/node/run/pastRuns';
+import { settle } from '../../../src/node/run/settle';
 
 const FLOW = '01JZ8K6Q0V7W3X9Y2B4C5D6E7F';
 const ID = '20270104T101500000Z';
@@ -88,6 +91,104 @@ describe('a run whose window was closed', () => {
     expect(await listRuns(storage, FLOW)).toHaveLength(1);
     expect(readFileSync(auditFile(storage), 'utf8')).toMatch(/"event":"finish".*"unfollowed":true/);
     expect(existsSync(join(runDir, 'followed.json'))).toBe(false);
+  });
+
+  /** A container that goes on, as the files `goes` and `exit` say; its stop runs `code`. */
+  async function container(code?: string) {
+    await leave('going');
+    const file = join(runDir, 'followed.json');
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(join(runDir, 'goes'), '');
+    writeFileSync(join(runDir, 'events.jsonl'), event({ event: 'start', ts: 1 }));
+    const js = (text: string) => ({
+      command: process.execPath,
+      args: ['-e', `const fs=require('fs');const d=${JSON.stringify(runDir)};${text}`],
+    });
+    kept.env = { kind: 'wsl', label: 'wsl' };
+    kept.look = js(`console.log('afd-run '+(fs.existsSync(d+'/goes')?'going':'gone'))`);
+    if (code) kept.stop = js(code);
+    writeFileSync(file, JSON.stringify(kept));
+  }
+
+  it('is stopped, and then kept as stopped (AFD-585)', async () => {
+    await container(`fs.rmSync(d+'/goes')`);
+    expect(await stopLeft(storage, FLOW)).toEqual([
+      { id: idOf(), stopped: true, text: 'Stopped by the user' },
+    ]);
+    expect(existsSync(join(runDir, 'stop'))).toBe(true);
+    expect(await loadRun(storage, FLOW, idOf())).toMatchObject({
+      state: 'error',
+      errorCode: 'cancelled',
+      error: 'Stopped by the user',
+    });
+    expect(readFileSync(auditFile(storage), 'utf8')).toMatch(/"stopped":"user"/);
+    expect(await stopLeft(storage, FLOW)).toEqual([]);
+  });
+
+  it('is not called stopped when it goes on', async () => {
+    // The stop says that it went well.
+    await container('0');
+    const [said] = await stopLeft(storage, FLOW);
+    expect(said).toMatchObject({ stopped: false });
+    expect(said?.text).toMatch(/did not get through: the run may still go on on WSL.*Try Stop/);
+    expect(await leftRuns(storage, FLOW)).toHaveLength(1);
+  });
+
+  it('of an earlier version has no stop, and that is said', async () => {
+    await container();
+    const [said] = await stopLeft(storage, FLOW);
+    expect(said).toMatchObject({ stopped: false });
+    expect(said?.text).toMatch(/An earlier version started it.*yourself/);
+  });
+
+  it('that ended by itself meanwhile is not called stopped', async () => {
+    await container(`fs.rmSync(d+'/goes');fs.writeFileSync(d+'/exit','0')`);
+    writeFileSync(join(runDir, 'events.jsonl'), event({ event: 'stats', ts: 9, stats: {} }));
+    expect((await stopLeft(storage, FLOW))[0]?.text).toBe('The run had ended already');
+    expect(await loadRun(storage, FLOW, idOf())).toMatchObject({ state: 'done', rc: 0 });
+  });
+
+  it('is left to the window that follows it', async () => {
+    await container(`fs.rmSync(d+'/goes')`);
+    const other = spawn(process.execPath, ['-e', 'setInterval(()=>0,1000)']);
+    const file = join(runDir, 'followed.json');
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...kept, pid: other.pid }));
+    try {
+      expect(await stopLeft(storage, FLOW)).toMatchObject([{ stopped: false }]);
+      expect(existsSync(join(runDir, 'goes'))).toBe(true);
+    } finally {
+      other.kill();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('on this machine, its processes end', async () => {
+    await leave('going');
+    const file = join(runDir, 'followed.json');
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    const spec = runProcess(
+      { kind: 'local', python: 'python3', source: 'default', label: 'local' },
+      { root, probe: runDir },
+      { runDir, playbook: 'site.yml' } as RunRequest,
+      'afd-run-1',
+    );
+    const p = spawn('sh', ['-c', `sleep 60; : ${runDir}/vars.json`], { stdio: 'ignore' });
+    const over = new Promise((done) => p.on('close', done));
+    writeFileSync(file, JSON.stringify({ ...kept, look: spec.look }));
+    expect(await stopLeft(storage, FLOW)).toMatchObject([{ stopped: true }]);
+    await over;
+  });
+
+  it('a host that prints much before its answer is understood', async () => {
+    await leave('going');
+    const look = {
+      command: process.execPath,
+      args: ['-e', `console.log(('m'.repeat(99)+'\\n').repeat(20000)+'afd-run exit 0')`],
+    };
+    expect(await settle({ command: '', args: [], env: {}, look }, { giveUp: () => true })).toEqual({
+      is: 'ended',
+      rc: 0,
+    });
   });
 
   it('was killed: never a run that went well', async () => {

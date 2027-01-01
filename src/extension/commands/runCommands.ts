@@ -276,7 +276,16 @@ export function registerRunCommands(host: Host): vscode.Disposable[] {
       },
     ),
     vscode.commands.registerCommand(CMD.stopRun, async (uri?: vscode.Uri) => {
-      const outcome = await stopRun(host.targetUri(uri));
+      const flow = host.targetUri(uri);
+      const outcome = await stopRun(flow);
+      // AFD-585: none of this window's: one of a session that ended (a crash, a reload) may go on.
+      if (outcome === 'none' && flow) {
+        const left = host.sessionFor(await vscode.workspace.openTextDocument(flow)).stopLeft();
+        void vscode.window.setStatusBarMessage('$(sync~spin) Looking for a run to stop…', left);
+        const said = await left;
+        if (said?.stopped) return void vscode.window.showInformationMessage(`${said.text}.`);
+        if (said) return void vscode.window.showErrorMessage(`${said.text}.`);
+      }
       if (outcome === 'none') void vscode.window.showInformationMessage('No run is going.');
       else if (outcome === 'which')
         void vscode.window.showInformationMessage(

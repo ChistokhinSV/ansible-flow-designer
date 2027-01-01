@@ -7,6 +7,7 @@ import type { Environment } from '../../core/run/environment';
 import type { Reads } from './linksOut';
 import * as sync from './sync';
 
+export { loadLeft, settleLeft, stopLeft } from '../run/endLeft';
 export { type Fate, settle } from '../run/settle';
 export { copyForRun } from './runCopy';
 export { syncFolder } from './sync';

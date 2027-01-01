@@ -921,7 +921,7 @@
         },
         {
           "command": "afd.run.stop",
-          "when": "afd.running"
+          "when": "afd.running || afd.runLeft"
         },
         {
           "command": "afd.run.stepByStep",
@@ -5212,7 +5212,7 @@
         "command": "afd.run.stop",
         "key": "shift+f5",
         "mac": "shift+f5",
-        "when": "activeCustomEditorId == afd.flowEditor && afd.running"
+        "when": "activeCustomEditorId == afd.flowEditor && (afd.running || afd.runLeft)"
       },
       {
         "command": "afd.run.step",

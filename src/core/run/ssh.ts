@@ -215,12 +215,13 @@ const STAMP = '.afd-stamp';
  * `afd_s` sets `d` to the digest of the current folder's copy, `-` when it is no whole copy or one
  * of its files was changed, moved or deleted since. Python's bytecode, and files a run added, do not
  * count: `afd_c` takes the names of the files with no change since the stamp. Their names and not
- * only their number, since a folder that is moved changes no file in it (AFD-576); the folder's own
- * time tells nothing, as a run that adds a file there changes it too. (`-0`, no files: a `find` that
- * cannot tell. A stamp of before has a number there, and its copy is made new once.)
+ * only their number, since a folder that is moved changes no file in it (AFD-576), and their inode
+ * numbers, since two folders with the same names in them can change places (AFD-585); the folder's
+ * own time tells nothing, as a run that adds a file there changes it too. (`-0`, no files: a `find`
+ * that cannot tell. A stamp of before has another sum, and its copy is made new once.)
  */
 const STAMP_OF = [
-  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf '%P\\0' | LC_ALL=C sort -z | cksum | tr ' ' -; }`,
+  `afd_c() { find . -name __pycache__ -prune -o ! -type d ! -name ${STAMP} "$@" -printf '%i %P\\0' | LC_ALL=C sort -z | cksum | tr ' ' -; }`,
   `afd_s() { d=-; if [ -f ${STAMP} ]; then read -r d c < ${STAMP}; [ "\${c##*-}" != 0 ] && [ "$c" = "$(afd_c ! -cnewer ${STAMP})" ] || d=-; fi; }`,
 ].join('; ');
 

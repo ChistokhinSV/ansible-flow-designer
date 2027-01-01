@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { canvasMenu } from '../../../src/core/flow/canvasMenu';
 import { buildModel, ROOT } from '../../../src/core/flow/model';
@@ -15,11 +15,13 @@ import type { FlowDocument } from '../../../src/core/flow/types';
 import type { RunView } from '../../../src/core/protocol';
 import type { LaunchPlan } from '../../../src/core/run/launch';
 import { stepState } from '../../../src/core/run/step';
+import { STOP_HEARD_MS } from '../../../src/webview/bus';
 import { FlowCanvas } from '../../../src/webview/canvas/FlowCanvas';
 import { LaunchDialog } from '../../../src/webview/panels/LaunchDialog';
 import { NodeRunPanel, RunPanel } from '../../../src/webview/panels/RunPanel';
 import { stepKeyCommand, stepKeys, stepKeysLine } from '../../../src/webview/panels/StepBar';
 import { TopBar } from '../../../src/webview/panels/TopBar';
+import { stepRun, stopGoing } from '../../../src/webview/runActions';
 import { useUi } from '../../../src/webview/store';
 import { posted } from './setup';
 
@@ -556,5 +558,32 @@ describe('AFS-205: keys', () => {
     expect(stepKeys(true).continue).toBe('F5');
     useUi.setState({ hostToolbar: false });
     expect(stepKeys(true).continue).toBe('F8');
+  });
+});
+
+describe('Stop that nobody hears (AFD-585)', () => {
+  afterEach(() => vi.useRealTimers());
+  const toasts = () =>
+    useUi
+      .getState()
+      .toasts.map((t) => t.text)
+      .join();
+
+  it('says that the run may still go on, and nothing when VS Code has it', () => {
+    vi.useFakeTimers();
+    useUi.setState({ toasts: [] });
+    for (const stop of [() => stopGoing(), () => stepRun('stop')]) {
+      posted.length = 0;
+      stop();
+      const [asked] = posted as { reqId: number }[];
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { type: 'ack', reqId: asked?.reqId, ok: true } }),
+      );
+      vi.advanceTimersByTime(STOP_HEARD_MS);
+      expect(toasts()).toBe('');
+    }
+    stopGoing();
+    vi.advanceTimersByTime(STOP_HEARD_MS);
+    expect(toasts()).toMatch(/Not stopped: .*may still go on/);
   });
 });

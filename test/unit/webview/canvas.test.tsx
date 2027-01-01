@@ -366,7 +366,7 @@ describe('generated code and runs (M3)', () => {
     // AFD-72: while a run goes, the Run button is Stop.
     posted.length = 0;
     fireEvent.click(screen.getByRole('button', { name: /^Stop$/ }));
-    expect(posted).toEqual([{ type: 'stopRun' }]);
+    expect(posted).toEqual([{ type: 'stopRun', reqId: expect.any(Number) }]);
     act(() =>
       useUi.getState().setRun({
         id: 'r2',

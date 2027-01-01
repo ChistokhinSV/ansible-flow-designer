@@ -1,7 +1,7 @@
 // AFD-81: a run asked for from the designer (top bar, Run menu, first-flow checklist). The canvas
 // switches to Run mode once the host reports it running, so the run shows where the person looks.
 import type { FailureFilters, PausePoint, StepCommand } from '../core/run/step';
-import { send } from './bus';
+import { send, sendStop } from './bus';
 import { useUi } from './store';
 
 export function startRun(mode: 'check' | 'real'): void {
@@ -37,10 +37,24 @@ export function setFailureFilters(failures: FailureFilters): void {
   send({ type: 'setFailureFilters', failures });
 }
 
+/** AFD-585: Stop, and a word when nobody is there to do it: the run may well go on. */
+export function stopGoing(message: Parameters<typeof sendStop>[0] = { type: 'stopRun' }): void {
+  sendStop(message, () =>
+    useUi
+      .getState()
+      .notify(
+        'error',
+        'Not stopped: the designer does not answer, and the run may still go on. Run Developer: Reload Window, then Stop Run again',
+      ),
+  );
+}
+
 /** AFD-346: Step, Continue, Pause or Stop for the step-by-step run going. */
 export function stepRun(command: StepCommand): void {
   const pause = useUi.getState().run?.step?.paused?.id;
-  send({ type: 'stepRun', command, ...(pause ? { pause } : {}) });
+  const message = { type: 'stepRun' as const, command, ...(pause ? { pause } : {}) };
+  if (command === 'stop') stopGoing(message);
+  else send(message);
 }
 
 /** AFS-205: a step's pause point set or taken away (its menu, its dot on the canvas). */

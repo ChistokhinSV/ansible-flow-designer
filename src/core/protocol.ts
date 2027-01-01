@@ -664,7 +664,7 @@ export type WebviewMessage =
    * failure pause of a debug run (the host answers a refusal with its words).
    */
   /** `pause`: the pause on the canvas (`step.paused.id`) that Step, Continue or Retry answers. */
-  | { type: 'stepRun'; command: StepCommand; pause?: string }
+  | { type: 'stepRun'; command: StepCommand; pause?: string; reqId?: number }
   /**
    * AFD-381: the node selected on the canvas (null: none, or not one node), sent where the host has
    * its own toolbar (config.hostToolbar).
@@ -778,7 +778,11 @@ export type WebviewMessage =
   /** AFD-446: debug the flow on Ansible Flow Server (hosts with `runner` and `debugRuns`). */
   | { type: 'debugRunner' }
   /** AFD-39: stop the run going (terminal task or AWX job). */
-  | { type: 'stopRun' }
+  /**
+   * `reqId` (AFD-585, VS Code only): answered by `ack` at once, when there is somebody to stop the
+   * run; the run itself says how it ended.
+   */
+  | { type: 'stopRun'; reqId?: number }
   /**
    * AFD-273: decide an approval of the run shown, with a comment. Only a host that can decide
    * (it marks approvals `mayDecide`) is sent it: Ansible Flow Server, not VS Code.

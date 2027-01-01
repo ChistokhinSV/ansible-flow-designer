@@ -33,9 +33,13 @@ async function look(spec: ProcessSpec): Promise<Fate | 'going' | undefined> {
   if (now) return now;
   const { look: ask } = spec;
   if (!ask) return { is: 'gone' };
+  // Room for what a login shell prints before every command: past it a finished run read as lost.
   const said = await new Promise<string | undefined>((done) =>
-    execFile(ask.command, ask.args, { timeout: 40_000, windowsHide: true }, (error, out) =>
-      done(error ? undefined : String(out)),
+    execFile(
+      ask.command,
+      ask.args,
+      { timeout: 40_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
+      (error, out) => done(error ? undefined : String(out)),
     ),
   );
   if (said === undefined) return undefined;
