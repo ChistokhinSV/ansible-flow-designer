@@ -10,6 +10,7 @@ All notable changes to Ansible Flow Designer.
 - The Code view names a scenario shown on the canvas as a scenario and says whether it passed. It called a failed one the last skeleton run, with 0 failed.
 - A run's output no longer shows a line in two halves or a broken character where the program wrote it in pieces, and a secret written in pieces is masked as well. A line of more than 4 million characters is left out, and the output says so.
 - One error while drawing no longer leaves an empty page. A message says what failed, shows the text typed in fields and not saved, and **Draw Again** opens the flow with that text in its fields. An error in the side panel leaves the canvas working.
+- **Run on Server** and **Debug on Server** also notice uncommitted changes outside the flow's folder that the run uses: roles, playbooks, scripts, the inventory, `ansible.cfg` and collections. An edited role gave no warning, and a check-mode debug run used the committed one.
 
 ## 2.0.0 — Script steps, roles edited as flows, checks that verify a change or a recovery, and runs on a 2.0 server
 
