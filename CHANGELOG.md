@@ -2,6 +2,12 @@
 
 All notable changes to Ansible Flow Designer.
 
+## Unreleased
+
+### Fixed
+
+- What a check run may do names each step once. A script or command set to run for real in a check was listed both as changing devices and as "cannot be known"; now only as changing devices.
+
 ## 2.0.0 — Script steps, roles edited as flows, checks that verify a change or a recovery, and runs on a 2.0 server
 
 **Update the extension and Ansible Flow Server together.** This version needs a 2.0 server; the 1.3 extension
