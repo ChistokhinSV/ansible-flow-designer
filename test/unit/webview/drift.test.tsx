@@ -12,6 +12,9 @@ import { openFailPorts } from '../../../src/core/flow/openPorts';
 import type { FlowDocument } from '../../../src/core/flow/types';
 import { lensView } from '../../../src/core/lens';
 import type { CodeFacts } from '../../../src/core/lens/types';
+import { summarizeRun } from '../../../src/core/run/events';
+import type { ScenarioResult } from '../../../src/core/scenario/scenarios';
+import { scenarioRun } from '../../../src/core/scenario/view';
 import { ago } from '../../../src/webview/constants';
 import { DriftPanel, IgnoreDialog, NodeCodePanel } from '../../../src/webview/panels/DriftPanel';
 import { RunPanel } from '../../../src/webview/panels/RunPanel';
@@ -101,6 +104,29 @@ describe('Design vs code panel', () => {
     expect(document.querySelector('[data-drift-notes]')?.getAttribute('data-drift-notes')).toBe(
       '3',
     );
+  });
+
+  it('AFD-480: a failed scenario on the canvas is named as one, with its result', () => {
+    render(<DriftPanel />);
+    const summary = summarizeRun('', {});
+    const hosts = [{ host: 'fw-01', expected: 'done', actual: 'stopped' }];
+    const show = (r: Partial<ScenarioResult>) =>
+      act(() =>
+        useUi.setState({
+          run: scenarioRun(
+            { name: 'backup fails', passed: false, hosts, summary, ...r } as ScenarioResult,
+            new Date().toISOString(),
+          ),
+        }),
+      );
+    const said = () => document.querySelector('[data-last-run-summary]')?.textContent ?? '';
+    show({});
+    expect(said()).toMatch(/^Last scenariobackup fails · failed: 1 host ended elsewhere/);
+    expect(said()).not.toMatch(/skeleton|not run/i);
+    show({ summary: undefined, hosts: [], error: 'The scenario could not start' });
+    expect(said()).toContain('failed: The scenario could not start');
+    show({ passed: true, hosts: [] });
+    expect(said()).toContain('passed');
   });
 
   // AFD-450: the panel said nothing of a generated file changed in an editor.

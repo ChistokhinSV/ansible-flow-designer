@@ -6,6 +6,8 @@ import type { DriftItem, NodeCode } from '../../core/drift/types';
 import { modelOf } from '../../core/flow/model';
 import { lensView } from '../../core/lens';
 import type { RunView } from '../../core/protocol';
+import { hostsWord } from '../../core/run/words';
+import { scenarioMisses } from '../../core/scenario/view';
 import { openHandEdits } from '../../core/view/handEdits';
 import { run } from '../actions';
 import { send } from '../bus';
@@ -105,6 +107,22 @@ function ItemCard({ item }: { item: DriftItem }) {
 }
 
 function LastRun({ run: last, nodes }: { run: RunView | null; nodes: NodeCode[] }) {
+  // AFD-480: a scenario shown on the canvas is no skeleton run, and its steps may all be fine while
+  // it failed: its own result is what counts.
+  const scenario = last?.scenario;
+  if (scenario)
+    return (
+      <section className="afd-section" data-last-run-summary="scenario">
+        <h3>Last scenario</h3>
+        <p>
+          <strong>{scenario.name}</strong> ·{' '}
+          {scenario.passed
+            ? 'passed: every host ended where expected'
+            : `failed: ${scenario.error ?? `${hostsWord(scenarioMisses(scenario).length)} ended elsewhere`}`}
+          <span className="muted"> · {ago(last.finishedAt ?? last.startedAt)}</span>
+        </p>
+      </section>
+    );
   const s = last?.state === 'done' ? last.summary : undefined;
   if (!s) return null;
   const failed = new Set(s.failures.map((f) => f.node));
