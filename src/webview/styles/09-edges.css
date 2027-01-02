@@ -61,6 +61,11 @@
   cursor: pointer;
 }
 
+/* AFD-603: the name of several wires on the line they share: a click there picks the wire. */
+.afd-wire-label.shared {
+  pointer-events: none;
+}
+
 .react-flow__controls-button svg {
   fill: currentColor;
 }

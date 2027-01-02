@@ -430,6 +430,19 @@ A page that holds the viewer says what it shows itself and what the person may d
 - `mayRun: false`: no Run as Skeleton or Run for Real. `mayStop: false`: no Stop while a run goes.
   The host still refuses what the person may not do; this only keeps the buttons away.
 
+A page that edits a draft and runs only saved flows sends `mayRun: false` without `viewer`. Two more
+parts of `embed` say what the Run tab offers there while no run is shown:
+
+- `mayCheckDraft: true`: the page can check-run the draft as it is, unsaved. The Run tab says so and
+  has a **Check run** button that sends `{ type: 'checkDraft' }` (no fields): the page opens its
+  own check run of the draft. Send it again with `embed` when it changes; a `config` without it
+  takes the button away.
+- `whyNoDraftCheck`: a sentence shown there when it cannot and the person should know why ("You may
+  not run this flow.").
+
+Without them the Run tab says that a real run uses the saved flow, and has no button. An older
+designer ignores both. A viewer never sends `checkDraft`.
+
 A page with a debug toolbar of its own (Step, Continue, Pause, Retry, Stop) sets
 `hostToolbar: true` in `config`. Off by default, as in VS Code.
 

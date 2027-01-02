@@ -224,11 +224,22 @@ export function labelOnWire(
   return others.some((pts) => hits(pts, box));
 }
 
+/** A wire in its lane: its route, its corners there, and the text it shows, if any. */
+export interface LaidWire extends Pick<LaneWire, 'id' | 'to' | 'route' | 'label'> {
+  line: readonly Position[];
+}
+
 /**
  * Every wire of a level, those that shared a line with another wire moved into lanes beside it
  * and labels moved off other wires. A wire left as it was keeps its own Route object.
  */
-export function spreadWires(level: readonly LaneWire[], boxes: readonly Box[]): Map<string, Route> {
+export const spreadWires = (
+  level: readonly LaneWire[],
+  boxes: readonly Box[],
+): Map<string, Route> => placeLabels(laneWires(level, boxes), boxes);
+
+/** The wires by ID, each in its lane; the labels are still where the routes put them. */
+export function laneWires(level: readonly LaneWire[], boxes: readonly Box[]): LaidWire[] {
   // By ID, so the canvas (wires in the order they render) and the exports agree.
   const wires = [...level].sort((p, q) => (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
   const corners = wires.map((w) => cornersOf(w));
@@ -347,37 +358,36 @@ export function spreadWires(level: readonly LaneWire[], boxes: readonly Box[]): 
     }
   }
 
-  const out = new Map<string, Route>();
-  const lines: Position[][] = [];
-  wires.forEach((w, n) => {
+  return wires.map((w, n) => {
     const pts = corners[n];
-    if (!pts || !moved.has(n)) {
-      out.set(w.id, w.route);
-      lines.push(polyline(w));
-      return;
-    }
+    if (!pts || !moved.has(n)) return { ...w, line: polyline(w) };
     const now = shifted(pts, offsets[n] as number[]);
     const radius = w.style === 'curved' ? CURVE_RADIUS : RADIUS;
-    out.set(w.id, {
+    const route = {
       path: pathOf(now, radius),
       label: pointAt(now, arcOf(now, w.route.label)),
       bends: now.slice(1, -1),
-    });
-    lines.push(now);
+    };
+    return { ...w, route, line: now };
   });
+}
 
-  // Labels off other wires: along its own wire, nearest where it was, clear of the boxes, the
-  // other wires and the labels already placed.
+/**
+ * Labels off other wires: along its own wire, nearest where it was, clear of the boxes, the other
+ * wires and the labels already placed. The routes by wire ID, each with its label's place.
+ */
+export function placeLabels(wires: readonly LaidWire[], boxes: readonly Box[]): Map<string, Route> {
+  const out = new Map(wires.map((w) => [w.id, w.route]));
   const placed: Box[] = [];
-  wires.forEach((w, n) => {
+  wires.forEach((w) => {
     const text = w.label;
-    const route = out.get(w.id) as Route;
+    const route = w.route;
     if (!text) return;
     // Wires into the same port run together on purpose: a label on that bundle names its own wire.
-    const others = lines.filter((_, m) => m !== n && (wires[m] as LaneWire).to !== w.to);
+    const others = wires.filter((m) => m.to !== w.to).map((m) => m.line);
     // AFD-351: but their labels do not stack on the shared stretch, where nobody could count the
     // wires: a label on another label moves along its own wire, off the bundle where it can.
-    const mates = lines.filter((_, m) => m !== n && (wires[m] as LaneWire).to === w.to);
+    const mates = wires.filter((m) => m !== w && m.to === w.to).map((m) => m.line);
     const onLabel = (at: Position, gap = LABEL_GAP) => {
       const box = grown(labelBox(text, at), gap);
       return placed.some((r) => overlaps(box, r));
@@ -388,7 +398,7 @@ export function spreadWires(level: readonly LaneWire[], boxes: readonly Box[]): 
       placed.push(labelBox(text, route.label));
       return;
     }
-    const own = lines[n] as Position[];
+    const own = w.line;
     const total = lengthOf(own);
     const from = arcOf(own, route.label);
     // `strict`: off other wires too. Where no such spot is left, a label may lie on another wire,

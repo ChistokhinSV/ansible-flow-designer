@@ -621,12 +621,12 @@ export function App() {
           <Banner />
           <FormatBanner />
           <PickBar />
-          <CanvasCaption />
           <UnsavedNote />
           <OutsideNote />
           <MergeNote />
           <ServerNote />
           <FailureBar />
+          <CanvasCaption />
           <FlowCanvas />
           <Toasts />
         </main>

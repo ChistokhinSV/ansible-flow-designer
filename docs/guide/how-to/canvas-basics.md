@@ -281,7 +281,8 @@ Code's Keyboard Shortcuts ([commands](../reference/commands.md#keyboard)).
   and join are bars the branches leave from and meet at.
 - **Wire labels:** a wire that leaves by a failure, a branch, a decision's answer, a timeout,
   `always` or `unchanged` is labelled with its port; the normal path is not. Hover or select a wire
-  to see its port.
+  to see its port. Wires with the same label that run into one node on one line show it once, where
+  they have joined.
 - **Wires round nodes:** a wire runs in steps from port to port. Where that would cross a node (a
   wire that skips a step, or one back up the flow), it goes round the nodes in its way instead,
   also while you drag one, and in exports. Wires into one port share their last stretch.
@@ -296,7 +297,9 @@ have **Show Mini Map**; that choice is kept when the flow opens again. **Fit Vie
 whole level as large as the canvas allows, keeping the zoom controls' corner clear when the level
 would reach it; a level that fills the width starts at the top; until you pan or zoom, the view fits again when the canvas
 changes size (the side panel). After you pan or zoom, a selected step that was in view stays
-clear of the zoom controls when the canvas narrows. Closing a message above the canvas leaves the steps where they are. In a web page (Ansible Flow Server)
+clear of the zoom controls when the canvas narrows. Closing a message above the canvas leaves the steps where they are,
+and so does a switch between Design, Code and Run. The line that says what a mode or a lens shows lies over
+the top of the canvas; move the canvas to see what is under it. In a web page (Ansible Flow Server)
 each page opens with the whole level in view, notes included, down to 30% (a larger level opens
 readable, as above); a narrow page opens with the side panel folded until you select a step. A
 page that only shows the flow lets the mouse wheel scroll the page until you click the empty

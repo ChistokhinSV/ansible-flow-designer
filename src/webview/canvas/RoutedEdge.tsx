@@ -53,7 +53,8 @@ export const RoutedEdge = memo(function RoutedEdge({
   const boxes = useContext(NodeBoxes);
   const hover = useContext(WireHover);
   const wireStyle = useUi((s) => s.wireStyle);
-  const text = typeof label === 'string' ? label : undefined;
+  const said = typeof label === 'string' ? label : undefined;
+  const { name, own: ownName } = (data ?? {}) as { name?: string; own?: boolean };
   const lanes = useContext(WireLanes);
   const own = useMemo(
     () =>
@@ -63,10 +64,10 @@ export const RoutedEdge = memo(function RoutedEdge({
         { x: targetX, y: targetY },
         targetPosition,
         boxes,
-        text,
+        said,
         wireStyle,
       ),
-    [sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, boxes, text, wireStyle],
+    [sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, boxes, said, wireStyle],
   );
   useLayoutEffect(() => {
     lanes?.put({
@@ -76,7 +77,9 @@ export const RoutedEdge = memo(function RoutedEdge({
       from: `${source}.${sourceHandleId ?? ''}`,
       to: `${target}.${targetHandleId ?? ''}`,
       route: own,
-      ...(text ? { label: text } : {}),
+      ...(said ? { label: said } : {}),
+      name,
+      own: ownName,
       style: wireStyle,
     });
   }, [
@@ -91,7 +94,9 @@ export const RoutedEdge = memo(function RoutedEdge({
     target,
     sourceHandleId,
     targetHandleId,
-    text,
+    said,
+    name,
+    ownName,
     wireStyle,
   ]);
   useLayoutEffect(() => () => lanes?.drop(id), [lanes, id]);
@@ -102,6 +107,9 @@ export const RoutedEdge = memo(function RoutedEdge({
   const spread = useSyncExternalStore(subscribe, () => lanes?.get(id));
   // Until the pass has seen this route (a drag frame), the route as routed.
   const route = spread && spread.base === own ? spread.route : own;
+  // AFD-603: the wires that end on one line under one name: the name is on that line, once.
+  const text = spread?.quiet ? undefined : said;
+  const shared = spread?.shared;
   // AFD-231: Insert Node on This Wire in one click: beside the label, clear of its text.
   const plus = (data as { plus?: boolean } | undefined)?.plus;
   const box = text ? labelBox(text, route.label) : undefined;
@@ -111,6 +119,20 @@ export const RoutedEdge = memo(function RoutedEdge({
   const labelClass = (data as { labelClass?: string } | undefined)?.labelClass ?? '';
   return (
     <>
+      {shared ? (
+        <EdgeLabelRenderer>
+          {/* It names several wires: the pointer goes through it to the wire under it. */}
+          <div
+            className={`afd-wire-label shared ${labelClass}`}
+            data-shared-label={id}
+            style={{
+              transform: `translate(-50%, -50%) translate(${shared.at.x}px, ${shared.at.y}px)`,
+            }}
+          >
+            {shared.name}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
       {text ? (
         <EdgeLabelRenderer>
           {/* biome-ignore lint/a11y/noStaticElementInteractions: the wire is the control; the label is a larger target for the mouse. */}
@@ -156,7 +178,7 @@ export const RoutedEdge = memo(function RoutedEdge({
         path={route.path}
         labelX={route.label.x}
         labelY={route.label.y}
-        label={text ? undefined : label}
+        label={said ? undefined : label}
         labelStyle={labelStyle}
         labelShowBg={labelShowBg}
         labelBgStyle={labelBgStyle}
