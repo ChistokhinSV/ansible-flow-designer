@@ -2,7 +2,7 @@
 
 All notable changes to Ansible Flow Designer.
 
-## Unreleased
+## 2.0.1 — Steps that stay in place between modes, and fixes for Stop Run, renames, masking and SSH hosts
 
 ### Changed
 
