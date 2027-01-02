@@ -10,6 +10,7 @@ All notable changes to Ansible Flow Designer.
 
 ### Fixed
 
+- On a server, the **Run** tab of a flow you are editing no longer says that only a saved flow can run: a check run uses the draft as it is now, and **Check run** starts one there. A real run still needs the saved flow. This needs a server that offers it.
 - What a check run may do names each step once. A script or command set to run for real in a check was listed both as changing devices and as "cannot be known"; now only as changing devices.
 - The Code view names a scenario shown on the canvas as a scenario and says whether it passed. It called a failed one the last skeleton run, with 0 failed.
 - A run's output no longer shows a line in two halves or a broken character where the program wrote it in pieces, and a secret written in pieces is masked as well. A line of more than 4 million characters is left out, and the output says so.

@@ -487,9 +487,32 @@ describe('Run mode', () => {
     render(<RunPanel />);
     const none = document.querySelector('[data-run-none]') as HTMLElement;
     expect(none.dataset.runNone).toBe('saved-only');
-    expect(none.textContent).toMatch(/runs use the saved flow/);
+    expect(none.textContent).toMatch(/real run uses the saved flow/);
     expect(none.textContent).not.toMatch(/AWX|local environment/);
+    expect(screen.queryByRole('button', { name: 'Check run' })).toBeNull();
+    // AFD-602: the host's reason why a draft cannot be checked either.
+    act(() =>
+      useUi.getState().setEmbed({ mayRun: false, whyNoDraftCheck: 'You may not run this flow.' }),
+    );
+    expect(none.textContent).toMatch(/save it first\. You may not run this flow\.$/);
     act(() => useUi.getState().setEmbed(undefined));
+  });
+
+  it('a host that checks drafts: Check run asks it for one, as the draft is now (AFD-602)', () => {
+    act(() => {
+      useUi.getState().setRun(null);
+      useUi.getState().setEmbed({ mayRun: false, mayCheckDraft: true });
+    });
+    render(<RunPanel />);
+    expect(document.querySelector('[data-run-none]')?.textContent).toMatch(
+      /check run uses the draft as it is now.*real run needs the saved flow/,
+    );
+    posted.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Check run' }));
+    expect(posted).toEqual([{ type: 'checkDraft' }]);
+    // VS Code, which sends no such field, has no button.
+    act(() => useUi.getState().setEmbed(undefined));
+    expect(screen.queryByRole('button', { name: 'Check run' })).toBeNull();
   });
 
   it('a viewer of a flow with no run says so, not to open one of its runs (AFD-335)', () => {

@@ -440,6 +440,8 @@ export function RunPanel() {
   const viewer = useUi((s) => s.viewer);
   const runShown = useUi((s) => s.embed.runShown);
   const mayRun = useUi((s) => s.embed.mayRun);
+  const mayCheckDraft = useUi((s) => s.embed.mayCheckDraft);
+  const whyNoDraftCheck = useUi((s) => s.embed.whyNoDraftCheck);
   // AFD-335: a flow with no run is not told to open one of its runs.
   const noRuns = useUi((s) => s.pastRunsKnown && s.pastRuns.length === 0);
   const kept = useUi((s) => s.pastRuns.length > 0);
@@ -481,10 +483,10 @@ export function RunPanel() {
           Run <HelpLink topic="runs" about="runs" />
         </h2>
         {/* AFD-332: a host that runs only saved flows (Ansible Flow Server's draft) says so, not
-            the ways VS Code runs a flow. */}
+            the ways VS Code runs a flow. AFD-602: a check run of the draft needs no save. */}
         <p
           className="muted"
-          data-run-none={mayRun ? 'may-run' : 'saved-only'}
+          data-run-none={mayRun ? 'may-run' : mayCheckDraft ? 'check-draft' : 'saved-only'}
           {...(kept ? { 'data-kept-runs': '' } : {})}
         >
           {/* AFD-402: after a reload no run is shown, yet kept runs are listed below. */}
@@ -492,8 +494,15 @@ export function RunPanel() {
             ? kept
               ? 'No run shown. Pick a kept run under Run shown, launch the flow in AWX, or run it as a skeleton in the local environment; nodes and wires then show what each host did.'
               : 'No run of this flow yet. Launch it in AWX, or run it as a skeleton in the local environment; nodes and wires then show what each host did.'
-            : 'No run here while editing: runs use the saved flow. Save it, then launch it; its runs show what each host did.'}
+            : mayCheckDraft
+              ? 'No run shown while editing. A check run uses the draft as it is now. A real run needs the saved flow: save it first.'
+              : `No run shown while editing. A real run uses the saved flow: save it first.${whyNoDraftCheck ? ` ${whyNoDraftCheck}` : ''}`}
         </p>
+        {!mayRun && mayCheckDraft ? (
+          <button type="button" className="primary" onClick={() => send({ type: 'checkDraft' })}>
+            Check run
+          </button>
+        ) : null}
         <PastRuns run={null} />
         <Scenarios />
       </div>

@@ -385,6 +385,13 @@ export interface ViewerEmbed {
    * back): the canvas has no banner of its own for it.
    */
   pastShown?: boolean;
+  /**
+   * AFD-602: the host can check-run the draft as it is now, unsaved: the Run tab offers it
+   * (`checkDraft`) while editing where `mayRun` is false.
+   */
+  mayCheckDraft?: boolean;
+  /** Why it cannot, in words for the person, where they should know. */
+  whyNoDraftCheck?: string;
 }
 
 /**
@@ -819,6 +826,8 @@ export type WebviewMessage =
    * `names` runs only those (Verify in Ansible).
    */
   | { type: 'runScenarios'; names?: string[] }
+  /** AFD-602: check-run the draft as it is now (only with the config's `embed.mayCheckDraft`). */
+  | { type: 'checkDraft' }
   /** AFD-116: a change to the flow's scenarios file, answered by `ack`. */
   | { type: 'scenarioEdit'; reqId: number; request: ScenarioRequest }
   /** AFD-116: the last scenario change made from the designer, taken back; answered by `ack`. */
