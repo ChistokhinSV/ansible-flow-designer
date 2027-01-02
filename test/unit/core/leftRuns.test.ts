@@ -162,22 +162,27 @@ describe('a run whose window was closed', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('on this machine, its processes end', async () => {
-    await leave('going');
-    const file = join(runDir, 'followed.json');
-    const kept = JSON.parse(readFileSync(file, 'utf8'));
-    const spec = runProcess(
-      { kind: 'local', python: 'python3', source: 'default', label: 'local' },
-      { root, probe: runDir },
-      { runDir, playbook: 'site.yml' } as RunRequest,
-      'afd-run-1',
-    );
-    const p = spawn('sh', ['-c', `sleep 60; : ${runDir}/vars.json`], { stdio: 'ignore' });
-    const over = new Promise((done) => p.on('close', done));
-    writeFileSync(file, JSON.stringify({ ...kept, look: spec.look }));
-    expect(await stopLeft(storage, FLOW)).toMatchObject([{ stopped: true }]);
-    await over;
-  });
+  it.skipIf(process.platform === 'win32')(
+    'on this machine, its processes end',
+    async () => {
+      await leave('going');
+      const file = join(runDir, 'followed.json');
+      const kept = JSON.parse(readFileSync(file, 'utf8'));
+      const spec = runProcess(
+        { kind: 'local', python: 'python3', source: 'default', label: 'local' },
+        { root, probe: runDir },
+        { runDir, playbook: 'site.yml' } as RunRequest,
+        'afd-run-1',
+      );
+      const p = spawn('sh', ['-c', `sleep 60; : ${runDir}/vars.json`], { stdio: 'ignore' });
+      const over = new Promise((done) => p.on('close', done));
+      writeFileSync(file, JSON.stringify({ ...kept, look: spec.look }));
+      expect(await stopLeft(storage, FLOW)).toMatchObject([{ stopped: true }]);
+      await over;
+      // What does not end by itself gets 5 s before it is killed: that is always waited for.
+    },
+    20_000,
+  );
 
   it('a host that prints much before its answer is understood', async () => {
     await leave('going');
