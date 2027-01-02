@@ -129,6 +129,34 @@ export const scenarioUndo = () => request((reqId) => ({ type: 'scenarioUndo', re
 export const approve = (decision: Omit<Extract<WebviewMessage, { type: 'approve' }>, 'type'>) =>
   request((reqId) => ({ type: 'approve', reqId, ...decision }));
 
+type StopMessage = Extract<WebviewMessage, { type: 'stopRun' | 'stepRun' }>;
+
+/** How long VS Code has to say that it got a Stop. */
+export const STOP_HEARD_MS = 5000;
+
+/**
+ * AFD-585: after the extension host crashed, Stop did nothing and nothing said so, while the run
+ * went on. VS Code says at once that it got it; `unheard` is called when it does not. A web page's
+ * host is not asked to: one of another version would not answer.
+ */
+export function sendStop(message: StopMessage, unheard: () => void): void {
+  if (!inVsCode()) {
+    send(message);
+    return;
+  }
+  const reqId = nextReq++;
+  const timer = setTimeout(() => {
+    off();
+    unheard();
+  }, STOP_HEARD_MS);
+  const off = onHostMessage((m) => {
+    if (m.type !== 'ack' || m.reqId !== reqId) return;
+    clearTimeout(timer);
+    off();
+  });
+  send({ ...message, reqId });
+}
+
 let collecting: Promise<Ack>[] | undefined;
 
 /**

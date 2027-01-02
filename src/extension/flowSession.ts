@@ -66,7 +66,7 @@ import { checkBindings } from '../node/catalog/bindingCheck';
 import { sameKeyFindings } from '../node/flowSiblings';
 import { repoFileFindings } from '../node/repoFiles';
 import { roleFindings } from '../node/roleRefs';
-import { settleLeft } from '../node/run/leftRuns';
+import { settleLeft, stopLeft } from '../node/run/leftRuns';
 import { sharedFindings } from '../node/sharedRefs';
 import { TIMEOUTS } from '../node/timeouts';
 import type { CatalogService } from './catalog/catalogService';
@@ -1132,6 +1132,7 @@ export class FlowSession implements vscode.Disposable {
         break;
       // AFD-346: the Run panel's and the toolbar's Step, Continue, Pause and Stop.
       case 'stepRun':
+        if (m.reqId) this.post(panel, { type: 'ack', reqId: m.reqId, ok: true });
         await vscode.commands.executeCommand(
           m.command === 'step'
             ? CMD.stepNext
@@ -1238,6 +1239,8 @@ export class FlowSession implements vscode.Disposable {
         await vscode.commands.executeCommand(CMD.runnerDebug, this.uri);
         break;
       case 'stopRun':
+        // That somebody is here to stop it; what came of it is said when it is known.
+        if (m.reqId) this.post(panel, { type: 'ack', reqId: m.reqId, ok: true });
         await vscode.commands.executeCommand(CMD.stopRun, this.uri);
         break;
       // AFD-273: VS Code shows approvals; AWX decides them in AWX, local runs by themselves.
@@ -1585,9 +1588,28 @@ export class FlowSession implements vscode.Disposable {
     // The panel may have closed while the list was read.
     if (!panel) this.broadcast(message);
     else if (this.readyPanels.has(panel)) this.post(panel, message);
+    // AFD-585: Stop Run is there for one that nobody follows (it says so when none goes).
+    if (runs.some((r) => r.running))
+      void vscode.commands.executeCommand('setContext', 'afd.runLeft', true);
     // AFD-577: one a closed window left has ended since: a host may take a while to say so.
     if (runs.some((r) => r.running) && (await settleLeft(storage.fsPath, flowId)))
       this.broadcast({ type: 'runs', runs: await listRuns(storage, flowId) });
+  }
+
+  /** AFD-585: stops the runs of this flow an ended session left; what to say of it, or nothing. */
+  async stopLeft(): Promise<{ stopped: boolean; text: string } | undefined> {
+    const storage = this.deps.run?.(this.uri).storage;
+    const flowId = (await this.snapshot()).doc?.flow.id;
+    const all = storage && flowId ? await stopLeft(storage.fsPath, flowId) : [];
+    const last = all.at(-1);
+    if (!last) return undefined;
+    await this.sendRuns();
+    // The canvas may still show it as running.
+    if (!this.lastRun || this.lastRun.id === last.id) await this.showPastRun(last.id);
+    return {
+      stopped: all.every((r) => r.stopped),
+      text: [...new Set(all.map((r) => r.text))].join('. '),
+    };
   }
 
   /** AFD-245: an earlier run on the canvas again; its per-host output is read from its folder. */

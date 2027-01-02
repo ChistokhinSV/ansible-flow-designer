@@ -25,7 +25,7 @@ import { send } from '../bus';
 import type { UiMenuEntry } from '../menu/Menu';
 import { MenuButton } from '../menu/MenuButton';
 import { CODE_READS, MODES } from '../modes';
-import { startDebugRun, startRun, startStepRun } from '../runActions';
+import { startDebugRun, startRun, startStepRun, stopGoing } from '../runActions';
 import { waitsForApproval } from '../runApproval';
 import { IS_MAC, keysOf } from '../shortcuts';
 import { type Mode, useUi } from '../store';
@@ -500,7 +500,7 @@ function RunActions({ running, viewer }: { running: boolean; viewer: boolean }) 
       <div className="afd-split">
         <button
           type="button"
-          onClick={() => (running ? send({ type: 'stopRun' }) : startRun('check'))}
+          onClick={() => (running ? stopGoing() : startRun('check'))}
           title={
             running
               ? 'Stop the run: end the local run, or cancel the job or workflow in AWX'

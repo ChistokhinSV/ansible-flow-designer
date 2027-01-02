@@ -12,6 +12,7 @@ import type { RunApproval, RunErrorCode, RunView } from '../../core/protocol';
 import { cutShort, cutShortLines } from '../../core/run/cutShort';
 import { inputText } from '../../core/run/launch';
 import type { RunStep } from '../../core/run/step';
+import { usedByRun } from '../../core/run/usedFiles';
 import { followLimit } from '../../node/awx/client';
 import type { DebugRunHooks } from '../../node/debug/adapter';
 import {
@@ -733,10 +734,14 @@ async function prepareAndLaunch(
   }
   const flowDir = relativeTo(folder.uri, vscode.Uri.joinPath(document.uri, '..'));
   // The server generates the flow's code itself: generated files are not what it misses.
-  const generatedPath = relativeTo(folder.uri, generatedDir(document.uri));
   const git = await gitState(
     folder.uri,
-    (p) => (p.startsWith(`${flowDir}/`) || p === flowFile) && !p.startsWith(`${generatedPath}/`),
+    usedByRun(doc, {
+      file: flowFile,
+      dir: flowDir,
+      generated: relativeTo(folder.uri, generatedDir(document.uri)),
+      inventory: chosen.inventory ?? launch.inventory,
+    }),
   );
   const drift = git?.dirty.length
     ? `Uncommitted changes (${git.dirty.slice(0, 4).join(', ')}): the server runs ${launch.commit.slice(0, 7)}, without them`

@@ -158,6 +158,10 @@ const titles = (steps: ImpactStep[]) => steps.map((s) => s.title).join(', ');
  */
 export function impactLines(impact: FlowImpact, mode: 'check' | 'real'): string[] {
   const real = mode === 'real';
+  // AFD-478: in a check, a script that runs for real is said once, as the worse of the two: a
+  // person read "changes devices" and "cannot be known" of the same step.
+  const said = new Set(real ? [] : impact.runsInCheck.map((s) => s.id));
+  const unknown = impact.unknown.filter((s) => !said.has(s.id));
   const bound = impact.mayChange.length + impact.runsInCheck.length + impact.unknown.length;
   const lines = [
     bound === 0
@@ -168,9 +172,9 @@ export function impactLines(impact: FlowImpact, mode: 'check' | 'real'): string[
   ];
   if (!real && impact.runsInCheck.length)
     lines.push(`These steps change devices even in a check: ${titles(impact.runsInCheck)}`);
-  if (impact.unknown.length)
+  if (unknown.length)
     lines.push(
-      `It cannot be known from the flow whether ${titles(impact.unknown)} ${impact.unknown.length === 1 ? 'changes' : 'change'} anything`,
+      `It cannot be known from the flow whether ${titles(unknown)} ${unknown.length === 1 ? 'changes' : 'change'} anything`,
     );
   if (!real && impact.approvalsSkipped.length)
     lines.push('No approval wait in a check: its approvals pass by themselves');

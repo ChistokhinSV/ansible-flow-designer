@@ -160,8 +160,11 @@ set, or the Command Palette):
 
 **The server runs its own commit** of the project: the operation's, else the newest of
 the project's branch. The confirmation warns when your HEAD is another commit or you have
-uncommitted changes in the flow's folder: push first so the server runs what you see. Generated
-code does not count: the server generates it from the flow.
+uncommitted changes to files the run uses: push first so the server runs what you see. These are the
+flow's folder, the scripts, files and playbooks the flow names, the inventory with its variables,
+`ansible.cfg`, plugins, collections and `requirements.yml`, and, when the flow runs a role, a playbook
+or included tasks, the repository's other roles, tasks, templates and the like. Generated code does
+not count: the server generates it from the flow.
 
 ## Check your work before you push it
 

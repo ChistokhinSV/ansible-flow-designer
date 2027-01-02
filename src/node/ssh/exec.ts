@@ -225,7 +225,9 @@ export function talk(
     let stderr = '';
     let sending: Promise<unknown> = Promise.resolve();
     let failed: Error | undefined;
-    proc.stderr.on('data', (d) => {
+    // A character cut between two chunks waits for its other bytes (AFD-548).
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8').on('data', (d) => {
       stderr += d;
     });
     proc.stdin.on('error', () => undefined);

@@ -405,6 +405,24 @@ export function UnsavedNote() {
   );
 }
 
+/** The typed texts not saved, as text to copy: for a screen that may not draw their fields. */
+export function TypedTexts() {
+  useSyncExternalStore(subscribe, () => version);
+  const kept = [...entries].filter(([, e]) => e.phase !== 'done' && e.field && e.text);
+  if (kept.length === 0) return null;
+  return (
+    <>
+      <p>What you typed is not saved. It is kept here until you close the designer:</p>
+      {kept.map(([k, e]) => (
+        <div key={k} data-typed-text={e.field}>
+          <span className="muted">{e.field}</span>
+          <pre className="afd-not-a-flow-error afd-typed-text">{e.text}</pre>
+        </div>
+      ))}
+    </>
+  );
+}
+
 function ownerTitle(doc: FlowDocument | null | undefined, owner?: string): string {
   const node = doc && owner ? modelOf(doc).nodes.get(owner)?.node : undefined;
   return node ? ` of ${node.title}` : '';

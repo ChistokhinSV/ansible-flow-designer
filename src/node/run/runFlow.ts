@@ -53,7 +53,7 @@ import {
 import type { Fate } from '../ssh/hostCopy';
 import { followRunFile, putRunFile, removeRunDir } from '../ssh/remote';
 import { appendAudit } from './audit';
-import { brokenOff, hasStats } from './ended';
+import { brokenOff, hasStats, lostWords, OTHERS } from './ended';
 import { type Execution, startProcess } from './exec';
 import { type Inspector, localInspector, sshInspector } from './inspect';
 import { dropFollowed, goingBeside, keepFollowed } from './leftRuns';
@@ -214,16 +214,6 @@ export async function runFlow(request: RunFlowRequest, hooks: RunFlowHooks): Pro
   } finally {
     copy.release();
   }
-}
-
-/** A run nobody sees any more, and where it says how it ends. */
-export function lostWords(env: Environment, dir: string | undefined, stopped: boolean): string {
-  const where = env.kind === 'ssh' ? env.host : env.kind === 'wsl' ? 'WSL' : 'this machine';
-  const said = stopped ? 'Stop did not get through' : 'Connection lost';
-  const look = dir
-    ? `. Look on ${env.kind === 'ssh' ? env.host : ''} in ${dir.replace('$HOME', '~')}: the file exit appears there when it has ended (0: all went well), events.jsonl has its steps`
-    : '';
-  return `${said}: the run may still go on on ${where}${look}`;
 }
 
 /** The links a run goes without, in one line: names can hold line breaks. */
@@ -397,6 +387,7 @@ async function runInCopy(
     await keepFollowed(runDir, {
       root: request.root,
       env: remote ?? request.env,
+      ...(spec.stop ? { stop: spec.stop } : {}),
       ...(spec.look ? { look: spec.look } : {}),
       ...(spec.marks ? { marks: spec.marks } : {}),
       ...(request.step
@@ -674,7 +665,7 @@ async function runInCopy(
       : lost
         ? `${lostWords(request.env, remote && remotePaths(remote, runDir).run, stopped)}${last}`
         : stopped
-          ? `Stopped by the user${halted === 3 ? '. What its step ran as another user (become) may still go on' : ''}`
+          ? `Stopped by the user${halted === 3 ? OTHERS : ''}`
           : unread.length
             ? `Not started: ${unreadWords(unread)}`
             : rc === undefined

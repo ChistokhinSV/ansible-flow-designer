@@ -2,6 +2,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef } from 'react';
 import { LENSES, type LensId, pickedLens } from '../core/lens/types';
 import { chooseMode } from './actions';
+import { Boundary } from './Boundary';
 import { loadState, onHostMessage, onInFlight, saveState, send } from './bus';
 import { FlowCanvas } from './canvas/FlowCanvas';
 import { copySelection, installClipboard, pasteText } from './clipboard';
@@ -220,11 +221,16 @@ function useHost() {
   }, [snapshot, testMode]);
 }
 
+/** What a panel is about: its step, note or wire, or the flow. */
+const ownerOf = (panel: RightPanel) =>
+  'id' in panel ? panel.id : 'edge' in panel ? panel.edge : 'flow';
+const rightPanelName = (panel: RightPanel) => `${panel.kind}:${ownerOf(panel)}`;
+
 /** The right side's panel (AFD-35: chosen by `rightPanelFor`). */
 function RightPanelView({ panel }: { panel: RightPanel }) {
   // AFD-505: what is typed in a panel belongs to its step, note or wire.
-  const owner = 'id' in panel ? panel.id : 'edge' in panel ? panel.edge : 'flow';
-  const name = `${panel.kind}:${owner}`;
+  const owner = ownerOf(panel);
+  const name = rightPanelName(panel);
   return (
     <TypedPart key={name} name={name} owner={owner}>
       <RightPanelBody panel={panel} />
@@ -659,16 +665,22 @@ export function App() {
             {lens || scenariosOpen ? (
               <RightTabs label={rightPanelLabel(panel)} lensTab={lensTab} />
             ) : null}
-            {lensTab ? (
-              <>
-                <LensBrowser />
-                <LensPanel />
-              </>
-            ) : scenariosTab ? (
-              <ScenariosPanel />
-            ) : (
-              <RightPanelView panel={panel} />
-            )}
+            {/* AFD-538: another panel is another try. */}
+            <Boundary
+              panel
+              key={lensTab ? 'lens' : scenariosTab ? 'scenarios' : rightPanelName(panel)}
+            >
+              {lensTab ? (
+                <>
+                  <LensBrowser />
+                  <LensPanel />
+                </>
+              ) : scenariosTab ? (
+                <ScenariosPanel />
+              ) : (
+                <RightPanelView panel={panel} />
+              )}
+            </Boundary>
           </aside>
         )}
         <QuickAdd />

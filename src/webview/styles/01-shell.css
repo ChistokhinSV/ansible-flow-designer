@@ -121,6 +121,11 @@
   color: var(--vscode-errorForeground);
 }
 
+.afd-typed-text {
+  color: inherit;
+  user-select: text;
+}
+
 .afd-not-a-flow-actions {
   display: flex;
   gap: 8px;

@@ -30,6 +30,17 @@ A field keeps what you typed until the flow holds it. Two notes say when it does
 These texts live in the open designer only: closing it drops them. In a web page the browser asks
 first.
 
+## The designer or a panel could not be drawn
+
+One error while drawing no longer leaves an empty page. The message says what failed and shows the
+text you typed in the step's fields and had not saved, so you can copy it.
+
+- **The designer could not be drawn:** **Draw Again** opens the flow at the top level with nothing
+  selected, and your text is in its fields again. The file is as it was last saved. Shown again at
+  once, the flow holds something this version cannot draw: in VS Code, **Open in Text Editor** shows
+  the file.
+- **This panel could not be drawn:** the canvas goes on. Select another step, or **Try Again**.
+
 ## Runs, the catalog or Code mode do not work
 
 These need an Ansible environment with ansible-core 2.19 or later

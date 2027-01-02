@@ -260,6 +260,17 @@ describe('a copy that changed on the host', () => {
     await same();
   });
 
+  it('two folders with the same names in them that changed places are noticed (AFD-585)', async () => {
+    put('inventory/lab/group_vars/all.yml', 'mtu: 9000');
+    put('inventory/prod/group_vars/all.yml', 'mtu: 1500');
+    await same();
+    const at = (name: string) => join(there(), 'inventory', name);
+    renameSync(at('lab'), at('x'));
+    renameSync(at('prod'), at('lab'));
+    renameSync(at('x'), at('prod'));
+    await same();
+  });
+
   it('what a run adds there is no change, also in a folder of ours', async () => {
     put('roles/mtu/tasks/main.yml', '[]');
     put('site.yml', '[]');

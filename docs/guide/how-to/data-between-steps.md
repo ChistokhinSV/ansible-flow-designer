@@ -303,7 +303,9 @@ reads.
 
 A step's Retries, Delay and Timeout can read an input too, as a value given at run time: see
 [Retries and polling](polling-and-retries.md#a-wait-the-operator-sets-at-run-time). Renaming the
-input renames it there and in Until.
+input renames it there and in Until, in the binding, the undo and the condition. Renaming a flow input
+renames it in every `from:` that reads it. Where an expression may mean something else by the name (a
+loop variable, a variable of the hosts), it stays, and a message names the step.
 
 In an `assert`'s `that:`, `x is defined` is the test itself, not a guard: when nothing sets `x`,
 `binding-unknown-var` is a warning, since the assert fails on every host. A flow input read

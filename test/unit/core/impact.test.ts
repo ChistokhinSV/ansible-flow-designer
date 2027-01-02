@@ -62,6 +62,29 @@ describe('the impact of a flow (contract/impact.json)', () => {
       expect(impactLines(impact, mode).join(' ')).not.toMatch(/changes? nothing/i);
   });
 
+  it('AFD-478: says a script that runs for real in a check once, as the worse of the two', () => {
+    const doc = flow('flows/impact.flow.yaml');
+    const impact = impactOf({
+      ...doc,
+      nodes: doc.nodes.map((n) =>
+        n.key === 'tidy' && n.impl
+          ? { ...n, impl: { ...n.impl, keywords: { check_mode: false } } }
+          : n,
+      ),
+    });
+    const check = impactLines(impact, 'check');
+    expect(check).toContain(
+      'These steps change devices even in a check: Save the running config, Tidy the temp files',
+    );
+    expect(check.join(' ')).not.toMatch(/cannot be known/);
+    // A real run still says that nobody can tell what it does; the lists and codes are as before.
+    expect(impactLines(impact, 'real')).toContain(
+      'It cannot be known from the flow whether Tidy the temp files changes anything',
+    );
+    expect(impact.unknown.map((s) => s.key)).toEqual(['tidy']);
+    expect(impactCodes(impact, 'check')).toContain('unknown');
+  });
+
   it('a step on the controller does not reach the devices; a playbook may', () => {
     const doc = flow('flows/impact.flow.yaml');
     const local = {

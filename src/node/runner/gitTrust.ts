@@ -104,8 +104,8 @@ export function storeGitCredential(folder: string, url: string, token: string): 
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     });
     let said = '';
-    child.stderr.on('data', (d) => {
-      said += String(d);
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      said += d;
     });
     child.on('error', (e) => fail(new ProjectGitError(e.message)));
     child.on('close', (code) =>

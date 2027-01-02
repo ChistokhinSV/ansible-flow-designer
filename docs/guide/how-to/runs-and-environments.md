@@ -203,7 +203,11 @@ folder ignores itself in Git.
   `pause`).
 - **When the window is reloaded or closed,** a run can go on without it. **Run shown** then lists it as
   running, and with how it ended once it has (open the flow again to read the list anew). A real
-  run you start meanwhile in the same folder asks first: both would work on the same devices.
+  run you start meanwhile in the same folder asks first: both would work on the same devices. **Stop
+  Run** (Shift+F5, or **Stop** where the canvas still shows it as running) ends every run of the open
+  flow that no window follows, also after the extension host crashed. It asks the run afterwards:
+  it says "Stopped by the user" only when the run has ended, and otherwise that it may still go on,
+  where, and what to do. A run that another window follows is stopped in that window.
 
 Unbound steps print `TODO: <intent>`. Bound modules run in check mode; the catalog badges say which
 modules support it.

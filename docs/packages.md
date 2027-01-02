@@ -308,7 +308,8 @@ With a bundler: `import { mount } from '@ansible-flow/designer'` and
   `hostName` is named when a request goes unanswered.
 - **The host does what the extension does:** it answers `ready` with `config`, `catalogStatus` and
   a `snapshot`, and answers every message that has a `reqId` with an `ack` (or its own reply). The
-  designer never computes file text: the host applies each command with `planCommand` and sends
+  designer says `ready` again when the person draws it again after an error. It never computes file
+  text: the host applies each command with `planCommand` and sends
   the next snapshot.
 - **Text not saved yet:** in a web page the designer sends `unsavedText` (`texts`: a list of
   `{ field, node?, state }`, never the text) each time the list changes. A field in it holds text the
