@@ -4,6 +4,10 @@ All notable changes to Ansible Flow Designer.
 
 ## Unreleased
 
+### Changed
+
+- The steps stay where they are on the screen when you switch between **Design**, **Code** and **Run**; they moved 92 px to the side and 17 px down. The line that says what a mode or a lens shows lies over the top of the canvas and takes no room from it.
+
 ### Fixed
 
 - What a check run may do names each step once. A script or command set to run for real in a check was listed both as changing devices and as "cannot be known"; now only as changing devices.

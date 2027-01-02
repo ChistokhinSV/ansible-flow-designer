@@ -165,3 +165,19 @@ with a reason, so others know why", and `acceptFirst` puts Accept with Reason be
 step's Privilege fold says the same, with Accept with Reason, until the finding is accepted; it asks
 `becomeStandsOut` (`core/lens/access.ts`), so it works with the lens off. The finding stays a lens
 finding (info), not a validator problem.
+
+## Amendment: a mode change leaves the steps where they are (AFD-601, 2027-01-02)
+
+Design has the palette beside the canvas, Code and Run do not, and the caption over the canvas
+took a line of its height: each change of mode moved every step (92 px left and 17 px down at
+1440 × 900), and an untouched view was fitted again to the new size.
+
+- **Kept on the screen:** the canvas's place is measured just before the mode changes, and the
+  viewport is corrected by the difference before the browser paints (`sameScreenPlace`). The new
+  size counts as the one the view was fitted to. A mode set while a flow opens (a run opened from
+  outside) is part of its opening: that view is fitted to the canvas the mode has.
+- **The caption lies over the canvas** and takes no height. Fits, Find and the minimap's top corner
+  keep clear of it, the pointer goes through it (but for **Set Targets…**), and on a canvas
+  narrower than 480 px it leaves out what the mode is for, which the mode's button says.
+- **A level's kept view** stores where its canvas started, so a level left in Run and opened again in
+  Design shows its steps where they were.

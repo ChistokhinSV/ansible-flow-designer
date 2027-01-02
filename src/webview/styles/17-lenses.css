@@ -374,16 +374,48 @@
   font-size: var(--afd-fs-12);
 }
 
-/* What the canvas shows (AFD-83): the mode in Code and Run, the lens and why it is empty here. */
+/* What the canvas shows (AFD-83): the mode in Code and Run, the lens and why it is empty here.
+   AFD-601: it lies over the canvas's top edge and takes no height, so the steps stay where they
+   are as it comes and goes. The pointer goes through it to the canvas, but for its button. */
+.afd-caption-place {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 0;
+}
+
 .afd-canvas-caption {
-  padding: 4px 12px;
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  padding: 2px 12px;
   border-bottom: 1px solid var(--afd-border);
   background: var(--vscode-editorWidget-background, var(--afd-panel));
   font-size: var(--afd-fs-12);
 }
 
 .afd-canvas-caption p {
-  margin: var(--afd-space-2) 0;
+  margin: 0 0 var(--afd-space-1);
+}
+
+.afd-canvas-caption button {
+  pointer-events: auto;
+}
+
+/* Find and the minimap at the canvas's top start below it. */
+.react-flow__panel.top {
+  margin-top: calc(15px + var(--afd-caption-height, 0px));
+}
+
+/* A narrow canvas: what the mode is for stays on its button; the caption keeps to a line or two. */
+@container afd-center (max-width: 480px) {
+  .afd-canvas-caption {
+    padding-inline: 8px;
+  }
+
+  .afd-caption-hint {
+    display: none;
+  }
 }
 
 .afd-caption-empty {

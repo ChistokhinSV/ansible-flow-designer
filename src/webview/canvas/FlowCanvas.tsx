@@ -30,6 +30,7 @@ import {
   ViewportPortal,
 } from '@xyflow/react';
 import {
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -64,6 +65,7 @@ import {
   panInto,
   READABLE_ZOOM,
   readableViewport,
+  sameScreenPlace,
   union,
   wholeViewport,
 } from '../../core/view/fit';
@@ -154,12 +156,21 @@ export function toAnnotationNode(
   };
 }
 
+/**
+ * AFD-601: with the place on the screen its canvas started at: a level left in Run and opened in
+ * Design, where the palette moves the canvas, shows its steps where they were.
+ */
+type KeptViewport = Viewport & { left?: number };
+
 interface SavedState {
   /** Top-level viewport (M1–M3 state). */
   viewport?: Viewport;
   /** Viewport per level (M4). */
-  viewports?: Record<string, Viewport>;
+  viewports?: Record<string, KeptViewport>;
 }
+
+/** AFD-601: a mode the host asks for this soon after the flow's first fit is how the flow opens. */
+const OPENING_MS = 500;
 
 /**
  * AFD-328: the view each level was left at. VS Code keeps it while the designer is hidden, so a
@@ -167,15 +178,15 @@ interface SavedState {
  * each page opens fitted, and a zoom on one run's page does not carry over to the next run or to
  * the flow after Save, as the page's stored state did.
  */
-const pageViewports: Record<string, Viewport> = {};
+const pageViewports: Record<string, KeptViewport> = {};
 
-function keptViewport(level: string): Viewport | undefined {
+function keptViewport(level: string): KeptViewport | undefined {
   if (!inVsCode()) return pageViewports[level];
   const saved = loadState<SavedState>();
   return saved.viewports?.[level] ?? (level === ROOT ? saved.viewport : undefined);
 }
 
-function keepViewport(level: string, viewport: Viewport): void {
+function keepViewport(level: string, viewport: KeptViewport): void {
   if (!inVsCode()) {
     pageViewports[level] = viewport;
     return;
@@ -407,6 +418,9 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   );
   // AFD-72: the minimap never covers a node; when both left corners would, a button shows it.
   const checklist = useFirstFlowShown();
+  const captionHeight = useUi((s) => s.captionHeight);
+  const caption = useRef(0);
+  caption.current = captionHeight;
   const lastCorner = useRef<'bottom-left' | 'top-left' | null>(null);
   const corner = useStore((s) => {
     const [x, y, zoom] = s.transform;
@@ -422,6 +436,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       checklist,
       undefined,
       lastCorner.current,
+      captionHeight,
     );
   });
   lastCorner.current = corner;
@@ -1125,14 +1140,24 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   // is never left half under a panel; Fit View hands the view back to this.
   const touched = useRef(!!savedViewport);
   const fitted = useRef('');
+  const fittedAt = useRef(0);
+  /** The pane a level is fitted in: what the caption over its top leaves free (AFD-601). */
+  const clearPane = useCallback(
+    () => ({ width: paneWidth, height: Math.max(1, paneHeight - caption.current) }),
+    [paneWidth, paneHeight],
+  );
+  const belowCaption = useCallback(
+    (v: Viewport): Viewport => ({ ...v, y: v.y + caption.current }),
+    [],
+  );
   /** Fit View (Shift+1, the menus): all of the level, and fitted again as the pane changes. */
   const refit = useCallback(() => {
     touched.current = false;
     fitted.current = `${paneWidth}x${paneHeight}`;
     // AFD-351: the level's own bounds (tied Notes where they show) in the whole pane.
     if (!contentBounds || paneWidth <= 0 || paneHeight <= 0) return void fitView(FULL_FIT);
-    void setViewport(wholeViewport(contentBounds, { width: paneWidth, height: paneHeight }));
-  }, [fitView, setViewport, contentBounds, paneWidth, paneHeight]);
+    void setViewport(belowCaption(wholeViewport(contentBounds, clearPane())));
+  }, [fitView, setViewport, contentBounds, paneWidth, paneHeight, clearPane, belowCaption]);
   const wrapper = useRef<HTMLDivElement>(null);
   // AFD-343: a note above the canvas closed (an import's or a sample's): the pane grows upwards,
   // and the steps stay where they were on screen instead of jumping up or being fitted again.
@@ -1174,6 +1199,50 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     if (before.width === paneWidth && fitted.current === `${before.width}x${before.height}`)
       fitted.current = `${paneWidth}x${paneHeight}`;
   }, [paneWidth, paneHeight, getViewport, setViewport, getInternalNode]);
+  // AFD-601: Design has the palette beside the canvas, Code and Run do not: the canvas starts at
+  // another place on the screen, and the steps stay where they were, there and back. Measured
+  // just before the mode changes and corrected before the browser paints, so nothing jumps.
+  const paneSize = useRef<{ width: number; height: number } | null>(null);
+  const mode = useUi((s) => s.mode);
+  const modeFrom = useRef<{ left: number; top: number } | null>(null);
+  useLayoutEffect(
+    () =>
+      useUi.subscribe((s, before) => {
+        if (s.mode !== before.mode)
+          modeFrom.current ??= wrapper.current?.getBoundingClientRect() ?? null;
+      }),
+    [],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the mode is what moves the canvas
+  useLayoutEffect(() => {
+    const from = modeFrom.current;
+    modeFrom.current = null;
+    const el = wrapper.current;
+    if (!from || !el || !paneAt.current) return;
+    // A flow opening into a mode (a run opened from outside) is still being fitted.
+    if (!touched.current && performance.now() - fittedAt.current < OPENING_MS) return;
+    const to = el.getBoundingClientRect();
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    // The other effects see the new size as the one the view is at: none fits or moves it again.
+    paneAt.current = { ...paneAt.current, top: to.top, ...size };
+    paneSize.current = size;
+    fitted.current = `${size.width}x${size.height}`;
+    if (from.left !== to.left || from.top !== to.top)
+      void setViewport(sameScreenPlace(getViewport(), from, to));
+  }, [mode, getViewport, setViewport]);
+  // A level's kept view, from where its canvas started then to where it starts now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the level opens
+  useEffect(() => {
+    const now = wrapper.current?.getBoundingClientRect();
+    const left = savedViewport?.left;
+    if (!savedViewport || !now || left === undefined || left === now.left) return;
+    void setViewport(sameScreenPlace(savedViewport, { left, top: 0 }, { left: now.left, top: 0 }));
+  }, []);
+  /** React Flow has not measured the pane's new size yet: what needs it runs again once it has. */
+  const paneStale = useCallback(() => {
+    const el = wrapper.current;
+    return !!el?.offsetWidth && (el.offsetWidth !== paneWidth || el.offsetHeight !== paneHeight);
+  }, [paneWidth, paneHeight]);
   // AFS-148: the steps the view was fitted to. Another flow in their place (a sample opened, a
   // template started from) is fitted again, as a flow just opened.
   const fittedSteps = useRef<ReadonlySet<string>>(new Set());
@@ -1188,10 +1257,11 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       touched.current = false;
       fitted.current = '';
     }
-    if (touched.current) return;
+    if (touched.current || paneStale()) return;
     const key = `${paneWidth}x${paneHeight}`;
     if (fitted.current === key) return;
     fitted.current = key;
+    fittedAt.current ||= performance.now();
     const top = flowNodes.reduce<CanvasNode | undefined>(
       (a, n) => (!a || n.position.y < a.position.y ? n : a),
       undefined,
@@ -1203,21 +1273,31 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     // An empty level opens with its card in view too (AFD-48).
     const shown = cardAt ? union(bounds, cardAt) : bounds;
     // AFD-351: in a web page a level opens whole as Fit View shows it, while that is legible.
-    const whole = inVsCode()
-      ? undefined
-      : wholeViewport(shown, { width: paneWidth, height: paneHeight });
+    const whole = inVsCode() ? undefined : wholeViewport(shown, clearPane());
     void setViewport(
-      whole && whole.zoom >= PAGE_FIT_ZOOM
-        ? whole
-        : readableViewport(
-            shown,
-            // AFD-328: clear of the zoom controls at the right.
-            { width: Math.max(1, paneWidth - CONTROLS_ROOM), height: paneHeight },
-            top ? top.position.x + (top.width ?? 0) / 2 : undefined,
-            inVsCode() ? READABLE_ZOOM : PAGE_FIT_ZOOM,
-          ),
+      belowCaption(
+        whole && whole.zoom >= PAGE_FIT_ZOOM
+          ? whole
+          : readableViewport(
+              shown,
+              // AFD-328: clear of the zoom controls at the right.
+              { width: Math.max(1, paneWidth - CONTROLS_ROOM), height: clearPane().height },
+              top ? top.position.x + (top.width ?? 0) / 2 : undefined,
+              inVsCode() ? READABLE_ZOOM : PAGE_FIT_ZOOM,
+            ),
+      ),
     );
-  }, [nodes, paneWidth, paneHeight, setViewport, cardAt, contentBounds]);
+  }, [
+    nodes,
+    paneWidth,
+    paneHeight,
+    setViewport,
+    cardAt,
+    contentBounds,
+    clearPane,
+    belowCaption,
+    paneStale,
+  ]);
 
   // AFD-328: Tidy Up lays the level out again; the view then shows all of it.
   const tidied = useUi((s) => s.tidyNonce);
@@ -1264,10 +1344,9 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
   // AFD-360 (b8.15): a moved view is not fitted again when the pane changes size; the selected
   // step, in view before, is kept clear of the zoom controls (the side panel opening narrows the
   // pane under it).
-  const paneSize = useRef<{ width: number; height: number } | null>(null);
   useEffect(() => {
     const before = paneSize.current;
-    if (paneWidth <= 0 || paneHeight <= 0) return;
+    if (paneWidth <= 0 || paneHeight <= 0 || paneStale()) return;
     paneSize.current = { width: paneWidth, height: paneHeight };
     if (!before || (before.width === paneWidth && before.height === paneHeight)) return;
     if (!touched.current || !selection.node) return;
@@ -1280,7 +1359,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       { width: paneWidth, height: paneHeight },
     );
     if (to) void setViewport(to, { duration: 200 });
-  }, [paneWidth, paneHeight, selection.node, view.nodes, getViewport, setViewport]);
+  }, [paneWidth, paneHeight, selection.node, view.nodes, getViewport, setViewport, paneStale]);
 
   // A node shown from elsewhere (find, the failed steps, the banner's Show; AFD-48) comes to the
   // middle once its level is drawn, after the opening fit, at 100% or closer.
@@ -1624,7 +1703,12 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       onMouseLeave={() => {
         pointer.current = null;
       }}
-      onMoveEnd={(_e, viewport) => keepViewport(level, viewport)}
+      onMoveEnd={(_e, viewport) =>
+        keepViewport(level, {
+          ...viewport,
+          left: wrapper.current?.getBoundingClientRect().left,
+        })
+      }
       isValidConnection={(c) => c.source !== c.target}
       nodesConnectable={!readOnly && !handWritten}
       nodesDraggable={!readOnly && !handWritten}
@@ -1636,6 +1720,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       // content does, until the canvas is clicked or focused; Ctrl+wheel (and a pinch) zooms.
       zoomOnScroll={wheelZooms}
       preventScrolling={wheelZooms}
+      style={{ '--afd-caption-height': `${captionHeight}px` } as CSSProperties}
       fitViewOptions={FULL_FIT}
       minZoom={0.2}
       maxZoom={2}

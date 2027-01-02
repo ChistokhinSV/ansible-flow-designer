@@ -111,6 +111,22 @@ export function wholeViewport(bounds: Rect, pane: { width: number; height: numbe
   return underControls ? place(CONTROLS_ROOM) : free;
 }
 
+/**
+ * AFD-601: the viewport that leaves what it shows where it is on the screen when the pane goes from
+ * one place to another (both as the pane's top left corner on the screen).
+ */
+export function sameScreenPlace(
+  viewport: Viewport,
+  from: { left: number; top: number },
+  to: { left: number; top: number },
+): Viewport {
+  return {
+    ...viewport,
+    x: viewport.x + from.left - to.left,
+    y: viewport.y + from.top - to.top,
+  };
+}
+
 /** The empty-level card's room on the canvas, in flow units (AFD-48). */
 export const EMPTY_CARD = { width: 440, height: 240 };
 
@@ -157,6 +173,8 @@ export function minimapCorner(
    * from corner to corner as the view pans.
    */
   now: 'bottom-left' | 'top-left' | null = null,
+  /** AFD-601: how much of the pane's top the caption over the canvas covers. */
+  over = 0,
 ): 'bottom-left' | 'top-left' | null {
   const corner = (top: number): Rect => ({
     x: size.margin,
@@ -171,8 +189,8 @@ export function minimapCorner(
     );
   const bottom = !bottomTaken && clear(corner(pane.height - size.margin - size.height));
   // In a low pane (a window zoomed to 200 %) the checklist reaches the top corner too.
-  const room = !bottomTaken || pane.height >= CHECKLIST + size.height + 3 * size.margin;
-  const top = room && clear(corner(size.margin));
+  const room = !bottomTaken || pane.height >= over + CHECKLIST + size.height + 3 * size.margin;
+  const top = room && clear(corner(over + size.margin));
   if (now === 'top-left' && top) return 'top-left';
   if (bottom) return 'bottom-left';
   if (top) return 'top-left';

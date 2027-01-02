@@ -366,6 +366,8 @@ export interface UiState {
   /** The palette shows icons only; the side panel folds to a strip (AFD-48). */
   paletteCollapsed: boolean;
   panelCollapsed: boolean;
+  /** AFD-601: how much of the canvas's top the caption lying over it covers, in px. */
+  captionHeight: number;
   /** AFD-65: Notes, Sections and Text hidden from the canvas (this viewer only). */
   annotationsHidden: boolean;
   /** The annotation whose text is being edited on the canvas. */
@@ -617,6 +619,7 @@ export const useUi = create<UiState>((set, get) => ({
   expanded: false,
   paletteCollapsed: false,
   panelCollapsed: false,
+  captionHeight: 0,
   annotationsHidden: false,
   editingAnnotation: null,
   catalog: { state: 'idle' },
