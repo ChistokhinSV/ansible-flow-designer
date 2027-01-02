@@ -7,6 +7,7 @@ All notable changes to Ansible Flow Designer.
 ### Changed
 
 - The steps stay where they are on the screen when you switch between **Design**, **Code** and **Run**; they moved 92 px to the side and 17 px down. The line that says what a mode or a lens shows lies over the top of the canvas and takes no room from it.
+- Wires with the same name that run into one end on one line say it once, where they join: the Hello sample shows `failed_hosts` once, not three times. Point at a wire or select it to see its own name; `rejected`, `timeout` and a run's host counts stay on their wires. Exports name every wire.
 
 ### Fixed
 

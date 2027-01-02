@@ -181,3 +181,20 @@ took a line of its height: each change of mode moved every step (92 px left and 
   narrower than 480 px it leaves out what the mode is for, which the mode's button says.
 - **A level's kept view** stores where its canvas started, so a level left in Run and opened again in
   Design shows its steps where they were.
+
+## Amendment: one name for the wires on one line (AFD-603, 2027-01-02)
+
+The labels at rest (AFD-42) put `failed_hosts` three times on the one line the Hello sample's
+failures take to their end, and ten labels on the top level of firewall-upgrade.
+
+- **Shared name** (`core/view/sharedNames.ts`, pure): wires labelled at rest with the same name that
+  enter one port and share their last stretch show the name once, on the stretch all of them share.
+  A stretch too short for the name and the arrow head shares nothing.
+- **Own name:** a wire pointed at or selected shows its own as well, on the part only it runs. The
+  selected step names its ports beside them, as before. Another name (`rejected`, `timeout`), a
+  run's host count and a lens's label are never shared.
+- **Only what the canvas draws:** the exports, the layout check and the wires' accessible names keep
+  every wire's name. The lane pass is split in two (`laneWires`, `placeLabels`) so the canvas can
+  decide between them.
+
+Measured at rest: the Hello sample 3 to 1 label, firewall-upgrade's top level 10 to 8.

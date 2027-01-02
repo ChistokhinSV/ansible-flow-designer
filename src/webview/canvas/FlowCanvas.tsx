@@ -347,6 +347,13 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       id === selection.edge,
     [hoverEdge, selection.edge, selection.node],
   );
+  // AFD-603: the name a wire says at rest, which wires on one line say once, and whether it says
+  // its own now as well: pointed at or selected.
+  const named = useCallback(
+    (id: string, name: string | undefined) =>
+      name ? { name, own: id === hoverEdge || id === selection.edge } : {},
+    [hoverEdge, selection.edge],
+  );
   const { screenToFlowPosition, setViewport, fitView, getViewport, setCenter, getInternalNode } =
     useReactFlow();
   const flowStore = useStoreApi();
@@ -614,7 +621,13 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       selected: selection.edge === e.id,
       deletable: !readOnly && !e.inner,
       reconnectable: editable && !e.inner,
-      data: { plus: editable && !e.inner && (hoverEdge === e.id || selection.edge === e.id) },
+      data: {
+        plus: editable && !e.inner && (hoverEdge === e.id || selection.edge === e.id),
+        // A run's hosts and a lens's words belong to the one wire: no name to share then.
+        ...(ran || lensWires?.[e.id]
+          ? {}
+          : named(e.id, labelledAtRest(e.sourcePort) ? e.sourcePort : undefined)),
+      },
       ariaLabel: titled(e.source, e.sourcePort, e.target, e.targetPort),
       // AFD-328: Tab walks the steps, not the wires React Flow draws before them: only the wires
       // of the selected step (Shift+Tab from it) and the selected wire take the focus.
@@ -639,6 +652,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
     lensWires,
     dataLens,
     shows,
+    named,
     outsideEdges,
     dropTarget,
   ]);
@@ -751,6 +765,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
             type: MarkerType.ArrowClosed,
             color: `var(--afd-${e.tone === 'neutral' ? 'neutral' : e.tone})`,
           },
+          data: named(e.id, exitLabelledAtRest(e) ? e.label : undefined),
           selected: selection.edge === e.id,
           deletable: true,
           reconnectable: false,
@@ -761,7 +776,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       ]
         // AFD-378: a label drawn over the wires takes its wire's classes (tone, lens, data).
         .map((e: Edge) =>
-          e.label && e.type === 'routed'
+          (e.label || e.data?.name) && e.type === 'routed'
             ? { ...e, data: { ...(e.data ?? {}), labelClass: e.className ?? '' } }
             : e,
         ),
@@ -774,6 +789,7 @@ export function FlowCanvas({ cull = true }: { cull?: boolean }) {
       selection.edge,
       selection.node,
       shows,
+      named,
       titled,
     ],
   );
